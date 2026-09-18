@@ -64,7 +64,9 @@ public sealed class CurrentSeasonStatusReloadTests : DbTestBase
         public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
             => Task.FromResult(new List<Anime> { Item(1), Item(2) });
 
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => Unexpected<Task<List<Anime>>>();
+        // “其他”一格的按季查询：本测试只关心周更作品，返回空。
+        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+            => Task.FromResult(new List<Anime>());
         public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Unexpected<Task<Anime?>>();
         public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
         public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Tag>>>();
