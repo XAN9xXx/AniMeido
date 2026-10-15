@@ -157,7 +157,7 @@ try {
     $zip = Join-Path $output $zipName
     [IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 
-    # 5. Generate -> sign -> verify with every embedded production key (rotation-ready).
+    # 5. Generate -> sign -> verify against embedded production keys (rotation-ready).
     Invoke-DotNet @('build', '.\Tools\AniMeido.UpdateSigner', '-c', 'Release', '-p:AniMeidoUpdateTestSource=false')
     $signer = Join-Path $repo 'Tools\AniMeido.UpdateSigner\bin\x64\Release\net8.0\AniMeido.UpdateSigner.dll'
     $manifest = Join-Path $output 'release.json'
