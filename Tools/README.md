@@ -204,11 +204,11 @@ try {
 `AniMeido.Updates/UpdateTrustedKeys.cs` 的 `#if UPDATE_TEST_SOURCE` 分支，并重建测试安装：
 
 ```powershell
-$acceptance = '<acceptance-dir>'
+$keys = '<test-keys>'
 $cache = Join-Path $env:USERPROFILE '.nuget\packages'
 # 仅在需要新密钥时执行；已有目标文件会拒绝覆盖。
-New-Item -ItemType Directory -Path "$acceptance\keys" -Force | Out-Null
-dotnet run --project .\Tools\AniMeido.UpdateSigner "-p:RestoreSources=$cache" -p:NuGetAudit=false -- keygen --private "$acceptance\keys\new-update-test.pem" --public "$acceptance\keys\new-update-test-public.txt"
+New-Item -ItemType Directory -Path $keys -Force | Out-Null
+dotnet run --project .\Tools\AniMeido.UpdateSigner "-p:RestoreSources=$cache" -p:NuGetAudit=false -- keygen --private "$keys\new-update-test.pem" --public "$keys\new-update-test-public.txt"
 ```
 
 ### 准备安装、两个通道的包与签名清单
@@ -221,8 +221,8 @@ $acceptance = '<acceptance-dir>'
 $install = Join-Path $acceptance 'install'
 $source = Join-Path $acceptance 'source'
 $cache = Join-Path $env:USERPROFILE '.nuget\packages'
-$private = Join-Path $acceptance 'keys\update-test.pem'
-$public = Join-Path $acceptance 'keys\update-test-public.txt'
+$private = '<test-keys>\update-test.pem'
+$public = '<test-keys>\update-test-public.txt'
 .\Tools\New-DevInstall.ps1 -Root $install -DataRoot (Join-Path $acceptance 'data') -Version 2.2.0 -UpdateTestSource
 
 foreach ($release in @(
