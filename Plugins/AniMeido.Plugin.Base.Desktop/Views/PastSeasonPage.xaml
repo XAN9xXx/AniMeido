@@ -83,7 +83,7 @@
     <Grid>
     <Grid x:Name="RootGrid"
           AllowDrop="True"
-          Padding="32,29,32,0"
+          Padding="{StaticResource DesktopListPageInset}"
           Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
           RowDefinitions="Auto,Auto,Auto,*"
           Loaded="OnPageLoaded"
@@ -96,15 +96,17 @@
             <KeyboardAccelerator Key="F5" Invoked="OnRefreshInvoked"/>
         </Grid.KeyboardAccelerators>
 
-        <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,0,0,24">
-            <TextBlock Text="番剧库" Style="{StaticResource AniMeidoPageTitleStyle}"/>
-            <TextBlock x:Name="SeasonSummary"
-                       Style="{StaticResource AniMeidoPageSubtitleStyle}"
-                       VerticalAlignment="Bottom"
-                       Margin="0,0,0,4"/>
-            <TextBlock x:Name="SeasonSwitchHint" Text="正在切换季度…" Visibility="Collapsed"
-                       Style="{StaticResource AniMeidoPageSubtitleStyle}" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
-        </StackPanel>
+        <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}" Margin="0,0,0,24">
+            <StackPanel Orientation="Horizontal" Spacing="14">
+                <TextBlock Text="番剧库" Style="{StaticResource AniMeidoPageTitleStyle}"/>
+                <TextBlock x:Name="SeasonSummary"
+                           Style="{StaticResource AniMeidoPageSubtitleStyle}"
+                           VerticalAlignment="Bottom"
+                           Margin="0,0,0,4"/>
+                <TextBlock x:Name="SeasonSwitchHint" Text="正在切换季度…" Visibility="Collapsed"
+                           Style="{StaticResource AniMeidoPageSubtitleStyle}" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
+            </StackPanel>
+        </ContentControl>
 
         <!-- 意外错误（刷新缓存失败等）；数据源失败显示在内容区 -->
         <InfoBar x:Name="ErrorInfoBar"

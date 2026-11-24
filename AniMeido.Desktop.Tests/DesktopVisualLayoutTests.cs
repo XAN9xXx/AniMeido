@@ -17,6 +17,44 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopVisualLayoutTests
 {
     [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10, false)]
+    [InlineData(DesktopVisualStyle.Fluent11, true)]
+    [InlineData(DesktopVisualStyle.Paper, false)]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    public Task MainPageTitlesShareTheGuideInsetAndOnlyPaperDrawsTheEditorialRule(DesktopVisualStyle visual, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var source = new Source();
+            foreach (Page page in new Page[] { fixture.Today(source), fixture.Recommendation(source, State()), fixture.Archives(source), fixture.Mine(source) })
+            {
+                try
+                {
+                    await AttachAsync(root, page);
+                    await (page switch
+                    {
+                        TodayPage today => today.PendingActivation,
+                        RecommendationPage recommendations => recommendations.PendingActivation,
+                        ArchivePage archive => archive.PendingActivation,
+                        ManagementPage mine => mine.PendingActivation,
+                        _ => Task.CompletedTask,
+                    });
+                    root.UpdateLayout();
+                    var heading = Assert.IsType<ContentControl>(Find<ContentControl>(page, "PageHeading"));
+                    var origin = heading.TransformToVisual(page).TransformPoint(default);
+                    Assert.InRange(origin.X, 23, 25);
+                    Assert.InRange(origin.Y, 19, 21);
+                    var rule = Assert.IsType<Border>(Find<Border>(heading, "TitleRule"));
+                    Assert.Equal(visual == DesktopVisualStyle.Paper ? 1 : 0, rule.Background.Opacity);
+                    Assert.True(rule.ActualWidth > 40);
+                    Assert.False(heading.IsTabStop);
+                    await UnoVisualEvidence.CaptureAsync(page, "page-headings", $"{page.GetType().Name}-{visual}-{dark}");
+                }
+                finally { await DetachAsync(root, page); }
+            }
+        }, visual == DesktopVisualStyle.Paper ? DesktopFontStyle.Serif : DesktopFontStyle.System);
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public Task MountedFeaturePanelUpdatesItsFrameWhenOnlyTheVisualStyleChanges(bool recommendation)

@@ -56,10 +56,12 @@
         </MenuFlyout>
     </Page.Resources>
 
-    <Grid x:Name="DesktopArchiveRoot" Padding="32,28,32,32"
+    <Grid x:Name="DesktopArchiveRoot" Padding="{StaticResource DesktopPageInset}"
            RowDefinitions="Auto,Auto,Auto,*"
            RowSpacing="8" SizeChanged="OnDesktopArchiveSizeChanged">
-        <TextBlock Text="档案馆" VerticalAlignment="Center" Style="{StaticResource AniMeidoPageTitleStyle}"/>
+        <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}">
+            <TextBlock Text="档案馆" VerticalAlignment="Center" Style="{StaticResource AniMeidoPageTitleStyle}"/>
+        </ContentControl>
 
         <StackPanel Grid.Row="1" Spacing="8">
             <InfoBar x:Name="StatusInfoBar" IsClosable="True"/>
@@ -148,7 +150,7 @@
                             </Expander>
                         </StackPanel>
                         <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
-                            <TextBlock Text="我的档案" FontWeight="SemiBold" FontSize="18"/>
+                            <TextBlock Text="我的档案" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
                             <TextBlock x:Name="ArchiveResultCount" Grid.Column="1"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         </Grid>
@@ -174,9 +176,9 @@
                             <StackPanel x:Name="ArchiveListEmptyState" Visibility="Collapsed"
                                         HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
                                 <FontIcon Glyph="&#xE11A;" Style="{StaticResource AniMeidoEmptyStateIconStyle}"/>
-                                <TextBlock Text="没有符合条件的档案" FontWeight="SemiBold"/>
+                                <TextBlock Text="没有符合条件的档案" FontWeight="SemiBold" TextAlignment="Center"/>
                                 <TextBlock Text="尝试清除筛选，或先在番剧详情中建立档案"
-                                           MaxWidth="260" TextAlignment="Center" TextWrapping="Wrap"
+                                           TextAlignment="Center" TextWrapping="Wrap"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                             </StackPanel>
                         </Grid>
@@ -639,7 +641,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                     <StackPanel Spacing="4">
                                         <TextBlock x:Name="ScreenshotDetailAnime"
-                                                   FontSize="18" FontWeight="SemiBold"
+                                                   Style="{StaticResource AniMeidoSectionTitleStyle}"
                                                    TextWrapping="Wrap" MaxLines="2"/>
                                         <TextBlock x:Name="ScreenshotDetailTime"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>

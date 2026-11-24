@@ -11,9 +11,9 @@
     Background="Transparent">
     <Grid RowDefinitions="Auto,*">
         <Border x:Name="DetailBackdrop" Grid.RowSpan="2" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"/>
-        <InfoBar x:Name="ErrorInfoBar" Margin="32,20,32,0" Severity="Error" IsClosable="True" IsOpen="False"/>
+        <InfoBar x:Name="ErrorInfoBar" Margin="24,20,24,0" Severity="Error" IsClosable="True" IsOpen="False"/>
         <ScrollViewer x:Name="ContentScrollViewer" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-            <Grid x:Name="DetailLayout" Padding="32,28,32,40" MaxWidth="1310" HorizontalAlignment="Stretch" SizeChanged="OnDesktopDetailSizeChanged"
+            <Grid x:Name="DetailLayout" Padding="{StaticResource DesktopPageInset}" MaxWidth="1310" HorizontalAlignment="Stretch" SizeChanged="OnDesktopDetailSizeChanged"
                   RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="24" ColumnSpacing="40">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="DetailTextColumn" Width="*"/>

@@ -16,7 +16,9 @@ public sealed class DesktopPageSurfaceWiringTests
     public void CalendarGroupsAndTheirEntriesUseSeparateSurfaceRoles()
     {
         var page = Read("CurrentSeasonPage.xaml");
-        AssertStyleBackground(page, "CalendarPanelStyle", "DesktopSurfaceBrush");
+        foreach (var panel in new[] { "MainPanel", "DailyPickPanel", "DiscoverPanel" })
+            Assert.Equal("{StaticResource AniMeidoCardStyle}", (string?)page.Descendants()
+                .Single(e => (string?)e.Attribute(Xaml + "Name") == panel).Attribute("Style"));
         AssertStyleBackground(page, "CalendarTileButtonStyle", "DesktopCardBrush");
         var day = FindKey(page, "DayTemplate");
         Assert.Contains(day.Descendants(), element => element.Name.LocalName == "Border"
@@ -67,6 +69,14 @@ public sealed class DesktopPageSurfaceWiringTests
         AssertNamedBackground(archive, "DesktopScreenshotPreview", "DesktopCardBrush");
         Assert.DoesNotContain(archive.Descendants().Attributes("Background"), attribute =>
             attribute.Value.Contains("CardBackgroundFillColor", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SearchGroupsUseSectionSurfacesAndWorkMatchesUseCardButtons()
+    {
+        var page = Read("GlobalSearchPage.xaml");
+        Assert.Equal("{StaticResource AniMeidoCardStyle}", (string?)FindKey(page, "SearchPanelStyle").Attribute("BasedOn"));
+        Assert.Equal("{StaticResource DesktopCardButtonStyle}", (string?)FindKey(page, "LocalMatchTemplate").Elements().Single().Attribute("Style"));
     }
 
     private static void AssertStyleBackground(XDocument page, string key, string brush)

@@ -12,17 +12,19 @@
                 <Grid><ContentControl x:Name="PreviewFrame" IsHitTestVisible="False"/><Canvas x:Name="PreviewCanvas" SizeChanged="OnPreviewSizeChanged"/></Grid>
             </Border>
             <Button x:Name="AddZoneButton" Content="添加区域" Style="{StaticResource DesktopButtonStyle}" Click="OnAddZone"/>
-            <TextBlock Text="区域动作" Style="{StaticResource DesktopEmphasisTextStyle}"/>
+            <TextBlock Text="区域动作" Style="{StaticResource DesktopSettingHeadingStyle}" Margin="0"/>
             <ItemsControl x:Name="ZoneConfigList">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="12" Margin="0,4">
-                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" Style="{StaticResource DesktopControlTextStyle}"/>
-                            <ComboBox Grid.Column="1" SelectedIndex="{Binding ActionIndex, Mode=TwoWay}" SelectionChanged="OnConfigChanged" HorizontalAlignment="Stretch">
-                                <x:String>禁用</x:String><x:String>追番</x:String><x:String>补番</x:String><x:String>不感兴趣</x:String><x:String>关注</x:String><x:String>已看完</x:String><x:String>已弃番</x:String><x:String>屏蔽</x:String>
-                            </ComboBox>
-                            <Button Grid.Column="2" Content="删除" Style="{StaticResource DesktopSmallActionButtonStyle}" Click="OnDeleteZone"/>
-                        </Grid>
+                        <Border Style="{StaticResource DesktopSettingRowStyle}">
+                            <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="{Binding Label}" VerticalAlignment="Center" Style="{StaticResource DesktopControlTextStyle}"/>
+                                <ComboBox Grid.Column="1" SelectedIndex="{Binding ActionIndex, Mode=TwoWay}" SelectionChanged="OnConfigChanged" HorizontalAlignment="Stretch">
+                                    <x:String>禁用</x:String><x:String>追番</x:String><x:String>补番</x:String><x:String>不感兴趣</x:String><x:String>关注</x:String><x:String>已看完</x:String><x:String>已弃番</x:String><x:String>屏蔽</x:String>
+                                </ComboBox>
+                                <Button Grid.Column="2" Content="删除" Style="{StaticResource DesktopSmallActionButtonStyle}" Click="OnDeleteZone"/>
+                            </Grid>
+                        </Border>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>

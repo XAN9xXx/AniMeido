@@ -471,6 +471,8 @@ public sealed class ThemeService : IAsyncDisposable
             SetBrush("DesktopFieldFocusBackgroundBrush", colors.Overlay);
             SetBrush("DesktopOverlayBrush", colors.Overlay);
             SetBrush("DesktopLineBrush", colors.Line);
+            SetBrush("DesktopTitleRuleBrush", colors.Line);
+            ((Brush)_resources["DesktopTitleRuleBrush"]).Opacity = paper ? 1 : 0;
             SetBrush("DesktopTextBrush", colors.Text);
             SetBrush("DesktopMutedBrush", colors.Muted);
             SetBrush("DesktopDialogBodyBrush", colors.Overlay);

@@ -29,12 +29,18 @@ public sealed partial class ArchivePage
             ? new GridLength(1, GridUnitType.Star) : new GridLength(268);
         ArchivesPanel.ColumnDefinitions[1].Width = stacked
             ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-        ArchivesPanel.RowDefinitions[0].Height = stacked
-            ? new GridLength(220) : new GridLength(1, GridUnitType.Star);
+        UpdateArchiveListPaneHeight();
         ArchivesPanel.RowDefinitions[1].Height = stacked
             ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         Grid.SetRow(DesktopArchiveDetailPane, stacked ? 1 : 0);
         Grid.SetColumn(DesktopArchiveDetailPane, stacked ? 0 : 1);
+    }
+
+    private void UpdateArchiveListPaneHeight()
+    {
+        ArchivesPanel.RowDefinitions[0].Height = _desktopArchiveStacked != true
+            ? new GridLength(1, GridUnitType.Star)
+            : ArchiveListEmptyState.Visibility == Visibility.Visible ? GridLength.Auto : new GridLength(220);
     }
 
     private void ApplyDesktopScreenshotLayout()

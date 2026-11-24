@@ -13,6 +13,41 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopArchivePageTests
 {
+    [Theory]
+    [InlineData(760)]
+    [InlineData(1120)]
+    public Task EmptyArchiveIconAndTextFitBelowTheFilters(int width)
+        => DesktopInteractionRenderTests.WithThemeAsync(AniMeido.App.Services.DesktopVisualStyle.Fluent10, true, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.Archives(new Source());
+            page.Width = width;
+            page.Height = 660;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var empty = (StackPanel)page.FindName("ArchiveListEmptyState");
+                var slot = (Grid)VisualTreeHelper.GetParent(empty);
+                var icon = Assert.Single(empty.Children.OfType<FontIcon>());
+                var filter = Find<Expander>(page, e => e.Header as string == "筛选档案");
+                foreach (var expanded in new[] { false, true })
+                {
+                    filter.IsExpanded = expanded;
+                    root.UpdateLayout();
+                    Assert.Equal(Visibility.Visible, empty.Visibility);
+                    var first = icon.TransformToVisual(slot).TransformPoint(default).Y;
+                    var last = empty.Children.OfType<TextBlock>().Last();
+                    var bottom = last.TransformToVisual(slot).TransformPoint(default).Y + last.ActualHeight;
+                    Assert.True(first >= -1 && bottom <= slot.ActualHeight + 1,
+                        $"图标顶部 {first:F1}，说明底部 {bottom:F1}，可见高度 {slot.ActualHeight:F1}");
+                    Assert.Equal(TextAlignment.Center, empty.Children.OfType<TextBlock>().First().TextAlignment);
+                    await UnoVisualEvidence.CaptureAsync(page, "archive-empty", $"Fluent10-{width}-{expanded}");
+                }
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
     [Fact]
     public Task ArchiveTabMovesItsBodyOnlyOnAChangedSelection()
         => UnoHeadlessTestHost.RunAsync(async root =>
