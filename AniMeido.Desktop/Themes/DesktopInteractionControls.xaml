@@ -334,7 +334,42 @@
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="Template" Value="{StaticResource DesktopCardButtonTemplate}"/>
     </Style>
-    <Style x:Key="DesktopSmallActionButtonStyle" TargetType="Button" BasedOn="{StaticResource DesktopSubtleButtonStyle}">
+    <!-- 满幅封面覆盖了普通按钮的底色；反馈层始终绘制在内容上方。 -->
+    <Style x:Key="DesktopCoverButtonStyle" TargetType="Button" BasedOn="{StaticResource DesktopSubtleButtonStyle}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal"/>
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters><Setter Target="Highlight.Opacity" Value="1"/></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Highlight.Opacity" Value="1"/>
+                                        <Setter Target="Highlight.Background" Value="#38000000"/>
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters><Setter Target="Presenter.Opacity" Value="{ThemeResource DesktopDisabledOpacity}"/></VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter x:Name="Presenter" Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          Control.IsTemplateFocusTarget="True"/>
+                        <Border x:Name="Highlight" IsHitTestVisible="False" Opacity="0" Background="#20FFFFFF"
+                                BorderBrush="{ThemeResource DesktopAccentBrush}" BorderThickness="2" CornerRadius="{TemplateBinding CornerRadius}"/>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="DesktopSmallActionButtonStyle" TargetType="Button" BasedOn="{StaticResource DesktopButtonStyle}">
         <Setter Property="Padding" Value="10,4"/>
         <Setter Property="MinHeight" Value="30"/>
         <Setter Property="MinWidth" Value="0"/>

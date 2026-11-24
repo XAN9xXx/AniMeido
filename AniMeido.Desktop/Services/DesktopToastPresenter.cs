@@ -45,7 +45,7 @@ internal sealed class DesktopToastPresenter : IDisposable
             Foreground = (Brush)resources["DesktopTextBrush"], FontFamily = (FontFamily)resources["DesktopUiFontFamily"],
             VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetLiveSetting(text, error ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
-        var close = new Button { Content = "×", Style = (Style)resources["DesktopSmallActionButtonStyle"],
+        var close = new Button { Content = "×", Style = (Style)resources["DesktopSubtleButtonStyle"],
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0), Padding = new Thickness(error ? 6 : 2),
             MinWidth = error ? 28 : 24, MinHeight = error ? 28 : 24, VerticalAlignment = VerticalAlignment.Center,

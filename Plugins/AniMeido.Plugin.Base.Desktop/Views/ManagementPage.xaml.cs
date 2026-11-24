@@ -6,9 +6,6 @@ using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using System.ComponentModel;
 
 namespace AniMeido.Plugin.Base.Views;
@@ -241,10 +238,8 @@ public sealed partial class ManagementPage : Page, INavigationAware
             finally { if (ReferenceEquals(_dialog, dialog)) _dialog = null; }
         });
     }
-    private void OnTagChipTapped(object sender, TappedRoutedEventArgs args)
+    private void OnSelectTagClick(object sender, RoutedEventArgs args)
     {
-        for (var source = args.OriginalSource as DependencyObject; source is not null && !ReferenceEquals(source, sender); source = VisualTreeHelper.GetParent(source))
-            if (source is ButtonBase) return;
         if (sender is FrameworkElement { Tag: string tag }) Read(() => ViewModel.SelectTagAsync(tag));
     }
     private void OnRemoveTagClick(object sender, RoutedEventArgs args)

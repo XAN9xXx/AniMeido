@@ -97,6 +97,22 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
         });
 
     [Theory]
+    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    public Task StandaloneSmallActionsShowAButtonSurfaceBeforeHover(DesktopVisualStyle style, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(style, dark, async root =>
+        {
+            var resources = Application.Current.Resources;
+            var action = new Button { Content = "换一批", Style = (Style)resources["DesktopSmallActionButtonStyle"] };
+            root.Children.Add(action);
+            root.UpdateLayout();
+            await Task.Yield();
+            var surface = Children<ContentPresenter>(action).Single(p => p.Name == "Surface");
+            var fill = ColorOf(surface.Background);
+            Assert.Equal(byte.MaxValue, fill.A);
+            Assert.Equal(ColorOf((Brush)resources["DesktopButtonBrush"]), fill);
+        });
+
+    [Theory]
     [InlineData(1.25)]
     [InlineData(1.5)]
     public Task SharedSmallActionsKeepPaddingAndFitShortAndLongLabelsAtDesktopScale(double scale)

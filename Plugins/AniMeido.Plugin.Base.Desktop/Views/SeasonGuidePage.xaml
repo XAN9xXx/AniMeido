@@ -12,7 +12,7 @@
         <DataTemplate x:Key="Poster" x:DataType="views:SeasonGuideRow">
             <StackPanel Spacing="4" VerticalAlignment="Top">
                 <Button x:Name="OpenDetail" Tag="{x:Bind Anime.ID}" Click="OnDetail"
-                        Style="{StaticResource DesktopSubtleButtonStyle}" Padding="0" BorderThickness="0"
+                        Style="{StaticResource DesktopCoverButtonStyle}" Padding="0" BorderThickness="0"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                         AutomationProperties.Name="{x:Bind Anime.Title}">
                     <StackPanel Spacing="6">
@@ -24,8 +24,7 @@
                         </Viewbox>
                         <TextBlock Text="{x:Bind Anime.Title}" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                    LineHeight="20" LineStackingStrategy="BlockLineHeight" MinHeight="40"
-                                   Style="{StaticResource DesktopEmphasisDataTextStyle}" Foreground="{ThemeResource DesktopTextBrush}"
-                                   ToolTipService.ToolTip="{x:Bind Anime.Title}"/>
+                                   Style="{StaticResource DesktopEmphasisDataTextStyle}" Foreground="{ThemeResource DesktopTextBrush}"/>
                     </StackPanel>
                 </Button>
                 <TextBlock Text="{x:Bind DateLabel}" TextTrimming="CharacterEllipsis" Style="{StaticResource DesktopDataTextStyle}"/>
@@ -33,7 +32,7 @@
                     <TextBlock Text="{x:Bind Popularity}" Visibility="{x:Bind HasWishes}" Style="{StaticResource DesktopDataTextStyle}"/>
                 </Grid>
                 <Button Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}" Click="OnFollow"
-                        Style="{StaticResource DesktopSubtleButtonStyle}" Padding="8,3"/>
+                        Style="{StaticResource DesktopAccentButtonStyle}" HorizontalAlignment="Left" Padding="10,3"/>
             </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="PaperHero" x:DataType="views:SeasonGuideRow">
@@ -43,7 +42,7 @@
                     <ColumnDefinition Width="5*"/>
                 </Grid.ColumnDefinitions>
                 <Button Tag="{x:Bind Anime.ID}" Click="OnDetail" AutomationProperties.Name="{x:Bind Anime.Title}"
-                        Padding="0" BorderThickness="0" Style="{StaticResource DesktopSubtleButtonStyle}"
+                        Padding="0" BorderThickness="0" Style="{StaticResource DesktopCoverButtonStyle}"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalAlignment="Center">
                     <Viewbox MaxHeight="280" Stretch="Uniform">
                         <Border Width="200" Height="260" Background="{ThemeResource DesktopCardBrush}">
@@ -88,7 +87,7 @@
         <DataTemplate x:Key="Tile" x:DataType="views:SeasonGuideRow">
             <Grid Background="{ThemeResource DesktopSurfaceBrush}">
                 <Button x:Name="OpenDetail" Tag="{x:Bind Anime.ID}" Click="OnDetail" AutomationProperties.Name="{x:Bind Anime.Title}"
-                        Padding="0" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Style="{StaticResource DesktopSubtleButtonStyle}">
+                        Padding="0" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Style="{StaticResource DesktopCoverButtonStyle}">
                     <Viewbox Stretch="Uniform">
                         <Grid Width="180" Height="180"><Image Stretch="UniformToFill" Loaded="OnCoverLoaded" Unloaded="OnCoverUnloaded" DataContextChanged="OnCoverChanged"/></Grid>
                     </Viewbox>
@@ -107,7 +106,7 @@
         <DataTemplate x:Key="TileHero" x:DataType="views:SeasonGuideRow">
             <Grid MinHeight="192" ColumnDefinitions="*,*" Background="{ThemeResource DesktopAccentBrush}">
                 <Button Tag="{x:Bind Anime.ID}" Click="OnDetail" AutomationProperties.Name="{x:Bind Anime.Title}" Padding="0" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                        Style="{StaticResource DesktopSubtleButtonStyle}">
+                        Style="{StaticResource DesktopCoverButtonStyle}">
                     <Grid Height="210"><Image Tag="feature" Stretch="UniformToFill" Loaded="OnCoverLoaded" Unloaded="OnCoverUnloaded" DataContextChanged="OnCoverChanged"/></Grid>
                 </Button>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Padding="14" Spacing="7">
@@ -213,7 +212,7 @@
                         <ItemsRepeater x:Name="CategoryLinks" Grid.Column="1" Visibility="Collapsed" VerticalAlignment="Center">
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="views:SeasonGuideSection">
-                                    <Button Content="{x:Bind Category}" Click="OnJump" Style="{StaticResource DesktopSubtleButtonStyle}"/>
+                                    <Button Content="{x:Bind Category}" Click="OnJump" Margin="0,2" Style="{StaticResource DesktopButtonStyle}"/>
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>

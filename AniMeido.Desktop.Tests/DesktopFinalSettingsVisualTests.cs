@@ -124,6 +124,9 @@ public sealed class DesktopFinalSettingsVisualTests
                 var preview = (Canvas)page.FindName("PreviewCanvas");
                 var zones = preview.Children.OfType<Border>().ToArray();
                 Assert.Equal(4, zones.Length);
+                Assert.Equal((CornerRadius)Application.Current.Resources["DesktopSectionRadius"],
+                    ((Border)page.FindName("PreviewBorder")).CornerRadius);
+                Assert.All(zones, zone => Assert.Equal((CornerRadius)Application.Current.Resources["DesktopControlRadius"], zone.CornerRadius));
                 Assert.Equal(4, zones.Select(zone => Assert.IsType<SolidColorBrush>(zone.Background).Color).Distinct().Count());
                 var disabled = Assert.Single(zones, zone => zone.Tag as string == "br");
                 Assert.True(disabled.IsTabStop && disabled.IsHitTestVisible);

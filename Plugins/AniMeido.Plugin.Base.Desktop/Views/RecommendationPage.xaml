@@ -145,10 +145,10 @@
                         <TextBlock x:Name="DesktopRecommendationPageText" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <Button x:Name="DesktopNextRecommendationButton" Content="下一部" Click="OnDesktopNextRecommendationClick"/>
                     </StackPanel>
-                    <Border x:Name="PreviewPanel" Grid.Row="0" Grid.ColumnSpan="2" Canvas.ZIndex="2"
+                    <Border x:Name="PreviewPanel" Grid.Row="0" Grid.ColumnSpan="2" Canvas.ZIndex="2" Style="{StaticResource AniMeidoCardStyle}"
                             Background="{ThemeResource DesktopSurfaceBrush}"
                             BorderBrush="{ThemeResource ControlStrokeColorDefault}"
-                            BorderThickness="1" CornerRadius="7" Padding="28">
+                            Padding="28">
                             <StackPanel Spacing="16">
                                 <Grid x:Name="DesktopRecommendationFeature" ColumnDefinitions="*,210" ColumnSpacing="50"
                                       DataContext="{x:Bind ViewModel.SelectedItem, Mode=OneWay}">
@@ -157,8 +157,8 @@
                                             <Image x:Name="PreviewCover" Stretch="Uniform" Unloaded="OnCoverUnloaded"/>
                                         </Border>
                                         <StackPanel x:Name="SelectedPreviewContent" Grid.Column="0" VerticalAlignment="Top" Spacing="16">
-                                            <TextBlock Text="{Binding Anime.Title}" FontSize="28" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                            <TextBlock Text="{Binding Metadata}" TextWrapping="Wrap" FontSize="12"
+                                            <TextBlock Text="{Binding Anime.Title}" Style="{StaticResource AniMeidoPageTitleStyle}" FontSize="28" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding Metadata}" TextWrapping="Wrap" Style="{StaticResource DesktopDataTextStyle}"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                             <TextBlock Text="{Binding Anime.Description}" Style="{StaticResource DesktopReadingTextStyle}" MaxLines="5" TextTrimming="CharacterEllipsis" MaxWidth="720" HorizontalAlignment="Left"/>
                                     <Expander Header="推荐依据" HorizontalAlignment="Stretch">
@@ -166,7 +166,7 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="models:RecommendationReason">
                                                 <Border Background="{ThemeResource DesktopCardBrush}"
-                                                        CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                                        CornerRadius="{ThemeResource DesktopControlRadius}" Padding="12" Margin="0,0,0,8">
                                                     <StackPanel Spacing="6">
                                                         <TextBlock Style="{StaticResource DesktopEmphasisTextStyle}" Text="{x:Bind Feature.DisplayName}"/>
                                                         <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind Text}" TextWrapping="Wrap"
@@ -180,10 +180,10 @@
                                     <Expander x:Name="TagPreferencesExpander" Header="标签偏好" HorizontalAlignment="Stretch">
                                     <Grid x:Name="TagPackHost" Margin="0,0,0,6">
                                         <Grid x:Name="TagPackVisual">
-                                            <Border x:Name="TagPackBackdrop" CornerRadius="10" BorderThickness="1"
+                                            <Border x:Name="TagPackBackdrop" CornerRadius="{ThemeResource DesktopSectionRadius}" BorderThickness="1"
                                                     BorderBrush="{ThemeResource ControlStrokeColorDefault}"
                                                     Background="{ThemeResource DesktopCardBrush}" IsHitTestVisible="False"/>
-                                            <Border x:Name="TagPackSurface" CornerRadius="10" Padding="12" Background="Transparent">
+                                            <Border x:Name="TagPackSurface" CornerRadius="{ThemeResource DesktopSectionRadius}" Padding="12" Background="Transparent">
                                                 <Grid RowDefinitions="Auto,*" RowSpacing="8">
                                                     <StackPanel Spacing="3">
                                                         <TextBlock Text="{x:Bind ViewModel.TagSummary, Mode=OneWay}" FontWeight="SemiBold"/>
@@ -206,7 +206,7 @@
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="viewModels:RecommendationTagPreference">
                                                                     <StackPanel Padding="0,0,0,8">
-                                                                        <Border CornerRadius="8" Padding="9,7" MinHeight="61"
+                                                                        <Border CornerRadius="{ThemeResource DesktopControlRadius}" Padding="9,7" MinHeight="61"
                                                                                 Background="{ThemeResource DesktopCardBrush}"
                                                                                 BorderBrush="{ThemeResource ControlStrokeColorDefault}" BorderThickness="1">
                                                                             <StackPanel x:Name="CardPackFace" Spacing="5">
@@ -281,7 +281,7 @@
                             <DataTemplate x:DataType="models:RecommendationFeatureProfile">
                                 <Grid Padding="10" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
                                     <Border Background="{ThemeResource DesktopCardBrush}"
-                                            CornerRadius="6" Padding="8,4">
+                                            CornerRadius="{ThemeResource DesktopControlRadius}" Padding="8,4">
                                         <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind Feature.KindText}"/>
                                     </Border>
                                     <StackPanel Grid.Column="1" Spacing="3">

@@ -43,6 +43,16 @@ public sealed class DesktopPageSurfaceWiringTests
     }
 
     [Fact]
+    public void SelectedSavedTagUsesTheSameThemedSelectionFillAsOtherFilters()
+    {
+        var chip = FindKey(Read("ManagementPage.xaml"), "TagChipTemplate");
+        var selection = Assert.Single(chip.Descendants(), e =>
+            e.Name.LocalName == "Border" && (string?)e.Attribute("Visibility") == "{x:Bind IsSelected}");
+        Assert.Equal("{ThemeResource DesktopSectionSelectedBrush}", (string?)selection.Attribute("Background"));
+        Assert.Null(selection.Attribute("Opacity"));
+    }
+
+    [Fact]
     public void RecordRowsDetailedCardsAndScreenshotFramesUseTheCardSurface()
     {
         var mine = Read("ManagementPage.xaml");

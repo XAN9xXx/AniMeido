@@ -8,7 +8,7 @@
             <TextBlock Text="拖动区域调整位置，拖动边缘调整大小。点击区域切换动作。" TextWrapping="Wrap" Style="{StaticResource DesktopDataTextStyle}"/>
             <InfoBar x:Name="ZoneStatus" IsClosable="True"/>
             <Button x:Name="RetrySave" Content="重试保存" Style="{StaticResource DesktopSmallActionButtonStyle}" Click="OnRetrySave" Visibility="Collapsed"/>
-            <Border x:Name="PreviewBorder" Height="360" CornerRadius="{ThemeResource DesktopCardRadius}" Background="{ThemeResource DesktopSurfaceBrush}" BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="1" SizeChanged="OnPreviewSizeChanged">
+            <Border x:Name="PreviewBorder" Height="360" Style="{StaticResource AniMeidoCardStyle}" Padding="0" Background="{ThemeResource DesktopSurfaceBrush}" SizeChanged="OnPreviewSizeChanged">
                 <Grid><ContentControl x:Name="PreviewFrame" IsHitTestVisible="False"/><Canvas x:Name="PreviewCanvas" SizeChanged="OnPreviewSizeChanged"/></Grid>
             </Border>
             <Button x:Name="AddZoneButton" Content="添加区域" Style="{StaticResource DesktopButtonStyle}" Click="OnAddZone"/>

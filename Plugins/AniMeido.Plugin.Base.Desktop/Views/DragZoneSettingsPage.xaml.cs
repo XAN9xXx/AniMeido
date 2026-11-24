@@ -34,8 +34,17 @@ public sealed partial class DragZoneSettingsPage : Page
         _store = featureState; _logger = logger;
         InitializeComponent();
         PreviewFrame.Content = new DragZonePreviewPage();
-        Loaded += (_, _) => PendingActivation = LoadAsync();
-        Unloaded += (_, _) => { ++_visit; CancelGesture(); };
+        Loaded += (_, _) =>
+        {
+            DesktopPresentationPreferences.AppearanceChanged += RefreshZoneAppearance;
+            PendingActivation = LoadAsync();
+        };
+        Unloaded += (_, _) =>
+        {
+            DesktopPresentationPreferences.AppearanceChanged -= RefreshZoneAppearance;
+            ++_visit;
+            CancelGesture();
+        };
         ActualThemeChanged += OnAppearanceChanged;
     }
     private async Task LoadAsync()
@@ -71,7 +80,7 @@ public sealed partial class DragZoneSettingsPage : Page
             foreach (var zone in _dragZones)
             {
                 var label = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(8), IsHitTestVisible = false };
-                var visual = new Border { Child = label, Tag = zone.Id, CornerRadius = new(8), BorderThickness = new(2),
+                var visual = new Border { Child = label, Tag = zone.Id, BorderThickness = new(2),
                     IsTabStop = true };
                 ApplyZonePalette(visual, zone.Action);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(visual, $"{zone.Label}，用方向键移动，Shift 加方向键调整大小，回车切换动作");
@@ -103,7 +112,9 @@ public sealed partial class DragZoneSettingsPage : Page
             Canvas.SetTop(visual, PreviewCanvas.ActualHeight * zone.YPercent);
         }
     }
-    private void OnAppearanceChanged(FrameworkElement sender, object args)
+    private void OnAppearanceChanged(FrameworkElement sender, object args) => RefreshZoneAppearance(sender, EventArgs.Empty);
+
+    private void RefreshZoneAppearance(object? sender, EventArgs args)
     {
         foreach (var zone in _dragZones)
             if (_visuals.TryGetValue(zone.Id, out var visual)) ApplyZonePalette(visual, zone.Action);
@@ -111,6 +122,7 @@ public sealed partial class DragZoneSettingsPage : Page
 
     private void ApplyZonePalette(Border visual, DragAction action)
     {
+        visual.CornerRadius = (CornerRadius)Application.Current.Resources["DesktopControlRadius"];
         var dark = ActualTheme == ElementTheme.Dark;
         // 每种动作有独立色相；前景根据实底选择，避免旧预览浅色底上的白字。
         var (fill, edge) = (action, dark) switch

@@ -17,6 +17,59 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopVisualLayoutTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task MountedFeaturePanelUpdatesItsFrameWhenOnlyTheVisualStyleChanges(bool recommendation)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            await store.SaveAsync(new DesktopSettings { VisualStyle = "Fluent11", ThemeSetting = "Light" });
+            await using var theme = new ThemeService(store);
+            await theme.InitializeThemeAsync(root);
+            Page page = recommendation ? fixture.Recommendation(new Source(), State()) : fixture.Today(new Source());
+            try
+            {
+                await AttachAsync(root, page);
+                await (page is TodayPage today ? today.PendingActivation : ((RecommendationPage)page).PendingActivation);
+                var panel = (Border)page.FindName(recommendation ? "PreviewPanel" : "BroadcastCard");
+                Assert.Equal(6, panel.CornerRadius.TopLeft);
+                await theme.SetVisualStyleAsync(DesktopVisualStyle.Fluent10);
+                root.UpdateLayout();
+                Assert.Equal(0, panel.CornerRadius.TopLeft);
+                Assert.Equal(0, panel.BorderThickness.Left);
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10, false)]
+    [InlineData(DesktopVisualStyle.Fluent11, true)]
+    [InlineData(DesktopVisualStyle.Paper, false)]
+    public Task TodayAndRecommendationUseTheSameThemedSectionGeometry(DesktopVisualStyle visual, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var today = fixture.Today(new Source());
+            var recommendations = fixture.Recommendation(new Source(), State());
+            var surfaces = new List<Border>();
+            foreach (Page page in new Page[] { today, recommendations })
+            {
+                try
+                {
+                    await AttachAsync(root, page);
+                    await (page == today ? today.PendingActivation : recommendations.PendingActivation);
+                    root.UpdateLayout();
+                    surfaces.Add((Border)page.FindName(page == today ? "BroadcastCard" : "PreviewPanel"));
+                    await UnoVisualEvidence.CaptureAsync(page, "theme-audit", $"{page.GetType().Name}-{visual}");
+                }
+                finally { await DetachAsync(root, page); }
+            }
+            var expected = (CornerRadius)Application.Current.Resources["DesktopSectionRadius"];
+            Assert.All(surfaces, border => Assert.Equal(expected, border.CornerRadius));
+        });
+
+    [Theory]
     [InlineData(DesktopVisualStyle.Fluent10)]
     [InlineData(DesktopVisualStyle.Fluent11)]
     [InlineData(DesktopVisualStyle.Paper)]
