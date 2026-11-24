@@ -38,6 +38,7 @@ namespace AniMeido.Plugin.Base
                 {
                     PageType = typeof(Views.RecommendationPage)
                 },
+                PluginNavigationItem.CreatePage("新番导视", "\uE736", typeof(Views.SeasonGuidePage).FullName!, typeof(Views.SeasonGuidePage)),
                 new PluginNavigationItem("档案馆", "\uE8F1", "AniMeido.Plugin.Base.Views.ArchivePage")
                 {
                     PageType = typeof(Views.ArchivePage)

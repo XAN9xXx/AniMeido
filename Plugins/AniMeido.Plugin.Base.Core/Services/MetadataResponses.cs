@@ -33,12 +33,15 @@ internal sealed class MetadataWork
     public List<string> Countries { get; set; } = [];
     public List<string> Tags { get; set; } = [];
     public List<MetadataRating> Ratings { get; set; } = [];
+    public List<MetadataCollection> Collections { get; set; } = [];
     public List<MetadataStaff> Staff { get; set; } = [];
     public List<MetadataCharacter> Characters { get; set; } = [];
 }
 
 internal sealed record MetadataName(string Kind, string? Lang, string Text);
 internal sealed record MetadataText(string Lang, string Text);
+internal sealed record MetadataCollection(string Platform, MetadataCollectionBreakdown? Breakdown);
+internal sealed record MetadataCollectionBreakdown(int? Wish);
 internal sealed record MetadataRating(string Platform, double? Score,
     [property: JsonConverter(typeof(MetadataVotesConverter))] long? Votes, string? FetchedOn = null);
 
