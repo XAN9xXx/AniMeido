@@ -57,12 +57,16 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         }
     }
 
-    public async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+    private Task<MetadataPage<MetadataWork>> ReadSeasonAsync(int year, Season season, CancellationToken ct)
     {
         if (!Enum.IsDefined(season)) throw new ArgumentOutOfRangeException(nameof(season));
-        var result = await CachedAsync($"metadata:season:{year}:{season}", TimeSpan.FromHours(12), true,
-            readBudget => FetchPagesAsync<MetadataWork>($"/v1/works?season={year:D4}-{SeasonHelper.ToMonth(season):D2}", ct, readBudget), ct)
-            .ConfigureAwait(false);
+        return CachedAsync($"metadata:season:{year}:{season}", TimeSpan.FromHours(12), true,
+            readBudget => FetchPagesAsync<MetadataWork>($"/v1/works?season={year:D4}-{SeasonHelper.ToMonth(season):D2}", ct, readBudget), ct);
+    }
+
+    public async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+    {
+        var result = await ReadSeasonAsync(year, season, ct).ConfigureAwait(false);
         return result.Items.Where(w => w.Id > 0).DistinctBy(w => w.Id).Select(w => MapAnime(w)).ToList();
     }
 

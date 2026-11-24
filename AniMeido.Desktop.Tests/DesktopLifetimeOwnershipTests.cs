@@ -86,7 +86,8 @@ public sealed class DesktopUiLifetimeTests
             var services = new ServiceCollection();
             var (items, plugins) = await PluginStartup.LoadPluginsAsync(services);
             Assert.Single(plugins); Assert.True(plugins[0].IsRequired);
-            Assert.Equal(9, items.Count);
+            Assert.Equal(10, items.Count);
+            Assert.Single(items, item => item.PageType == typeof(SeasonGuidePage) && !item.IsSettingsPage);
             Assert.All(items, item => Assert.Equal(typeof(TodayPage).Assembly, item.PageType!.Assembly));
             Assert.Equal(2, items.Count(item => item.IsSettingsPage));
             Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(ArchiveService));
