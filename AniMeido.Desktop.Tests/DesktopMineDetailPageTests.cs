@@ -207,6 +207,44 @@ public sealed class DesktopMineDetailPageTests
         });
 
     [Fact]
+    public Task SavedTagSelectionAndRemovalHaveIndependentKeyboardTargets()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var saved = new SavedTagService(fixture.Factory);
+            await saved.SaveTagAsync("科幻");
+            await saved.SaveTagAsync("旅行");
+            var page = fixture.Mine(new Source());
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                Invoke((Button)page.FindName("TagsNavButton"));
+                await page.PendingRead;
+                root.UpdateLayout();
+                var target = page.ViewModel.TagList.First(tag => !tag.IsSelected).TagName;
+                bool CanSelect(Button button) => Equals(button.Tag, target) && button.Content is string;
+                await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(page).OfType<Button>().Any(CanSelect));
+                var select = Find<Button>(page, CanSelect);
+                Assert.True(select.Focus(FocusState.Keyboard));
+                var keyboard = new DesktopTestMouse(root);
+                keyboard.Key(Windows.System.VirtualKey.Space);
+                await page.PendingRead;
+                Assert.Equal(target, page.ViewModel.SelectedTag);
+                Assert.True(await saved.IsTagSavedAsync(target));
+                var other = page.ViewModel.TagList.Single(tag => tag.TagName != target).TagName;
+                root.UpdateLayout();
+                var remove = Find<Button>(page, button => Equals(button.Tag, other) && button.Content is FontIcon);
+                Assert.True(remove.Focus(FocusState.Keyboard));
+                keyboard.Key(Windows.System.VirtualKey.Enter);
+                await page.PendingOperation;
+                Assert.False(await saved.IsTagSavedAsync(other));
+                Assert.Equal(target, page.ViewModel.SelectedTag);
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
     public Task MineBatchSelectionAndSavedTagNavigationUseTheirActualSurfaces()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {

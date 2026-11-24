@@ -685,7 +685,7 @@
                                     </StackPanel>
                                     <StackPanel Spacing="7">
                                         <TextBlock Text="截图备注" FontWeight="SemiBold"/>
-                                        <Border Padding="12" MinHeight="54" CornerRadius="7"
+                                        <Border Padding="12" MinHeight="54" CornerRadius="{ThemeResource DesktopSectionRadius}"
                                                 Background="{ThemeResource DesktopCardBrush}">
                                             <TextBlock x:Name="ScreenshotDetailContext"
                                                        TextWrapping="Wrap"/>

@@ -408,7 +408,7 @@
                                   ColumnDefinitions="Auto,*"
                                   ColumnSpacing="14"
                                   VerticalAlignment="Top">
-                                <Button x:Name="DailyPickCoverButton"
+                                <Button x:Name="DailyPickCoverButton" Style="{StaticResource DesktopCoverButtonStyle}"
                                         Width="120"
                                         Height="168"
                                         Padding="0"
@@ -462,7 +462,7 @@
                                         <ItemsRepeater.ItemTemplate>
                                             <DataTemplate x:DataType="x:String">
                                                 <Border Padding="8,0"
-                                                        CornerRadius="9"
+                                                        CornerRadius="{ThemeResource DesktopControlRadius}"
                                                         Background="{ThemeResource DesktopCardBrush}">
                                                     <TextBlock Text="{x:Bind}"
                                                                Style="{StaticResource DesktopDataTextStyle}"/>
@@ -571,9 +571,7 @@
                                                       Click="OnTimeMachineYearClick"/>
                                     </StackPanel>
                                     <Button Content="查看这一季全部"
-                                            Height="28"
-                                            MinHeight="0"
-                                            Style="{StaticResource DesktopSubtleButtonStyle}"
+                                            Style="{StaticResource DesktopSmallActionButtonStyle}"
                                             HorizontalAlignment="Left"
                                             VerticalAlignment="Center"
                                             Click="OnTimeMachineOpenSeasonClick"/>

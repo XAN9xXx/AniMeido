@@ -5,8 +5,12 @@ using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using System.Net;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -197,6 +201,8 @@ public sealed class DesktopSeasonGuideTests
     [Theory]
     [InlineData(DesktopVisualStyle.Paper, false)]
     [InlineData(DesktopVisualStyle.Fluent10, false)]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, true)]
     public Task PostersKeepFollowActionsAlignedAcrossTitleLengthsAndMissingCounts(DesktopVisualStyle theme, bool dark)
         => DesktopInteractionRenderTests.WithThemeAsync(theme, dark, async root =>
         {
@@ -227,14 +233,20 @@ public sealed class DesktopSeasonGuideTests
                 var entries = (ItemsRepeater)page.FindName("Entries");
                 await UnoVisualEvidence.WaitForAsync(() => DesktopAcceptanceInputTests.Descendants(entries)
                     .OfType<Image>().Any(image => image.Source is not null));
-                await UnoVisualEvidence.CaptureAsync(page, "guide", theme.ToString());
-                if (theme == DesktopVisualStyle.Fluent10)
+                await UnoVisualEvidence.CaptureAsync(page, "guide", dark ? $"{theme}-dark" : theme.ToString());
+                var buttons = DesktopAcceptanceInputTests.Descendants(entries).OfType<Button>().ToArray();
+                if (theme == DesktopVisualStyle.Paper)
                 {
-                    var jump = Assert.Single(DesktopAcceptanceInputTests.Descendants(page).OfType<Button>(),
-                        b => Equals(b.Content, "漫画改编"));
+                    var action = buttons.First(b => Equals(b.Content, "关注"));
+                    Assert.Same(Application.Current.Resources["DesktopPrimaryButtonBrush"], action.Background);
+                }
+                else
+                {
+                    var jump = DesktopAcceptanceInputTests.Descendants(page).OfType<Button>().Single(b => Equals(b.Content, "漫画改编"));
+                    Assert.True(Assert.IsType<SolidColorBrush>(jump.Background).Color.A > 0);
+                    await AssertCoverHighlightsAsync(buttons.First(b => b.Name == "OpenDetail"));
                     Invoke(jump);
                 }
-                var buttons = DesktopAcceptanceInputTests.Descendants(entries).OfType<Button>().ToArray();
                 var actions = buttons.Where(b => Equals(b.Content, "关注")).ToArray();
                 Assert.Equal(2, actions.Length);
                 var first = actions[0].TransformToVisual(entries).TransformPoint(default);
@@ -244,6 +256,26 @@ public sealed class DesktopSeasonGuideTests
             }
             finally { await DetachAsync(root, page); }
         });
+
+    private static async Task AssertCoverHighlightsAsync(Button tile)
+    {
+        async Task<byte[]> Pixels()
+        {
+            var bitmap = new RenderTargetBitmap();
+            await bitmap.RenderAsync(tile);
+            return (await bitmap.GetPixelsAsync()).ToArray();
+        }
+        var normal = await Pixels();
+        Assert.True(VisualStateManager.GoToState(tile, "PointerOver", false));
+        tile.UpdateLayout();
+        var hover = await Pixels();
+        Assert.True(Enumerable.Range(0, normal.Length / 4).Count(i =>
+            Math.Abs(normal[i * 4] - hover[i * 4]) > 16 || Math.Abs(normal[i * 4 + 2] - hover[i * 4 + 2]) > 16) > 100,
+            "悬停时必须在不透明封面上方看见高亮。");
+        Assert.True(VisualStateManager.GoToState(tile, "Normal", false));
+        tile.UpdateLayout();
+        Assert.Equal(normal, await Pixels());
+    }
 
     private sealed class Handler(int id, Func<string>? read = null) : HttpMessageHandler
     {

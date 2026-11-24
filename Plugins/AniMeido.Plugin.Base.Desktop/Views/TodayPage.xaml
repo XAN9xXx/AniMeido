@@ -18,12 +18,12 @@
             <Setter Property="Background" Value="{ThemeResource DesktopCardBrush}"/>
             <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="CornerRadius" Value="{ThemeResource DesktopControlRadius}"/>
             <Setter Property="Padding" Value="5"/>
         </Style>
         <Style x:Key="TodayTileButtonStyle" TargetType="Button" BasedOn="{StaticResource DesktopCardButtonStyle}">
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="CornerRadius" Value="{ThemeResource DesktopControlRadius}"/>
             <Setter Property="Padding" Value="7"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="VerticalAlignment" Value="Stretch"/>
@@ -51,7 +51,7 @@
         <DataTemplate x:Key="BroadcastDayTemplate" x:DataType="vm:TodayBroadcastDay">
             <Grid MinHeight="68" AutomationProperties.Name="{x:Bind views:TodayPage.DesktopWeekDayName(IsToday, Label, Items)}">
                 <Border Style="{StaticResource TodayTileStyle}"/>
-                <Border x:Name="TodayHighlight" CornerRadius="4" BorderThickness="1"
+                <Border x:Name="TodayHighlight" CornerRadius="{ThemeResource DesktopControlRadius}" BorderThickness="1"
                         Background="{ThemeResource DesktopCalendarSelectedBrush}" BorderBrush="{ThemeResource DesktopCalendarSelectedEdgeBrush}"
                         Visibility="{x:Bind IsToday}" IsHitTestVisible="False"/>
                     <StackPanel Spacing="2" Margin="5">
@@ -105,7 +105,7 @@
                     <StackPanel Grid.Column="1" Spacing="4">
                         <Button Tag="{x:Bind}" Click="OnPlanDetailsClick" Style="{StaticResource DesktopSubtleButtonStyle}" Padding="0,2"
                                 MinHeight="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="{x:Bind Title}">
-                            <TextBlock Text="{x:Bind Title}" Style="{StaticResource DesktopEmphasisTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{x:Bind Title}" TextDecorations="Underline" Style="{StaticResource DesktopEmphasisTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                         </Button>
                         <TextBlock Text="{x:Bind Meta}" Visibility="{x:Bind HasNormalMeta}" Style="{StaticResource DesktopDataTextStyle}" TextWrapping="Wrap"/>
                         <TextBlock Text="{x:Bind Meta}" Visibility="{x:Bind HasOverdueMeta}" Style="{StaticResource DesktopDataTextStyle}" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
@@ -184,7 +184,7 @@
                 </StackPanel>
 
                 <Grid x:Name="ActivityGrid" Tag="DesktopDefault" ColumnDefinitions="1.8*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="22">
-                <Border x:Name="BroadcastCard" Style="{StaticResource TodaySectionCardStyle}" Background="{ThemeResource DesktopBroadcastBrush}" BorderThickness="1" CornerRadius="6" Padding="18,17">
+                <Border x:Name="BroadcastCard" Style="{StaticResource AniMeidoCardStyle}" Background="{ThemeResource DesktopBroadcastBrush}" Padding="18,17">
                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="24">
                         <Grid Grid.ColumnSpan="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,0,0,14">
                             <TextBlock Text="今日放送" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
