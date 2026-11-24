@@ -6,7 +6,7 @@
     xmlns:contracts="using:AniMeido.Contracts.Models"
     xmlns:controls="using:AniMeido.Plugin.Base.Views.Controls"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-    <Grid x:Name="RootGrid" Padding="32,29,32,24" RowDefinitions="Auto,*" RowSpacing="19" Loaded="OnPageLoaded" Unloaded="OnPageUnloaded">
+    <Grid x:Name="RootGrid" Padding="{StaticResource DesktopPageInset}" RowDefinitions="Auto,*" RowSpacing="19" Loaded="OnPageLoaded" Unloaded="OnPageUnloaded">
         <Border BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,17">
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16">
             <TextBlock Style="{StaticResource AniMeidoPageTitleStyle}" TextWrapping="Wrap">

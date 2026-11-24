@@ -135,16 +135,18 @@
         </DataTemplate>
     </Page.Resources>
 
-    <Grid x:Name="DesktopManagementRoot" Padding="32,29,32,0" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="20"
+    <Grid x:Name="DesktopManagementRoot" Padding="{StaticResource DesktopListPageInset}" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="20"
           SizeChanged="OnDesktopManagementSizeChanged">
         <StackPanel>
-        <StackPanel Orientation="Horizontal" Spacing="14">
-            <TextBlock Text="我的番剧" Style="{StaticResource AniMeidoPageTitleStyle}"/>
-            <TextBlock Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}"
-                       Style="{StaticResource AniMeidoPageSubtitleStyle}"
-                       VerticalAlignment="Bottom"
-                       Margin="0,0,0,4"/>
-        </StackPanel>
+        <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}">
+            <StackPanel Orientation="Horizontal" Spacing="14">
+                <TextBlock Text="我的番剧" Style="{StaticResource AniMeidoPageTitleStyle}"/>
+                <TextBlock Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}"
+                           Style="{StaticResource AniMeidoPageSubtitleStyle}"
+                           VerticalAlignment="Bottom"
+                           Margin="0,0,0,4"/>
+            </StackPanel>
+        </ContentControl>
 
         <InfoBar x:Name="ErrorInfoBar"
                  Margin="0,12,0,0"

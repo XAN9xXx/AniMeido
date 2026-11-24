@@ -10,10 +10,12 @@
     xmlns:views="using:AniMeido.Plugin.Base.Views"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
 
-    <Grid Padding="32,28,32,32"
+    <Grid Padding="{StaticResource DesktopPageInset}"
           RowDefinitions="Auto,Auto,Auto,*"
           RowSpacing="16" SizeChanged="OnDesktopRecommendationSizeChanged">
-        <TextBlock Text="推荐" Style="{StaticResource AniMeidoPageTitleStyle}" VerticalAlignment="Center"/>
+        <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}">
+            <TextBlock Text="推荐" Style="{StaticResource AniMeidoPageTitleStyle}" VerticalAlignment="Center"/>
+        </ContentControl>
 
         <InfoBar x:Name="StatusInfoBar"
                  Grid.Row="1"
@@ -132,8 +134,8 @@
                         <StackPanel x:Name="EmptyRecommendations" Visibility="Collapsed"
                                     HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
                             <FontIcon Glyph="&#xE734;" FontSize="30"/>
-                            <TextBlock Text="本轮暂无推荐作品" FontSize="18"/>
-                            <TextBlock Text="调整偏好或按 F5 刷新后再看看。"/>
+                            <TextBlock Text="本轮暂无推荐作品" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
+                            <TextBlock Text="调整偏好或按 F5 刷新后再看看。" Style="{StaticResource DesktopDataTextStyle}"/>
                         </StackPanel>
                     </Grid>
                     <StackPanel Grid.Row="3" Grid.ColumnSpan="2" HorizontalAlignment="Center" Spacing="8" Margin="0,0,0,12">

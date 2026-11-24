@@ -4,8 +4,10 @@
     xmlns:controls="using:AniMeido.Plugin.Base.Views.Controls"
     xmlns:local="using:AniMeido.App.Views"
     Background="{ThemeResource DesktopPageBrush}">
-    <Grid RowDefinitions="Auto,Auto,*" Padding="24,20,24,24" RowSpacing="16">
-        <TextBlock Text="设置" Style="{StaticResource AniMeidoPageTitleStyle}"/>
+    <Grid RowDefinitions="Auto,Auto,*" Padding="{StaticResource DesktopPageInset}" RowSpacing="16">
+        <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}">
+            <TextBlock Text="设置" Style="{StaticResource AniMeidoPageTitleStyle}"/>
+        </ContentControl>
         <controls:DesktopWheelShelf Grid.Row="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
                       VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
             <ItemsControl x:Name="SectionItems">

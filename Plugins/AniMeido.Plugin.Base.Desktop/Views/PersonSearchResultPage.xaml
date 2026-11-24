@@ -31,7 +31,7 @@
             </StackPanel>
         </DataTemplate>
     </Page.Resources>
-    <Grid x:Name="RootGrid" AllowDrop="True" Padding="32,29,32,24" Loaded="OnPageLoaded" Unloaded="OnPageUnloaded" RowDefinitions="Auto,*" RowSpacing="19">
+    <Grid x:Name="RootGrid" AllowDrop="True" Padding="{StaticResource DesktopPageInset}" Loaded="OnPageLoaded" Unloaded="OnPageUnloaded" RowDefinitions="Auto,*" RowSpacing="19">
         <Border BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,17">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
             <TextBlock x:Name="TitleBlock" Style="{StaticResource AniMeidoPageTitleStyle}" TextWrapping="Wrap"/>

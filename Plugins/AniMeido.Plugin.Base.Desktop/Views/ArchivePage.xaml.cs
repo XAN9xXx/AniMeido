@@ -218,6 +218,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         }
         ArchiveResultCount.Text = $"{filtered.Count} 部";
         ArchiveListEmptyState.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateArchiveListPaneHeight();
         var selected = ArchiveList.SelectedItem as ArchiveListItem;
         if (refreshDetails || !ReferenceEquals(previous, selected))
             _archiveSelectionRead = ReadAsync(() => selected is not null && selected.Archive.AnimeId == selectedId

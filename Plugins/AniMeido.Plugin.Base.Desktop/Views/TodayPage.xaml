@@ -157,17 +157,18 @@
         </DataTemplate>
     </Page.Resources>
 
-    <Grid Padding="32,23,32,35">
+    <Grid Padding="{StaticResource DesktopPageInset}">
         <ScrollViewer x:Name="PageScroll" ViewChanged="OnPageScrollChanged" VerticalScrollBarVisibility="Hidden" VerticalScrollMode="Enabled" HorizontalScrollBarVisibility="Disabled">
             <StackPanel x:Name="ContentPanel" Spacing="20" SizeChanged="OnContentSizeChanged">
                 <!-- 页头与消息条放在无间距容器里：消息条关闭时折叠，不再留出空白 -->
                 <StackPanel>
-                    <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,18">
                     <Grid ColumnDefinitions="*,Auto">
-                        <StackPanel Orientation="Horizontal" Spacing="13" VerticalAlignment="Bottom">
-                            <TextBlock Text="今天" Style="{StaticResource AniMeidoPageTitleStyle}"/>
-                            <TextBlock Text="{x:Bind ViewModel.TodayLabel, Mode=OneWay}" Style="{StaticResource DesktopDataTextStyle}" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
-                        </StackPanel>
+                        <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}">
+                            <StackPanel Orientation="Horizontal" Spacing="13" VerticalAlignment="Bottom">
+                                <TextBlock Text="今天" Style="{StaticResource AniMeidoPageTitleStyle}"/>
+                                <TextBlock Text="{x:Bind ViewModel.TodayLabel, Mode=OneWay}" Style="{StaticResource DesktopDataTextStyle}" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
+                            </StackPanel>
+                        </ContentControl>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                             <ProgressRing Width="18" Height="18" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"/>
                             <Button Click="OnRefreshClick" Visibility="Collapsed">
@@ -178,7 +179,6 @@
                             </Button>
                         </StackPanel>
                     </Grid>
-                    </Border>
                     <InfoBar x:Name="ErrorInfoBar" Severity="Error" IsClosable="True" Margin="0,12,0,0" Visibility="{x:Bind ErrorInfoBar.IsOpen, Mode=OneWay}"/>
                     <InfoBar x:Name="NotificationInfoBar" Severity="Informational" IsClosable="True" Margin="0,12,0,0" Visibility="{x:Bind NotificationInfoBar.IsOpen, Mode=OneWay}"/>
                 </StackPanel>

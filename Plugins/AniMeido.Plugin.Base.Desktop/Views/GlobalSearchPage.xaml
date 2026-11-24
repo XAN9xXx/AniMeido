@@ -26,7 +26,7 @@
 
         <!-- “我的番剧”里匹配的作品：横向排列的小卡 -->
         <DataTemplate x:Key="LocalMatchTemplate" x:DataType="vm:PastSeasonEntry">
-            <Button Margin="0,0,0,8"
+            <Button Style="{StaticResource DesktopCardButtonStyle}" Margin="0,0,0,8"
                     Padding="8"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinWidth="0"
                     Tag="{x:Bind}"
@@ -87,20 +87,19 @@
             </Button>
         </DataTemplate>
 
-        <Style x:Key="SearchPanelStyle" TargetType="Border" BasedOn="{StaticResource AniMeidoContentCardStyle}">
+        <Style x:Key="SearchPanelStyle" TargetType="Border" BasedOn="{StaticResource AniMeidoCardStyle}">
             <Setter Property="Padding" Value="19,17"/>
         </Style>
     </Page.Resources>
 
     <Grid x:Name="RootGrid"
-          Padding="32,29,32,0"
+          Padding="{StaticResource DesktopListPageInset}"
           RowDefinitions="Auto,Auto,*"
           RowSpacing="0"
           Loaded="OnPageLoaded" Unloaded="OnPageUnloaded">
-        <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,0,0,16">
+        <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}" Margin="0,0,0,16">
             <TextBlock Text="搜索" Style="{StaticResource AniMeidoPageTitleStyle}"/>
-
-        </StackPanel>
+        </ContentControl>
 
         <Border x:Name="SearchFormHost" Grid.Row="1" BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,18">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" MaxWidth="800" HorizontalAlignment="Stretch">

@@ -1,5 +1,6 @@
 ﻿using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
+using AniMeido.App.Services;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
@@ -13,6 +14,37 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopDataDragPageTests
 {
+    [Theory]
+    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    public Task DataActionsAndDropZoneActionsUseTheActiveSettingRow(DesktopVisualStyle visual, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var data = fixture.DataSettings();
+            var zones = new DragZoneSettingsPage(new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragZoneSettingsPage>.Instance);
+            foreach (var page in new Page[] { data, zones })
+            {
+                try
+                {
+                    await AttachAsync(root, page);
+                    await (page == data ? data.PendingActivation : zones.PendingActivation);
+                    root.UpdateLayout();
+                    var resources = Application.Current.Resources;
+                    var rows = UnoVisualEvidence.Descendants(page).OfType<Border>()
+                        .Where(row => row.Style == resources["DesktopSettingRowStyle"]).ToArray();
+                    Assert.Equal(page == data ? 7 : ((ItemsControl)zones.FindName("ZoneConfigList")).Items.Count, rows.Length);
+                    Assert.NotEmpty(rows);
+                    foreach (var row in rows)
+                    {
+                        Assert.Equal((Thickness)resources["DesktopSettingRowBorderThickness"], row.BorderThickness);
+                        Assert.Contains(UnoVisualEvidence.Descendants(row), item => item is Button);
+                    }
+                    await UnoVisualEvidence.CaptureAsync(page, "settings-rows", $"{page.GetType().Name}-{visual}-{dark}");
+                }
+                finally { await DetachAsync(root, page); }
+            }
+        });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
