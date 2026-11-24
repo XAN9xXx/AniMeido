@@ -13,6 +13,7 @@ using System.Net;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Text.Json;
+using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
 
@@ -237,6 +238,7 @@ public sealed class DesktopSeasonGuideTests
                 var buttons = DesktopAcceptanceInputTests.Descendants(entries).OfType<Button>().ToArray();
                 if (theme == DesktopVisualStyle.Paper)
                 {
+                    await AssertCoverHighlightsAsync(buttons.First(b => b.Name == "OpenDetail"), quiet: true);
                     var action = buttons.First(b => Equals(b.Content, "关注"));
                     Assert.Same(Application.Current.Resources["DesktopPrimaryButtonBrush"], action.Background);
                 }
@@ -244,7 +246,15 @@ public sealed class DesktopSeasonGuideTests
                 {
                     var jump = DesktopAcceptanceInputTests.Descendants(page).OfType<Button>().Single(b => Equals(b.Content, "漫画改编"));
                     Assert.True(Assert.IsType<SolidColorBrush>(jump.Background).Color.A > 0);
-                    await AssertCoverHighlightsAsync(buttons.First(b => b.Name == "OpenDetail"));
+                    var cover = buttons.First(b => b.Name == "OpenDetail");
+                    await AssertCoverHighlightsAsync(cover);
+                    var follow = buttons.Single(b => Equals(b.Content, "关注") && ReferenceEquals(b.DataContext, cover.DataContext));
+                    Assert.True(follow.TransformToVisual(cover).TransformPoint(default).Y >= cover.ActualHeight - 1,
+                        "人数和关注按钮应排在封面下方。");
+                    var title = UnoVisualEvidence.Descendants(entries).OfType<TextBlock>().First(text =>
+                        text.Text == ((SeasonGuideRow)cover.DataContext).Anime.Title);
+                    var y = title.TransformToVisual(cover).TransformPoint(default).Y;
+                    Assert.InRange(cover.ActualHeight - y, 1, 28);
                     Invoke(jump);
                 }
                 var actions = buttons.Where(b => Equals(b.Content, "关注")).ToArray();
@@ -257,21 +267,129 @@ public sealed class DesktopSeasonGuideTests
             finally { await DetachAsync(root, page); }
         });
 
-    private static async Task AssertCoverHighlightsAsync(Button tile)
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper)]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    public Task ScrollingASeasonKeepsItsExtentAndColumnsWithoutRealizingEveryCover(DesktopVisualStyle theme)
+        => DesktopInteractionRenderTests.WithThemeAsync(theme, true, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var covers = Enumerable.Range(0, 94).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 20, 30)).ToArray();
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(fixture.Factory);
+            services.AddMetadataService();
+            services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(() => new Handler(1, () =>
+                JsonSerializer.Serialize(new { total = covers.Length, items = covers.Select((cover, i) => new
+                {
+                    id = cover.Id, sourceType = i < 15 ? "original" : i < 56 ? "manga" : i < 75 ? "novel" : "game",
+                    names = new[] { new { kind = "main", lang = "ja", text = $"作品 {i}" } },
+                    collections = new[] { new { platform = "mal", breakdown = new { wish = 100 - i } } },
+                }) })));
+            using var provider = services.BuildServiceProvider();
+            var page = new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(),
+                provider.GetRequiredService<TrackingService>(), fixture.Navigation, NullLogger<SeasonGuidePage>.Instance)
+                { Width = 790, Height = 550 };
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingLoad;
+                root.UpdateLayout();
+                var scroll = (ScrollViewer)page.FindName("Scroller");
+                var entries = (ItemsRepeater)page.FindName("Entries");
+                var extent = scroll.ScrollableHeight;
+                Assert.True(extent > 2000);
+                foreach (var fraction in new[] { .15, .4, .75, 1, .55, 0 })
+                {
+                    scroll.ChangeView(null, extent * fraction, null, true);
+                    await Task.Delay(100);
+                    root.UpdateLayout();
+                    Assert.InRange(scroll.ScrollableHeight, extent - 1, extent + 1);
+                    Assert.InRange(scroll.VerticalOffset, extent * fraction - 1, extent * fraction + 1);
+                    var cards = UnoVisualEvidence.Descendants(entries).OfType<Button>().Where(b => b.Name == "OpenDetail").ToArray();
+                    Assert.InRange(cards.Length, 1, 55);
+                    var columns = Math.Min(theme == DesktopVisualStyle.Paper ? 5 : 4,
+                        (int)((entries.ActualWidth + (theme == DesktopVisualStyle.Paper ? 14 : 4)) / (148 + (theme == DesktopVisualStyle.Paper ? 14 : 4))));
+                    var visible = cards.Where(b =>
+                    {
+                        var y = b.TransformToVisual(scroll).TransformPoint(default).Y;
+                        return b.ActualHeight > 0 && y + b.ActualHeight > 0 && y < scroll.ViewportHeight;
+                    }).ToArray();
+                    Assert.NotEmpty(visible);
+                    foreach (var card in visible)
+                    {
+                        var i = Array.FindIndex(covers, c => c.Id == (int)card.Tag);
+                        Assert.InRange(i, 0, 93);
+                        var first = i < 15 ? 0 : i < 56 ? 15 : i < 75 ? 56 : 75;
+                        var x = card.TransformToVisual(entries).TransformPoint(default).X;
+                        var gap = theme == DesktopVisualStyle.Paper ? 14 : 4;
+                        Assert.InRange(Math.Abs(x - (i - first) % columns * (entries.ActualWidth + gap) / columns), 0, 2);
+                    }
+                }
+                var injector = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
+                var point = scroll.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(200, 220));
+                injector.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move,
+                    DeltaX = (int)point.X, DeltaY = (int)point.Y }]);
+                var previous = scroll.VerticalOffset;
+                foreach (var direction in new[] { -1, 1 })
+                {
+                    var start = previous;
+                    for (var i = 0; i < 40; i++)
+                    {
+                        injector.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Wheel,
+                            DeltaY = direction * 120, TimeOffsetInMilliseconds = 50 }]);
+                        await Task.Delay(35);
+                        var next = scroll.VerticalOffset;
+                        Assert.True((next - previous) * direction <= 1, $"滚动反向：{previous} → {next}");
+                        previous = next;
+                    }
+                    await Task.Delay(300);
+                    previous = scroll.VerticalOffset;
+                    Assert.True(Math.Abs(previous - start) > 1200);
+                    Assert.InRange(scroll.ScrollableHeight, extent - 1, extent + 1);
+                }
+                page.Width = 540;
+                root.UpdateLayout();
+                Assert.True(scroll.ScrollableHeight > extent);
+                page.Width = 790;
+                root.UpdateLayout();
+                Assert.InRange(scroll.ScrollableHeight, extent - 1, extent + 1);
+            }
+            finally { await DetachAsync(root, page); foreach (var cover in covers) cover.Dispose(); }
+        });
+
+    private static async Task AssertCoverHighlightsAsync(Button tile, bool quiet = false)
     {
+        int width = 0;
         async Task<byte[]> Pixels()
         {
             var bitmap = new RenderTargetBitmap();
             await bitmap.RenderAsync(tile);
+            width = bitmap.PixelWidth;
             return (await bitmap.GetPixelsAsync()).ToArray();
         }
         var normal = await Pixels();
         Assert.True(VisualStateManager.GoToState(tile, "PointerOver", false));
         tile.UpdateLayout();
         var hover = await Pixels();
-        Assert.True(Enumerable.Range(0, normal.Length / 4).Count(i =>
-            Math.Abs(normal[i * 4] - hover[i * 4]) > 16 || Math.Abs(normal[i * 4 + 2] - hover[i * 4 + 2]) > 16) > 100,
-            "悬停时必须在不透明封面上方看见高亮。");
+        if (quiet)
+        {
+            // 取不透明封面的边缘和中央：两处都只有轻微明暗变化，不应出现强调色描边。
+            var y = normal.Length / (4 * width) / 4;
+            foreach (var x in new[] { 1, width / 2 })
+            {
+                var at = (y * width + x) * 4;
+                var difference = Enumerable.Range(0, 4).Max(c => Math.Abs(normal[at + c] - hover[at + c]));
+                Assert.InRange(difference, 1, 20);
+            }
+            Assert.True(tile.UseSystemFocusVisuals);
+        }
+        else
+        {
+            Assert.True(Enumerable.Range(0, normal.Length / 4).Count(i =>
+                Math.Abs(normal[i * 4] - hover[i * 4]) > 16 || Math.Abs(normal[i * 4 + 2] - hover[i * 4 + 2]) > 16) > 100,
+                "悬停时必须在不透明封面上方看见高亮。");
+        }
         Assert.True(VisualStateManager.GoToState(tile, "Normal", false));
         tile.UpdateLayout();
         Assert.Equal(normal, await Pixels());

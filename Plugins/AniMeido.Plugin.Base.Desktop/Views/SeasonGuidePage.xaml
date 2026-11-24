@@ -9,10 +9,37 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Foreground" Value="White"/>
         </Style>
+        <Style x:Key="PaperCoverButtonStyle" TargetType="Button" BasedOn="{StaticResource DesktopSubtleButtonStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter x:Name="Cover" Content="{TemplateBinding Content}" Background="{TemplateBinding Background}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          Control.IsTemplateFocusTarget="True">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters><Setter Target="Cover.Opacity" Value="0.94"/></VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters><Setter Target="Cover.Opacity" Value="0.86"/></VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters><Setter Target="Cover.Opacity" Value="{ThemeResource DesktopDisabledOpacity}"/></VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </ContentPresenter>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <DataTemplate x:Key="Poster" x:DataType="views:SeasonGuideRow">
             <StackPanel Spacing="4" VerticalAlignment="Top">
                 <Button x:Name="OpenDetail" Tag="{x:Bind Anime.ID}" Click="OnDetail"
-                        Style="{StaticResource DesktopCoverButtonStyle}" Padding="0" BorderThickness="0"
+                        Style="{StaticResource PaperCoverButtonStyle}" Padding="0" BorderThickness="0"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                         AutomationProperties.Name="{x:Bind Anime.Title}">
                     <StackPanel Spacing="6">
@@ -42,7 +69,7 @@
                     <ColumnDefinition Width="5*"/>
                 </Grid.ColumnDefinitions>
                 <Button Tag="{x:Bind Anime.ID}" Click="OnDetail" AutomationProperties.Name="{x:Bind Anime.Title}"
-                        Padding="0" BorderThickness="0" Style="{StaticResource DesktopCoverButtonStyle}"
+                        Padding="0" BorderThickness="0" Style="{StaticResource PaperCoverButtonStyle}"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalAlignment="Center">
                     <Viewbox MaxHeight="280" Stretch="Uniform">
                         <Border Width="200" Height="260" Background="{ThemeResource DesktopCardBrush}">
@@ -69,36 +96,33 @@
                 </StackPanel>
             </Grid>
         </DataTemplate>
-        <DataTemplate x:Key="PaperSections" x:DataType="views:SeasonGuideSection">
+        <DataTemplate x:Key="PaperHeader" x:DataType="views:SeasonGuideSection">
             <StackPanel Spacing="12">
                 <Border Height="1" Background="{ThemeResource DesktopLineBrush}"/>
                 <StackPanel Orientation="Horizontal" Spacing="14">
                     <TextBlock Text="{x:Bind Category}" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
                     <TextBlock Text="{x:Bind Caption}" VerticalAlignment="Center" Style="{StaticResource DesktopDataTextStyle}"/>
                 </StackPanel>
-                <ItemsRepeater ItemsSource="{x:Bind Works}" ItemTemplate="{StaticResource Poster}">
-                    <ItemsRepeater.Layout>
-                        <UniformGridLayout MinItemWidth="148" MinColumnSpacing="14" MinRowSpacing="16"
-                                           MaximumRowsOrColumns="5" ItemsStretch="Fill"/>
-                    </ItemsRepeater.Layout>
-                </ItemsRepeater>
             </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="Tile" x:DataType="views:SeasonGuideRow">
-            <Grid Background="{ThemeResource DesktopSurfaceBrush}">
+            <Grid RowDefinitions="Auto,Auto" Background="#FF232323">
                 <Button x:Name="OpenDetail" Tag="{x:Bind Anime.ID}" Click="OnDetail" AutomationProperties.Name="{x:Bind Anime.Title}"
-                        Padding="0" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Style="{StaticResource DesktopCoverButtonStyle}">
-                    <Viewbox Stretch="Uniform">
-                        <Grid Width="180" Height="180"><Image Stretch="UniformToFill" Loaded="OnCoverLoaded" Unloaded="OnCoverUnloaded" DataContextChanged="OnCoverChanged"/></Grid>
-                    </Viewbox>
+                        Padding="0" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch" Style="{StaticResource DesktopCoverButtonStyle}">
+                    <Grid>
+                        <Viewbox Stretch="Uniform">
+                            <Grid Width="180" Height="180"><Image Stretch="UniformToFill" Loaded="OnCoverLoaded" Unloaded="OnCoverUnloaded" DataContextChanged="OnCoverChanged"/></Grid>
+                        </Viewbox>
+                        <Border VerticalAlignment="Bottom" Background="#C8232323" Padding="6,2" IsHitTestVisible="False">
+                            <TextBlock Text="{x:Bind Anime.Title}" Foreground="White" FontWeight="SemiBold"
+                                       MaxLines="1" TextTrimming="CharacterEllipsis"/>
+                        </Border>
+                    </Grid>
                 </Button>
-                <Grid VerticalAlignment="Bottom" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" Padding="8,5">
-                    <Border Grid.RowSpan="2" Grid.ColumnSpan="2" Margin="-8,-5" Background="#D9232323" IsHitTestVisible="False"/>
-                    <TextBlock Grid.ColumnSpan="2" Text="{x:Bind Anime.Title}" Foreground="White" FontWeight="SemiBold"
-                               IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock Grid.Row="1" Text="{x:Bind TileCount}" Foreground="White" VerticalAlignment="Center"
-                               IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
-                    <Button Grid.Row="1" Grid.Column="1" Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}"
+                <Grid Grid.Row="1" MinHeight="38" ColumnDefinitions="*,Auto" ColumnSpacing="4" Padding="6,3">
+                    <TextBlock Text="{x:Bind TileCount}" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Button Grid.Column="1" Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}"
                             Style="{StaticResource TileFollowStyle}" Click="OnFollow" Padding="6,2" MinHeight="24"/>
                 </Grid>
             </Grid>
@@ -121,14 +145,9 @@
                 </StackPanel>
             </Grid>
         </DataTemplate>
-        <DataTemplate x:Key="TileSections" x:DataType="views:SeasonGuideSection">
+        <DataTemplate x:Key="TileHeader" x:DataType="views:SeasonGuideSection">
             <StackPanel Spacing="8">
                 <TextBlock Text="{x:Bind Category}" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                <ItemsRepeater ItemsSource="{x:Bind Works}" ItemTemplate="{StaticResource Tile}">
-                    <ItemsRepeater.Layout>
-                        <UniformGridLayout MinItemWidth="148" MinColumnSpacing="4" MinRowSpacing="4" MaximumRowsOrColumns="4" ItemsStretch="Fill"/>
-                    </ItemsRepeater.Layout>
-                </ItemsRepeater>
             </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="PreviewRow" x:DataType="views:SeasonGuideRow">

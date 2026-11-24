@@ -111,18 +111,38 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         var style = Application.Current.Resources.TryGetValue("DesktopSectionMotionStyle", out var value)
             ? value as string : null;
         style = style is "Paper" or "Fluent10" ? style : "Fluent11";
-        if (style == _layout) return;
-        _layout = style;
-        Entries.ItemTemplate = (DataTemplate)Resources[style switch
+        if (style == _layout)
         {
-            "Paper" => "PaperSections", "Fluent10" => "TileSections", _ => "PreviewSections",
-        }];
+            (Entries.Layout as SeasonGuideGridLayout)?.RefreshMetrics();
+            return;
+        }
+        _layout = style;
+        Entries.ItemsSource = null;
+        if (style == "Fluent11")
+        {
+            Entries.Layout = new StackLayout { Spacing = 16 };
+            Entries.ItemTemplate = (DataTemplate)Resources["PreviewSections"];
+        }
+        else
+        {
+            var paper = style == "Paper";
+            Entries.Layout = new SeasonGuideGridLayout(paper);
+            Entries.ItemTemplate = new GuideTemplateSelector((DataTemplate)Resources[paper ? "PaperHeader" : "TileHeader"],
+                (DataTemplate)Resources[paper ? "Poster" : "Tile"]);
+        }
+        BindEntries();
         Spotlight.ContentTemplate = style == "Fluent11" ? null
             : (DataTemplate)Resources[style == "Paper" ? "PaperHero" : "TileHero"];
         HeaderRule.Visibility = style == "Paper" ? Visibility.Visible : Visibility.Collapsed;
         Grid.SetColumn(Edition, style == "Paper" ? 2 : 1);
         Edition.HorizontalAlignment = style == "Paper" ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         BindFeature();
+    }
+
+    private void BindEntries()
+    {
+        Entries.ItemsSource = _layout == "Fluent11" ? _sections
+            : _sections.SelectMany(section => section.Works.Cast<object>().Prepend(section)).ToArray();
     }
 
     private void BindFeature()
@@ -163,11 +183,12 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
     private void OnJump(object sender, RoutedEventArgs args)
     {
         if (sender is not Button { DataContext: SeasonGuideSection section }) return;
-        var index = Array.IndexOf(_sections, section);
+        if (Entries.Layout is not SeasonGuideGridLayout grid || Entries.ItemsSource is not object[] items) return;
+        var index = Array.IndexOf(items, section);
         if (index < 0) return;
-        var target = Entries.GetOrCreateElement(index);
         Entries.UpdateLayout();
-        var top = target.TransformToVisual((UIElement)Scroller.Content).TransformPoint(default).Y;
+        if (grid.TopAt(index) is not double rowTop) return;
+        var top = Entries.TransformToVisual((UIElement)Scroller.Content).TransformPoint(default).Y + rowTop;
         Scroller.ChangeView(null, Math.Clamp(top, 0, Scroller.ScrollableHeight), null, true);
     }
 
@@ -230,7 +251,7 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
                 }
                 _sections = _rows.GroupBy(row => row.Category).OrderBy(g => Array.IndexOf(order, g.Key))
                     .Select(g => new SeasonGuideSection(g.Key, g.ToArray())).ToArray();
-                Entries.ItemsSource = _sections;
+                BindEntries();
                 _selected = _featured ?? _sections.FirstOrDefault()?.Works[0];
                 if (_selected is not null) _selected.IsSelected = true;
                 BindFeature();
