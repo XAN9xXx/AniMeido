@@ -30,6 +30,15 @@ internal sealed class DesktopTestMouse(Grid root)
         ]);
     }
 
+    internal void DragAcross(FrameworkElement target, double fromX, double toX)
+    {
+        MoveTo(target, fromX);
+        _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftDown }]);
+        MoveTo(target, (fromX + toX) / 2);
+        MoveTo(target, toX);
+        _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftUp }]);
+    }
+
     internal void Key(Windows.System.VirtualKey key) => _mouse.InjectKeyboardInput([
         new() { VirtualKey = (ushort)key },
         new() { VirtualKey = (ushort)key, KeyOptions = InjectedInputKeyOptions.KeyUp },

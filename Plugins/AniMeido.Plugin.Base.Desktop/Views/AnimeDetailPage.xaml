@@ -9,6 +9,9 @@
     xmlns:models="using:AniMeido.Contracts.Models"
     xmlns:vm="using:AniMeido.Plugin.Base.ViewModels"
     Background="Transparent">
+    <Page.Resources>
+        <DataTemplate x:Key="SeriesColumnTemplate"><Grid/></DataTemplate>
+    </Page.Resources>
     <Grid RowDefinitions="Auto,*">
         <Border x:Name="DetailBackdrop" Grid.RowSpan="2" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"/>
         <InfoBar x:Name="ErrorInfoBar" Margin="24,20,24,0" Severity="Error" IsClosable="True" IsOpen="False"/>
@@ -119,7 +122,7 @@
                                                 Style="{StaticResource DesktopCardButtonStyle}">
                                             <StackPanel Spacing="7" HorizontalAlignment="Center">
                                                 <Border Width="64" Height="64" CornerRadius="32" Background="{ThemeResource DesktopFieldBrush}">
-                                                    <Image Tag="{x:Bind CharacterImage}" Stretch="UniformToFill" Loaded="OnAvatarLoaded" Unloaded="OnAvatarUnloaded"/>
+                                                    <Image Tag="{x:Bind CharacterImage}" Stretch="UniformToFill" Loaded="OnAvatarLoaded" Unloaded="OnDetailThumbnailUnloaded"/>
                                                 </Border>
                                                 <TextBlock Text="{x:Bind CharacterName}" Style="{StaticResource DesktopEmphasisTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
                                                 <TextBlock Text="{x:Bind local:AnimeDetailPage.ActorLabel(Actors)}" Style="{StaticResource DesktopDataTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
@@ -130,36 +133,50 @@
                             </ItemsRepeater>
                         </controls:DesktopWheelShelf>
                     </StackPanel>
+                    <StackPanel x:Name="RelatedSection" Spacing="8" Visibility="Collapsed">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="关联作品" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
+                            <Button x:Name="SeriesToggle" Grid.Column="1" Visibility="Collapsed"
+                                    Style="{StaticResource DesktopButtonStyle}" Click="OnSeriesToggle"/>
+                        </Grid>
+                        <Grid x:Name="SeriesStage">
+                            <StackPanel VerticalAlignment="Top">
+                                <Grid x:Name="RelationTree" SizeChanged="OnRelationTreeSizeChanged"/>
+                            </StackPanel>
+                            <Canvas x:Name="SeriesTravelLayer" IsHitTestVisible="False"/>
+                        </Grid>
+                    </StackPanel>
                     <StackPanel x:Name="MusicSection" Spacing="12"
                                 Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(ViewModel.HasMusic), Mode=OneWay}">
                         <TextBlock Text="音乐" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
                         <ItemsControl ItemsSource="{Binding MusicGroups}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:MusicReleaseGroup">
-                                    <StackPanel Spacing="6" Margin="0,0,0,12">
-                                        <TextBlock Text="{x:Bind Label}" Style="{StaticResource DesktopEmphasisTextStyle}"/>
-                                        <ItemsControl ItemsSource="{x:Bind Releases}">
+                                    <Grid ColumnDefinitions="60,*" ColumnSpacing="16" Padding="0,12"
+                                          BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,1,0,0">
+                                        <StackPanel VerticalAlignment="Top" Spacing="2" Margin="2,2,0,0">
+                                            <TextBlock Text="{x:Bind Code}" IsTextSelectionEnabled="True" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource DesktopTextBrush}"/>
+                                            <TextBlock Text="{x:Bind Label}" IsTextSelectionEnabled="True" Style="{StaticResource DesktopDataTextStyle}"/>
+                                        </StackPanel>
+                                        <ItemsControl Grid.Column="1" ItemsSource="{x:Bind Releases}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:MusicReleaseRow">
-                                                    <StackPanel Padding="0,4">
-                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                                            <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" IsTextSelectionEnabled="True"
-                                                                       Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(TitleOnly)}" Style="{StaticResource DesktopControlTextStyle}"/>
-                                                            <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                                                      Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(HasTracks)}">
-                                                                <Expander.Header>
-                                                                    <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" Style="{StaticResource DesktopControlTextStyle}"/>
-                                                                </Expander.Header>
-                                                                <ItemsControl ItemsSource="{x:Bind Tracks}">
-                                                                    <ItemsControl.ItemTemplate>
-                                                                        <DataTemplate x:DataType="x:String">
-                                                                            <TextBlock Text="{Binding}" Margin="0,3" TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource DesktopDataTextStyle}"/>
-                                                                        </DataTemplate>
-                                                                    </ItemsControl.ItemTemplate>
-                                                                </ItemsControl>
-                                                            </Expander>
-                                                            <TextBlock Grid.Column="1" Text="{x:Bind ReleaseDate}" Margin="0,4" Style="{StaticResource DesktopDataTextStyle}"/>
-                                                        </Grid>
+                                                    <StackPanel Margin="0,2,0,6">
+                                                        <TextBlock Text="{x:Bind Title}" FontSize="16" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                                   Style="{StaticResource DesktopEmphasisTextStyle}"/>
+                                                        <TextBlock Text="{x:Bind ReleaseDate}" Margin="0,3,0,0" IsTextSelectionEnabled="True"
+                                                                   Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(HasDate)}" Style="{StaticResource DesktopDataTextStyle}"/>
+                                                        <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Stretch" Margin="0,6,0,0"
+                                                                  Header="{x:Bind TrackListLabel}" AutomationProperties.Name="{x:Bind TrackListName}"
+                                                                  Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(HasTracks)}">
+                                                            <ItemsControl ItemsSource="{x:Bind Tracks}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate x:DataType="x:String">
+                                                                        <TextBlock Text="{Binding}" Margin="0,4" TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource DesktopControlTextStyle}"/>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </Expander>
                                                         <ItemsControl ItemsSource="{x:Bind Links}">
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="vm:MusicListenLink">
@@ -171,7 +188,7 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
-                                    </StackPanel>
+                                    </Grid>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>

@@ -15,6 +15,25 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopBackNavigationTests
 {
     [Fact]
+    public Task OpeningAnotherDetailAndGoingBackRestoresTheFirstDetailInstance()
+        => UnoHeadlessTestHost.RunAsync(root =>
+        {
+            using var provider = new ServiceCollection().BuildServiceProvider();
+            var navigation = new NavigationService(new PageFactory(provider), NullLogger<NavigationService>.Instance);
+            var frame = new Frame();
+            root.Children.Add(frame);
+            navigation.Initialize(frame);
+            navigation.Navigate(typeof(DetailStatePage), 1);
+            var original = Assert.IsType<DetailStatePage>(frame.Content);
+            navigation.Navigate(typeof(DetailStatePage), 2);
+            Assert.NotSame(original, frame.Content);
+            navigation.GoBack();
+            Assert.Same(original, frame.Content);
+            Assert.False(navigation.CanGoBack);
+            return Task.CompletedTask;
+        });
+
+    [Fact]
     public Task NavigationPublishesTheCompletedKindInsideTheExistingCallback()
         => UnoHeadlessTestHost.RunAsync(root =>
         {

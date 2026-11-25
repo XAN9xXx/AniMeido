@@ -1,4 +1,4 @@
-using AniMeido.Plugin.Base.Services;
+﻿using AniMeido.Plugin.Base.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -57,7 +57,7 @@ public sealed class DesktopSectionMotion
     private void OnUnloaded(object sender, RoutedEventArgs args) => Stop();
     private void OnAppearanceChanged(object? sender, EventArgs args) => Stop();
 
-    private void Stop()
+    internal void Stop()
     {
         if (_host is not { } host) return;
         _host = null;

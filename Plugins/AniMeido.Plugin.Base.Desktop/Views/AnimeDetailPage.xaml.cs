@@ -65,6 +65,7 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
         _playback = playbackLaunchers.FirstOrDefault();
         _logger = logger;
         _editor = new(archive);
+        _seriesSource = ratingSource;
         ViewModel = new(dataSource, trackingService, ratingSource, logger);
         DataContext = ViewModel;
         InitializeComponent();
@@ -137,6 +138,7 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
 
     private void CancelLoad()
     {
+        ResetSeries();
         ViewModel.LoadDetailCommand.Cancel();
         _load?.Cancel();
     }
@@ -195,6 +197,12 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args)
     {
+        if (args.PropertyName == nameof(AnimeDetailViewModel.AnimeDetail))
+        {
+            ResetSeries();
+            if (ViewModel.AnimeDetail is { ID: > 0 } anime) StartSeries(anime.ID);
+        }
+        if (args.PropertyName is nameof(AnimeDetailViewModel.RelatedWorks) or nameof(AnimeDetailViewModel.AnimeDetail)) DrawRelations();
         // IsLoading 先于旧正文清空；同一作品重新加载时要等新的 HasData。
         if (args.PropertyName == nameof(AnimeDetailViewModel.HasData)
             || args.PropertyName == nameof(AnimeDetailViewModel.IsLoading) && !ViewModel.IsLoading
@@ -405,6 +413,7 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
     }
     private void OnAppearanceChanged(object? sender, EventArgs args)
     {
+        DrawRelations();
         if (_paperTrip is { } trip)
         {
             StopPaperMotion();
@@ -509,6 +518,8 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
     private void OnCharactersChanged(object? sender, NotifyCollectionChangedEventArgs args)
         => CharacterSection.Visibility = ViewModel.Characters.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public static string ActorLabel(IReadOnlyList<VoiceActor> actors) => actors.Count > 0 ? actors[0].Name : "配音资料待补充";
+    private void OnRelatedWorkClick(object? sender, AnimeCardClickedEventArgs args)
+        => _navigator.Navigate(typeof(AnimeDetailPage), args.Anime.ID);
     private void OnCharacterClick(object sender, RoutedEventArgs args)
     {
         if (sender is FrameworkElement { Tag: CharacterRole { Actors.Count: > 0 } role })
@@ -518,7 +529,7 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
     {
         if (sender is Image { Tag: string url } image) ManagedImageLoader.ConfigureAvatar(image, url, 64);
     }
-    private void OnAvatarUnloaded(object sender, RoutedEventArgs args)
+    private void OnDetailThumbnailUnloaded(object sender, RoutedEventArgs args)
     {
         if (sender is Image image) ManagedImageLoader.Cancel(image);
     }

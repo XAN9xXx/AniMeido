@@ -1,18 +1,21 @@
-﻿using AniMeido.Contracts.Models;
+﻿using AniMeido.App.Services;
+using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
+using AniMeido.Plugin.Base.Views.Controls;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Data.Sqlite;
 using System.Reflection;
 using Xunit;
+using Xunit.Abstractions;
 using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
 
 namespace AniMeido.Desktop.Tests;
 
 [Collection(UnoHeadlessTestHost.CollectionName)]
-public sealed class DesktopMineDetailPageTests
+public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
 {
     [Theory]
     [InlineData(720)]
@@ -40,6 +43,9 @@ public sealed class DesktopMineDetailPageTests
                 Assert.Same(music, parent.Children.Last());
                 var labels = UnoVisualEvidence.Descendants(music).OfType<TextBlock>().Select(x => x.Text).ToList();
                 Assert.Contains("勇者", labels);
+                Assert.Contains("OP", labels);
+                Assert.Contains("ED", labels);
+                Assert.Contains("OST", labels);
                 Assert.True(labels.IndexOf("片头曲") >= 0 && labels.IndexOf("片头曲") < labels.IndexOf("片尾曲")
                     && labels.IndexOf("片尾曲") < labels.IndexOf("原声带"));
                 if (local is null)
@@ -47,6 +53,18 @@ public sealed class DesktopMineDetailPageTests
                     var controls = UnoVisualEvidence.Descendants(music).ToArray();
                     var expander = Assert.Single(controls.OfType<Expander>(), e => e.Visibility == Visibility.Visible);
                     Assert.False(expander.IsExpanded);
+                    var body = (ScrollViewer)page.FindName("ContentScrollViewer");
+                    body.ChangeView(null, body.ScrollableHeight, null, true);
+                    root.UpdateLayout();
+                    var mouse = new DesktopTestMouse(root);
+                    foreach (var text in new[] { "勇者", "2023-12", "原声专辑" })
+                    {
+                        var field = controls.OfType<TextBlock>().First(t => t.Text == text && t.ActualWidth > 0);
+                        Assert.True(field.IsTextSelectionEnabled, text);
+                        mouse.DragAcross(field, 1, 20);
+                        Assert.False(string.IsNullOrEmpty(field.SelectedText), text);
+                        Assert.False(expander.IsExpanded);
+                    }
                     expander.StartBringIntoView();
                     expander.IsExpanded = true;
                     await UnoVisualEvidence.WaitForAsync(() =>
@@ -69,13 +87,490 @@ public sealed class DesktopMineDetailPageTests
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });
 
-    private sealed class MusicResponses : HttpMessageHandler
+    [Fact]
+    public Task RelatedWorksSitAboveMusicOpenTheSelectedDetailAndHideOnOldData()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.Details(new Source(), new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") });
+            await page.OnNavigatedToAsync(15634);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation;
+                var section = Assert.IsType<StackPanel>(page.FindName("RelatedSection"));
+                var extras = (StackPanel)page.FindName("DetailExtras");
+                Assert.Same(section, extras.Children[extras.Children.IndexOf((StackPanel)page.FindName("MusicSection")) - 1]);
+                Assert.Equal(Visibility.Visible, section.Visibility);
+                root.UpdateLayout();
+                page.Width = 1020;
+                root.UpdateLayout();
+                AnimeCard[] Cards() => UnoVisualEvidence.Descendants(section).OfType<AnimeCard>().ToArray();
+                var wide = Cards();
+                Assert.Equal(5, wide.Length);
+                var anchor = Assert.Single(wide, c => c.Anime?.ID == 15634);
+                Assert.False(anchor.IsTabStop);
+                var before = Assert.Single(wide, c => c.Anime?.ID == 3);
+                var after = Assert.Single(wide, c => c.Anime?.ID == 2);
+                var side = Assert.Single(wide, c => c.Anime?.ID == 4);
+                Assert.True(before.TransformToVisual(anchor).TransformPoint(default).X < 0);
+                Assert.True(after.TransformToVisual(anchor).TransformPoint(default).X > 0);
+                Assert.True(side.TransformToVisual(anchor).TransformPoint(default).Y > 0);
+                page.Width = 360;
+                root.UpdateLayout();
+                var narrow = Cards();
+                Assert.Equal(wide.Length, narrow.Length);
+                anchor = narrow.Single(c => c.Anime?.ID == 15634);
+                foreach (var card in narrow)
+                {
+                    Assert.Equal(AnimeCardDisplayMode.Compact, card.DisplayMode);
+                    var cover = Assert.IsType<Image>(card.FindName("CoverImage"));
+                    var title = Assert.IsType<TextBlock>(card.FindName("TitleText"));
+                    Assert.InRange(card.ActualWidth, 90, 130);
+                    Assert.True(cover.ActualHeight > cover.ActualWidth);
+                    Assert.True(title.TransformToVisual(cover).TransformPoint(default).Y >= cover.ActualHeight);
+                    Assert.True(card.TransformToVisual(section).TransformPoint(default).X + card.ActualWidth <= section.ActualWidth + 1);
+                    if (card != anchor) Assert.True(card.TransformToVisual(anchor).TransformPoint(default).Y > 0);
+                }
+                var sequel = narrow.Single(c => c.Anime?.ID == 2);
+                Assert.Equal("续作：第二季", Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(sequel));
+                Assert.Contains(UnoVisualEvidence.Descendants(section).OfType<TextBlock>(), t => t.Text == "续作");
+                Assert.True(sequel.Focus(FocusState.Keyboard));
+                new DesktopTestMouse(root).Key(Windows.System.VirtualKey.Enter);
+                Assert.Equal(typeof(AnimeDetailPage), fixture.Navigation.Page);
+                Assert.Equal(2, fixture.Navigation.Parameter);
+                await page.OnNavigatedToAsync(2);
+                Assert.Equal(Visibility.Collapsed, section.Visibility);
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent11, 900)]
+    [InlineData(DesktopVisualStyle.Fluent10, 560)]
+    [InlineData(DesktopVisualStyle.Paper, 1200)]
+    [InlineData(DesktopVisualStyle.Paper, 340)]
+    public Task DetailCreditsKeepRelationTreeAndAlbumHeadingsInsideTheReadingWidth(DesktopVisualStyle visual, int width)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = visual == DesktopVisualStyle.Paper ? "Light" : "Dark" });
+            await using var theme = new ThemeService(settings, null, () => true);
+            await theme.InitializeThemeAsync(root);
+            var url = Environment.GetEnvironmentVariable("ANIMEIDO_TEST_RELATED_API");
+            using var client = url == null ? new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") }
+                : new HttpClient { BaseAddress = new Uri(url) };
+            Assert.True(client.BaseAddress!.IsLoopback);
+            var source = new Source();
+            if (url != null) source.Detail = (id, _) => Task.FromResult<Anime?>(Item(id) with { Title = "少女与战车", CoverURL = $"https://img.animeido.com:38443/v1/images/work/{id}/cover?size=small" });
+            var page = fixture.Details(source, client);
+            page.Width = width;
+            await page.OnNavigatedToAsync(url == null ? 15634 : 15738);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation;
+                await page.PendingSeries;
+                var extras = (StackPanel)page.FindName("DetailExtras");
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                root.UpdateLayout();
+                scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants((StackPanel)page.FindName("RelatedSection")).OfType<AnimeCard>().Any());
+                if (url != null && Environment.GetEnvironmentVariable("ANIMEIDO_FINAL_VISUAL_DIR") != null)
+                {
+                    // 滚到系列开头；长系列的离屏卡片无需为截图下载封面。
+                    var tree = (StackPanel)page.FindName("RelatedSection");
+                    scroll.ChangeView(null, tree.TransformToVisual(scroll.Content as UIElement).TransformPoint(default).Y, null, true);
+                    var shelf = UnoVisualEvidence.Descendants(tree).OfType<DesktopWheelShelf>().First();
+                    await UnoVisualEvidence.WaitForAsync(() => shelf.ScrollableWidth > 0);
+                    shelf.ChangeView(shelf.ScrollableWidth, null, null, true);
+                    await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(shelf).OfType<AnimeCard>()
+                        .Any(card => card.Anime?.ID == 6132 && card.TransformToVisual(shelf).TransformPoint(default).X < shelf.ActualWidth));
+                    shelf.ChangeView(0, null, null, true);
+                    await UnoVisualEvidence.WaitForAsync(() => new[] { 15738, 28999 }.All(id =>
+                        UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().Any(card => card.Anime?.ID == id &&
+                            ((Image)card.FindName("CoverImage")).Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { UriSource: { } uri }
+                            && uri != ImageCacheHelper.PlaceholderUri)));
+                }
+                var labels = UnoVisualEvidence.Descendants(extras).OfType<TextBlock>().ToArray();
+                foreach (var text in labels.Where(t => t.ActualWidth > 0 && t.Text is "OP" or "ED" or "OST"))
+                {
+                    var x = text.TransformToVisual(extras).TransformPoint(default).X;
+                    Assert.InRange(x + text.ActualWidth, 1, extras.ActualWidth + 1);
+                }
+                Assert.Contains(labels, t => t.Text == "OST");
+                // 单独渲染这两节时补上父页面底色，否则导出的是透明背景。
+                extras.Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["DesktopPageBrush"];
+                var relations = (StackPanel)page.FindName("RelatedSection");
+                relations.Background = extras.Background;
+                await UnoVisualEvidence.CaptureAsync(relations, "relation-tree", $"{visual}-{width}");
+                await UnoVisualEvidence.CaptureAsync(extras, "detail-design", $"{visual}-{width}");
+                if (url != null && width >= 900)
+                {
+                    scroll.ChangeView(null, relations.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y, null, true);
+                    root.UpdateLayout();
+                    var tree = (Grid)page.FindName("RelationTree");
+                    var layer = (Canvas)page.FindName("SeriesTravelLayer");
+                    AnimeCard Direct(int id, string role) => UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().Single(c =>
+                        c.Anime?.ID == id && Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(c).StartsWith(role + "：", StringComparison.Ordinal));
+                    foreach (var (ownerId, extraId) in new[] { (28999, 10444), (5306, 2927) })
+                    {
+                        var owner = Direct(ownerId, "续作");
+                        var extra = Direct(extraId, "前作");
+                        var offset = extra.TransformToVisual(owner).TransformPoint(default);
+                        Assert.InRange(offset.X, 1, owner.ActualWidth);
+                        Assert.True(offset.Y > owner.ActualHeight);
+                    }
+                    var spin = Direct(22161, "衍生作");
+                    var side = Direct(30746, "番外");
+                    for (var i = 0; i < 2; i++)
+                    {
+                        scroll.ChangeView(null, relations.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y, null, true);
+                        root.UpdateLayout();
+                        var origin = spin.TransformToVisual(layer).TransformPoint(default).Y;
+                        var sideOrigin = side.TransformToVisual(layer).TransformPoint(default).Y;
+                        var peak = 0d;
+                        Invoke((Button)page.FindName("SeriesToggle"));
+                        root.UpdateLayout();
+                        await UnoVisualEvidence.WaitForAsync(() =>
+                        {
+                            var top = spin.TransformToVisual(layer).TransformPoint(default).Y;
+                            var bottom = side.TransformToVisual(layer).TransformPoint(default).Y;
+                            peak = Math.Max(peak, Math.Max(Math.Abs(top - origin), Math.Abs(bottom - sideOrigin)));
+                            Assert.True(top < bottom, $"toggle={i}, layer={layer.Children.Count}, spin={top}/{spin.IsLoaded}, side={bottom}/{side.IsLoaded}");
+                            return layer.Children.Count == 0;
+                        });
+                        output.WriteLine($"toggle={i}: 衍生作和番外的最大纵向位移 {peak}");
+                        if (i == 1) Assert.InRange(peak, 0, 1);
+                        Assert.Same(spin, Direct(22161, "衍生作"));
+                        Assert.Same(side, Direct(30746, "番外"));
+                    }
+                }
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
+    public Task SeriesShowsDistantSequelByDefaultAndRestoresOneHopWhenCollapsed()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            using var client = new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            await page.OnNavigatedToAsync(800);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation;
+                var section = (StackPanel)page.FindName("RelatedSection");
+                bool Has(int id) => UnoVisualEvidence.Descendants((Grid)page.FindName("RelationTree")).OfType<AnimeCard>().Any(c => c.Anime?.ID == id);
+                await UnoVisualEvidence.WaitForAsync(() => Has(803));
+                Assert.True(Has(804));
+                var toggle = (Button)page.FindName("SeriesToggle");
+                Invoke(toggle);
+                Assert.False(Has(803));
+                Assert.False(Has(804));
+                await UnoVisualEvidence.WaitForAsync(() => Has(801));
+                Invoke(toggle);
+                await UnoVisualEvidence.WaitForAsync(() => Has(803));
+                await page.OnNavigatedToAsync(2);
+                Assert.False(Has(803));
+                await page.OnNavigatedToAsync(800);
+                await UnoVisualEvidence.WaitForAsync(() => Has(803));
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Theory]
+    [InlineData("Paper", true)]
+    [InlineData("Fluent10", true)]
+    [InlineData("Fluent11", true)]
+    [InlineData("Paper", false)]
+    public Task SeriesPostersTravelFromTheirPaintedPositionsAndReverseWithoutReplacingTheCard(string style, bool enabled)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = style });
+            await using var theme = new ThemeService(settings, null, () => enabled);
+            await theme.InitializeThemeAsync(root);
+            using var client = new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            await page.OnNavigatedToAsync(800);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation; await page.PendingSeries;
+                var tree = (Grid)page.FindName("RelationTree");
+                var toggle = (Button)page.FindName("SeriesToggle");
+                Assert.Equal(Visibility.Visible, toggle.Visibility);
+                Assert.Null(tree.RenderTransform);
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                page.Width = 410;
+                root.UpdateLayout();
+                scroll.ChangeView(null, tree.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y - 80, null, true);
+                root.UpdateLayout();
+                var layer = Assert.IsType<Canvas>(page.FindName("SeriesTravelLayer"));
+                var card = UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().First(c => c.Anime?.ID == 801);
+                var old = card.TransformToVisual(layer).TransformPoint(default);
+                Invoke(toggle);
+                Assert.Equal("展开系列关系", toggle.Content);
+                Assert.Equal(1, tree.Opacity);
+                Assert.Null(tree.RenderTransform);
+                if (enabled)
+                {
+                    root.UpdateLayout();
+                    Assert.Contains(card, UnoVisualEvidence.Descendants(layer).OfType<AnimeCard>());
+                    var first = card.TransformToVisual(layer).TransformPoint(default);
+                    Assert.InRange(Math.Abs(first.X - old.X) + Math.Abs(first.Y - old.Y), 0, 12);
+                    double Moved(Windows.Foundation.Point a, Windows.Foundation.Point b) => Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y);
+                    await UnoVisualEvidence.WaitForAsync(() => Moved(card.TransformToVisual(layer).TransformPoint(default), old) > 14);
+                    var atTurn = card.TransformToVisual(layer).TransformPoint(default);
+                    Invoke(toggle);
+                    root.UpdateLayout();
+                    Assert.Contains(card, UnoVisualEvidence.Descendants(layer).OfType<AnimeCard>());
+                    Assert.InRange(Moved(card.TransformToVisual(layer).TransformPoint(default), atTurn), 0, 14);
+                    await UnoVisualEvidence.WaitForAsync(() => layer.Children.Count == 0);
+                    Assert.Contains(card, UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>());
+                }
+                else { Assert.Empty(layer.Children); Invoke(toggle); }
+                Assert.Equal("收起系列关系", toggle.Content);
+                Invoke(toggle);
+                var next = page.OnNavigatedToAsync(2);
+                Assert.Empty(layer.Children);
+                await next; await page.PendingSeries;
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
+    public Task TravellingSequelFollowsTheActualSlotWhenTheWindowChangesColumns()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await using var theme = new ThemeService(settings, null, () => true);
+            await theme.InitializeThemeAsync(root);
+            using var client = new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            page.Width = 410;
+            await page.OnNavigatedToAsync(800);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation; await page.PendingSeries;
+                var tree = (Grid)page.FindName("RelationTree");
+                var layer = (Canvas)page.FindName("SeriesTravelLayer");
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                root.UpdateLayout();
+                scroll.ChangeView(null, tree.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y - 80, null, true);
+                root.UpdateLayout();
+                var card = UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().First(c => c.Anime?.ID == 801);
+                Windows.Foundation.Point Position() => card.TransformToVisual(layer).TransformPoint(default);
+                var start = Position();
+                Invoke((Button)page.FindName("SeriesToggle"));
+                await UnoVisualEvidence.WaitForAsync(() => Position().Y > start.Y + 15);
+                var turn = Position();
+                page.Width = 920;
+                root.UpdateLayout();
+                await UnoVisualEvidence.WaitForAsync(() => Position().Y < turn.Y - 5
+                    && UnoVisualEvidence.Descendants(layer).Contains(card));
+                // 仍在宽布局中挪动终点，不重建树；卡片应在归位之前就追向改变后的 X。
+                tree.Padding = new Thickness(64, 0, 0, 0);
+                root.UpdateLayout();
+                await UnoVisualEvidence.WaitForAsync(() => Position().X > start.X + 35
+                    && UnoVisualEvidence.Descendants(layer).Contains(card));
+                await UnoVisualEvidence.WaitForAsync(() => layer.Children.Count == 0);
+                Assert.Contains(card, UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>());
+                Assert.True(Math.Abs(Position().Y - start.Y) < 12);
+                Assert.Equal(1, card.Opacity);
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task SeriesBranchesKeepTheirPlacesWithoutResizingThePageEveryFrame(bool checkBranches)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await using var theme = new ThemeService(settings, null, () => true);
+            await theme.InitializeThemeAsync(root);
+            using var client = new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            page.Width = 920;
+            await page.OnNavigatedToAsync(900);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation; await page.PendingSeries;
+                var tree = (Grid)page.FindName("RelationTree");
+                var layer = (Canvas)page.FindName("SeriesTravelLayer");
+                var stage = (Grid)page.FindName("SeriesStage");
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                root.UpdateLayout();
+                scroll.ChangeView(null, tree.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y - 30, null, true);
+                root.UpdateLayout();
+                AnimeCard BranchCard(string name) => UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().Single(c =>
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(c) == name);
+                var spin = BranchCard("衍生作：外传");
+                var side = BranchCard("番外：安齐奥");
+                foreach (var collapse in new[] { true, false })
+                {
+                    var sizes = 0;
+                    void Count(object sender, SizeChangedEventArgs args) => sizes++;
+                    var start = spin.TransformToVisual(layer).TransformPoint(default);
+                    var peak = 0d;
+                    stage.SizeChanged += Count;
+                    Invoke((Button)page.FindName("SeriesToggle"));
+                    root.UpdateLayout();
+                    await UnoVisualEvidence.WaitForAsync(() =>
+                    {
+                        peak = Math.Max(peak, Math.Abs(spin.TransformToVisual(layer).TransformPoint(default).Y - start.Y));
+                        return layer.Children.Count == 0;
+                    });
+                    root.UpdateLayout();
+                    stage.SizeChanged -= Count;
+                    if (checkBranches)
+                    {
+                        if (!collapse) Assert.InRange(peak, 0, 1);
+                        Assert.Same(spin, BranchCard("衍生作：外传"));
+                        Assert.Same(side, BranchCard("番外：安齐奥"));
+                        Assert.True(spin.TransformToVisual(side).TransformPoint(default).Y < 0, "衍生作和番外交叉换位");
+                    }
+                    else
+                    {
+                        output.WriteLine($"{(collapse ? "收起" : "展开")}：系列区域高度变化 {sizes} 次");
+                        Assert.True(sizes <= 3, $"一次切换触发了 {sizes} 次系列区域高度变化");
+                    }
+                }
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
+    public Task IndirectSeriesWorksBranchFromTheirActualParentWithoutRepeatingTheMergeTarget()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            using var client = new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            page.Width = 920;
+            await page.OnNavigatedToAsync(900);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation; await page.PendingSeries;
+                var tree = (Grid)page.FindName("RelationTree");
+                root.UpdateLayout();
+                var cards = UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().ToArray();
+                Assert.Equal(new[] { 900, 901, 903, 904, 905, 906, 907 }, cards.Select(c => c.Anime!.ID).Order());
+                var owner = cards.Single(c => c.Anime?.ID == 903);
+                var extra = cards.Single(c => c.Anime?.ID == 906);
+                var nested = cards.Single(c => c.Anime?.ID == 907);
+                foreach (var (child, parent) in new[] { (extra, owner), (nested, extra) })
+                {
+                    var offset = child.TransformToVisual(parent).TransformPoint(default);
+                    Assert.InRange(offset.X, 1, parent.ActualWidth);
+                    Assert.True(offset.Y >= parent.ActualHeight);
+                }
+                var merge = Assert.Single(UnoVisualEvidence.Descendants(tree).OfType<Microsoft.UI.Xaml.Shapes.Polyline>());
+                Assert.InRange(merge.StrokeThickness, 1.5, 2);
+                Assert.InRange(merge.Opacity, .75, .9);
+                var branchLines = UnoVisualEvidence.Descendants(tree).OfType<Border>().Where(b =>
+                    b.Background == Application.Current.Resources["DesktopMutedBrush"] && b.Child is null).ToArray();
+                Assert.Contains(branchLines, b => b.Width == merge.StrokeThickness && b.Opacity == merge.Opacity);
+                Assert.Contains(branchLines, b => b.Height == merge.StrokeThickness && b.Opacity == merge.Opacity);
+                var from = cards.Single(c => c.Anime?.ID == 904);
+                var to = cards.Single(c => c.Anime?.ID == 901);
+                var canvas = (Canvas)Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(merge);
+                var fromPoint = from.TransformToVisual(canvas).TransformPoint(default);
+                var toPoint = to.TransformToVisual(canvas).TransformPoint(default);
+                Assert.InRange(merge.Points[0].X, fromPoint.X + from.ActualWidth - 1, fromPoint.X + from.ActualWidth + 1);
+                Assert.InRange(merge.Points[0].Y, fromPoint.Y, fromPoint.Y + from.ActualHeight);
+                Assert.Contains(merge.Points, point => Math.Abs(point.X - toPoint.X) <= 1 &&
+                    point.Y > toPoint.Y && point.Y < toPoint.Y + to.ActualHeight);
+                Assert.DoesNotContain(UnoVisualEvidence.Descendants(tree).OfType<Button>(), b => b.Flyout != null);
+                Assert.True(extra.Focus(FocusState.Keyboard));
+                new DesktopTestMouse(root).Key(Windows.System.VirtualKey.Enter);
+                Assert.Equal(typeof(AnimeDetailPage), fixture.Navigation.Page);
+                Assert.Equal(906, fixture.Navigation.Parameter);
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
+    public Task SeriesRowsSettleAfterResizingAtTheMusicSection()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            using var client = new HttpClient(new MusicResponses(longSeries: true)) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            page.Width = 860;
+            await page.OnNavigatedToAsync(900);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation; await page.PendingSeries;
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                var tree = (Grid)page.FindName("RelationTree");
+                var music = (StackPanel)page.FindName("MusicSection");
+                root.UpdateLayout();
+                var shelves = UnoVisualEvidence.Descendants(tree).OfType<DesktopWheelShelf>().ToArray();
+                var first = shelves[0];
+                var height = first.ActualHeight;
+                var endOffset = first.ScrollableWidth;
+                Assert.True(endOffset > 2 * first.ViewportWidth);
+                first.ChangeView(endOffset, null, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(first).OfType<AnimeCard>().Any(c => c.Anime?.ID == 939));
+                var last = UnoVisualEvidence.Descendants(first).OfType<AnimeCard>().Single(c => c.Anime?.ID == 939);
+                var nearMusic = music.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y;
+                foreach (var width in new[] { 800, 760, 830, 860 })
+                {
+                    page.Width = width;
+                    root.UpdateLayout();
+                    scroll.ChangeView(null, nearMusic - 380, null, true);
+                    await Task.Delay(32);
+                    Assert.InRange(first.ActualHeight, height - 1, height + 1);
+                    Assert.True(last.IsLoaded);
+                }
+                var churn = 0;
+                foreach (var row in UnoVisualEvidence.Descendants(tree).OfType<ItemsRepeater>())
+                {
+                    row.ElementPrepared += (_, _) => churn++;
+                    row.ElementClearing += (_, _) => churn++;
+                }
+                await Task.Delay(180);
+                Assert.Equal(0, churn);
+                Assert.DoesNotContain(UnoVisualEvidence.Descendants(first).OfType<AnimeCard>(), c => c.Anime?.ID == 900);
+                first.ChangeView(0, null, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(first).OfType<AnimeCard>().Any(c => c.Anime?.ID == 900));
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    private sealed class MusicResponses(bool longSeries = false) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var body = request.RequestUri!.AbsolutePath.EndsWith("/15634", StringComparison.Ordinal)
-                ? """{"data":{"id":15634,"musicReleases":[{"relation":"opening","title":"勇者","releaseDate":"2023-12"},{"relation":"ending","title":"Anytime Anywhere"},{"relation":"soundtrack","title":"原声专辑","tracks":[{"title":"Blue whistle","disc":1,"position":2}],"listenLinks":[{"platform":"spotify","url":"https://open.spotify.com/album/4jNxD5LWmUuwF72qG8Ekfx"},{"platform":"spotify","url":"https://example.org/not-music"}]}]}}"""
+                ? """{"data":{"id":15634,"relatedWorks":[{"id":2,"relation":"sequel","title":"第二季"},{"id":3,"relation":"prequel","title":"前篇"},{"id":4,"relation":"side-story","title":"番外一"},{"id":5,"relation":"side-story","title":"番外二"}],"musicReleases":[{"relation":"opening","title":"勇者","releaseDate":"2023-12"},{"relation":"ending","title":"Anytime Anywhere"},{"relation":"soundtrack","title":"原声专辑","tracks":[{"title":"Blue whistle","disc":1,"position":2}],"listenLinks":[{"platform":"spotify","url":"https://open.spotify.com/album/4jNxD5LWmUuwF72qG8Ekfx"},{"platform":"spotify","url":"https://example.org/not-music"}]}]}}"""
                 : """{"data":{"id":1}}""";
+            if (request.RequestUri.AbsolutePath == "/v1/works/800")
+                body = """{"data":{"id":800,"relatedWorks":[{"id":801,"relation":"sequel","title":"剧场版"}]}}""";
+            if (request.RequestUri.AbsolutePath.EndsWith("/series", StringComparison.Ordinal))
+                body = request.RequestUri.AbsolutePath == "/v1/works/800/series"
+                    ? """{"data":[{"fromId":800,"fromTitle":"本篇","toId":801,"toTitle":"剧场版","relation":"sequel"},{"fromId":801,"fromTitle":"剧场版","toId":803,"toTitle":"最终章","relation":"sequel"},{"fromId":801,"fromTitle":"剧场版","toId":804,"toTitle":"外传","relation":"spin-off"}]}"""
+                    : """{"data":[]}""";
+            if (request.RequestUri.AbsolutePath == "/v1/works/900")
+                body = """{"data":{"id":900,"relatedWorks":[{"id":901,"relation":"sequel","title":"剧场版"},{"id":904,"relation":"side-story","title":"安齐奥"}]}}""";
+            if (request.RequestUri.AbsolutePath == "/v1/works/900/series")
+                body = """{"data":[{"fromId":900,"fromTitle":"本篇","toId":905,"toTitle":"外传","relation":"spin-off"},{"fromId":900,"fromTitle":"本篇","toId":901,"toTitle":"剧场版","relation":"sequel"},{"fromId":900,"fromTitle":"本篇","toId":904,"toTitle":"安齐奥","relation":"side-story"},{"fromId":901,"fromTitle":"剧场版","toId":903,"toTitle":"最终章","relation":"sequel"},{"fromId":904,"fromTitle":"安齐奥","toId":901,"toTitle":"剧场版","relation":"sequel"},{"fromId":906,"fromTitle":"战车讲座","toId":903,"toTitle":"最终章","relation":"sequel"},{"fromId":906,"fromTitle":"战车讲座","toId":907,"toTitle":"讲座番外","relation":"side-story"}]}""";
+            if (longSeries && request.RequestUri.AbsolutePath == "/v1/works/900/series")
+            {
+                var tail = Enumerable.Range(909, 31).Select(id => System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    fromId = id == 909 ? 903 : id - 1, fromTitle = "续作", toId = id, toTitle = $"作品{id}", relation = "sequel"
+                }));
+                body = body[..^2] + "," + string.Join(",", tail) + "]}";
+            }
+            if (longSeries && request.RequestUri.AbsolutePath == "/v1/works/900")
+                body = """{"data":{"id":900,"musicReleases":[{"relation":"opening","title":"主题曲","credits":[{"label":"演唱","names":["甲"]}]}]}}""";
             var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) };
             response.Headers.Add("X-Data-Version", "fixture-v1");
             return Task.FromResult(response);

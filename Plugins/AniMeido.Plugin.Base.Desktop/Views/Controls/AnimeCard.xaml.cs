@@ -181,7 +181,11 @@ public sealed partial class AnimeCard : UserControl
 
     public void RefreshAppearance()
     {
-        if (!IsLoaded) return;
+        if (IsLoaded) ApplyAppearance();
+    }
+
+    internal void ApplyAppearance()
+    {
         var resources = Application.Current.Resources;
         var font = (FontFamily)resources["DesktopUiFontFamily"];
         var serif = font.Source.Contains("DesktopSerif", StringComparison.Ordinal);

@@ -141,12 +141,19 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     public async Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) =>
         await DetailAsync(animeID, ct).ConfigureAwait(false) is { } work ? MapAnime(work, detail: true) : null;
 
+    internal async Task<IReadOnlyList<MetadataSeriesEdge>> GetSeriesAsync(int id, CancellationToken ct)
+    {
+        var response = await CachedAsync($"metadata:series:{id}", TimeSpan.FromDays(7), false,
+            budget => SendJsonAsync<MetadataSeries>($"/v1/works/{id}/series", ct, budget), ct).ConfigureAwait(false);
+        return response.Data;
+    }
+
     internal async Task<MetadataPresentationDetails?> GetPresentationDetailsAsync(int animeId, CancellationToken ct)
     {
         try
         {
             var work = await DetailAsync(animeId, ct).ConfigureAwait(false);
-            return work is null ? null : new MetadataPresentationDetails(work.Ratings, work.FirstDate, Today, work.MusicReleases);
+            return work is null ? null : new MetadataPresentationDetails(work.Ratings, work.FirstDate, Today, work.MusicReleases, work.RelatedWorks);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && IsServiceFailure(ex))
         {
