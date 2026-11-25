@@ -32,9 +32,13 @@ public sealed class PluginManagementService
     private readonly PluginPackageManager _packages;
     private readonly IPluginReloadHost _host;
 
-    public PluginManagementService(PluginPackageManager packages, PluginHostSupervisor host)
+    internal PluginCatalogClient? Catalog { get; }
+
+    public PluginManagementService(PluginPackageManager packages, PluginHostSupervisor host, IHttpClientFactory clients)
         : this(packages, (IPluginReloadHost)host)
     {
+        var version = typeof(PluginManagementService).Assembly.GetName().Version!;
+        Catalog = new(clients, packages, AniMeido.Updates.UpdateTrustedKeys.PublicKeys, new Version(version.ToString(3)));
     }
 
     internal PluginManagementService(PluginPackageManager packages, IPluginReloadHost host)

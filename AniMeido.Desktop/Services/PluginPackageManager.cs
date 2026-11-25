@@ -150,10 +150,13 @@ public sealed class PluginPackageManager
     public Task<PluginInstallResult> InstallPackageAsync(
         string packagePath,
         CancellationToken cancellationToken = default)
-        => Task.Run(() => InstallPackageCoreAsync(packagePath, cancellationToken), cancellationToken);
+        => Task.Run(() => InstallPackageCoreAsync(packagePath, null, null, cancellationToken), cancellationToken);
+
+    internal Task<PluginInstallResult> InstallCatalogPackageAsync(string path, string id, string version, CancellationToken ct)
+        => Task.Run(() => InstallPackageCoreAsync(path, id, version, ct), ct);
 
     private async Task<PluginInstallResult> InstallPackageCoreAsync(
-        string packagePath,
+        string packagePath, string? expectedId, string? expectedVersion,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packagePath);
@@ -178,6 +181,14 @@ public sealed class PluginPackageManager
                     plugin.PluginId,
                     manifest.PluginId,
                     StringComparison.OrdinalIgnoreCase));
+            if (expectedId is not null)
+            {
+                if (!string.Equals(expectedId, manifest.PluginId, StringComparison.OrdinalIgnoreCase) || expectedVersion != manifest.Version)
+                    throw new PluginOperationException("插件包与目录中的插件或版本不一致。");
+                if (existing is not null && (existing.PendingUninstall ||
+                    Version.Parse(manifest.Version) <= Version.Parse(existing.CurrentVersion)))
+                    throw new PluginOperationException("插件已安装更新版本、版本相同或正在等待卸载。");
+            }
             var versionDirectory = _paths.GetVersionDirectory(
                 manifest.PluginId,
                 manifest.Version);
@@ -226,7 +237,7 @@ public sealed class PluginPackageManager
                 existing.DisplayName = manifest.DisplayName;
                 existing.PreviousVersion = existing.CurrentVersion;
                 existing.CurrentVersion = manifest.Version;
-                existing.Enabled = true;
+                if (expectedId is null) existing.Enabled = true;
                 existing.PendingUninstall = false;
                 existing.InstalledAtUtc = DateTimeOffset.UtcNow;
                 existing.SourceFileName = Path.GetFileName(packagePath);

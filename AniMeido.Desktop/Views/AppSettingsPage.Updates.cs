@@ -84,7 +84,11 @@ public sealed partial class AppSettingsPage
                 }
                 throw;
             }
-            if (saved.UpdateChannel != channel && IsCurrent(visit)) await CheckUpdateChannelAsync(visit, token);
+            if (saved.UpdateChannel != channel && IsCurrent(visit))
+            {
+                ClearCatalog();
+                await CheckUpdateChannelAsync(visit, token);
+            }
         });
     }
 

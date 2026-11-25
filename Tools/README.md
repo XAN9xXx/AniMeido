@@ -342,6 +342,28 @@ $env:ANIMEIDO_UPDATE_TEST_ROOT = $source
 - 普通构建不设 AniMeidoUpdateTestSource：PublicKeys 只含生产公钥、App 无 UpdateTestSourceHandler 类型，
   且没有 ANIMEIDO_UPDATE_TEST_ROOT 映射代码；切勿将开发测试构建用于正式分发。
 
+## 插件目录分发
+
+每个通道分别维护 `plugins/stable/catalog.json`、`plugins/preview/catalog.json` 和同名 `.sig`。
+没有可分发插件时使用空目录，不放入播放器、实验插件或验收样例：
+
+```json
+{"schema":1,"channel":"stable","plugins":[]}
+```
+
+条目包含 `id`、`name`、`description`、`version`、`minAppVersion`、可选的 `maxAppVersion`，
+以及 `package`（`urls` 为 HTTPS 地址数组、`size` 为字节数、`sha256` 为包的 SHA-256）。
+目录里的插件 ID 和版本必须与包内清单相同。每个版本使用不同的包 URL。
+维护者使用现有离线签名流程，不把私钥交给客户端。以 stable 为例：
+
+```powershell
+dotnet run --project Tools/AniMeido.UpdateSigner -- sign --private $privateKey --file $catalog
+dotnet run --project Tools/AniMeido.UpdateSigner -- verify-catalog --public $publicKey --file $catalog --channel stable
+```
+
+先上传包，再发布相应通道的目录和签名。两者暂不同步时客户端会拒绝目录，不会安装。
+发布后通过设置 → 插件 → 浏览在线插件目录检查。桌面主程序发布工作流不代发插件目录。
+
 ## U4 完整安装包与本地发布（Publish-Release.ps1）
 
 3.0.0 起使用 Uno 桌面版。脚本只生成产物，不安装、不启动、不上传。Windows CI 通过

@@ -92,7 +92,7 @@ public static class UpdateManifestReader
         }
     }
 
-    private static async Task<byte[]> ReadLimitedAsync(Stream stream, int limit, UpdateErrorKind kind,
+    internal static async Task<byte[]> ReadLimitedAsync(Stream stream, int limit, UpdateErrorKind kind,
         CancellationToken cancellationToken)
     {
         using var output = new MemoryStream();

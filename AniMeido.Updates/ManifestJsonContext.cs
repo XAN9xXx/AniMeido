@@ -33,6 +33,7 @@ internal sealed class PackageDocument
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = false, WriteIndented = true)]
 [JsonSerializable(typeof(ManifestDocument))]
+[JsonSerializable(typeof(CatalogDocument))]
 internal partial class ManifestJsonContext : JsonSerializerContext
 {
 }
