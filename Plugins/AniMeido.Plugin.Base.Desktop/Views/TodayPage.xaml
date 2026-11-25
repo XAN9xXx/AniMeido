@@ -301,7 +301,8 @@
                             <Button Grid.Column="1" Content="清空" Click="OnClearBrowseHistoryClick" Style="{StaticResource DesktopSmallActionButtonStyle}" FontSize="12" Visibility="{x:Bind ViewModel.HasBrowsed, Mode=OneWay}"/>
                         </Grid>
                         <TextBlock Text="还没有浏览记录。" Visibility="{x:Bind ViewModel.HasNoBrowsed, Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <controls:DesktopWheelShelf x:Name="RecentBrowseScroll" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
+                        <controls:DesktopWheelShelf x:Name="RecentBrowseScroll" Visibility="{x:Bind ViewModel.HasBrowsed, Mode=OneWay}"
+                                      HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
                                       VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                             <ItemsRepeater ItemsSource="{x:Bind ViewModel.RecentBrowsed, Mode=OneWay}" ItemTemplate="{StaticResource BrowseEntryTemplate}">
                                 <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="7"/></ItemsRepeater.Layout>

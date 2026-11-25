@@ -50,6 +50,40 @@ public sealed class DesktopTodayRecommendationPageTests
         });
 
     [Fact]
+    public Task RecentBrowseShelfSkipsEmptyLayoutAndScrollsWhenPopulated()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.Today(new Source());
+            var history = new BrowseHistoryService(fixture.Factory);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var shelf = (ScrollViewer)page.FindName("RecentBrowseScroll");
+                foreach (var width in new[] { 800, 1100, 680 })
+                {
+                    page.Width = width;
+                    root.UpdateLayout();
+                    Assert.Equal(Visibility.Collapsed, shelf.Visibility);
+                }
+
+                foreach (var id in Enumerable.Range(1, 8)) await history.RecordAsync(id, $"作品{id}");
+                await page.RefreshAsync();
+                root.UpdateLayout();
+                Assert.Equal(Visibility.Visible, shelf.Visibility);
+                await UnoVisualEvidence.WaitForAsync(() => shelf.ScrollableWidth > 0);
+                shelf.ChangeView(120, null, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset > 0);
+
+                await page.ViewModel.ClearBrowseHistoryAsync();
+                root.UpdateLayout();
+                Assert.Equal(Visibility.Collapsed, shelf.Visibility);
+            }
+            finally { await DetachAsync(root, page); await page.PendingActivation; await page.ViewModel.Theme.PendingLoad; }
+        });
+
+    [Fact]
     public Task TodayRejectsTheInterruptedScheduleWhenTheSamePageReturns()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {

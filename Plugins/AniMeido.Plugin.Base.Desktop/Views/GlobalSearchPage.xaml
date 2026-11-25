@@ -260,6 +260,16 @@
                   Visibility="{x:Bind ViewModel.HasSearched, Mode=OneWay}">
             <GridView.ItemContainerStyle>
                 <Style TargetType="GridViewItem" BasedOn="{StaticResource DesktopGridViewItemStyle}">
+                    <!-- 外层包含卡间距和匹配名称；交互底色只由 AnimeCard 绘制。 -->
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="GridViewItem">
+                                <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
                     <Setter Property="UseSystemFocusVisuals" Value="False"/>
                     <Setter Property="IsTabStop" Value="False"/>
                     <Setter Property="Margin" Value="0"/>

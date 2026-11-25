@@ -53,6 +53,31 @@ public sealed class DesktopSearchPageTests
                 Assert.Equal("合成作品", Assert.Single(queries));
                 Assert.Equal(1, Assert.Single(page.ViewModel.Results).Anime.ID);
                 Assert.Equal(Visibility.Visible, ((Grid)page.FindName("SearchResultsLayout")).Visibility);
+                var grid = (GridView)page.FindName("ResultGrid");
+                await UnoVisualEvidence.WaitForAsync(() => grid.ContainerFromIndex(0) is GridViewItem item
+                    && Children<AnimeCard>(item).Any());
+                var container = (GridViewItem)grid.ContainerFromIndex(0);
+                var card = Assert.Single(Children<AnimeCard>(container));
+                Assert.True(card.IsTabStop);
+                foreach (var state in new[] { "PointerOver", "Pressed" })
+                {
+                    VisualStateManager.GoToState(container, state, false);
+                    root.UpdateLayout();
+                    for (var parent = VisualTreeHelper.GetParent(card); parent != null; parent = VisualTreeHelper.GetParent(parent))
+                    {
+                        var background = parent switch
+                        {
+                            Border border => border.Background,
+                            Panel panel => panel.Background,
+                            ContentPresenter presenter => presenter.Background,
+                            Control control => control.Background,
+                            _ => null,
+                        };
+                        Assert.True(background is null or SolidColorBrush { Color.A: 0 },
+                            $"{state}: {parent.GetType().Name} 不应在卡片外绘制背景");
+                        if (parent == container) break;
+                    }
+                }
             }
             finally { await DetachAsync(root, page); await page.PendingActivation; }
         });
