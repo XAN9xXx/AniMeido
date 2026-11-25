@@ -14,6 +14,10 @@
 | `prepare-libmpv.ps1` | 下载并校验固定版本的 libmpv，放到 Player 插件的 `runtimes\win-x64\native\` | 维护者手动执行；打包 Player 前执行一次即可 |
 | `pack-player-source.ps1` | 把一个播放源目录打成 `.animeido-source` 包 | 手动调用 |
 
+## 用本机 metadata 验收作品详情
+
+先启动查询服务并让它监听回环地址。在启动桌面端的同一个 PowerShell 窗口里，将 `ANIMEIDO_DATA_ROOT` 设为专用的绝对路径，将 `ANIMEIDO_LOCAL_METADATA_PORT` 设为本机查询服务的端口。使用新的独立目录可避免命中上一版的作品详情缓存。图片仍取自既有图片服务。正常数据目录不读取这个端口设置。
+
 ## 本机反馈收件箱
 
 在仓库根目录运行下面的命令。接收端只用 Python 3 标准库，只监听本机；SQLite 文件请放在独立目录，避开个人追番数据库和仓库。按 Ctrl+C 停止。
