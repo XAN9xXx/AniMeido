@@ -9,6 +9,47 @@ namespace AniMeido.Tests;
 public sealed class RecommendationRankingEvaluationTests(ITestOutputHelper output)
 {
     [Theory]
+    [InlineData(2, true)]
+    [InlineData(6, true)]
+    [InlineData(6, false)]
+    public void CompareExplicitTagVisibilityWithTheSameHistoryAndCandidates(int historyCount, bool likeMystery)
+    {
+        var today = new DateOnly(2026, 11, 25);
+        var daily = new RecommendationFeature(RecommendationFeatureKind.Tag, "DAILY", "日常");
+        var mystery = new RecommendationFeature(RecommendationFeatureKind.Tag, "MYSTERY", "推理");
+        var seeds = Enumerable.Range(1, historyCount)
+            .Select(i => new RecommendationSeed(i, $"参考作品{i}", 2)).ToArray();
+        var history = seeds.ToDictionary(s => s.AnimeId, s => (IReadOnlyList<RecommendationFeature>)[daily,
+            new(RecommendationFeatureKind.Tag, $"OTHER-{s.AnimeId}", $"其他题材{s.AnimeId}")]);
+        var profile = RecommendationScorer.BuildProfile(seeds, history, likeMystery
+            ? [new(mystery.Kind, mystery.Key, mystery.DisplayName, RecommendationAdjustment.Like, DateTimeOffset.UnixEpoch)] : []);
+        // 同年代、同评分、单标签。只改变历史作品数和是否点过喜欢。
+        var candidates = Enumerable.Range(0, 24).Select(i => new RecommendationCandidate(
+            new Anime(100 + i, $"候选{i}", null, [], new(2026, 1, 1), null, "", 2026, 1, Score: 8),
+            [i % 2 == 0 ? daily : mystery])).ToArray();
+        var mysteryIds = candidates.Where(c => c.Features.Contains(mystery)).Select(c => c.Anime.ID).ToHashSet();
+        var baseline = RecommendationScorer.Rank(profile, candidates, today).Select(r => r.Anime.ID).ToList();
+        // 比较方案只调整已选出的同一批；不扩大候选范围，也不提高“推理”的画像分。
+        var alternative = baseline.ToList();
+        var firstHit = alternative.FindIndex(mysteryIds.Contains);
+        if (likeMystery && firstHit > 0)
+        {
+            var id = alternative[firstHit];
+            alternative.RemoveAt(firstHit);
+            alternative.Insert(0, id);
+        }
+
+        Assert.Equal(likeMystery ? 20 : 12, baseline.Count);
+        Assert.Equal(baseline.Order(), alternative.Order());
+        Assert.Equal(baseline.Where(id => !mysteryIds.Contains(id)), alternative.Where(id => !mysteryIds.Contains(id)));
+        if (likeMystery) Assert.Contains(alternative[0], mysteryIds);
+        else Assert.Equal(baseline, alternative);
+        output.WriteLine("历史 {0} 部，手动喜欢推理 {1}；原排序 → 首位优先：首个推理位置 {2} → {3}，前三推理数 {4} → {5}（位置 0 表示未入选）。",
+            historyCount, likeMystery, firstHit + 1, alternative.FindIndex(mysteryIds.Contains) + 1,
+            baseline.Take(3).Count(mysteryIds.Contains), alternative.Take(3).Count(mysteryIds.Contains));
+    }
+
+    [Theory]
     [InlineData(30)]
     [InlineData(120)]
     [InlineData(1000)]
