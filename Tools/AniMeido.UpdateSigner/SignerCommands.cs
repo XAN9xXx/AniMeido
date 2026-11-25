@@ -32,8 +32,8 @@ internal static class SignerCommands
                     output.WriteLine(publish ? "publish" : "repair");
                     break;
                 case "verify":
-                    var manifest = await VerifyAsync(options).ConfigureAwait(false);
-                    output.WriteLine($"版本：{manifest.Version}；通道：{manifest.Channel}");
+                case "verify-catalog":
+                    output.WriteLine(await VerifyAsync(options, args[0] == "verify-catalog").ConfigureAwait(false));
                     break;
             }
 
@@ -62,7 +62,7 @@ internal static class SignerCommands
     {
         if (args.Length == 0)
         {
-            throw new UsageException("需要子命令：keygen、manifest、sign、verify 或 verify-release。");
+            throw new UsageException("需要子命令：keygen、manifest、sign、verify、verify-catalog 或 verify-release。");
         }
 
         var allowed = args[0] switch
@@ -72,7 +72,7 @@ internal static class SignerCommands
                 "--min-updatable-from", "--notes-file", "--out" },
             "sign" => new[] { "--private", "--file", "--overwrite" },
             "verify-release" => new[] { "--directory", "--version", "--current" },
-            "verify" => new[] { "--public", "--file", "--channel" },
+            "verify" or "verify-catalog" => new[] { "--public", "--file", "--channel" },
             _ => throw new UsageException("未知子命令。")
         };
         var options = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -260,7 +260,7 @@ internal static class SignerCommands
         output.Write(signature);
     }
 
-    private static async Task<UpdateManifest> VerifyAsync(Dictionary<string, List<string>> options)
+    private static async Task<string> VerifyAsync(Dictionary<string, List<string>> options, bool catalog)
     {
         var publicValue = Value(options, "--public");
         var publicKey = File.Exists(publicValue) ? File.ReadAllText(publicValue).Trim() : publicValue;
@@ -268,7 +268,13 @@ internal static class SignerCommands
         using var file = File.OpenRead(path);
         using var signature = File.OpenRead(path + ".sig");
         var channel = options.TryGetValue("--channel", out var channels) ? channels[0] : "stable";
-        return await UpdateManifestReader.ReadAsync(file, signature, [publicKey], channel).ConfigureAwait(false);
+        if (catalog)
+        {
+            var plugins = await PluginCatalogReader.ReadAsync(file, signature, [publicKey], channel, default).ConfigureAwait(false);
+            return $"插件：{plugins.Count}；通道：{channel}";
+        }
+        var manifest = await UpdateManifestReader.ReadAsync(file, signature, [publicKey], channel).ConfigureAwait(false);
+        return $"版本：{manifest.Version}；通道：{manifest.Channel}";
     }
 
     private static void RefuseExisting(string path)

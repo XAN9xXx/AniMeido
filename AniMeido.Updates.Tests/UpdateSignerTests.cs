@@ -7,6 +7,24 @@ namespace AniMeido.Updates.Tests;
 
 public sealed class UpdateSignerTests
 {
+    [Fact]
+    public async Task VerifyCatalogChecksSignatureAndRequestedChannel()
+    {
+        using var temp = new TemporaryDirectory();
+        var file = temp.PathFor("catalog.json");
+        var priv = temp.PathFor("private.pem");
+        var pub = temp.PathFor("public.txt");
+        File.WriteAllText(file, """{"schema":1,"channel":"preview","plugins":[]}""");
+        Assert.Equal(0, (await RunAsync("keygen", "--private", priv, "--public", pub)).Code);
+        Assert.Equal(0, (await RunAsync("sign", "--private", priv, "--file", file)).Code);
+        Task<(int Code, string Output, string Error)> Verify(string channel) =>
+            RunAsync("verify-catalog", "--public", pub, "--file", file, "--channel", channel);
+        Assert.Equal(0, (await Verify("preview")).Code);
+        Assert.Equal(1, (await Verify("stable")).Code);
+        File.AppendAllText(file, " ");
+        Assert.Equal(1, (await Verify("preview")).Code);
+    }
+
     [Theory]
     [InlineData("stable", "2.3.0")]
     [InlineData("preview", "2.4.0-preview.1")]

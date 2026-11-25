@@ -159,6 +159,7 @@ public sealed partial class AppSettingsPage : Page
         var state = await _plugins.GetStateAsync();
         if (!IsCurrent(visit)) return;
         InstalledPluginList.ItemsSource = state.Plugins;
+        PresentCatalog(state.Plugins);
         NoInstalledPluginsText.Visibility = state.Plugins.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         PluginReloadInfoBar.IsOpen = state.ReloadRequired;
         PluginHostStatusText.Text = $"插件状态：{state.HostStatus}";
@@ -170,6 +171,51 @@ public sealed partial class AppSettingsPage : Page
             if (IsLoaded) PluginHostStatusText.Text = $"插件状态：{_plugins.HostStatus}";
         });
 
+    private IReadOnlyList<AniMeido.Updates.CatalogPlugin>? _catalogEntries;
+    private string? _catalogChannel;
+    private string CatalogChannel => _updateChannelIndex == 1 ? "preview" : "stable";
+
+    private void ClearCatalog()
+    {
+        _catalogEntries = null;
+        _catalogChannel = null;
+        CatalogList.ItemsSource = null;
+        CatalogStatus.Visibility = Visibility.Collapsed;
+    }
+
+    private void PresentCatalog(IReadOnlyList<AniMeido.App.Models.InstalledPluginInfo> installed)
+    {
+        if (_catalogEntries is null || _catalogChannel != CatalogChannel || _plugins.Catalog is not { } client)
+        { ClearCatalog(); return; }
+        CatalogList.ItemsSource = _catalogEntries.Select(p => client.Describe(p, installed)).ToArray();
+        CatalogStatus.Text = _catalogEntries.Count == 0 ? "当前通道暂无可用插件" : "在线插件";
+        CatalogStatus.Visibility = Visibility.Visible;
+    }
+
+    private async void OnBrowseCatalog(object sender, RoutedEventArgs args)
+        => await RunOperationAsync("插件目录加载失败", async (visit, token) =>
+        {
+            ClearCatalog();
+            var channel = CatalogChannel;
+            var entries = await _plugins.Catalog!.ReadAsync(channel, token);
+            if (!IsCurrent(visit) || channel != CatalogChannel) return;
+            _catalogEntries = entries;
+            _catalogChannel = channel;
+            await RefreshInstalledPluginsAsync();
+        });
+
+    private async void OnInstallCatalogPlugin(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button { Tag: CatalogPluginRow { CanInstall: true } row } || _catalogChannel != CatalogChannel) return;
+        await RunOperationAsync("安装插件失败", async (visit, token) =>
+        {
+            if (!await ConfirmAsync(row.Action + "插件", $"{row.Plugin.Name} {row.Plugin.Version}", row.Action, visit)) return;
+            await _plugins.Catalog!.InstallAsync(row.Plugin, token);
+            await RefreshInstalledPluginsAsync();
+            await ReloadPluginsAsync(visit);
+        });
+    }
+
     private async void OnInstallPluginClick(object sender, RoutedEventArgs args)
         => await RunOperationAsync("安装插件失败", async (visit, _) =>
         {
@@ -177,6 +223,7 @@ public sealed partial class AppSettingsPage : Page
             picker.FileTypeFilter.Add(".animeido-plugin");
             var file = await picker.PickSingleFileAsync();
             if (file is null || !IsCurrent(visit)) return;
+            if (!await ConfirmAsync("安装本地插件", $"未验证来源。要安装 {file.Name} 吗？", "安装", visit)) return;
             var installed = await _plugins.InstallAsync(file.Path);
             await RefreshInstalledPluginsAsync();
             if (IsCurrent(visit))

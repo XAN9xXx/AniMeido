@@ -28,6 +28,75 @@ public sealed class PluginPackageManagerTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SignedCatalogDownloadsOnlyOnInstallAndRejectsChangedPackage(bool tamper)
+    {
+        var bytes = await File.ReadAllBytesAsync(await CreatePackageAsync("1.1.0"));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var doc = JsonSerializer.SerializeToUtf8Bytes(new { schema = 1, channel = "stable", plugins = new[] { new {
+            id = PluginId, name = "验收插件", description = "本地合成", version = "1.1.0", minAppVersion = "1.0.0",
+            package = new { urls = new[] { "https://example.invalid/package" }, size = bytes.Length, sha256 = Convert.ToHexString(SHA256.HashData(bytes)) }
+        } } });
+        var signature = Encoding.ASCII.GetBytes(Convert.ToBase64String(key.SignData(doc, HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation)));
+        if (tamper) bytes[0] ^= 1;
+        using var http = new CatalogHttp(doc, signature, bytes);
+        var client = new PluginCatalogClient(http, _manager, [Convert.ToBase64String(key.ExportSubjectPublicKeyInfo())], new Version(1,1,0));
+        var catalog = await client.ReadAsync("stable", default);
+        Assert.Equal(0, http.Downloads);
+        var plugin = Assert.Single(catalog);
+        Assert.Equal("安装", client.Describe(plugin, []).Action);
+        if (tamper)
+        {
+            await Assert.ThrowsAsync<AniMeido.Updates.UpdateException>(() => client.InstallAsync(plugin, default));
+            Assert.Empty(await _manager.GetInstalledPluginsAsync());
+        }
+        else
+        {
+            await client.InstallAsync(plugin, default);
+            Assert.False(client.Describe(plugin, await _manager.GetInstalledPluginsAsync()).CanInstall);
+        }
+    }
+
+    private sealed class CatalogHttp(byte[] doc, byte[] sig, byte[] package) : HttpMessageHandler, IHttpClientFactory
+    {
+        internal int Downloads;
+        public HttpClient CreateClient(string name) => new(this, false);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
+        {
+            var data = r.RequestUri!.AbsolutePath switch {
+                "/plugins/stable/catalog.json" => doc, "/plugins/stable/catalog.json.sig" => sig,
+                "/package" => package, _ => throw new InvalidOperationException(r.RequestUri.ToString())
+            };
+            if (data == package) ++Downloads;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(data) });
+        }
+    }
+
+    [Theory]
+    [InlineData("wrong.id", "1.1.0")]
+    [InlineData(PluginId, "1.2.0")]
+    public async Task CatalogRejectsMismatchedPackageBeforeInstalling(string expectedId, string expectedVersion)
+    {
+        var package = await CreatePackageAsync("1.1.0");
+        await Assert.ThrowsAsync<PluginOperationException>(() => _manager.InstallCatalogPackageAsync(package, expectedId, expectedVersion, default));
+        Assert.Empty(await _manager.GetInstalledPluginsAsync());
+    }
+
+    [Fact]
+    public async Task CatalogUpdateKeepsDisabledStateAndPreviousVersion()
+    {
+        await _manager.InstallPackageAsync(await CreatePackageAsync("1.0.0"));
+        await _manager.SetEnabledAsync(PluginId, false);
+        await _manager.InstallCatalogPackageAsync(await CreatePackageAsync("1.1.0"), PluginId, "1.1.0", default);
+        var item = Assert.Single(await _manager.GetInstalledPluginsAsync());
+        Assert.False(item.Enabled);
+        Assert.Equal("1.0.0", item.PreviousVersion);
+        Assert.Equal("1.1.0", item.CurrentVersion);
+    }
+
+    [Theory]
     [InlineData("startup")]
     [InlineData("list")]
     [InlineData("install")]
