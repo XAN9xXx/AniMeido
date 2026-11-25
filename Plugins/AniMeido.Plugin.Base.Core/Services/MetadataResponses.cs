@@ -36,6 +36,7 @@ internal sealed class MetadataWork
     public List<MetadataCollection> Collections { get; set; } = [];
     public List<MetadataStaff> Staff { get; set; } = [];
     public List<MetadataCharacter> Characters { get; set; } = [];
+    public List<MetadataRelatedWork> RelatedWorks { get; set; } = [];
     public List<MetadataMusicRelease> MusicReleases { get; set; } = [];
 }
 
@@ -81,6 +82,13 @@ internal sealed class MetadataBrief
 
 internal sealed record MetadataProblem(string? Code, int? MergedInto);
 
+internal sealed record MetadataSeriesEdge(int FromId, string FromTitle, int ToId, string ToTitle, string Relation);
+internal sealed class MetadataSeries : MetadataResponse
+{
+    public List<MetadataSeriesEdge> Data { get; set; } = [];
+}
+
+internal sealed record MetadataRelatedWork(int Id, string Relation, string Title);
 internal sealed record MetadataMusicTrack(string Title, int? Disc, decimal? Position);
 internal sealed record MetadataListenLink(string Platform, string Url);
 internal sealed record MetadataMusicRelease(string Relation, string Title, string? ReleaseDate,
@@ -90,4 +98,5 @@ internal sealed record MetadataPresentationDetails(
     IReadOnlyList<MetadataRating> Ratings,
     string? FirstDate,
     DateOnly AsOf,
-    IReadOnlyList<MetadataMusicRelease> MusicReleases);
+    IReadOnlyList<MetadataMusicRelease> MusicReleases,
+    IReadOnlyList<MetadataRelatedWork> RelatedWorks);

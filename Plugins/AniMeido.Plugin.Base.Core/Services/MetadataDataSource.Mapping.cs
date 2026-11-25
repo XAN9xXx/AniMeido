@@ -8,6 +8,8 @@ public sealed partial class MetadataDataSource
     private static readonly HashSet<string> StudioRoles =
         ["production", "original-creator", "planning", "animation-production", "distribution"];
 
+    internal static string SmallCoverUrl(int id) => ImageUrl("work", id, "cover", false);
+
     private static string ImageUrl(string entity, int id, string usage, bool large) =>
         $"{MetadataServiceSettings.ImageBaseUrl}/v1/images/{entity}/{id}/{usage}?size={(large ? "large" : "small")}";
 

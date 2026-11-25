@@ -10,11 +10,17 @@ using Microsoft.Extensions.Logging;
 
 namespace AniMeido.Plugin.Base.ViewModels
 {
+    public sealed record RelatedWorkRow(int Id, string Role, string Title)
+    {
+        public string Label => $"{Role}：{Title}";
+    }
     public sealed record MusicListenLink(string Label, Uri Address);
     public sealed record MusicReleaseRow(string Title, string? ReleaseDate, string[] Tracks, MusicListenLink[] Links)
     {
         public bool HasTracks => Tracks.Length > 0;
-        public bool TitleOnly => !HasTracks;
+        public string TrackListLabel => $"曲目（{Tracks.Length} 首）";
+        public string TrackListName => $"{Title}，{TrackListLabel}";
+        public bool HasDate => !string.IsNullOrWhiteSpace(ReleaseDate);
 
         internal static MusicReleaseRow From(MetadataMusicRelease release)
         {
@@ -41,7 +47,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             return new(release.Title, release.ReleaseDate, lines, links.Distinct().ToArray());
         }
     }
-    public sealed record MusicReleaseGroup(string Label, IReadOnlyList<MusicReleaseRow> Releases);
+    public sealed record MusicReleaseGroup(string Code, string Label, IReadOnlyList<MusicReleaseRow> Releases);
 
     public partial class AnimeDetailViewModel : ObservableObject
     {
@@ -83,6 +89,11 @@ namespace AniMeido.Plugin.Base.ViewModels
         private string _compositeSampleNotice = "";
 
         public bool HasRatingData => RatingRows.Count > 0;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasRelatedWorks))]
+        private IReadOnlyList<RelatedWorkRow> _relatedWorks = [];
+        public bool HasRelatedWorks => RelatedWorks.Count > 0;
 
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(HasMusic))]
@@ -154,6 +165,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             StudiosText = null;
             RatingText = "";
             RatingRows = [];
+            RelatedWorks = [];
             MusicGroups = [];
             CompositeRatingText = "";
             CompositeSampleNotice = "";
@@ -359,11 +371,15 @@ namespace AniMeido.Plugin.Base.ViewModels
             if (PersonalAnimeDataSource.IsUnavailable(anime)) return;
             var details = await _ratingSource.GetPresentationDetailsAsync(anime.ID, ct);
             if (!IsCurrentLoad(loadVersion, ct) || details is null) return;
-            MusicGroups = (from groupInfo in new[] { ("opening", "片头曲"), ("ending", "片尾曲"), ("soundtrack", "原声带") }
+            RelatedWorks = (from work in details.RelatedWorks
+                            let role = work.Relation switch { "prequel" => "前作", "sequel" => "续作", "side-story" => "番外", _ => null }
+                            where role != null && work.Id > 0 && work.Id != anime.ID && !string.IsNullOrWhiteSpace(work.Title)
+                            select new RelatedWorkRow(work.Id, role, work.Title)).ToArray();
+            MusicGroups = (from groupInfo in new[] { ("opening", "OP", "片头曲"), ("ending", "ED", "片尾曲"), ("soundtrack", "OST", "原声带") }
                            let releases = details.MusicReleases.Where(r => r.Relation == groupInfo.Item1 && !string.IsNullOrWhiteSpace(r.Title))
                                .Select(MusicReleaseRow.From).ToArray()
                            where releases.Length > 0
-                           select new MusicReleaseGroup(groupInfo.Item2, releases)).ToArray();
+                           select new MusicReleaseGroup(groupInfo.Item2, groupInfo.Item3, releases)).ToArray();
             RatingRows = RatingPresentation.CreateRows(details.Ratings, details.AsOf);
             var result = CompositeRating.Calculate(details.Ratings, details.FirstDate, details.AsOf);
             CompositeRatingText = result is { } composite
