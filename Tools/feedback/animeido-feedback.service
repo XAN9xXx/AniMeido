@@ -1,0 +1,24 @@
+[Unit]
+Description=AniMeido feedback inbox
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=animeido-feedback
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -IB /opt/animeido-feedback/receiver.py --db /var/lib/animeido-feedback/inbox.sqlite
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=96M
+TasksMax=8
+
+[Install]
+WantedBy=multi-user.target

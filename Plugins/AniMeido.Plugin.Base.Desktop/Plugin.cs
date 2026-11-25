@@ -64,6 +64,11 @@ namespace AniMeido.Plugin.Base
                 {
                     PageType = typeof(Views.DataManagementSettingsPage),
                     IsSettingsPage = true
+                },
+                new PluginNavigationItem("问题与建议", "\uE939", typeof(Views.FeedbackSettingsPage).FullName!)
+                {
+                    PageType = typeof(Views.FeedbackSettingsPage),
+                    IsSettingsPage = true
                 }
             };
         }
