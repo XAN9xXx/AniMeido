@@ -14,6 +14,25 @@
 | `prepare-libmpv.ps1` | 下载并校验固定版本的 libmpv，放到 Player 插件的 `runtimes\win-x64\native\` | 维护者手动执行；打包 Player 前执行一次即可 |
 | `pack-player-source.ps1` | 把一个播放源目录打成 `.animeido-source` 包 | 手动调用 |
 
+## 本机反馈收件箱
+
+在仓库根目录运行下面的命令。接收端只用 Python 3 标准库，只监听本机；SQLite 文件请放在独立目录，避开个人追番数据库和仓库。按 Ctrl+C 停止。
+
+```powershell
+python -B Tools/feedback/receiver.py --db D:/AniMeidoDev/feedback-local/inbox.sqlite
+```
+
+用独立数据根启动桌面端，在「设置 → 问题与建议」提交。每分钟最多收五条新反馈，原样重试返回原编号。没有附件下载接口。可用 SQLite 查询收件情况，无需展开正文或附件：
+
+```sql
+SELECT receipt, datetime(created, 'unixepoch', 'localtime') AS received,
+       json_extract(payload, '$.category') AS category,
+       json_array_length(payload, '$.attachments') AS files
+FROM feedback ORDER BY created DESC;
+```
+
+运行接收端测试：`python -B -m unittest discover -s Tools/feedback`。将 `ANIMEIDO_TEST_FEEDBACK_PORT` 设为**独立测试收件箱**的端口，再运行 `dotnet test AniMeido.Desktop.Tests --filter FullyQualifiedName~DesktopFeedbackSubmissionTests`，可让 Uno 表单测试向该收件箱提交两条合成反馈。
+
 ## 独立桌面窗口性能验收
 
 保持窗口大小、缩放、字体和数据不变。每次采一个场景：设置页静置、连续滚动或切换筛选、回设置页静置。静置对照使用相同时长。

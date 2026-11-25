@@ -41,4 +41,12 @@ public sealed class DesktopSkiaShellWiringTests
                 return File.ReadAllText(Path.Combine(directory.FullName, path));
         throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
+
+    [Fact]
+    public void FeedbackPickerUsesTheSkiaFileDialogWithoutPassingANativeHandleAsAWindowId()
+    {
+        var source = Read("Plugins/AniMeido.Plugin.Base.Desktop/Views/FeedbackSettingsPage.xaml.cs");
+        Assert.DoesNotContain("InitializeWithWindow", source);
+        Assert.Contains("PickSingleFileAsync()", source);
+    }
 }
