@@ -1,4 +1,4 @@
-﻿using AniMeido.Contracts;
+using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
 using AniMeido.Contracts.Notifications;
 using AniMeido.Contracts.PersonalAnime;
@@ -489,6 +489,10 @@ public sealed class PersonalAnimeDataGateway : IPersonalAnimeDataGateway
                     now: now,
                     cancellationToken: cancellationToken);
                 break;
+            case PersonalAnimeChangeKind.SetPersonalRating:
+                await ArchiveService.UpsertArchiveInTransactionAsync(connection,transaction,change.AnimeId,change.Title,
+                    rating:change.Rating,summary:"",now:now,preserveRating:false,preserveSummary:true,cancellationToken:cancellationToken);
+                break;
             case PersonalAnimeChangeKind.ReplaceArchiveSummary:
                 await ArchiveService.UpsertArchiveInTransactionAsync(
                     connection,
@@ -558,6 +562,9 @@ public sealed class PersonalAnimeDataGateway : IPersonalAnimeDataGateway
                 throw new ArgumentException("档案文本为空或超过 20000 字符。");
         }
 
+        if (change.Kind == PersonalAnimeChangeKind.SetPersonalRating && change.Rating is double rating &&
+            (!double.IsFinite(rating) || rating is <0.5 or >10 || rating*2 != Math.Truncate(rating*2)))
+            throw new ArgumentException("个人评分只能是 0.5–10 的半分。");
         if (change.EpisodeNumber is <= 0)
         {
             throw new ArgumentException("集数必须大于零。");
