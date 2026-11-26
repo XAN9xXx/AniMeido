@@ -2,7 +2,7 @@ namespace AniMeido.Plugin.Bangumi;
 
 internal sealed record AccountView(string Status, bool Connect, bool Manage, bool Cancel, bool RetryIdentity, string Name, string Handle)
 {
-    internal static string Interrupted(bool userCancelled,bool readingIdentity) => userCancelled ? "已取消连接。" :
+    internal static string Interrupted(bool userCancelled,bool readingIdentity) => userCancelled ? (readingIdentity?"已取消读取。":"已取消连接。") :
         readingIdentity ? "读取 Bangumi 账号资料超时，可重试。" : "连接 Bangumi 超时，请重试。";
 
     public static AccountView For(Profile? profile, bool credentials, bool busy, bool login, bool rejected)

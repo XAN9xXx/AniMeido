@@ -20,6 +20,7 @@ public sealed partial class AccountPane
         using var op=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _operation=op;_transferBusy=true;
         string direction=import?"从 Bangumi 导入":"推送到 Bangumi";
+        StartTask(direction,import?ImportEntry:PushEntry);
         bool writing=false;
         int applied=0;
         try
@@ -28,29 +29,30 @@ public sealed partial class AccountPane
             var service=new TransferService(PersonalData,_account!,new MappingClient(Http),book);
             int cursor=0;
             var back=new Stack<int>();
+            string? receipt=null;
             while(!op.IsCancellationRequested)
             {
                 _message="正在核对收藏…";Render();
                 var page=await service.PageAsync(import,await CurrentTokensAsync(),profile.Username,cursor,op.Token);
                 op.Token.ThrowIfCancellationRequested();
-                var titles=page.Rows.Select(r=>$"{r.Title}  (#{r.Subject})").ToArray();
-                var pick=Choice("选择作品",titles,titles.Length==0?-1:0);
+                TransferRow? row=null;
                 var previous=new Button{Content="上一页",IsEnabled=back.Count>0};
                 var next=new Button{Content="下一页",IsEnabled=page.Next.HasValue};
-                var panel=new StackPanel{Spacing=8,Children={Line($"第 {back.Count+1} 页"),pick}};
-                if(titles.Length==0)panel.Children.Add(Line("这一页没有可核对的作品。"));
+                var panel=new StackPanel{Spacing=8};
+                if(receipt!=null){panel.Children.Add(Line(receipt));receipt=null;}
+                if(page.Rows.Length==0)panel.Children.Add(Line("这一页没有可核对的作品。"));
                 if(page.Skipped!=0)panel.Children.Add(Line($"跳过 {page.Skipped} 部：没有唯一对应作品，或标记不参与同步。"));
-                panel.Children.Add(new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={previous,next}});
-                var choose=Dialog(direction,Form(panel),"结束");
-                choose.PrimaryButtonText="核对这部作品";choose.IsPrimaryButtonEnabled=titles.Length>0;
+                var choose=Step("选择要核对的作品",panel,"结束");
+                foreach(var item in page.Rows)
+                    panel.Children.Add(EntryButton(item.Title,()=>{row=item;choose.Hide();}));
+                panel.Children.Add(new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={previous,Line($"第 {back.Count+1} 页"),next}});
                 int nav=0;
                 previous.Click+=(_,_)=>{nav=-1;choose.Hide();};next.Click+=(_,_)=>{nav=1;choose.Hide();};
-                var result=await choose.ShowAsync();
+                await choose.ShowAsync();
                 op.Token.ThrowIfCancellationRequested();
                 if(nav<0){cursor=back.Pop();continue;}
                 if(nav>0){back.Push(cursor);cursor=page.Next!.Value;continue;}
-                if(result!=ContentDialogResult.Primary)break;
-                var row=page.Rows[pick.SelectedIndex];
+                if(row==null)break;
                 var preview=await service.PreviewAsync(await CurrentTokensAsync(),profile.Username,row,op.Token);
                 var pending=book.Pending.FirstOrDefault(x=>x.Id==row.Id);
                 if(pending!=null){await ReviewPendingAsync(book,pending,preview,op.Token);continue;}
@@ -59,16 +61,14 @@ public sealed partial class AccountPane
                 op.Token.ThrowIfCancellationRequested();
                 if(selection.Episodes)
                 {
-                    if(await PickEpisodesAsync(service,profile,preview,op.Token))applied++;
+                    if(await PickEpisodesAsync(service,profile,preview,op.Token)){applied++;receipt=$"已保存《{row.Title}》的分集标记。";}
                     continue;
                 }
                 var tokens=await ConfirmedTokensAsync(op.Token);
                 writing=true;_transferBusy=false;_message="正在保存已确认的变更…";Render();
                 await service.ApplyAsync(import,tokens,profile.Username,preview,selection,op.Token);
                 writing=false;_transferBusy=true;applied++;
-                var done=Dialog(direction,$"已保存《{row.Title}》。","结束");
-                done.PrimaryButtonText="继续核对";
-                if(await done.ShowAsync()!=ContentDialogResult.Primary)break;
+                receipt=$"已保存《{row.Title}》。";
             }
             _message=applied==0?"":$"已确认并保存 {applied} 部作品。";
         }
@@ -79,16 +79,14 @@ public sealed partial class AccountPane
         {
             _message=writing?"保存结果未完全确认。请重新核对两端的状态和评分；不会自动重试。":Failure(e,false);
         }
-        finally{_operation=null;_transferBusy=false;if(!_lifetime.IsCancellationRequested)Render();}
+        finally{_operation=null;_transferBusy=false;FinishTask();}
     }
     private async Task<TransferChoice?> ConfirmTransferAsync(bool import,TransferPreview p)
     {
         var remote=p.Remote;var local=p.Local;
-        if(import && remote==null){await Dialog("导入收藏","Bangumi 上已没有这条收藏。","返回").ShowAsync();return null;}
+        if(import && remote==null){await Step("导入收藏","Bangumi 上已没有这条收藏。","返回").ShowAsync();return null;}
         var panel=new StackPanel{Spacing=8};
-        string br=remote==null?"尚无收藏":AccountClient.CollectionFilters[remote.Type];
-        panel.Children.Add(Line($"本地：{LocalLabel(local.Status)}，{ScoreLabel(local.Rating)}"));
-        panel.Children.Add(Line($"Bangumi：{br}，{ScoreLabel(remote?.Rate)}"));
+        panel.Children.Add(Comparison(p,import));
         var state=new CheckBox();var score=new CheckBox();ComboBox? mapping=null;
         bool unknownDate=false;
         int? push=TransferRules.RemoteType(local.Status,p.Row.Air,DateOnly.FromDateTime(DateTime.Today));
@@ -115,7 +113,7 @@ public sealed partial class AccountPane
         }
         panel.Children.Add(state);panel.Children.Add(score);
         var note=Line("");panel.Children.Add(note);
-        var dialog=Dialog(p.Row.Title,Form(panel),"返回");
+        var dialog=Step(p.Row.Title,panel,"返回");
         dialog.PrimaryButtonText=import?"确认写入本地":"确认写入 Bangumi";
         if(!import && remote!=null)dialog.SecondaryButtonText="核对分集";
         bool configuring=false;

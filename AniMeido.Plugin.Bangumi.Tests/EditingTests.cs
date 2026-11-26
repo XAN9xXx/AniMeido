@@ -83,6 +83,14 @@ public class EditingTests
         await Assert.ThrowsAsync<InvalidDataException>(()=>client.VerifyOwnerAsync(Cred,123,default));
         await client.VerifyOwnerAsync(Cred,456,default);
     }
+    [Fact]
+    public void UnchangedEditorDraftDoesNotEnableSaveOrDiscardConfirmation()
+    {
+        var mark=new RemoteMark(3,8,"原评语",["旧标签"],true);
+        Assert.False(mark.HasEdits(mark with{Tags=["旧标签"]}));
+        Assert.True(mark.HasEdits(mark with{Comment=""}));
+        Assert.True(mark.HasEdits(mark with{Private=false}));
+    }
     private sealed class Handler(Func<HttpRequestMessage,Task<HttpResponseMessage>> handle):HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken ct)=>handle(r);

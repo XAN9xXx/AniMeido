@@ -25,11 +25,6 @@ public sealed partial class AccountPane
         return tokens;
     }
 
-    private ContentDialog Dialog(string title,object body,string close="取消") => new()
-    {
-        XamlRoot=XamlRoot,Title=title,Content=body,CloseButtonText=close,DefaultButton=ContentDialogButton.Close
-    };
-    private static ScrollViewer Form(Panel panel)=>new(){Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     private static ComboBox Choice(string header,object items,int index)=>new(){Header=header,ItemsSource=items,SelectedIndex=index,HorizontalAlignment=HorizontalAlignment.Stretch};
     private static bool ExpectedAccountFailure(Exception e)=>e is InvalidDataException or System.Runtime.InteropServices.COMException or HttpRequestException or IOException or InvalidOperationException or
         ArgumentException or JsonException or FormatException or KeyNotFoundException or OperationCanceledException or RelayAuthorizationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException;
@@ -50,7 +45,7 @@ public sealed partial class AccountPane
         using var op=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _operation=op;
         bool writing=false, reload=false;
-        Library.IsHitTestVisible=false;
+        StartTask("动画收藏 / 编辑收藏",sender as Control);
         try
         {
             var mark=item.Mark;
@@ -59,25 +54,48 @@ public sealed partial class AccountPane
             var comment=new TextBox{Header="短评",Text=mark.Comment,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap};
             var tags=new TextBox{Header="标签（空格分隔）",Text=string.Join(" ",mark.Tags)};
             var privacy=new CheckBox{Content="仅自己可见",IsChecked=mark.Private};
-            var editor=Dialog(item.Title,Form(new StackPanel{Spacing=8,Children={state,rating,comment,tags,privacy}}));
-            editor.PrimaryButtonText="保存到 Bangumi"; editor.SecondaryButtonText="分集";
-            var result=await editor.ShowAsync();
-            if(result==ContentDialogResult.None) return;
-            if(result==ContentDialogResult.Secondary){await EpisodesDialogAsync(item,op.Token); return;}
-            var next=new RemoteMark(state.SelectedIndex+1,rating.SelectedIndex,comment.Text,
+            var fields=new Grid{ColumnSpacing=12};
+            fields.ColumnDefinitions.Add(new ColumnDefinition());fields.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(rating,1);fields.Children.Add(state);fields.Children.Add(rating);
+            var editor=Step(item.Title,new StackPanel{Spacing=14,Children={fields,comment,tags,privacy}},"返回收藏");
+            editor.PrimaryButtonText="保存到 Bangumi";editor.SecondaryButtonText="分集标记";
+            RemoteMark Draft()=>new(state.SelectedIndex+1,rating.SelectedIndex,comment.Text,
                 tags.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries),privacy.IsChecked==true);
+            void Changed()=>editor.IsPrimaryButtonEnabled=mark.HasEdits(Draft());
+            state.SelectionChanged+=(_,_)=>Changed();rating.SelectionChanged+=(_,_)=>Changed();
+            comment.TextChanged+=(_,_)=>Changed();tags.TextChanged+=(_,_)=>Changed();privacy.Click+=(_,_)=>Changed();
+            Changed();
+            while(true)
+            {
+                var result=await editor.ShowAsync();
+                op.Token.ThrowIfCancellationRequested();
+                if(result==ContentDialogResult.Primary)break;
+                if(result==ContentDialogResult.Secondary)
+                {
+                    _taskName="动画收藏 / 分集标记";StepContext.Text=_taskName;
+                    await EpisodesDialogAsync(item,op.Token);
+                    _taskName="动画收藏 / 编辑收藏";StepContext.Text=_taskName;
+                    continue;
+                }
+                if(!mark.HasEdits(Draft()))return;
+                var discard=new ContentDialog{XamlRoot=XamlRoot,Title="放弃未保存的修改？",
+                    CloseButtonText="继续编辑",PrimaryButtonText="放弃修改",DefaultButton=ContentDialogButton.Close};
+                if(await discard.ShowAsync()==ContentDialogResult.Primary)return;
+            }
+            var next=Draft();
             var tokens=await ConfirmedTokensAsync(op.Token);
             writing=reload=true;
             await _account!.EditAsync(tokens,item.Id,mark,next,op.Token);
+            _message=$"已保存《{item.Title}》。";
         }
         catch(Exception e) when(ExpectedAccountFailure(e))
         {
-            if(!_lifetime.IsCancellationRequested) await Dialog("收藏",Failure(e,writing),"关闭").ShowAsync();
+            if(!_lifetime.IsCancellationRequested) await Step("收藏",Failure(e,writing),"关闭").ShowAsync();
         }
         finally
         {
             _operation=null;
-            Library.IsHitTestVisible=true;
+            FinishTask();
             if(reload && !_lifetime.IsCancellationRequested && _browsing) await LoadShelfAsync();
         }
     }
@@ -89,16 +107,20 @@ public sealed partial class AccountPane
         while(!ct.IsCancellationRequested)
         {
             var page=await _account!.EpisodesAsync(await CurrentTokensAsync(),item.Id,offset,ct);
-            if(page.Items.Length==0){await Dialog("分集","没有可显示的分集。","返回").ShowAsync();return;}
+            if(page.Items.Length==0){await Step("分集","没有可显示的分集。","返回").ShowAsync();return;}
             string[] states=["未收藏","想看","看过","抛弃"];
-            var episodes=Choice("选择分集",page.Items.Select(x=>x.Label).ToArray(),0);
+            var episodes=new ListView{SelectionMode=ListViewSelectionMode.Single,
+                ItemsSource=page.Items.Select(x=>$"{x.Label}　　{states[x.Type]}").ToArray(),SelectedIndex=0};
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(episodes,"分集及当前标记");
             var status=Choice("分集标记",states,page.Items[0].Type);
             episodes.SelectionChanged+=(_,_)=>{if(episodes.SelectedIndex>=0)status.SelectedIndex=page.Items[episodes.SelectedIndex].Type;};
             var previous=new Button{Content="上一页",IsEnabled=history.Count!=0};
             var next=new Button{Content="下一页",IsEnabled=page.HasNext};
-            var dialog=Dialog(item.Title,Form(new StackPanel{Spacing=10,Children={episodes,status,
-                new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={previous,next}}}}),"返回");
-            dialog.PrimaryButtonText="保存分集标记";
+            var dialog=Step(item.Title,new StackPanel{Spacing=10,Children={episodes,status,
+                new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Children={previous,next}}}},"返回");
+            dialog.PrimaryButtonText="保存分集标记";dialog.IsPrimaryButtonEnabled=false;
+            status.SelectionChanged+=(_,_)=>dialog.IsPrimaryButtonEnabled=episodes.SelectedIndex>=0 && status.SelectedIndex!=page.Items[episodes.SelectedIndex].Type;
+            episodes.SelectionChanged+=(_,_)=>dialog.IsPrimaryButtonEnabled=false;
             int move=0;
             previous.Click+=(_,_)=>{move=-1;dialog.Hide();};
             next.Click+=(_,_)=>{move=1;dialog.Hide();};
@@ -111,7 +133,7 @@ public sealed partial class AccountPane
             var token=await ConfirmedTokensAsync(ct);
             try {await _account.SetEpisodeAsync(token,selected.Id,status.SelectedIndex,ct);}
             catch(Exception e) when(ExpectedAccountFailure(e) && !ct.IsCancellationRequested)
-            {await Dialog("分集",Failure(e,true),"关闭").ShowAsync();}
+            {await Step("分集",Failure(e,true),"关闭").ShowAsync();}
             return;
         }
     }
