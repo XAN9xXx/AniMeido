@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk"/><PackageReference Include="xunit"/><PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all"/>
+    <ProjectReference Include="../Tools/BangumiRelay/BangumiRelay.csproj"/>
+    <None Include="../Plugins/AniMeido.Plugin.Bangumi/plugin.manifest.json" Condition="Exists('../Plugins/AniMeido.Plugin.Bangumi/plugin.manifest.json')" Link="plugin.manifest.json" CopyToOutputDirectory="PreserveNewest"/>
+    <Compile Include="../Plugins/AniMeido.Plugin.Bangumi/AccountView.cs" Link="AccountView.cs"/>
+    <Compile Include="../Plugins/AniMeido.Plugin.Bangumi/AccountClient.cs" Link="AccountClient.cs"/>
+    <Compile Include="../Plugins/AniMeido.Plugin.Bangumi/TokenStore.cs" Link="TokenStore.cs"/>
+  </ItemGroup>
+</Project>

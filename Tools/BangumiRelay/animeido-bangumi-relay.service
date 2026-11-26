@@ -1,0 +1,23 @@
+[Unit]
+Description=AniMeido Bangumi authorization relay
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/animeido-bangumi-relay
+ExecStart=/usr/bin/dotnet /opt/animeido-bangumi-relay/AniMeido.BangumiRelay.dll
+EnvironmentFile=/etc/animeido-bangumi-relay/client.env
+LoadCredential=worker-key:/etc/animeido-bangumi-relay/worker-key
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+LimitCORE=0
+Environment=DOTNET_EnableDiagnostics=0
+
+[Install]
+WantedBy=multi-user.target

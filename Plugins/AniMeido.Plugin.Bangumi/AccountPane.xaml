@@ -1,0 +1,50 @@
+<UserControl
+    x:Class="AniMeido.Plugin.Bangumi.AccountPane"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid MaxWidth="460" Padding="24,24,24,28" ColumnSpacing="12" RowSpacing="18">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="外站账号" FontSize="26" FontWeight="SemiBold"/>
+                <Grid Grid.Row="1" Padding="0,0,0,12" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Width="6" Height="18" Background="#D95886" CornerRadius="3" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="Bangumi" FontWeight="SemiBold" FontSize="18" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="ConnectionStatus" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </Grid>
+                <StackPanel Grid.Row="2" HorizontalAlignment="Stretch" Spacing="8" Margin="0,8">
+                    <PersonPicture x:Name="Portrait" Width="82" Height="82" HorizontalAlignment="Center" AutomationProperties.Name="Bangumi 头像"/>
+                    <TextBlock x:Name="Nickname" HorizontalAlignment="Stretch" TextAlignment="Center" TextWrapping="Wrap"
+                        IsTextSelectionEnabled="True" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="Handle" HorizontalAlignment="Stretch" TextAlignment="Center" TextWrapping="Wrap"
+                        IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock x:Name="Notice" HorizontalAlignment="Stretch" TextAlignment="Center" TextWrapping="Wrap"
+                        AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                <StackPanel Grid.Row="3" HorizontalAlignment="Center" Spacing="8">
+                    <Button x:Name="ConnectAction" Content="连接 Bangumi" Style="{ThemeResource AccentButtonStyle}"
+                        HorizontalAlignment="Center" Click="ConnectClick"/>
+                    <Button x:Name="CancelAction" Content="取消连接" HorizontalAlignment="Center" Click="CancelClick"/>
+                    <DropDownButton x:Name="ManageAction" Content="管理连接" HorizontalAlignment="Center">
+                        <DropDownButton.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="重新连接" Click="ConnectClick"/>
+                                <MenuFlyoutItem Text="断开连接" Click="DisconnectClick"/>
+                            </MenuFlyout>
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

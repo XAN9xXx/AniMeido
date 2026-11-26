@@ -20,6 +20,7 @@
     </Project>
   </Folder>
   <Folder Name="/Plugins/">
+    <Project Path="Plugins/AniMeido.Plugin.Bangumi/AniMeido.Plugin.Bangumi.csproj"><Platform Project="x64" /></Project>
     <Project Path="Plugins/AniMeido.Plugin.Base.Core/AniMeido.Plugin.Base.Core.csproj">
       <Platform Project="x64" />
     </Project>
@@ -28,11 +29,13 @@
     </Project>
   </Folder>
   <Folder Name="/Tools/">
+    <Project Path="Tools/BangumiRelay/BangumiRelay.csproj"><Platform Project="x64" /></Project>
     <Project Path="Tools/AniMeido.UpdateSigner/AniMeido.UpdateSigner.csproj">
       <Platform Project="x64" />
     </Project>
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="AniMeido.Plugin.Bangumi.Tests/AniMeido.Plugin.Bangumi.Tests.csproj"><Platform Project="x64" /></Project>
     <Project Path="AniMeido.Desktop.Tests/AniMeido.Desktop.Tests.csproj">
       <Platform Project="x64" />
     </Project>
