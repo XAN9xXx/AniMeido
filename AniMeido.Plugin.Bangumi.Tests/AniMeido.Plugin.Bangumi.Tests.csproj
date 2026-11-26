@@ -6,6 +6,8 @@
     <None Include="../Plugins/AniMeido.Plugin.Bangumi/plugin.manifest.json" Condition="Exists('../Plugins/AniMeido.Plugin.Bangumi/plugin.manifest.json')" Link="plugin.manifest.json" CopyToOutputDirectory="PreserveNewest"/>
     <Compile Include="../Plugins/AniMeido.Plugin.Bangumi/AccountView.cs" Link="AccountView.cs"/>
     <Compile Include="../Plugins/AniMeido.Plugin.Bangumi/AccountClient.cs" Link="AccountClient.cs"/>
+    <Compile Include="../Plugins/AniMeido.Plugin.Bangumi/AccountClient.Edit.cs" Link="AccountClient.Edit.cs"/>
+    <Compile Include="../Plugins/AniMeido.Plugin.Bangumi/AccountClient.Collections.cs" Link="AccountClient.Collections.cs"/>
     <Compile Include="../Plugins/AniMeido.Plugin.Bangumi/TokenStore.cs" Link="TokenStore.cs"/>
   </ItemGroup>
 </Project>

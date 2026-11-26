@@ -10,10 +10,18 @@ public sealed class AccountViewTests
         var view = AccountView.For(new Profile("昵称", "123", null), true, false, false, false);
         Assert.Equal("已连接", view.Status);
         Assert.False(view.Connect);
+        Assert.False(view.RetryIdentity);
         Assert.True(view.Manage);
         Assert.Equal("昵称", view.Name);
         Assert.Equal("@123", view.Handle);
     }
+
+    [Theory]
+    [InlineData(true, false, "已取消连接。")]
+    [InlineData(false, true, "读取 Bangumi 账号资料超时，可重试。")]
+    [InlineData(false, false, "连接 Bangumi 超时，请重试。")]
+    public void CancellationHasAnActionableReason(bool userCancelled,bool readingIdentity,string expected)
+        => Assert.Equal(expected,AccountView.Interrupted(userCancelled,readingIdentity));
 
     [Theory]
     [InlineData(false, false, false, false, "未连接", true, false, false)]
@@ -25,6 +33,7 @@ public sealed class AccountViewTests
         string status, bool connect, bool manage, bool cancel)
     {
         var view = AccountView.For(null, credentials, busy, login, rejected);
+        Assert.Equal(status=="身份待确认",view.RetryIdentity);
         Assert.Equal((status,connect,manage,cancel), (view.Status,view.Connect,view.Manage,view.Cancel));
     }
 }

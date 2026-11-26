@@ -21,6 +21,8 @@ public sealed partial class AccountPane : UserControl
     public AccountPane()
     {
         InitializeComponent();
+        CollectionFilter.ItemsSource=AccountClient.CollectionFilters;
+        CollectionFilter.SelectedIndex=0;
         if (!AppDataRoots.IsIsolated)
         {
             _message="此预览包仅在独立验收窗口中开放连接。";
@@ -48,6 +50,7 @@ public sealed partial class AccountPane : UserControl
         await RunAsync(false);
     }
 
+    private async void RetryIdentityClick(object sender, RoutedEventArgs args) => await RunAsync(false);
     private async void ConnectClick(object sender, RoutedEventArgs args) => await RunAsync(true);
     private void CancelClick(object sender, RoutedEventArgs args) => _operation?.Cancel();
     internal void Stop() => _lifetime.Cancel();
@@ -81,8 +84,10 @@ public sealed partial class AccountPane : UserControl
         Handle.Text=view.Handle;
         Nickname.Visibility=Handle.Visibility=Show(_profile!=null);
         Portrait.Visibility=Show(_profile!=null || _account!=null);
+        RetryIdentityAction.Visibility=Show(view.RetryIdentity);
         ConnectAction.Visibility=Show(view.Connect && _account!=null);
         ConnectAction.Content=_rejected ? "重新连接 Bangumi" : "连接 Bangumi";
+        BrowseAction.Visibility=Show(_profile!=null && !_rejected && _operation==null);
         ManageAction.Visibility=Show(view.Manage);
         CancelAction.Visibility=Show(view.Cancel);
         Notice.Text=_message;
@@ -95,6 +100,7 @@ public sealed partial class AccountPane : UserControl
     {
         if(_operation!=null || _lifetime.IsCancellationRequested || _store is null || _account is null) return;
         using var op=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        bool readingIdentity=false;
         _operation=op; _login=login;
         _message=login ? "请在浏览器中完成授权。" : "";
         Render();
@@ -121,13 +127,15 @@ public sealed partial class AccountPane : UserControl
                 op.Token.ThrowIfCancellationRequested();
                 _store.Save(tokens);
             }
+            readingIdentity=true;
             var profile=await _account.IdentityAsync(tokens,op.Token);
             op.Token.ThrowIfCancellationRequested();
             SetProfile(profile);
             _rejected=false;
             _message="";
         }
-        catch(OperationCanceledException) { _message="本次连接已结束。"; }
+        catch(OperationCanceledException) when(!_lifetime.IsCancellationRequested) { _message=AccountView.Interrupted(op.IsCancellationRequested,readingIdentity); }
+        catch(OperationCanceledException) { /* 窗口已关闭。 */ }
         catch(RelayAuthorizationException ex) { _message=ex.Message; }
         catch(HttpRequestException ex) when(ex.StatusCode==HttpStatusCode.Unauthorized)
         { _rejected=true; _message="Bangumi 未接受当前身份，请重新连接。"; }

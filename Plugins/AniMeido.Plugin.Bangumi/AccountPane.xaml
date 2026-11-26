@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="ProfileScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <Grid MaxWidth="460" Padding="24,24,24,28" ColumnSpacing="12" RowSpacing="18">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -35,6 +35,8 @@
                     <Button x:Name="ConnectAction" Content="连接 Bangumi" Style="{ThemeResource AccentButtonStyle}"
                         HorizontalAlignment="Center" Click="ConnectClick"/>
                     <Button x:Name="CancelAction" Content="取消连接" HorizontalAlignment="Center" Click="CancelClick"/>
+                    <Button x:Name="RetryIdentityAction" Content="重试读取" Click="RetryIdentityClick" Style="{ThemeResource AccentButtonStyle}" HorizontalAlignment="Center"/>
+                    <Button x:Name="BrowseAction" Content="我的动画收藏" HorizontalAlignment="Center" Click="BrowseClick" Style="{ThemeResource AccentButtonStyle}"/>
                     <DropDownButton x:Name="ManageAction" Content="管理连接" HorizontalAlignment="Center">
                         <DropDownButton.Flyout>
                             <MenuFlyout>
@@ -46,5 +48,50 @@
                 </StackPanel>
             </Grid>
         </ScrollViewer>
+        <Grid x:Name="Library" Visibility="Collapsed" Padding="16" RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <Button Content="返回" AutomationProperties.Name="返回账号资料" Click="LeaveLibraryClick"/>
+                <TextBlock Text="我的动画收藏" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </StackPanel>
+            <Grid Grid.Row="1" ColumnSpacing="12">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <ComboBox x:Name="CollectionFilter" AutomationProperties.Name="收藏状态" MinWidth="100" SelectionChanged="FilterChanged"/>
+                <TextBlock Grid.Column="1" x:Name="CollectionCount" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </Grid>
+            <Grid Grid.Row="2">
+                <ScrollViewer x:Name="Bookshelf" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <ItemsRepeater x:Name="ShelfItems">
+                        <ItemsRepeater.Layout><UniformGridLayout MinItemWidth="112" MinColumnSpacing="12" MinRowSpacing="16" ItemsStretch="Fill"/></ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Spacing="4">
+                                    <Grid Height="144" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                        <FontIcon Glyph="&#xE8B9;" FontSize="24" Opacity="0.4"/>
+                                        <Image Source="{Binding Cover}" Stretch="UniformToFill" AutomationProperties.AccessibilityView="Raw"/>
+                                    </Grid>
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}"/>
+                                    <TextBlock Text="{Binding Status}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <Button Content="管理收藏" HorizontalAlignment="Stretch" Click="EditClick"/>
+                                    <TextBlock Text="{Binding Rating}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </ScrollViewer>
+                <StackPanel x:Name="CollectionState" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10">
+                    <ProgressRing x:Name="CollectionBusy" Width="22" Height="22" IsActive="False"/>
+                    <TextBlock x:Name="CollectionNotice" TextWrapping="Wrap" TextAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                    <Button x:Name="RetryCollection" Content="重试" Click="RetryClick" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Grid>
+            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
+                <Button x:Name="PreviousPage" Content="上一页" Click="PreviousClick"/>
+                <TextBlock x:Name="PageNumber" VerticalAlignment="Center"/>
+                <Button x:Name="NextPage" Content="下一页" Click="NextClick"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </UserControl>

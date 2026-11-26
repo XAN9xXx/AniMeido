@@ -1,7 +1,7 @@
 <Project Sdk="Uno.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework><RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Title>Bangumi 账户</Title><Version>0.1.4</Version><PluginMinAppVersion>3.0.0</PluginMinAppVersion>
+    <Title>Bangumi 账户</Title><Version>0.1.5</Version><PluginMinAppVersion>3.0.0</PluginMinAppVersion>
     <UnoFeatures>Skia</UnoFeatures>
     <PluginPackageOutput Condition="'$(PluginPackageOutput)'==''">$(MSBuildProjectDirectory)/../../artifacts/plugins/$(AssemblyName)-$(Version).animeido-plugin</PluginPackageOutput>
   </PropertyGroup>
