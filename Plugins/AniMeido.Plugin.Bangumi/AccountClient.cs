@@ -12,7 +12,7 @@ internal sealed record Tokens(string Access, string Refresh, DateTimeOffset Expi
     public override string ToString() => "[Bangumi credentials]";
 }
 internal sealed class RelayAuthorizationException(string message) : Exception(message);
-internal sealed record Profile(string Name, string Username, Uri? Avatar);
+internal sealed record Profile(string Name, string Username, Uri? Avatar) { internal long AccountId {get;init;} }
 
 internal sealed partial class AccountClient(HttpClient http, Uri relay)
 {
@@ -89,6 +89,12 @@ internal sealed partial class AccountClient(HttpClient http, Uri relay)
     public Task<Tokens> RefreshAsync(Tokens tokens,CancellationToken ct) =>
         TokenRequestAsync("refresh", new {refresh_token=tokens.Refresh},ct);
 
+    internal async Task VerifyOwnerAsync(Tokens tokens,long expected,CancellationToken ct)
+    {
+        if(expected<=0 || (await IdentityAsync(tokens,ct)).AccountId!=expected)
+            throw new InvalidDataException("账号已变化，请重新打开外站账号。");
+    }
+
     public async Task<Profile> IdentityAsync(Tokens tokens,CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.bgm.tv/v0/me");
@@ -103,7 +109,7 @@ internal sealed partial class AccountClient(HttpClient http, Uri relay)
         if (row.TryGetProperty("avatar",out var av) && av.ValueKind == JsonValueKind.Object
             && av.TryGetProperty("medium",out var m) && Uri.TryCreate(m.GetString(),UriKind.Absolute,out var url)
             && url.Scheme=="https" && url.IsDefaultPort && url.UserInfo.Length==0 && url.Host=="lain.bgm.tv") image=url;
-        return new(string.IsNullOrWhiteSpace(name) ? user : name,user,image);
+        return new(string.IsNullOrWhiteSpace(name) ? user : name,user,image){AccountId=row.TryGetProperty("id",out var id) && id.TryGetInt64(out var number)?number:0};
     }
 
     private async Task<Tokens> TokenRequestAsync(string path, object body,CancellationToken ct)

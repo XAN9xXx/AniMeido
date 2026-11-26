@@ -2,8 +2,8 @@
   "formatVersion": 2,
   "pluginId": "AniMeido.Plugin.Bangumi",
   "displayName": "Bangumi 账户",
-  "version": "0.1.5",
-  "minAppVersion": "3.0.0",
+  "version": "0.2.0",
+  "minAppVersion": "3.0.1",
   "entryAssembly": "AniMeido.Plugin.Bangumi.dll",
   "activationEvents": [
     "onCommand:AniMeido.Plugin.Bangumi.open",
@@ -29,7 +29,7 @@
         "icon": ""
       }
     ],
-    "capabilities": []
+    "capabilities": ["personalAnimeData"]
   },
   "files": []
 }

@@ -9,7 +9,7 @@ public sealed class BangumiPlugin : IPlugin
 {
     public string PluginID => "AniMeido.Plugin.Bangumi";
     public string DisplayName => "Bangumi 账户";
-    public string Version => "0.1.5";
+    public string Version => "0.2.0";
     public bool IsRequired => false;
     public IEnumerable<PluginNavigationItem> GetNavigationItems() => [];
     public Task InitializeAsync(IServiceCollection services)
@@ -21,7 +21,7 @@ public sealed class BangumiPlugin : IPlugin
     }
 }
 
-internal sealed class AccountWindowLauncher : IPluginCommandLauncher, IPluginSettingsLauncher
+internal sealed class AccountWindowLauncher(AniMeido.Contracts.PersonalAnime.IPersonalAnimeDataGateway personalData) : IPluginCommandLauncher, IPluginSettingsLauncher
 {
     private Window? _window;
     public Task InvokeCommandAsync(string commandId,CancellationToken cancellationToken=default)
@@ -34,7 +34,7 @@ internal sealed class AccountWindowLauncher : IPluginCommandLauncher, IPluginSet
         ct.ThrowIfCancellationRequested();
         if (_window is null)
         {
-            var content=new AccountPane();
+            var content=new AccountPane { PersonalData=personalData };
             var window=new Window { Title="外站账号",Content=content };
             _window=window;
             content.Loaded+=SizeOnFirstLoad;
