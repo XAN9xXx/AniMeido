@@ -1,4 +1,4 @@
-﻿using AniMeido.Contracts.Models;
+using AniMeido.Contracts.Models;
 using AniMeido.Contracts.PersonalAnime;
 using AniMeido.Plugin.Base.Models;
 using Microsoft.Data.Sqlite;
@@ -14,9 +14,34 @@ internal static class PersonalAnimeSelectionReader
         SqliteConnectionFactory factory,
         PersonalAnimeSelectionQuery query,
         CancellationToken cancellationToken)
-        => Task.Run(async () => Select(
+        => query.AfterTrackingId.HasValue ? ReadTrackedAsync(factory,query,cancellationToken) : Task.Run(async () => Select(
             await ReadCandidatesAsync(factory, cancellationToken).ConfigureAwait(false),
             query, cancellationToken), cancellationToken);
+
+    private static async Task<IReadOnlyList<PersonalAnimeSelectionItem>> ReadTrackedAsync(SqliteConnectionFactory factory,
+        PersonalAnimeSelectionQuery query,CancellationToken ct)
+    {
+        if(query.AfterTrackingId < 0 || query.TrackingStatuses is {Count:>0} || query.PlansOnly || query.ArchivesOnly ||
+            !string.IsNullOrWhiteSpace(query.SearchText)) throw new ArgumentException("标记分页不能与其他筛选组合。");
+        using var connection=await factory.OpenAsync(ct).ConfigureAwait(false);
+        using var cmd=connection.CreateCommand();
+        cmd.CommandText="""
+            SELECT t.AnimeId, COALESCE(a.TitleSnapshot,p.TitleSnapshot), t.Status, a.PersonalRating,
+                   p.AnimeId IS NOT NULL, a.AnimeId IS NOT NULL, t.UpdatedAt
+            FROM tracking t LEFT JOIN anime_archives a ON a.AnimeId=t.AnimeId
+            LEFT JOIN anime_plans p ON p.AnimeId=t.AnimeId AND p.ArchivedAt IS NULL
+            WHERE t.AnimeId > @cursor AND t.Status <> 0 ORDER BY t.AnimeId LIMIT @limit
+            """;
+        cmd.Parameters.AddWithValue("@cursor",query.AfterTrackingId!.Value);
+        cmd.Parameters.AddWithValue("@limit",Math.Clamp(query.Limit,1,MaximumSelectionLimit));
+        using var reader=await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var rows=new List<PersonalAnimeSelectionItem>();
+        while(await reader.ReadAsync(ct).ConfigureAwait(false))
+            rows.Add(new(reader.GetInt32(0),reader.IsDBNull(1)?AnimeTitleFallback.Untitled:reader.GetString(1),
+                (AnimeTrackingStatus)reader.GetInt32(2),reader.GetBoolean(4),reader.GetBoolean(5),reader.IsDBNull(3)?null:reader.GetDouble(3),
+                DateTimeOffset.TryParse(reader.IsDBNull(6)?null:reader.GetString(6),out var updated)?updated:DateTimeOffset.MinValue));
+        return rows;
+    }
 
     private static async Task<List<Candidate>> ReadCandidatesAsync(
         SqliteConnectionFactory factory,

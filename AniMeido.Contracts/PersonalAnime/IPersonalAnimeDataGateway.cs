@@ -24,7 +24,11 @@ public sealed record PersonalAnimeSelectionQuery(
     IReadOnlyList<AnimeTrackingStatus>? TrackingStatuses = null,
     bool PlansOnly = false,
     bool ArchivesOnly = false,
-    int Limit = 100);
+    int Limit = 100)
+{
+    /// <summary>非空时按正公共 ID 升序分页读取标记；首页传 0，后续传上一页末项 ID。不与其他筛选组合。</summary>
+    public int? AfterTrackingId { get; init; }
+}
 
 /// <summary>供用户选择的作品摘要，AnimeId 可为公共身份或本地保留身份。</summary>
 public sealed record PersonalAnimeSelectionItem(
@@ -126,6 +130,8 @@ public enum PersonalAnimeChangeKind
     UpsertPlan = 1,
     ReplaceArchiveSummary = 2,
     AppendArchiveEntry = 3,
+    /// <summary>更新指定作品的个人评分，保留档案文字。</summary>
+    SetPersonalRating = 4,
 }
 
 /// <summary>用户已确认的一项业务变更及幂等标识，不直接表示已经提交。</summary>
@@ -142,7 +148,12 @@ public sealed record PersonalAnimeChange(
     DateOnly? PlanTargetStartDate = null,
     string? Text = null,
     int? EpisodeNumber = null,
-    DateTimeOffset? OccurredAt = null);
+    DateTimeOffset? OccurredAt = null)
+{
+    /// <summary>评分变更的新值（0.5–10，半分步进）；null 表示清除。旧变更的序列化内容保持不变。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? Rating { get; init; }
+}
 
 /// <summary>同一来源提交的一批变更，各项仍独立提交。</summary>
 /// <param name="SourceId">来源归属及能力限制标识，不是 ChangeId 的去重命名空间。</param>
