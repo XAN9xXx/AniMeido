@@ -18,6 +18,7 @@ public sealed class AccountViewTests
 
     [Theory]
     [InlineData(true, false, "已取消连接。")]
+    [InlineData(true, true, "已取消读取。")]
     [InlineData(false, true, "读取 Bangumi 账号资料超时，可重试。")]
     [InlineData(false, false, "连接 Bangumi 超时，请重试。")]
     public void CancellationHasAnActionableReason(bool userCancelled,bool readingIdentity,string expected)

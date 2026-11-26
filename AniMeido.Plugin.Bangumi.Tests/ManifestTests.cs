@@ -10,7 +10,7 @@ public sealed class ManifestTests
     {
         using var doc=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"plugin.manifest.json")));
         var m=doc.RootElement;
-        Assert.Equal("0.2.0",m.GetProperty("version").GetString());
+        Assert.Equal("0.3.0",m.GetProperty("version").GetString());
         Assert.Equal("3.0.1",m.GetProperty("minAppVersion").GetString());
         var c=m.GetProperty("contributes");
         var entry=Assert.Single(c.GetProperty("commands").EnumerateArray());

@@ -14,6 +14,8 @@ public sealed partial class AccountPane
     private async void BrowseClick(object sender,RoutedEventArgs args)
     {
         if (_profile==null || _operation!=null) return;
+        if(_browsing){Render();return;}
+        _showTransfer=false;_message="";
         CollectionFilter.SelectedIndex=0;
         _previousOffsets.Clear();
         _offset=0;
@@ -21,17 +23,6 @@ public sealed partial class AccountPane
         ProfileScroll.Visibility=Visibility.Collapsed;
         Library.Visibility=Visibility.Visible;
         await LoadShelfAsync();
-    }
-
-    private void LeaveLibraryClick(object sender,RoutedEventArgs args)
-    {
-        _browsing=false;
-        _operation?.Cancel();
-        Library.Visibility=Visibility.Collapsed;
-        CollectionBusy.IsActive=false;
-        ShelfItems.ItemsSource=null;
-        ProfileScroll.Visibility=Visibility.Visible;
-        Render();
     }
 
     private async void FilterChanged(object sender,SelectionChangedEventArgs args)
@@ -63,7 +54,8 @@ public sealed partial class AccountPane
     {
         if (!_browsing || _operation!=null || _profile is not { } profile || _store==null || _account==null) return;
         using var op=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _operation=op;
+        _operation=op;_shelfBusy=true;
+        Render();
         _nextOffset=0;
         CollectionFilter.IsEnabled=PreviousPage.IsEnabled=NextPage.IsEnabled=false;
         CollectionState.Visibility=Visibility.Visible;
@@ -87,7 +79,10 @@ public sealed partial class AccountPane
             CollectionState.Visibility=Show(page.Items.Length==0);
             CollectionNotice.Text=_offset==0 ? "这个分类还没有动画收藏。" : "这一页没有更多收藏。";
         }
-        catch(OperationCanceledException) when(op.IsCancellationRequested) { }
+        catch(OperationCanceledException) when(op.IsCancellationRequested)
+        {
+            CollectionNotice.Text="已取消读取。";RetryCollection.Visibility=Visibility.Visible;
+        }
         catch(HttpRequestException e) when(e.StatusCode==HttpStatusCode.Unauthorized)
         {
             _rejected=true;
@@ -107,7 +102,7 @@ public sealed partial class AccountPane
         }
         finally
         {
-            _operation=null;
+            _operation=null;_shelfBusy=false;
             if (!_lifetime.IsCancellationRequested)
             {
                 CollectionBusy.IsActive=false;

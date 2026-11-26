@@ -19,7 +19,7 @@ public sealed partial class AccountPane : UserControl
     private string _message = "";
 
     internal AniMeido.Contracts.PersonalAnime.IPersonalAnimeDataGateway? PersonalData { private get; set; }
-    private bool _transferBusy;
+    private bool _transferBusy, _identityBusy, _shelfBusy;
 
     public AccountPane()
     {
@@ -54,12 +54,15 @@ public sealed partial class AccountPane : UserControl
     private async void RetryIdentityClick(object sender, RoutedEventArgs args) => await RunAsync(false);
     private async void ConnectClick(object sender, RoutedEventArgs args) => await RunAsync(true);
     private void CancelClick(object sender, RoutedEventArgs args) => _operation?.Cancel();
-    internal void Stop() => _lifetime.Cancel();
+    internal void Stop(){_lifetime.Cancel();_step?.Hide();}
 
-    private void DisconnectClick(object sender,RoutedEventArgs args)
+    private async void DisconnectClick(object sender,RoutedEventArgs args)
     {
         try
         {
+            var confirm=new ContentDialog{XamlRoot=XamlRoot,Title="断开此设备的连接？",Content="不会删除本地记录或 Bangumi 收藏。",
+                PrimaryButtonText="断开连接",CloseButtonText="保留连接",DefaultButton=ContentDialogButton.Close};
+            if(await confirm.ShowAsync()!=ContentDialogResult.Primary || _lifetime.IsCancellationRequested)return;
             _store!.Clear();
             _hasCredentials=_rejected=false;
             SetProfile(null);
@@ -80,21 +83,28 @@ public sealed partial class AccountPane : UserControl
     private void Render()
     {
         var view=AccountView.For(_profile,_hasCredentials,_operation!=null,_login,_rejected);
-        ConnectionStatus.Text=view.Status;
-        Nickname.Text=view.Name;
+        ConnectionStatus.Text=_profile!=null && !_rejected && !_login?"已连接":view.Status;
+        Nickname.Text=_profile!=null?view.Name:_hasCredentials?"Bangumi 账号":"尚未连接账号";
         Handle.Text=view.Handle;
-        Nickname.Visibility=Handle.Visibility=Show(_profile!=null);
+        Handle.Visibility=Show(_profile!=null);
         Portrait.Visibility=Show(_profile!=null || _account!=null);
         RetryIdentityAction.Visibility=Show(view.RetryIdentity);
         ConnectAction.Visibility=Show(view.Connect && _account!=null);
         ConnectAction.Content=_rejected ? "重新连接 Bangumi" : "连接 Bangumi";
-        TransferAction.Visibility=Show(PersonalData!=null && _profile?.AccountId>0 && !_rejected && _operation==null);
-        BrowseAction.Visibility=Show(_profile!=null && !_rejected && _operation==null);
+        AccountTab.IsChecked=!_browsing && !_showTransfer;
+        BrowseAction.IsChecked=_browsing;TransferAction.IsChecked=_showTransfer;
+        AccountTab.IsEnabled=_operation==null;
+        BrowseAction.IsEnabled=_profile!=null && !_rejected && _operation==null;
+        TransferAction.IsEnabled=BrowseAction.IsEnabled && PersonalData!=null && _profile!.AccountId>0;
+        ProfileScroll.Visibility=Show(!_taskSurface && !_browsing && !_showTransfer);
+        Library.Visibility=Show(!_taskSurface && _browsing);
+        StepPage.Visibility=Show(_taskSurface);
+        TransferHub.Visibility=Show(!_taskSurface && _showTransfer);
         ManageAction.Visibility=Show(view.Manage);
-        CancelAction.Visibility=Show(view.Cancel || _transferBusy);
-        CancelAction.Content=_transferBusy?"取消读取":"取消连接";
+        CancelAction.Visibility=Show(view.Cancel || _identityBusy || _shelfBusy || (_transferBusy && _step==null));
+        CancelAction.Content=_login?"取消连接":"取消读取";
         Notice.Text=_message;
-        Notice.Visibility=Show(_message.Length!=0);
+        Notice.Visibility=Show(_message.Length!=0 && _step==null);
     }
 
     private static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
@@ -103,7 +113,8 @@ public sealed partial class AccountPane : UserControl
     {
         if(_operation!=null || _lifetime.IsCancellationRequested || _store is null || _account is null) return;
         using var op=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        bool readingIdentity=false;
+        bool readingIdentity=!login;
+        _identityBusy=!login;
         _operation=op; _login=login;
         _message=login ? "请在浏览器中完成授权。" : "";
         Render();
@@ -121,7 +132,7 @@ public sealed partial class AccountPane : UserControl
             else tokens=_store.Load();
             _hasCredentials=tokens!=null;
             if(tokens is null) return;
-            _login=false;
+            _login=false;readingIdentity=_identityBusy=true;
             _message="";
             Render();
             if(tokens.Expires<=DateTimeOffset.UtcNow.AddMinutes(1))
@@ -130,7 +141,6 @@ public sealed partial class AccountPane : UserControl
                 op.Token.ThrowIfCancellationRequested();
                 _store.Save(tokens);
             }
-            readingIdentity=true;
             var profile=await _account.IdentityAsync(tokens,op.Token);
             op.Token.ThrowIfCancellationRequested();
             SetProfile(profile);
@@ -146,6 +156,6 @@ public sealed partial class AccountPane : UserControl
             or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or KeyNotFoundException
             or InvalidOperationException or FormatException or ArgumentException or System.Net.Sockets.SocketException)
         { _message="未能完成连接，请检查网络和授权服务后重试。"; }
-        finally { _operation=null; if(!_lifetime.IsCancellationRequested) Render(); }
+        finally { _operation=null; _identityBusy=false; if(!_lifetime.IsCancellationRequested) Render(); }
     }
 }

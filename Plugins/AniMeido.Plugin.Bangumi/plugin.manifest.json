@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "pluginId": "AniMeido.Plugin.Bangumi",
   "displayName": "Bangumi 账户",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minAppVersion": "3.0.1",
   "entryAssembly": "AniMeido.Plugin.Bangumi.dll",
   "activationEvents": [

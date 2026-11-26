@@ -4,7 +4,11 @@ using System.Text.Json;
 namespace AniMeido.Plugin.Bangumi;
 
 internal sealed record CollectionItem(string Title, Uri? Cover, string Status, string Rating,int Id,RemoteMark Mark);
-internal sealed record RemoteMark(int Type,int Rate,string Comment,string[] Tags,bool Private);
+internal sealed record RemoteMark(int Type,int Rate,string Comment,string[] Tags,bool Private)
+{
+    internal bool HasEdits(RemoteMark draft)=>Type!=draft.Type || Rate!=draft.Rate || Private!=draft.Private ||
+        Comment!=draft.Comment || !Tags.SequenceEqual(draft.Tags);
+}
 internal sealed record CollectionPage(int Total, CollectionItem[] Items, bool HasNext);
 
 internal sealed partial class AccountClient
