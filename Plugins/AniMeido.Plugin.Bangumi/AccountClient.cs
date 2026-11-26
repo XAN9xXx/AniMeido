@@ -14,7 +14,7 @@ internal sealed record Tokens(string Access, string Refresh, DateTimeOffset Expi
 internal sealed class RelayAuthorizationException(string message) : Exception(message);
 internal sealed record Profile(string Name, string Username, Uri? Avatar);
 
-internal sealed class AccountClient(HttpClient http, Uri relay)
+internal sealed partial class AccountClient(HttpClient http, Uri relay)
 {
     internal AccountClient(HttpClient http) : this(http, new Uri("https://auth.animeido.com/")) { }
 
@@ -63,7 +63,7 @@ internal sealed class AccountClient(HttpClient http, Uri relay)
                 await stream.WriteAsync(body,token);
             }
             catch (IOException) { /* 浏览器已关闭，仍可完成这次有效的交接。 */ }
-            if (denied) throw new InvalidOperationException("你取消了 Bangumi 授权。");
+            if (denied) throw new RelayAuthorizationException("你取消了 Bangumi 授权。");
             return await TokenRequestAsync("redeem", new {state,ticket,proof},token);
         }
     }
