@@ -15,6 +15,7 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../AniMeido.Mobile/MobileLibrary.cs" Link="Mobile/MobileLibrary.cs" />
     <Compile Include="../AniMeido.Tests/PausedUiContext.cs" Link="TestSupport/PausedUiContext.cs" />
     <Compile Include="../AniMeido.Tests/MockAppDataPaths.cs" Link="TestSupport/MockAppDataPaths.cs" />
   </ItemGroup>
