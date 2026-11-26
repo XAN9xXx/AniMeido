@@ -1,0 +1,140 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
+
+namespace AniMeido.Plugin.Bangumi;
+
+public sealed partial class AccountPane : UserControl
+{
+    private readonly CancellationTokenSource _lifetime=new();
+    private CancellationTokenSource? _operation;
+    private static readonly HttpClient Http = CreateHttp();
+    private readonly AccountClient? _account;
+    private readonly TokenStore? _store;
+    private Profile? _profile;
+    private bool _hasCredentials, _rejected, _login;
+    private string _message = "";
+
+    public AccountPane()
+    {
+        InitializeComponent();
+        if (!AppDataRoots.IsIsolated)
+        {
+            _message="此预览包仅在独立验收窗口中开放连接。";
+            Render();
+            return;
+        }
+        _account=new AccountClient(Http);
+        _store=new TokenStore(Path.Combine(AppDataRoots.Local,"AniMeido","Bangumi","account.bin"));
+        Render();
+        Loaded+=OnLoaded;
+    }
+
+    private static HttpClient CreateHttp()
+    {
+        var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false})
+            {Timeout=TimeSpan.FromSeconds(12),MaxResponseContentBufferSize=32768};
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AniMeido-Bangumi","0.1"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("(https://github.com/XAN9xXx/AniMeido)"));
+        return client;
+    }
+
+    private async void OnLoaded(object sender, RoutedEventArgs args)
+    {
+        Loaded-=OnLoaded;
+        await RunAsync(false);
+    }
+
+    private async void ConnectClick(object sender, RoutedEventArgs args) => await RunAsync(true);
+    private void CancelClick(object sender, RoutedEventArgs args) => _operation?.Cancel();
+    internal void Stop() => _lifetime.Cancel();
+
+    private void DisconnectClick(object sender,RoutedEventArgs args)
+    {
+        try
+        {
+            _store!.Clear();
+            _hasCredentials=_rejected=false;
+            SetProfile(null);
+            _message="";
+        }
+        catch (Exception ex) when(ex is IOException or UnauthorizedAccessException)
+        { _message="未能清除本机授权，请重试。"; }
+        Render();
+    }
+
+    private void SetProfile(Profile? value)
+    {
+        _profile=value;
+        Portrait.ProfilePicture=value?.Avatar is { } uri ? new BitmapImage(uri) : null;
+        Portrait.DisplayName=value?.Name ?? "";
+    }
+
+    private void Render()
+    {
+        var view=AccountView.For(_profile,_hasCredentials,_operation!=null,_login,_rejected);
+        ConnectionStatus.Text=view.Status;
+        Nickname.Text=view.Name;
+        Handle.Text=view.Handle;
+        Nickname.Visibility=Handle.Visibility=Show(_profile!=null);
+        Portrait.Visibility=Show(_profile!=null || _account!=null);
+        ConnectAction.Visibility=Show(view.Connect && _account!=null);
+        ConnectAction.Content=_rejected ? "重新连接 Bangumi" : "连接 Bangumi";
+        ManageAction.Visibility=Show(view.Manage);
+        CancelAction.Visibility=Show(view.Cancel);
+        Notice.Text=_message;
+        Notice.Visibility=Show(_message.Length!=0);
+    }
+
+    private static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private async Task RunAsync(bool login)
+    {
+        if(_operation!=null || _lifetime.IsCancellationRequested || _store is null || _account is null) return;
+        using var op=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _operation=op; _login=login;
+        _message=login ? "请在浏览器中完成授权。" : "";
+        Render();
+        try
+        {
+            Tokens? tokens;
+            if(login)
+            {
+                tokens=await _account.ConnectAsync(uri=>Process.Start(new ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true}),op.Token);
+                op.Token.ThrowIfCancellationRequested();
+                _store.Save(tokens);
+                SetProfile(null);
+                _rejected=false;
+            }
+            else tokens=_store.Load();
+            _hasCredentials=tokens!=null;
+            if(tokens is null) return;
+            _login=false;
+            _message="";
+            Render();
+            if(tokens.Expires<=DateTimeOffset.UtcNow.AddMinutes(1))
+            {
+                tokens=await _account.RefreshAsync(tokens,op.Token);
+                op.Token.ThrowIfCancellationRequested();
+                _store.Save(tokens);
+            }
+            var profile=await _account.IdentityAsync(tokens,op.Token);
+            op.Token.ThrowIfCancellationRequested();
+            SetProfile(profile);
+            _rejected=false;
+            _message="";
+        }
+        catch(OperationCanceledException) { _message="本次连接已结束。"; }
+        catch(RelayAuthorizationException ex) { _message=ex.Message; }
+        catch(HttpRequestException ex) when(ex.StatusCode==HttpStatusCode.Unauthorized)
+        { _rejected=true; _message="Bangumi 未接受当前身份，请重新连接。"; }
+        catch(Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or KeyNotFoundException
+            or InvalidOperationException or FormatException or ArgumentException or System.Net.Sockets.SocketException)
+        { _message="未能完成连接，请检查网络和授权服务后重试。"; }
+        finally { _operation=null; if(!_lifetime.IsCancellationRequested) Render(); }
+    }
+}

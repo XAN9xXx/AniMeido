@@ -1,0 +1,35 @@
+{
+  "formatVersion": 2,
+  "pluginId": "AniMeido.Plugin.Bangumi",
+  "displayName": "Bangumi 账户",
+  "version": "0.1.4",
+  "minAppVersion": "3.0.0",
+  "entryAssembly": "AniMeido.Plugin.Bangumi.dll",
+  "activationEvents": [
+    "onCommand:AniMeido.Plugin.Bangumi.open",
+    "onSettings:AniMeido.Plugin.Bangumi.settings"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "AniMeido.Plugin.Bangumi.open",
+        "title": "外站账号",
+        "icon": ""
+      }
+    ],
+    "navigation": [
+      {
+        "command": "AniMeido.Plugin.Bangumi.open"
+      }
+    ],
+    "settings": [
+      {
+        "id": "AniMeido.Plugin.Bangumi.settings",
+        "title": "外站账号",
+        "icon": ""
+      }
+    ],
+    "capabilities": []
+  },
+  "files": []
+}
