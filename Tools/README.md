@@ -345,11 +345,9 @@ $env:ANIMEIDO_UPDATE_TEST_ROOT = $source
 ## 插件目录分发
 
 每个通道分别维护 `plugins/stable/catalog.json`、`plugins/preview/catalog.json` 和同名 `.sig`。
-没有可分发插件时使用空目录，不放入播放器、实验插件或验收样例：
+首发不单独发布空目录。首个 stable 候选只包含 Bangumi 0.3.0，最低主程序版本为 3.0.1。不放入播放器、实验插件或验收样例。
 
-```json
-{"schema":1,"channel":"stable","plugins":[]}
-```
+维护者交付顺序：先完成 Windows 3.0.1 的升级与回退验收；使用与目录记录相符的插件包（不要临时重打），离线签名并核验目录，再按下述顺序上传。
 
 条目包含 `id`、`name`、`description`、`version`、`minAppVersion`、可选的 `maxAppVersion`，
 以及 `package`（`urls` 为 HTTPS 地址数组、`size` 为字节数、`sha256` 为包的 SHA-256）。
