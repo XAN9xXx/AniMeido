@@ -37,7 +37,7 @@ public sealed partial class PersonSearchResultsViewModelTests : DbTestBase
         Assert.Equal("声优作品：测试声优", vm.Title);
         Assert.Equal(new[] { 3, 2, 1 }, requested);
         Assert.Equal(new[] { 3, 1 }, vm.Results.Select(anime => anime.ID));
-        Assert.Equal("参与 3 部作品 · 显示 2 部", vm.ResultText);
+        Assert.Equal("参与 3 部作品，显示 2 部", vm.ResultText);
         Assert.False(vm.IsLoading);
     }
 
@@ -90,7 +90,7 @@ public sealed partial class PersonSearchResultsViewModelTests : DbTestBase
             await loading.WaitAsync(TimeSpan.FromSeconds(5));
         }
         Assert.Equal(new[] { 1, 2, 3, 4, 5 }, vm.Results.Select(anime => anime.ID));
-        Assert.Equal("参与 5 部作品 · 显示 5 部", vm.ResultText);
+        Assert.Equal("参与 5 部作品", vm.ResultText);
     }
 
     [Theory]
@@ -120,7 +120,7 @@ public sealed partial class PersonSearchResultsViewModelTests : DbTestBase
         Assert.Equal("https://example.invalid/cover", fallback.CoverURL);
         Assert.Null(fallback.Score);
         Assert.Equal(0, fallback.SeasonYear);
-        Assert.Equal("参与 2 部作品 · 显示 1 部", vm.ResultText);
+        Assert.Equal("参与 2 部作品，显示 1 部", vm.ResultText);
     }
 
     [Theory]
@@ -350,7 +350,7 @@ public sealed partial class PersonSearchResultsViewModelTests : DbTestBase
             await Task.WhenAll(original, resumed).WaitAsync(TimeSpan.FromSeconds(5));
         }
         Assert.Equal(new[] { 1, 3, 4, 5 }, vm.Results.Select(anime => anime.ID));
-        Assert.Equal("参与 6 部作品 · 显示 4 部", vm.ResultText);
+        Assert.Equal("参与 6 部作品，显示 4 部", vm.ResultText);
         Assert.Equal(1, listCalls);
         Assert.Equal(new[] { 1, 2, 3, 4, 5, 6, 5, 6 }, details);
     }
@@ -496,7 +496,7 @@ public sealed partial class PersonSearchResultsViewModelTests : DbTestBase
             await Task.WhenAll(first, second, third).WaitAsync(TimeSpan.FromSeconds(5));
         }
         Assert.Equal(Enumerable.Range(1, 9), vm.Results.Select(anime => anime.ID));
-        Assert.Equal("参与 9 部作品 · 显示 9 部", vm.ResultText);
+        Assert.Equal("参与 9 部作品", vm.ResultText);
         Assert.Equal(1, listCalls);
         Assert.Equal(new[] { 1, 2, 3, 4, 5, 6, 7, 8, 5, 6, 7, 8, 9, 9 }, details);
     }
@@ -536,7 +536,7 @@ public sealed partial class PersonSearchResultsViewModelTests : DbTestBase
         Assert.Equal(2, listCalls);
         Assert.Equal(new[] { 1, 2 }, details);
         Assert.Equal(new[] { 1, 2 }, vm.Results.Select(anime => anime.ID));
-        Assert.Equal("参与 2 部作品 · 显示 2 部", vm.ResultText);
+        Assert.Equal("参与 2 部作品", vm.ResultText);
         Assert.False(vm.IsLoading);
     }
 

@@ -70,6 +70,12 @@ internal sealed record MetadataStaff(string Role, List<MetadataEntity> Participa
 internal sealed record MetadataCharacter(MetadataEntity Character, string Role, List<MetadataEntity> Cv);
 internal sealed record MetadataVocab(string Category, string Code, string NameZh);
 internal sealed record MetadataSearchItem(int Id);
+public sealed record ParticipantAlbum(int Id, string? Title, string? ReleaseDate, IReadOnlyList<string> Roles)
+{
+    [JsonIgnore] public string DisplayTitle => string.IsNullOrWhiteSpace(Title) ? "未命名专辑" : Title;
+    [JsonIgnore] public string RoleText => string.Join("、", Roles);
+}
+
 internal sealed record MetadataPersonWork(MetadataBrief Work, MetadataEntity? Character, string? Role);
 
 internal sealed class MetadataBrief
@@ -91,8 +97,9 @@ internal sealed class MetadataSeries : MetadataResponse
 internal sealed record MetadataRelatedWork(int Id, string Relation, string Title);
 internal sealed record MetadataMusicTrack(string Title, int? Disc, decimal? Position);
 internal sealed record MetadataListenLink(string Platform, string Url);
+internal sealed record MetadataAlbumCredit(string Label, List<string>? Names);
 internal sealed record MetadataMusicRelease(string Relation, string Title, string? ReleaseDate,
-    List<MetadataMusicTrack>? Tracks = null, List<MetadataListenLink>? ListenLinks = null);
+    List<MetadataMusicTrack>? Tracks = null, List<MetadataListenLink>? ListenLinks = null, List<MetadataAlbumCredit>? Credits = null);
 
 internal sealed record MetadataPresentationDetails(
     IReadOnlyList<MetadataRating> Ratings,

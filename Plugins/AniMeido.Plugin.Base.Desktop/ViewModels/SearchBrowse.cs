@@ -44,9 +44,9 @@ public static class SearchBrowse
             _ => entries.ToList(),
         };
 
-    /// <summary>“共 128 部 · 已加载 40 部”；全部加载后只写总数。</summary>
+    /// <summary>“共 128 部，已加载 40 部”；全部加载后只写总数。</summary>
     public static string Summary(int total, int loaded)
         => loaded >= total
             ? $"共 {total} 部"
-            : $"共 {total} 部 · 已加载 {loaded} 部";
+            : $"共 {total} 部，已加载 {loaded} 部";
 }

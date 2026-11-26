@@ -23,6 +23,11 @@ public sealed partial class GlobalSearchPage : Page
     private bool _syncing = true;
 
     public GlobalSearchViewModel ViewModel { get; }
+    public ParticipantSearchViewModel Participants { get; }
+    private readonly System.Collections.ObjectModel.ObservableCollection<DesktopCatalogPosterRow> _participantRows = [];
+    private int _participantColumns = 1;
+    private bool _participantLayoutQueued;
+    private bool InParticipantMode => SearchKind.SelectedIndex == 1;
     internal Task PendingActivation { get; private set; } = Task.CompletedTask;
 
     public GlobalSearchPage(DragDropService dragDropService, IAnimeDataSource dataSource,
@@ -33,12 +38,16 @@ public sealed partial class GlobalSearchPage : Page
         _navigator = pluginNavigator;
         _logger = logger;
         ViewModel = new(dataSource, trackingService, featureState, localSearchService, savedTagService, logger);
+        Participants = new(dataSource, logger);
         InitializeComponent();
+        ParticipantResults.ItemsSource = _participantRows;
+        Participants.Items.CollectionChanged += (_, _) => QueueParticipantRows();
         foreach (var (key, text) in new[]
         {
             (SearchSortKey.Match, "相关性"), (SearchSortKey.Score, "评分"), (SearchSortKey.AirDate, "开播日期"),
         }) SortComboBox.Items.Add(new ComboBoxItem { Content = text, Tag = key });
         SyncControls();
+        SearchKind.SelectionChanged += OnSearchKindChanged;
         SortComboBox.SelectionChanged += OnSortChanged;
     }
 
@@ -56,6 +65,7 @@ public sealed partial class GlobalSearchPage : Page
         {
             await _dragDrop.ReloadConfigAsync();
             if (!Current(visit) || activation != _action) return;
+            if (InParticipantMode) { await Participants.ResumeAsync(); return; }
             await ViewModel.LoadLandingAsync();
             if (!Current(visit) || activation != _action) return;
             await ViewModel.RefreshStatusesAsync();
@@ -69,6 +79,7 @@ public sealed partial class GlobalSearchPage : Page
         ++_visit;
         ++_action;
         ViewModel.CancelPendingSearch();
+        Participants.Cancel();
         _dropHost?.Dispose();
         _dropHost = null;
     }
@@ -100,10 +111,67 @@ public sealed partial class GlobalSearchPage : Page
     {
         var query = text?.Trim() ?? string.Empty;
         if (!_active || query.Length == 0) return Task.CompletedTask;
+        if (InParticipantMode) return ObserveAsync(() => Participants.SearchAsync(query), "搜索人物和制作方");
         var wasLanding = ViewModel.IsLanding;
         var search = ObserveAsync(() => ViewModel.SearchAsync(query), "搜索作品");
         if (wasLanding && !ViewModel.IsLanding) _sectionMotion.Play(SearchResultsLayout);
         return search;
+    }
+
+    private async void OnSearchKindChanged(object sender, SelectionChangedEventArgs args)
+    {
+        var people = InParticipantMode;
+        WorkHost.Visibility = people ? Visibility.Collapsed : Visibility.Visible;
+        ParticipantHost.Visibility = people ? Visibility.Visible : Visibility.Collapsed;
+        SearchBox.PlaceholderText = people ? "人名、制作方名称或别名" : "作品名或别名";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SearchBox, people ? "搜索人物或制作方" : "搜索作品");
+        if (!_active) return;
+        ++_action;
+        _sectionMotion.Play(people ? ParticipantHost : WorkHost, backward: !people);
+        var query = SearchBox.Text.Trim();
+        if (people)
+        {
+            ViewModel.CancelPendingSearch();
+            await ObserveAsync(() => Participants.SearchAsync(query), "搜索人物和制作方");
+        }
+        else
+        {
+            Participants.Cancel();
+            if (query.Length == 0)
+            {
+                ViewModel.ShowLanding();
+                await ObserveAsync(ViewModel.LoadLandingAsync, "恢复搜索首页");
+            }
+            else if (ViewModel.HasSearched && query == ViewModel.Query)
+                await ObserveAsync(ViewModel.ResumePendingSearchAsync, "恢复作品搜索");
+            else await SearchAsync(query);
+        }
+    }
+
+    private async void OnMoreParticipants(object sender, RoutedEventArgs args)
+        => await ObserveAsync(Participants.LoadMoreAsync, "加载更多人物和制作方");
+
+    private void OnParticipantGridSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var columns = Math.Max(1, (int)(args.NewSize.Width / (double)Resources["ParticipantColumnWidth"]));
+        if (columns == _participantColumns) return;
+        _participantColumns = columns;
+        QueueParticipantRows();
+    }
+
+    private void QueueParticipantRows()
+    {
+        if (_participantLayoutQueued) return;
+        _participantLayoutQueued = DispatcherQueue.TryEnqueue(() =>
+        {
+            _participantLayoutQueued = false;
+            DesktopCatalogPosterRow.SyncRows(_participantRows, Participants.Items, _participantColumns, 0);
+        });
+    }
+
+    private void OnParticipantClick(object sender, RoutedEventArgs args)
+    {
+        if (sender is Button { Tag: ParticipantNameResult row }) _navigator.Navigate(typeof(PersonSearchResultPage), row);
     }
 
     private async void OnSearchQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
@@ -113,6 +181,7 @@ public sealed partial class GlobalSearchPage : Page
     {
         if (_syncing || !string.IsNullOrWhiteSpace(sender.Text)) return;
         ++_action;
+        if (InParticipantMode) { Participants.Clear(); return; }
         var wasLanding = ViewModel.IsLanding;
         ViewModel.ShowLanding();
         if (!wasLanding) _sectionMotion.Play(LandingScroll, backward: true);
@@ -165,6 +234,32 @@ public sealed partial class GlobalSearchPage : Page
     }
     private void OnAnimeCardClicked(object? sender, AnimeCardClickedEventArgs args)
         => _navigator.Navigate(typeof(AnimeDetailPage), args.Anime.ID);
+
+    private void OnParticipantAvatarLoaded(object sender, RoutedEventArgs args)
+    {
+        var image = (Image)sender;
+        BindParticipantAvatar(image, image.DataContext as ParticipantNameResult);
+    }
+
+    private void OnParticipantAvatarChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+        => BindParticipantAvatar((Image)sender, args.NewValue as ParticipantNameResult);
+
+    private static void BindParticipantAvatar(Image image, ParticipantNameResult? row)
+    {
+        var url = row?.AvatarUrl;
+        if (Equals(image.Tag, url)) return;
+        image.Tag = url;
+        SetSize(false);
+        if (string.IsNullOrEmpty(url)) ManagedImageLoader.Cancel(image);
+        else ManagedImageLoader.ConfigureAvatar(image, url, 120, state => SetSize(state == ManagedImageLoadState.Loaded));
+
+        void SetSize(bool visible)
+        {
+            image.Width = visible ? 120 : 0;
+            image.Height = visible ? 142 : 0;
+            image.Margin = visible ? new Thickness(0, 0, 0, 6) : default;
+        }
+    }
 
     private void OnLocalCoverLoaded(object sender, RoutedEventArgs args) => UpdateLocalCover((Image)sender);
     private void OnLocalCoverChanged(FrameworkElement sender, DataContextChangedEventArgs args)

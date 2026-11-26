@@ -1,4 +1,4 @@
-﻿using AniMeido.Contracts.Models;
+using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views.Controls;
 using AniMeido.Plugin.Base.ViewModels;
@@ -162,7 +162,6 @@ public sealed partial class AnimeDetailPage
         // 虚拟列在 Loaded 前就会测量终点。此时必须使用小卡的封面高度、标题和间距。
         card.ApplyAppearance();
         AutomationProperties.SetName(card, $"{role}：{anime.Title}");
-        ToolTipService.SetToolTip(card, anime.Title);
         if (!current) card.CardClicked += OnRelatedWorkClick;
         node.Children.Add(card);
         node.Tag = key;

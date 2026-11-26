@@ -517,7 +517,9 @@ namespace AniMeido.Plugin.Base.Services
                 foreach (var studio in (await dataSource.GetStudioAsync(seedId, ct)).Take(StudioCandidatesPerSeed))
                 {
                     // 制作人员里的公司还包括出版社、发行商，只认在这部作品里负责动画制作的那一家。
-                    var works = await dataSource.GetPersonWorksAsync(studio.ID, ct);
+                    var works = PersonalAnimeDataSource.GetMetadataSource(dataSource) is { } metadata
+                        ? await metadata.GetStudioWorksAsync(studio.ID, ct)
+                        : await dataSource.GetPersonWorksAsync(studio.ID, ct);
                     if (!works.Any(work => work.ID == seedId && IsAnimationProduction(work.Staff)))
                         continue;
 

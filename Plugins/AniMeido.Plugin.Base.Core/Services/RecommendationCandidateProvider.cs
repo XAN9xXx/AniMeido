@@ -21,7 +21,7 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
         ILogger<RecommendationCandidateProvider> logger)
     {
         // 发现型推荐使用公共作品身份；个人记录适配器为旧记录保留原 ID。
-        _dataSource = dataSource is PersonalAnimeDataSource personal ? personal.RecommendationSource : dataSource;
+        _dataSource = PersonalAnimeDataSource.GetMetadataSource(dataSource) ?? dataSource;
         _logger = logger;
     }
 
@@ -238,7 +238,9 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
                     else if (int.TryParse(cursor.Source.Feature.Key, out var personId))
                     {
                         var works = await WithNetworkGateAsync(
-                            ct => _dataSource.GetPersonWorksAsync(personId, ct), token);
+                            ct => cursor.Source.Feature.Kind == RecommendationFeatureKind.Studio && _dataSource is MetadataDataSource metadata
+                                ? metadata.GetStudioWorksAsync(personId, ct)
+                                : _dataSource.GetPersonWorksAsync(personId, ct), token);
                         foreach (var work in works)
                             round.Add(new Anime(work.ID, work.Title, null, [], null,
                                 work.CoverURL, string.Empty, 0, 0), cursor.Source);

@@ -51,7 +51,11 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
                 if (local is null)
                 {
                     var controls = UnoVisualEvidence.Descendants(music).ToArray();
-                    var expander = Assert.Single(controls.OfType<Expander>(), e => e.Visibility == Visibility.Visible);
+                    var expanders = controls.OfType<Expander>().Where(e => e.Visibility == Visibility.Visible).ToArray();
+                    Assert.Equal(3, expanders.Length);
+                    var singers = Assert.Single(expanders, e => Equals(e.Header, "专辑署名"));
+                    var expander = Assert.Single(expanders, e => Equals(e.Header, "专辑署名 · 曲目（1 首）"));
+                    Assert.Single(expanders, e => Equals(e.Header, "曲目（1 首）"));
                     Assert.False(expander.IsExpanded);
                     var body = (ScrollViewer)page.FindName("ContentScrollViewer");
                     body.ChangeView(null, body.ScrollableHeight, null, true);
@@ -65,6 +69,17 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
                         Assert.False(string.IsNullOrEmpty(field.SelectedText), text);
                         Assert.False(expander.IsExpanded);
                     }
+                    singers.StartBringIntoView();
+                    singers.IsExpanded = true;
+                    await UnoVisualEvidence.WaitForAsync(() =>
+                    {
+                        root.UpdateLayout();
+                        return UnoVisualEvidence.Descendants(singers).OfType<TextBlock>().Any(t => t.Text == "演唱：甲、乙" && t.IsTextSelectionEnabled);
+                    });
+                    var credit = UnoVisualEvidence.Descendants(singers).OfType<TextBlock>().Single(t => t.Text == "演唱：甲、乙");
+                    mouse.DragAcross(credit, 1, 32);
+                    Assert.False(string.IsNullOrEmpty(credit.SelectedText));
+                    singers.IsExpanded = false;
                     expander.StartBringIntoView();
                     expander.IsExpanded = true;
                     await UnoVisualEvidence.WaitForAsync(() =>
@@ -72,6 +87,7 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
                         root.UpdateLayout();
                         return UnoVisualEvidence.Descendants(expander).OfType<TextBlock>().Any(t => t.Text.Contains("Blue whistle"));
                     });
+                    Assert.Contains(UnoVisualEvidence.Descendants(expander).OfType<TextBlock>(), t => t.Text == "作曲：丙" && t.IsTextSelectionEnabled);
                     expander.IsExpanded = false;
                     Assert.False(expander.IsExpanded);
                     var link = Assert.Single(controls.OfType<HyperlinkButton>());
@@ -549,7 +565,7 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var body = request.RequestUri!.AbsolutePath.EndsWith("/15634", StringComparison.Ordinal)
-                ? """{"data":{"id":15634,"relatedWorks":[{"id":2,"relation":"sequel","title":"第二季"},{"id":3,"relation":"prequel","title":"前篇"},{"id":4,"relation":"side-story","title":"番外一"},{"id":5,"relation":"side-story","title":"番外二"}],"musicReleases":[{"relation":"opening","title":"勇者","releaseDate":"2023-12"},{"relation":"ending","title":"Anytime Anywhere"},{"relation":"soundtrack","title":"原声专辑","tracks":[{"title":"Blue whistle","disc":1,"position":2}],"listenLinks":[{"platform":"spotify","url":"https://open.spotify.com/album/4jNxD5LWmUuwF72qG8Ekfx"},{"platform":"spotify","url":"https://example.org/not-music"}]}]}}"""
+                ? """{"data":{"id":15634,"relatedWorks":[{"id":2,"relation":"sequel","title":"第二季"},{"id":3,"relation":"prequel","title":"前篇"},{"id":4,"relation":"side-story","title":"番外一"},{"id":5,"relation":"side-story","title":"番外二"}],"musicReleases":[{"relation":"opening","title":"勇者","releaseDate":"2023-12"},{"relation":"ending","title":"Anytime Anywhere","credits":[{"role":"artist","label":"演唱","names":["甲","乙"]}]},{"relation":"soundtrack","title":"器乐集","tracks":[{"title":"Instrumental"}]},{"relation":"soundtrack","title":"原声专辑","credits":[{"role":"composer","label":"作曲","names":["丙"]}],"tracks":[{"title":"Blue whistle","disc":1,"position":2}],"listenLinks":[{"platform":"spotify","url":"https://open.spotify.com/album/4jNxD5LWmUuwF72qG8Ekfx"},{"platform":"spotify","url":"https://example.org/not-music"}]}]}}"""
                 : """{"data":{"id":1}}""";
             if (request.RequestUri.AbsolutePath == "/v1/works/800")
                 body = """{"data":{"id":800,"relatedWorks":[{"id":801,"relation":"sequel","title":"剧场版"}]}}""";

@@ -363,7 +363,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             SummaryText = HasSearched && !_remoteSearchPending && !IsSearching
                 ? SearchBrowse.Summary(_searchPage?.Complete == true ? ordered.Count : _total, shown.Count) : "";
             if (_searchPage?.IsOffline == true)
-                SummaryText += $" · 离线结果（{_searchPage.FetchedAt:yyyy-MM-dd HH:mm}）";
+                SummaryText += $"，离线结果（{_searchPage.FetchedAt:yyyy-MM-dd HH:mm}）";
             UpdateCanLoadMore();
             HasNoResults = HasSearched && !_remoteSearchPending && !IsSearching && !IsError && Results.Count == 0;
             EmptyText = _loaded.Count == 0 ? $"没有找到与“{Query}”相关的番剧" : "当前筛选下没有作品";

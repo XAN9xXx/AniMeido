@@ -45,4 +45,11 @@ internal static class MetadataCalendar
     internal static string Date(TimeProvider time) => Today(time).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 
+public sealed record ParticipantNameResult(int Id, string Name, string Alias, string? AvatarUrl)
+{
+    public bool HasAlias => !string.IsNullOrWhiteSpace(Alias);
+}
+
+internal sealed record ParticipantNamePage(List<ParticipantNameResult> Items, int NextOffset, int Total, SearchContext Context);
+
 internal sealed record KeywordSearchPage(MetadataSearchPage Raw, IReadOnlyList<Anime> Items);

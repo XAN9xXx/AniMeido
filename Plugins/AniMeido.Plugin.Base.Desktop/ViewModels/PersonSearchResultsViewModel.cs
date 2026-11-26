@@ -17,7 +17,15 @@ public sealed partial class PersonSearchResultsViewModel(
     private const int DetailBatchSize = 4;
     private readonly ILogger _logger = logger;
     private readonly PanelLoadState _load = new();
+    private readonly PanelLoadState _albumLoad = new();
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAlbums))]
+    private IReadOnlyList<ParticipantAlbum> _albums = [];
+    public bool HasAlbums => Albums.Count > 0;
+    [ObservableProperty]
+    private bool _albumLoadFailed;
     private int? _personId;
+    private bool _allCredits;
     private List<PersonWork>? _works;
     private int _processedCount;
     private HashSet<int> _blocked = [];
@@ -35,27 +43,53 @@ public sealed partial class PersonSearchResultsViewModel(
     [ObservableProperty]
     private bool _isLoading;
 
-    public Task LoadAsync(int personId, string personName)
+    public Task LoadAsync(int personId, string personName, bool allCredits = false)
     {
         _load.Invalidate();
+        _albumLoad.Invalidate();
+        Albums = [];
+        AlbumLoadFailed = false;
         _personId = personId;
         _works = null;
         _processedCount = 0;
         _blocked = [];
         Results.Clear();
         ResultText = "";
-        Title = $"声优作品：{personName}";
-        return EnsureLoadedAsync();
+        _allCredits = allCredits;
+        Title = allCredits ? $"参与作品：{personName}" : $"声优作品：{personName}";
+        return Task.WhenAll(EnsureLoadedAsync(), LoadAlbumsAsync());
     }
 
     public void CancelLoad()
     {
         _load.CancelInflight();
+        _albumLoad.CancelInflight();
         IsLoading = false;
     }
 
     public Task ResumeAsync()
-        => _load.IsLoading ? EnsureLoadedAsync() : ResumeCoreAsync();
+        => Task.WhenAll(_load.IsLoading ? EnsureLoadedAsync() : ResumeCoreAsync(), LoadAlbumsAsync());
+
+    internal async Task LoadAlbumsAsync()
+    {
+        if (!_allCredits || _personId is not { } id || PersonalAnimeDataSource.GetMetadataSource(dataSource) is not { } metadata)
+            return;
+        var task = _albumLoad.EnsureAsync(async (version, ct) =>
+        {
+            AlbumLoadFailed = false;
+            var result = await metadata.GetParticipantAlbumsAsync(id, ct);
+            if (_albumLoad.IsCurrent(version, ct)) Albums = result;
+        }, default);
+        var generation = _albumLoad.Generation;
+        try { await task; }
+        catch (OperationCanceledException) { }
+        catch (MetadataServiceException ex) when (generation == _albumLoad.Generation)
+        {
+            _logger.LogWarning(ex, "Could not load album credits for participant {Id}", id);
+            AlbumLoadFailed = true;
+        }
+        catch (MetadataServiceException) when (generation != _albumLoad.Generation) { }
+    }
 
     private async Task ResumeCoreAsync()
     {
@@ -106,7 +140,9 @@ public sealed partial class PersonSearchResultsViewModel(
             token.ThrowIfCancellationRequested();
             if (_works is null)
             {
-                var works = await dataSource.GetPersonWorksAsync(personId, token);
+                var works = _allCredits && PersonalAnimeDataSource.GetMetadataSource(dataSource) is { } metadata
+                    ? await metadata.GetParticipantCreditsAsync(personId, token)
+                    : await dataSource.GetPersonWorksAsync(personId, token);
                 if (!_load.IsCurrent(generation, token))
                     return;
 
@@ -123,6 +159,17 @@ public sealed partial class PersonSearchResultsViewModel(
             }
 
             IsLoading = false;
+            if (_allCredits)
+            {
+                // 关系接口已返回卡片所需资料。大型制作方无需再逐部请求详情。
+                foreach (var work in _works.Skip(_processedCount))
+                {
+                    if (!_blocked.Contains(work.ID))
+                        Results.Add(new Anime(work.ID, work.Title, null, [], work.AirDate, work.CoverURL,
+                            "", work.AirDate?.Year ?? 0, work.AirDate?.Month ?? 0, Score: work.Score));
+                }
+                _processedCount = _works.Count;
+            }
             ResultText = $"正在加载 {_processedCount}/{_works.Count} 部作品";
             while (_processedCount < _works.Count)
             {
@@ -147,7 +194,8 @@ public sealed partial class PersonSearchResultsViewModel(
 
             ResultText = Results.Count == 0
                 ? "未找到相关作品"
-                : $"参与 {_works.Count} 部作品 · 显示 {Results.Count} 部";
+                : Results.Count == _works.Count ? $"参与 {_works.Count} 部作品"
+                : $"参与 {_works.Count} 部作品，显示 {Results.Count} 部";
         }
         catch (Exception ex) when (ex is HttpRequestException or MetadataServiceException or JsonException)
         {
