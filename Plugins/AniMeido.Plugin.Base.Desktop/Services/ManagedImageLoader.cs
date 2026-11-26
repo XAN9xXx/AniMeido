@@ -36,13 +36,14 @@ internal static class ManagedImageLoader
     public static void ConfigureAvatar(
         Image image,
         string? url,
-        double logicalWidth)
+        double logicalWidth,
+        Action<ManagedImageLoadState>? stateChanged = null)
         => GetState(image).Configure(new ImageRequest(
             ImageRequestKind.Avatar,
             0,
             url,
             logicalWidth,
-            null));
+            stateChanged));
 
     public static void ConfigureLocal(
         Image image,

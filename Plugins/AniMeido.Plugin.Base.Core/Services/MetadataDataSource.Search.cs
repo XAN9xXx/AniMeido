@@ -7,6 +7,23 @@ namespace AniMeido.Plugin.Base.Services;
 
 public sealed partial class MetadataDataSource
 {
+    internal async Task<ParticipantNamePage> SearchParticipantsAsync(string query, int offset, SearchContext? expected, CancellationToken ct)
+    {
+        var page = await SendJsonAsync<MetadataSearchPage>(
+            $"/v1/search?type=participant&q={Uri.EscapeDataString(query)}&offset={offset}&limit={PageSize}", ct, new()).ConfigureAwait(false);
+        if (expected is not null && expected != page.Context)
+            throw MetadataServiceException.SearchFailure("search_context_changed", "资料已更新，请重新搜索。");
+        if (page.Items.Count == 0 && offset < page.Total)
+            throw new MetadataServiceException("资料服务未返回下一页，请重试。");
+        var items = page.Items.Where(i => i.Id > 0).Select(i =>
+        {
+            var name = i.MainNames.Values.Any(s => !string.IsNullOrWhiteSpace(s)) ? EntityName(i.MainNames) : i.MatchedName;
+            return new ParticipantNameResult(i.Id, name, i.MatchedName == name ? "" : i.MatchedName,
+                ImageUrl("participant", i.Id, "avatar", false));
+        }).ToList();
+        return new(items, offset + page.Items.Count, page.Total, page.Context);
+    }
+
     internal async Task<KeywordSearchPage> SearchPageAsync(string keyword, int offset, string? format, bool complete,
         bool includeLowVotes, SearchContext? expected, CancellationToken ct, bool forceRefresh = false)
     {

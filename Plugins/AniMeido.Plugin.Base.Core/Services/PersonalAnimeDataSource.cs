@@ -9,7 +9,10 @@ internal sealed class PersonalAnimeDataSource(
     MetadataDataSource remote,
     SqliteConnectionFactory db) : IAnimeDataSource, IMetadataCacheScope
 {
-    internal MetadataDataSource RecommendationSource => remote;
+    internal static MetadataDataSource? GetMetadataSource(IAnimeDataSource source) =>
+        source is PersonalAnimeDataSource personal ? personal.Remote : source as MetadataDataSource;
+
+    private MetadataDataSource Remote => remote;
 
     MetadataCacheStamp IMetadataCacheScope.CacheStamp => ((IMetadataCacheScope)remote).CacheStamp;
 

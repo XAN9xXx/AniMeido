@@ -15,11 +15,13 @@ namespace AniMeido.Plugin.Base.ViewModels
         public string Label => $"{Role}：{Title}";
     }
     public sealed record MusicListenLink(string Label, Uri Address);
-    public sealed record MusicReleaseRow(string Title, string? ReleaseDate, string[] Tracks, MusicListenLink[] Links)
+    public sealed record MusicReleaseRow(string Title, string? ReleaseDate, string[] Tracks, MusicListenLink[] Links, string[] Credits)
     {
-        public bool HasTracks => Tracks.Length > 0;
-        public string TrackListLabel => $"曲目（{Tracks.Length} 首）";
-        public string TrackListName => $"{Title}，{TrackListLabel}";
+        public bool HasDetails => Credits.Length > 0 || Tracks.Length > 0;
+        public bool HasCreditsAndTracks => Credits.Length > 0 && Tracks.Length > 0;
+        public string DetailsLabel => Tracks.Length == 0 ? "专辑署名"
+            : (Credits.Length > 0 ? "专辑署名 · " : "") + $"曲目（{Tracks.Length} 首）";
+        public string DetailsName => $"{Title}，{DetailsLabel}";
         public bool HasDate => !string.IsNullOrWhiteSpace(ReleaseDate);
 
         internal static MusicReleaseRow From(MetadataMusicRelease release)
@@ -44,7 +46,11 @@ namespace AniMeido.Plugin.Base.ViewModels
                 };
                 if (platform != null) links.Add(new($"在 {platform} 收听", uri));
             }
-            return new(release.Title, release.ReleaseDate, lines, links.Distinct().ToArray());
+            var credits = (from credit in release.Credits ?? []
+                           let names = string.Join("、", (credit.Names ?? []).Where(n => !string.IsNullOrWhiteSpace(n)))
+                           where names.Length > 0 && !string.IsNullOrWhiteSpace(credit.Label)
+                           select $"{credit.Label}：{names}").ToArray();
+            return new(release.Title, release.ReleaseDate, lines, links.Distinct().ToArray(), credits);
         }
     }
     public sealed record MusicReleaseGroup(string Code, string Label, IReadOnlyList<MusicReleaseRow> Releases);

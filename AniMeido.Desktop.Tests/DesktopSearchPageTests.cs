@@ -23,6 +23,54 @@ public sealed class DesktopSearchPageTests
     [InlineData(DesktopVisualStyle.Fluent10)]
     [InlineData(DesktopVisualStyle.Fluent11)]
     [InlineData(DesktopVisualStyle.Paper)]
+    public Task ParticipantCardsWrapWithCaptionsBelowArtAndCompactMissingArt(DesktopVisualStyle visual)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await SearchFixture.CreateAsync(new SearchSource());
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Dark" });
+            await using var theme = new ThemeService(settings);
+            await theme.InitializeThemeAsync(root);
+            using var art = new DesktopManagedImageLifetimeTests.CachedImage(true, 96, 64);
+            var page = fixture.SearchPage();
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                ((ComboBox)page.FindName("SearchKind")).SelectedIndex = 1;
+                page.Participants.Items.Add(new(1, "有图", "", art.Url));
+                page.Participants.Items.Add(new(2, "无图", "", null));
+                var host = (Grid)page.FindName("ParticipantHost");
+                Button? Card(int id) => Children<Button>(host).FirstOrDefault(b => b.Tag is ParticipantNameResult p && p.Id == id);
+                Image Avatar(Button card) => Children<Image>(card).Single(i => i.Name == "ParticipantAvatar");
+                double Top(FrameworkElement e) => e.TransformToVisual(host).TransformPoint(default).Y;
+                double Left(FrameworkElement e) => e.TransformToVisual(host).TransformPoint(default).X;
+                await UnoVisualEvidence.WaitForAsync(() => Card(2) is not null && Card(1) is { } card && Avatar(card).ActualWidth > 0);
+                var portrait = Card(1)!;
+                var plain = Card(2)!;
+                foreach (var button in new[] { portrait, plain })
+                {
+                    Assert.Contains(Children<FontIcon>(button), icon => icon.Glyph == "\uE76C" && icon.ActualWidth > 0);
+                    Assert.True(button.UseSystemFocusVisuals);
+                }
+                var image = Avatar(portrait);
+                var bitmap = Assert.IsType<Microsoft.UI.Xaml.Media.Imaging.BitmapImage>(image.Source);
+                Assert.Equal(new Uri(art.Path), bitmap.UriSource);
+                Assert.True(Top(Children<TextBlock>(portrait).Single(b => b.Text == "有图")) >= Top(image) + image.ActualHeight);
+                Assert.True(portrait.ActualHeight > portrait.ActualWidth);
+                Assert.True(Left(plain) >= Left(portrait) + portrait.ActualWidth);
+                Assert.True(plain.ActualHeight < portrait.ActualHeight / 2);
+                Assert.Equal(0, Avatar(plain).ActualWidth);
+                host.Width = portrait.ActualWidth + 25;
+                await UnoVisualEvidence.WaitForAsync(() => Card(1) is { } first && Card(2) is { } second && Top(second) >= Top(first) + first.ActualHeight);
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    [InlineData(DesktopVisualStyle.Paper)]
     public Task SearchFormAndLandingHaveVisibleWidthAndTheButtonSubmits(DesktopVisualStyle visual)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
@@ -46,6 +94,15 @@ public sealed class DesktopSearchPageTests
                 Assert.True(box.ActualWidth > 200, $"搜索框宽度为 {box.ActualWidth}");
                 Assert.True(Assert.Single(Children<TextBox>(box)).ActualWidth > 200);
                 Assert.True(((FrameworkElement)((ScrollViewer)page.FindName("LandingScroll")).Content).ActualWidth > 200);
+                var scope = (ComboBox)page.FindName("SearchKind");
+                Assert.Equal("人物与制作方", ((ComboBoxItem)scope.Items[1]).Content);
+                Assert.Equal(0, scope.SelectedIndex);
+                scope.SelectedIndex = 1;
+                Assert.Equal(Visibility.Visible, ((Grid)page.FindName("ParticipantHost")).Visibility);
+                Assert.Equal(Visibility.Collapsed, ((Grid)page.FindName("WorkHost")).Visibility);
+                await page.SearchAsync("人物");
+                Assert.Empty(queries);
+                scope.SelectedIndex = 0;
                 box.Text = "合成作品";
                 DesktopTodayRecommendationPageTests.Invoke(Children<Button>(page).Single(button => button.Content as string == "搜索"));
                 var deadline = DateTime.UtcNow.AddSeconds(5);

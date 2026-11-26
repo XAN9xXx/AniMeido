@@ -23,6 +23,7 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
     private readonly ObservableCollection<DesktopPersonRow> _rows = [];
     private IDisposable? _dropHost;
     private int? _personId;
+    private bool _allCredits;
     private int _visit;
     private int _columns = 1;
     private double _scrollOffset;
@@ -49,8 +50,17 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
 
     public Task OnNavigatedToAsync(object? parameter)
     {
-        if (parameter is not (int personId, string personName)) return Task.CompletedTask;
-        if (_personId == personId) return PendingActivation;
+        var allCredits = parameter is ParticipantNameResult;
+        var target = parameter switch
+        {
+            ParticipantNameResult row => (row.Id, row.Name),
+            ValueTuple<int, string> actor => actor,
+            _ => default,
+        };
+        var (personId, personName) = target;
+        if (personId <= 0 || personName is null) return Task.CompletedTask;
+        if (_personId == personId && _allCredits == allCredits) return PendingActivation;
+        _allCredits = allCredits;
         ++_visit;
         ViewModel.CancelLoad();
         LoadSurface.Reset();
@@ -59,7 +69,7 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
         _scrollOffset = 0;
         _restoreScroll = true;
         _rows.Clear();
-        PendingActivation = ObserveAsync(() => ViewModel.LoadAsync(personId, personName));
+        PendingActivation = ObserveAsync(() => ViewModel.LoadAsync(personId, personName, allCredits));
         return PendingActivation;
     }
 
@@ -114,6 +124,8 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
         }
     }
 
+    private async void OnRetryAlbums(object sender, RoutedEventArgs args) => await ViewModel.LoadAlbumsAsync();
+
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args) => UpdatePresentation();
     private void UpdatePresentation()
     {
@@ -154,7 +166,7 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
         if (_personId is not null && (_rows.Count > 0 || _readCompleted))
         {
             LoadSurface.SetPlaceholder(false);
-            LoadSurface.Present(_rows.Count > 0 ? ResultScroller : ResultCount);
+            LoadSurface.Present(_rows.Count > 0 || ViewModel.HasAlbums || ViewModel.AlbumLoadFailed ? ResultScroller : ResultCount);
         }
     }
     private void OnResultViewChanged(object sender, ScrollViewerViewChangedEventArgs args)

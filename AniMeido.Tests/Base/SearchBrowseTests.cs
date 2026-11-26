@@ -63,7 +63,7 @@ public sealed class SearchBrowseTests
     }
 
     [Theory]
-    [InlineData(128, 40, "共 128 部 · 已加载 40 部")]
+    [InlineData(128, 40, "共 128 部，已加载 40 部")]
     [InlineData(12, 12, "共 12 部")]
     public void Summary_ShowsLoadedCountUntilAllLoaded(int total, int loaded, string expected)
         => Assert.Equal(expected, SearchBrowse.Summary(total, loaded));

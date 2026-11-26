@@ -167,15 +167,26 @@
                                                         <TextBlock Text="{x:Bind ReleaseDate}" Margin="0,3,0,0" IsTextSelectionEnabled="True"
                                                                    Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(HasDate)}" Style="{StaticResource DesktopDataTextStyle}"/>
                                                         <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Stretch" Margin="0,6,0,0"
-                                                                  Header="{x:Bind TrackListLabel}" AutomationProperties.Name="{x:Bind TrackListName}"
-                                                                  Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(HasTracks)}">
-                                                            <ItemsControl ItemsSource="{x:Bind Tracks}">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="x:String">
-                                                                        <TextBlock Text="{Binding}" Margin="0,4" TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource DesktopControlTextStyle}"/>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
+                                                                  Header="{x:Bind DetailsLabel}" AutomationProperties.Name="{x:Bind DetailsName}"
+                                                                  Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(HasDetails)}">
+                                                            <StackPanel>
+                                                                <ItemsControl ItemsSource="{x:Bind Credits}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="x:String">
+                                                                            <TextBlock Text="{Binding}" Margin="0,4" TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource DesktopControlTextStyle}"/>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                                <TextBlock Text="曲目" Margin="0,8,0,2" Style="{StaticResource DesktopEmphasisTextStyle}"
+                                                                           Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(HasCreditsAndTracks)}"/>
+                                                                <ItemsControl ItemsSource="{x:Bind Tracks}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="x:String">
+                                                                            <TextBlock Text="{Binding}" Margin="0,4" TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource DesktopControlTextStyle}"/>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </StackPanel>
                                                         </Expander>
                                                         <ItemsControl ItemsSource="{x:Bind Links}">
                                                             <ItemsControl.ItemTemplate>

@@ -315,9 +315,47 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         if (personId <= 0) return [];
         var response = await CachedAsync($"metadata:person-works:{personId}", TimeSpan.FromDays(7), false,
             readBudget => FetchPagesAsync<MetadataPersonWork>($"/v1/participants/{personId}/works", ct, readBudget), ct).ConfigureAwait(false);
-        var roles = response.Items.Any(i => i.Role is not null)
+        return await MapPersonWorksAsync(response.Items, ct).ConfigureAwait(false);
+    }
+
+    internal async Task<List<PersonWork>> GetStudioWorksAsync(int studioId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (studioId <= 0) return [];
+        var response = await CachedAsync($"metadata:studio-works:{studioId}", TimeSpan.FromDays(7), false,
+            budget => FetchPagesAsync<MetadataPersonWork>($"/v1/participants/{studioId}/works?relation=staff", ct, budget), ct).ConfigureAwait(false);
+        // 反查和详情使用同一组制作方职务；只做片头动画的公司不算整部作品的制作方。
+        var items = response.Items.Where(i => i.Role is not null && StudioRoles.Contains(i.Role)).ToList();
+        return await MapPersonWorksAsync(items, ct).ConfigureAwait(false);
+    }
+
+    internal async Task<IReadOnlyList<ParticipantAlbum>> GetParticipantAlbumsAsync(int id, CancellationToken ct)
+    {
+        var page = await CachedAsync($"metadata:participant-albums:{id}", TimeSpan.FromDays(7), false,
+            budget => FetchPagesAsync<ParticipantAlbum>($"/v1/participants/{id}/albums", ct, budget), ct).ConfigureAwait(false);
+        return page.Items;
+    }
+
+    internal async Task<List<PersonWork>> GetParticipantCreditsAsync(int personId, CancellationToken ct)
+    {
+        var response = await CachedAsync($"metadata:participant-credits:{personId}", TimeSpan.FromDays(7), false, async budget =>
+        {
+            var path = $"/v1/participants/{personId}/works?relation=";
+            var cv = await FetchPagesAsync<MetadataPersonWork>(path + "cv", ct, budget).ConfigureAwait(false);
+            var staff = await FetchPagesAsync<MetadataPersonWork>(path + "staff", ct, budget).ConfigureAwait(false);
+            if (cv.DataVersion != staff.DataVersion) throw new MetadataServiceException("资料已更新，请重试。");
+            cv.Items.AddRange(staff.Items);
+            cv.Total = cv.Items.Count;
+            return cv;
+        }, ct).ConfigureAwait(false);
+        return await MapPersonWorksAsync(response.Items, ct).ConfigureAwait(false);
+    }
+
+    private async Task<List<PersonWork>> MapPersonWorksAsync(IReadOnlyList<MetadataPersonWork> items, CancellationToken ct)
+    {
+        var roles = items.Any(i => i.Role is not null)
             ? (await VocabAsync("staff_role", ct).ConfigureAwait(false)).Items : [];
-        return response.Items.Where(i => i.Work.Id > 0).GroupBy(i => i.Work.Id).Select(group =>
+        return items.Where(i => i.Work.Id > 0).GroupBy(i => i.Work.Id).Select(group =>
         {
             var work = group.First().Work;
             var staff = group.Select(i => i.Role is null && i.Character is not null ? "配音"
