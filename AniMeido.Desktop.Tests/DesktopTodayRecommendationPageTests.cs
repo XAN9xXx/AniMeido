@@ -716,13 +716,13 @@ public sealed class DesktopTodayRecommendationPageTests
                 NullLogger<ManagementPage>.Instance);
         }
 
-        internal AnimeDetailPage Details(Source source)
+        internal AnimeDetailPage Details(Source source, HttpClient? detailClient = null)
             => new(source, new TrackingService(Factory), new SavedTagService(Factory), new BrowseHistoryService(Factory),
-                Navigation, new ArchiveService(Factory), [], CreateRatingSource(), NullLogger<AnimeDetailPage>.Instance);
+                Navigation, new ArchiveService(Factory), [], CreateRatingSource(detailClient), NullLogger<AnimeDetailPage>.Instance);
 
-        internal MetadataDataSource CreateRatingSource()
+        internal MetadataDataSource CreateRatingSource(HttpClient? detailClient = null)
         {
-            var client = new HttpClient(new RatingHandler()) { BaseAddress = new Uri("https://api.animeido.com:38443") };
+            var client = detailClient ?? new HttpClient(new RatingHandler()) { BaseAddress = new Uri("https://api.animeido.com:38443") };
             _registrations.Add(client);
             return (MetadataDataSource)Activator.CreateInstance(typeof(MetadataDataSource),
                 BindingFlags.Instance | BindingFlags.NonPublic, null,

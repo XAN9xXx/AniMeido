@@ -1,4 +1,4 @@
-﻿using AniMeido.Plugin.Base.Exceptions;
+using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Extensions.Logging;
@@ -81,7 +81,7 @@ public sealed partial class MetadataDataSourceTests
         Assert.Equal("/v1/works/42", Assert.Single(handler.GetPaths));
         var entry = Assert.Single(log.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
-        Assert.Contains("leaving rating block hidden", entry.Message);
+        Assert.Contains("Supplementary work details unavailable for 42", entry.Message);
         var error = Assert.IsType<MetadataServiceException>(entry.Error);
         Assert.Same(failure, error.InnerException);
     }

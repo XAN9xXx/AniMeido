@@ -14,6 +14,74 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopMineDetailPageTests
 {
+    [Theory]
+    [InlineData(720)]
+    [InlineData(1140)]
+    public Task MusicIsLastBelowTheCastAndDisappearsWhenTheNextWorkHasNone(int width)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var local = Environment.GetEnvironmentVariable("ANIMEIDO_TEST_MUSIC_API");
+            var client = local == null ? new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") }
+                : new HttpClient { BaseAddress = new Uri(local) };
+            Assert.True(client.BaseAddress!.IsLoopback);
+            var page = fixture.Details(new Source(), client);
+            page.Width = width;
+            await page.OnNavigatedToAsync(15634);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation;
+                root.UpdateLayout();
+                var music = Assert.IsType<StackPanel>(page.FindName("MusicSection"));
+                Assert.Equal(Visibility.Visible, music.Visibility);
+                var cast = (StackPanel)page.FindName("CharacterSection");
+                var parent = Assert.IsType<StackPanel>(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(music));
+                Assert.Same(cast, parent.Children.First());
+                Assert.Same(music, parent.Children.Last());
+                var labels = UnoVisualEvidence.Descendants(music).OfType<TextBlock>().Select(x => x.Text).ToList();
+                Assert.Contains("勇者", labels);
+                Assert.True(labels.IndexOf("片头曲") >= 0 && labels.IndexOf("片头曲") < labels.IndexOf("片尾曲")
+                    && labels.IndexOf("片尾曲") < labels.IndexOf("原声带"));
+                if (local is null)
+                {
+                    var controls = UnoVisualEvidence.Descendants(music).ToArray();
+                    var expander = Assert.Single(controls.OfType<Expander>(), e => e.Visibility == Visibility.Visible);
+                    Assert.False(expander.IsExpanded);
+                    expander.StartBringIntoView();
+                    expander.IsExpanded = true;
+                    await UnoVisualEvidence.WaitForAsync(() =>
+                    {
+                        root.UpdateLayout();
+                        return UnoVisualEvidence.Descendants(expander).OfType<TextBlock>().Any(t => t.Text.Contains("Blue whistle"));
+                    });
+                    expander.IsExpanded = false;
+                    Assert.False(expander.IsExpanded);
+                    var link = Assert.Single(controls.OfType<HyperlinkButton>());
+                    Assert.Equal("在 Spotify 收听", link.Content);
+                    Assert.Equal("https://open.spotify.com/album/4jNxD5LWmUuwF72qG8Ekfx", link.NavigateUri.AbsoluteUri);
+                }
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+                await UnoVisualEvidence.CaptureAsync(page, "detail-music", $"music-{width}");
+                await page.OnNavigatedToAsync(1);
+                Assert.Equal(Visibility.Collapsed, music.Visibility);
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    private sealed class MusicResponses : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.RequestUri!.AbsolutePath.EndsWith("/15634", StringComparison.Ordinal)
+                ? """{"data":{"id":15634,"musicReleases":[{"relation":"opening","title":"勇者","releaseDate":"2023-12"},{"relation":"ending","title":"Anytime Anywhere"},{"relation":"soundtrack","title":"原声专辑","tracks":[{"title":"Blue whistle","disc":1,"position":2}],"listenLinks":[{"platform":"spotify","url":"https://open.spotify.com/album/4jNxD5LWmUuwF72qG8Ekfx"},{"platform":"spotify","url":"https://example.org/not-music"}]}]}}"""
+                : """{"data":{"id":1}}""";
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) };
+            response.Headers.Add("X-Data-Version", "fixture-v1");
+            return Task.FromResult(response);
+        }
+    }
+
     [Fact]
     public Task MineMovesTheSelectedStatusOrTagsAfterItsRead()
         => UnoHeadlessTestHost.RunAsync(async root =>

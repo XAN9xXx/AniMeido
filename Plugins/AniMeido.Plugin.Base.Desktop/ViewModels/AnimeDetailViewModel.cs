@@ -10,6 +10,39 @@ using Microsoft.Extensions.Logging;
 
 namespace AniMeido.Plugin.Base.ViewModels
 {
+    public sealed record MusicListenLink(string Label, Uri Address);
+    public sealed record MusicReleaseRow(string Title, string? ReleaseDate, string[] Tracks, MusicListenLink[] Links)
+    {
+        public bool HasTracks => Tracks.Length > 0;
+        public bool TitleOnly => !HasTracks;
+
+        internal static MusicReleaseRow From(MetadataMusicRelease release)
+        {
+            var tracks = (release.Tracks ?? []).Where(t => !string.IsNullOrWhiteSpace(t.Title)).ToArray();
+            var multiDisc = tracks.Select(t => t.Disc ?? 1).Distinct().Count() > 1;
+            var lines = tracks.Select(t => (multiDisc ? $"Disc {t.Disc ?? 1} · " : "")
+                + (t.Position is {} n ? FormattableString.Invariant($"{n:0.##}. ") : "") + t.Title).ToArray();
+            var links = new List<MusicListenLink>();
+            foreach (var link in release.ListenLinks ?? [])
+            {
+                if (!Uri.TryCreate(link.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https"
+                    || !uri.IsDefaultPort || uri.UserInfo.Length != 0) continue;
+                var platform = (link.Platform, uri.IdnHost) switch
+                {
+                    ("apple-music", "music.apple.com") => "Apple Music",
+                    ("spotify", "open.spotify.com") => "Spotify",
+                    ("qq-music", "y.qq.com") => "QQ音乐",
+                    ("netease", "music.163.com") => "网易云音乐",
+                    ("youtube-music", "music.youtube.com") => "YouTube Music",
+                    _ => null,
+                };
+                if (platform != null) links.Add(new($"在 {platform} 收听", uri));
+            }
+            return new(release.Title, release.ReleaseDate, lines, links.Distinct().ToArray());
+        }
+    }
+    public sealed record MusicReleaseGroup(string Label, IReadOnlyList<MusicReleaseRow> Releases);
+
     public partial class AnimeDetailViewModel : ObservableObject
     {
         [ObservableProperty]
@@ -50,6 +83,11 @@ namespace AniMeido.Plugin.Base.ViewModels
         private string _compositeSampleNotice = "";
 
         public bool HasRatingData => RatingRows.Count > 0;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasMusic))]
+        private IReadOnlyList<MusicReleaseGroup> _musicGroups = [];
+        public bool HasMusic => MusicGroups.Count > 0;
 
         public string DescriptionText => AnimeDetail switch
         {
@@ -116,6 +154,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             StudiosText = null;
             RatingText = "";
             RatingRows = [];
+            MusicGroups = [];
             CompositeRatingText = "";
             CompositeSampleNotice = "";
             Characters.Clear();
@@ -144,7 +183,7 @@ namespace AniMeido.Plugin.Base.ViewModels
                 await Task.WhenAll(
                     LoadStudiosAsync(animeID, loadVersion, ct),
                     LoadCharactersAsync(animeID, loadVersion, ct),
-                    LoadRatingsAsync(animeDetail, loadVersion, ct)
+                    LoadPresentationDetailsAsync(animeDetail, loadVersion, ct)
                 );
                 if (!IsCurrentLoad(loadVersion, ct))
                 {
@@ -315,11 +354,16 @@ namespace AniMeido.Plugin.Base.ViewModels
             }
         }
 
-        private async Task LoadRatingsAsync(Anime anime, int loadVersion, CancellationToken ct)
+        private async Task LoadPresentationDetailsAsync(Anime anime, int loadVersion, CancellationToken ct)
         {
             if (PersonalAnimeDataSource.IsUnavailable(anime)) return;
-            var details = await _ratingSource.GetRatingDetailsAsync(anime.ID, ct);
+            var details = await _ratingSource.GetPresentationDetailsAsync(anime.ID, ct);
             if (!IsCurrentLoad(loadVersion, ct) || details is null) return;
+            MusicGroups = (from groupInfo in new[] { ("opening", "片头曲"), ("ending", "片尾曲"), ("soundtrack", "原声带") }
+                           let releases = details.MusicReleases.Where(r => r.Relation == groupInfo.Item1 && !string.IsNullOrWhiteSpace(r.Title))
+                               .Select(MusicReleaseRow.From).ToArray()
+                           where releases.Length > 0
+                           select new MusicReleaseGroup(groupInfo.Item2, releases)).ToArray();
             RatingRows = RatingPresentation.CreateRows(details.Ratings, details.AsOf);
             var result = CompositeRating.Calculate(details.Ratings, details.FirstDate, details.AsOf);
             CompositeRatingText = result is { } composite

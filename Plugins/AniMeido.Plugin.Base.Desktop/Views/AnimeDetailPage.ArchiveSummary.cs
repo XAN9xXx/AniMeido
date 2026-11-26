@@ -26,7 +26,7 @@ public sealed partial class AnimeDetailPage
         Microsoft.UI.Xaml.Controls.Grid.SetRow(TagsSection, wide ? 4 : 5);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(RatingsSection, wide ? 5 : 6);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(FactsSection, wide ? 6 : 7);
-        Microsoft.UI.Xaml.Controls.Grid.SetRow(CharacterSection, wide ? 7 : 8);
+        Microsoft.UI.Xaml.Controls.Grid.SetRow(DetailExtras, wide ? 7 : 8);
     }
 
     private DesktopPersonalArchiveSummaryReader _desktopArchiveSummary = null!;
