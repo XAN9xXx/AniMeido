@@ -18,22 +18,23 @@ public sealed partial class AccountPane : UserControl
     private bool _hasCredentials, _rejected, _login;
     private string _message = "";
 
+    internal AniMeido.Contracts.PersonalAnime.IPersonalAnimeDataGateway? PersonalData { private get; set; }
+    private bool _transferBusy;
+
     public AccountPane()
     {
         InitializeComponent();
         CollectionFilter.ItemsSource=AccountClient.CollectionFilters;
         CollectionFilter.SelectedIndex=0;
-        if (!AppDataRoots.IsIsolated)
-        {
-            _message="此预览包仅在独立验收窗口中开放连接。";
-            Render();
-            return;
-        }
         _account=new AccountClient(Http);
-        _store=new TokenStore(Path.Combine(AppDataRoots.Local,"AniMeido","Bangumi","account.bin"));
+        _store=new TokenStore(Path.Combine(AccountDirectory,"account.bin"));
         Render();
         Loaded+=OnLoaded;
     }
+
+    // 旧独立实例保留原目录；普通安装的 Local 已经含有 AniMeido 这一层。
+    private static string AccountDirectory=>AppDataRoots.IsIsolated
+        ? Path.Combine(AppDataRoots.Local,"AniMeido","Bangumi") : Path.Combine(AppDataRoots.Local,"Bangumi");
 
     private static HttpClient CreateHttp()
     {
@@ -87,9 +88,11 @@ public sealed partial class AccountPane : UserControl
         RetryIdentityAction.Visibility=Show(view.RetryIdentity);
         ConnectAction.Visibility=Show(view.Connect && _account!=null);
         ConnectAction.Content=_rejected ? "重新连接 Bangumi" : "连接 Bangumi";
+        TransferAction.Visibility=Show(PersonalData!=null && _profile?.AccountId>0 && !_rejected && _operation==null);
         BrowseAction.Visibility=Show(_profile!=null && !_rejected && _operation==null);
         ManageAction.Visibility=Show(view.Manage);
-        CancelAction.Visibility=Show(view.Cancel);
+        CancelAction.Visibility=Show(view.Cancel || _transferBusy);
+        CancelAction.Content=_transferBusy?"取消读取":"取消连接";
         Notice.Text=_message;
         Notice.Visibility=Show(_message.Length!=0);
     }
@@ -139,7 +142,7 @@ public sealed partial class AccountPane : UserControl
         catch(RelayAuthorizationException ex) { _message=ex.Message; }
         catch(HttpRequestException ex) when(ex.StatusCode==HttpStatusCode.Unauthorized)
         { _rejected=true; _message="Bangumi 未接受当前身份，请重新连接。"; }
-        catch(Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
+        catch(Exception ex) when (ex is InvalidDataException or HttpRequestException or IOException or UnauthorizedAccessException
             or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or KeyNotFoundException
             or InvalidOperationException or FormatException or ArgumentException or System.Net.Sockets.SocketException)
         { _message="未能完成连接，请检查网络和授权服务后重试。"; }

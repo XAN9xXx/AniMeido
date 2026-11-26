@@ -37,6 +37,13 @@
                     <Button x:Name="CancelAction" Content="取消连接" HorizontalAlignment="Center" Click="CancelClick"/>
                     <Button x:Name="RetryIdentityAction" Content="重试读取" Click="RetryIdentityClick" Style="{ThemeResource AccentButtonStyle}" HorizontalAlignment="Center"/>
                     <Button x:Name="BrowseAction" Content="我的动画收藏" HorizontalAlignment="Center" Click="BrowseClick" Style="{ThemeResource AccentButtonStyle}"/>
+                    <DropDownButton x:Name="TransferAction" Content="导入与同步" HorizontalAlignment="Center" Visibility="Collapsed">
+                        <DropDownButton.Flyout><MenuFlyout>
+                            <MenuFlyoutItem Text="从 Bangumi 导入" Click="ImportClick"/>
+                            <MenuFlyoutItem Text="从本地推送到 Bangumi" Click="PushClick"/>
+                            <MenuFlyoutItem Text="待核对的写入" Click="PendingClick"/>
+                        </MenuFlyout></DropDownButton.Flyout>
+                    </DropDownButton>
                     <DropDownButton x:Name="ManageAction" Content="管理连接" HorizontalAlignment="Center">
                         <DropDownButton.Flyout>
                             <MenuFlyout>

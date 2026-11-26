@@ -97,7 +97,7 @@ public sealed partial class AccountPane
         catch(HttpRequestException e) when(e.StatusCode==HttpStatusCode.Forbidden)
         { CollectionNotice.Text="当前授权不能读取收藏，请检查 Bangumi 应用的收藏读取权限。"; }
         catch(RelayAuthorizationException e) { CollectionNotice.Text=e.Message; RetryCollection.Visibility=Visibility.Visible; }
-        catch(Exception e) when(e is HttpRequestException or IOException or JsonException or InvalidOperationException
+        catch(Exception e) when(e is InvalidDataException or HttpRequestException or IOException or JsonException or InvalidOperationException
             or FormatException or KeyNotFoundException or OperationCanceledException or ArgumentException
             or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
