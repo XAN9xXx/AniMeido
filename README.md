@@ -33,7 +33,7 @@ Windows x64 安装包从[官网](https://animeido.com/)下载。正式版本以�
 
 ## 开发路线
 
-Windows 已迁移到 Uno/Skia，支持应用内更新。本地源码版本为 3.0.1；Android 客户端、双端同步和自定义布局尚未交付。详见 [开发路线](ROADMAP.md)。
+Windows 已迁移到 Uno/Skia，支持应用内更新。本地源码版本为 3.0.1。Android 调试版可从源码构建，尚未公开发行；手机标记只保存在本机。双端同步和自定义布局尚未交付。详见 [开发路线](ROADMAP.md)。
 
 路线的一部分依据来自 [2026 年 9 月用户问卷](docs-public/user-feedback-2026-09.md)：呼声最高的是电脑与手机同步。
 
@@ -52,6 +52,14 @@ dotnet run --project AniMeido.Desktop/AniMeido.Desktop.csproj -c Release --no-bu
 ```
 
 打包与发布工具见 [Tools](Tools/README.md)。
+
+Android 工程独立于 Windows 解决方案。使用 .NET 10 Android 工作负载、JDK 21 和 Android SDK 36 构建：
+
+```powershell
+dotnet build AniMeido.Mobile -c Debug -p:Platform=AnyCPU
+```
+
+如本机装有多套 SDK，在命令后追加 `"-p:JavaSdkDirectory=$env:JAVA_HOME" "-p:AndroidSdkDirectory=$env:ANDROID_HOME"`，并让这两个变量指向对应目录。安装文件为 `AniMeido.Mobile/bin/Debug/net10.0-android/com.animeido.mobile.debug-Signed.apk`，支持 arm64 和 x86_64。
 
 ## 许可证
 

@@ -1,0 +1,49 @@
+﻿<UserControl x:Class="AniMeido.Mobile.MobileShell"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:uub="using:Uno.UI.Behaviors"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Surface" Background="#252321" uub:VisibleBoundsPadding.PaddingMask="All">
+        <Grid x:Name="Home" RowDefinitions="Auto,*,Auto">
+            <StackPanel Margin="18,18,18,8" Spacing="5">
+                <TextBlock Text="AniMeido" Foreground="#C3AFA0" FontFamily="serif" FontSize="14"/>
+                <TextBlock x:Name="Heading" Text="今天" FontFamily="serif" FontSize="30" Foreground="#F4E9D9"/>
+                <TextBlock x:Name="DateLine" Foreground="#C4B7A7"/>
+                <Grid x:Name="SearchBar" ColumnDefinitions="*,Auto" ColumnSpacing="8" Visibility="Collapsed">
+                    <TextBox x:Name="Query" PlaceholderText="搜索作品名称" KeyDown="QueryKeyDown"/>
+                    <Button Grid.Column="1" Content="搜索" Click="SearchClick"/>
+                </Grid>
+            </StackPanel>
+            <ScrollViewer x:Name="ListScroll" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="Results" Margin="18,10,18,20" Spacing="14"/>
+            </ScrollViewer>
+            <Grid Grid.Row="2" Padding="8,5" Background="#302C28" ColumnDefinitions="*,*,*" ColumnSpacing="4">
+                <Button x:Name="TodayTab" Tag="今天" Content="今天" Click="TabClick" HorizontalAlignment="Stretch"/>
+                <Button x:Name="ShelfTab" Grid.Column="1" Tag="我的番剧" Content="我的番剧" Click="TabClick" HorizontalAlignment="Stretch"/>
+                <Button x:Name="SearchTab" Grid.Column="2" Tag="搜索" Content="搜索" Click="TabClick" HorizontalAlignment="Stretch"/>
+            </Grid>
+        </Grid>
+        <Grid x:Name="Detail" Background="#242322" Visibility="Collapsed">
+            <Image x:Name="Artwork" Stretch="UniformToFill" />
+            <Button Content="←" AutomationProperties.Name="返回" Click="BackClick" VerticalAlignment="Top" Margin="12" CornerRadius="22" Width="44" Height="44" Background="#CC242322" />
+            <Border x:Name="Sheet" VerticalAlignment="Bottom" Background="#F72B2825" CornerRadius="16,16,0,0">
+                <Grid RowDefinitions="Auto,*">
+                    <Button x:Name="Grip" Height="44" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Background="Transparent" BorderThickness="0" AutomationProperties.Name="展开或收起作品资料" ManipulationMode="TranslateY" Click="GripClick" ManipulationDelta="GripDelta" ManipulationCompleted="GripEnd">
+                        <Border Background="#AC9986" Width="34" Height="4" CornerRadius="2"/>
+                    </Button>
+                    <ScrollViewer x:Name="CopyScroll" Grid.Row="1">
+                        <StackPanel Margin="19,0,19,20" Spacing="12">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock x:Name="TitleText" FontSize="25" FontFamily="serif" TextWrapping="Wrap" Foreground="#FFF1DE"/>
+                                <Button x:Name="DetailMark" Grid.Column="1" VerticalAlignment="Top" Click="MarkClick" Background="#F1DFBF" Foreground="#352A22" />
+                            </Grid>
+                            <TextBlock x:Name="Byline" TextWrapping="Wrap" Foreground="#C4B7A7"/>
+                            <Border Height="1" Background="#595147"/>
+                            <TextBlock x:Name="Blurb" TextWrapping="Wrap" FontSize="16" IsTextSelectionEnabled="True"/>
+                            <Button x:Name="RetryDetail" Content="重新读取详情" Click="RetryClick" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>
