@@ -21,6 +21,12 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     private readonly ConcurrentDictionary<int, int> _knownMergedIds = new();
     private DateOnly Today => MetadataCalendar.Today(_time);
 
+    public static MetadataDataSource Create(HttpClient client, CacheService cache, ILogger<MetadataDataSource> logger)
+    {
+        MetadataServiceSettings.ConfigureClient(client);
+        return new MetadataDataSource(logger, client, cache);
+    }
+
     internal MetadataDataSource(ILogger<MetadataDataSource> logger, HttpClient httpClient,
         CacheService cacheService, TimeProvider? time = null)
         : this(logger, new PublicServiceRequests(httpClient ?? throw new ArgumentNullException(nameof(httpClient)), time: time, logger: logger), cacheService, time)
