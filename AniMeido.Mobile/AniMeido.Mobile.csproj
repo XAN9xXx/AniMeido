@@ -1,0 +1,31 @@
+﻿<Project Sdk="Uno.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>AniMeido.Mobile</RootNamespace>
+    <ApplicationId>com.animeido.mobile.debug</ApplicationId>
+    <ApplicationTitle>AniMeido</ApplicationTitle>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
+    <Platforms>AnyCPU</Platforms>
+    <Platform>AnyCPU</Platform>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <UnoDisableHotDesign>true</UnoDisableHotDesign>
+    <UnoDisableMCPSupport>true</UnoDisableMCPSupport>
+    <UnoFeatures>Skia</UnoFeatures>
+    <DefaultLanguage>zh-CN</DefaultLanguage>
+    <AndroidManifest>Platforms/Android/AndroidManifest.xml</AndroidManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Plugins/AniMeido.Plugin.Base.Core/AniMeido.Plugin.Base.Core.csproj" AdditionalProperties="Platform=AnyCPU" />
+    <ApplicationDefinition Include="App.xaml" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3.android" />
+    <!-- Android RID 也会匹配 Linux 资产；此处只打包 Android AAR 里的 SQLite。 -->
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" ExcludeAssets="native" />
+    <AndroidResource Include="../AniMeido.Desktop/Assets/Icon.png" Link="Resources/drawable-nodpi/animeido.png" />
+  </ItemGroup>
+</Project>
