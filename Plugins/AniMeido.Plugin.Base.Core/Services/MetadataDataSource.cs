@@ -141,17 +141,17 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     public async Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) =>
         await DetailAsync(animeID, ct).ConfigureAwait(false) is { } work ? MapAnime(work, detail: true) : null;
 
-    internal async Task<MetadataRatingDetails?> GetRatingDetailsAsync(int animeId, CancellationToken ct)
+    internal async Task<MetadataPresentationDetails?> GetPresentationDetailsAsync(int animeId, CancellationToken ct)
     {
         try
         {
             var work = await DetailAsync(animeId, ct).ConfigureAwait(false);
-            return work is null ? null : new MetadataRatingDetails(work.Ratings, work.FirstDate, Today);
+            return work is null ? null : new MetadataPresentationDetails(work.Ratings, work.FirstDate, Today, work.MusicReleases);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && IsServiceFailure(ex))
         {
             if (ex is not MetadataServiceException { IsRateLimited: true })
-                _logger.LogWarning(ex, "Rating details unavailable for work {AnimeId}; leaving rating block hidden", animeId);
+                _logger.LogWarning(ex, "Supplementary work details unavailable for {AnimeId}", animeId);
             return null;
         }
     }

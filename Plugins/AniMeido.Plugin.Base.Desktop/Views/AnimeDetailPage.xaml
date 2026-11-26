@@ -107,27 +107,75 @@
                     <TextBlock Text="制作与原作" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
                     <TextBlock x:Name="DetailStudio" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed"/>
                 </StackPanel>
-                <StackPanel x:Name="CharacterSection" Grid.Row="7" Grid.ColumnSpan="2" Spacing="12" Visibility="Collapsed">
-                    <TextBlock Text="角色与配音" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                    <controls:DesktopWheelShelf HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Padding="0,0,0,12">
-                        <ItemsRepeater x:Name="CharacterPanel" ItemsSource="{x:Bind ViewModel.Characters}">
-                            <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="16"/></ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="models:CharacterRole">
-                                    <Button Tag="{x:Bind}" Width="122" Padding="10" Click="OnCharacterClick"
-                                            Style="{StaticResource DesktopCardButtonStyle}">
-                                        <StackPanel Spacing="7" HorizontalAlignment="Center">
-                                            <Border Width="64" Height="64" CornerRadius="32" Background="{ThemeResource DesktopFieldBrush}">
-                                                <Image Tag="{x:Bind CharacterImage}" Stretch="UniformToFill" Loaded="OnAvatarLoaded" Unloaded="OnAvatarUnloaded"/>
-                                            </Border>
-                                            <TextBlock Text="{x:Bind CharacterName}" Style="{StaticResource DesktopEmphasisTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
-                                            <TextBlock Text="{x:Bind local:AnimeDetailPage.ActorLabel(Actors)}" Style="{StaticResource DesktopDataTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
-                                        </StackPanel>
-                                    </Button>
+                <StackPanel x:Name="DetailExtras" Grid.Row="7" Grid.ColumnSpan="2" Spacing="24">
+                    <StackPanel x:Name="CharacterSection" Spacing="12" Visibility="Collapsed">
+                        <TextBlock Text="角色与配音" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
+                        <controls:DesktopWheelShelf HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Padding="0,0,0,12">
+                            <ItemsRepeater x:Name="CharacterPanel" ItemsSource="{x:Bind ViewModel.Characters}">
+                                <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="16"/></ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:CharacterRole">
+                                        <Button Tag="{x:Bind}" Width="122" Padding="10" Click="OnCharacterClick"
+                                                Style="{StaticResource DesktopCardButtonStyle}">
+                                            <StackPanel Spacing="7" HorizontalAlignment="Center">
+                                                <Border Width="64" Height="64" CornerRadius="32" Background="{ThemeResource DesktopFieldBrush}">
+                                                    <Image Tag="{x:Bind CharacterImage}" Stretch="UniformToFill" Loaded="OnAvatarLoaded" Unloaded="OnAvatarUnloaded"/>
+                                                </Border>
+                                                <TextBlock Text="{x:Bind CharacterName}" Style="{StaticResource DesktopEmphasisTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
+                                                <TextBlock Text="{x:Bind local:AnimeDetailPage.ActorLabel(Actors)}" Style="{StaticResource DesktopDataTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </controls:DesktopWheelShelf>
+                    </StackPanel>
+                    <StackPanel x:Name="MusicSection" Spacing="12"
+                                Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(ViewModel.HasMusic), Mode=OneWay}">
+                        <TextBlock Text="音乐" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
+                        <ItemsControl ItemsSource="{Binding MusicGroups}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:MusicReleaseGroup">
+                                    <StackPanel Spacing="6" Margin="0,0,0,12">
+                                        <TextBlock Text="{x:Bind Label}" Style="{StaticResource DesktopEmphasisTextStyle}"/>
+                                        <ItemsControl ItemsSource="{x:Bind Releases}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:MusicReleaseRow">
+                                                    <StackPanel Padding="0,4">
+                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                            <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                                       Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(TitleOnly)}" Style="{StaticResource DesktopControlTextStyle}"/>
+                                                            <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                                                      Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(HasTracks)}">
+                                                                <Expander.Header>
+                                                                    <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" Style="{StaticResource DesktopControlTextStyle}"/>
+                                                                </Expander.Header>
+                                                                <ItemsControl ItemsSource="{x:Bind Tracks}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="x:String">
+                                                                            <TextBlock Text="{Binding}" Margin="0,3" TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource DesktopDataTextStyle}"/>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </Expander>
+                                                            <TextBlock Grid.Column="1" Text="{x:Bind ReleaseDate}" Margin="0,4" Style="{StaticResource DesktopDataTextStyle}"/>
+                                                        </Grid>
+                                                        <ItemsControl ItemsSource="{x:Bind Links}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:MusicListenLink">
+                                                                    <HyperlinkButton HorizontalAlignment="Left" Content="{x:Bind Label}" NavigateUri="{x:Bind Address}"/>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
                                 </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </controls:DesktopWheelShelf>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </ScrollViewer>

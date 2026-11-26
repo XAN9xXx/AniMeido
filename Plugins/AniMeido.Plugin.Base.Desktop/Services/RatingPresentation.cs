@@ -14,7 +14,7 @@ internal static class RatingPresentation
     internal static async Task<string> GetRatingTextAsync(
         this MetadataDataSource source, int animeId, CancellationToken cancellationToken)
     {
-        var details = await source.GetRatingDetailsAsync(animeId, cancellationToken);
+        var details = await source.GetPresentationDetailsAsync(animeId, cancellationToken);
         return details is null ? string.Empty : Format(details.Ratings, details.FirstDate, details.AsOf);
     }
 
