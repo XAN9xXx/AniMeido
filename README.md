@@ -3,7 +3,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)](https://animeido.com/)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE.txt)
 
-[下载](https://animeido.com/) · [开发路线](ROADMAP.md) · [反馈问题](https://github.com/XAN9xXx/AniMeido/issues/new/choose)
+[官网下载](https://animeido.com/) · [GitHub Releases](https://github.com/XAN9xXx/AniMeido/releases) · [开发路线](ROADMAP.md) · [反馈问题](https://github.com/XAN9xXx/AniMeido/issues/new/choose)
 
 ## 功能
 
@@ -17,11 +17,7 @@
 
 **本地推荐**：根据你的评分、状态和浏览记录在本机计算推荐，可手动纠正。
 
-**搜索**：搜索作品，或按人物与制作方查找参与作品和有署名的专辑。
-
-**3.0.1 开发版新增**：新番导视按原作类型分区、按各站想看人数合计排序；作品详情展示系列关系树、音乐资料与已有的收听入口。设置中可预览并提交反馈。
-
-**可选外站账号**：[Bangumi 插件](Plugins/AniMeido.Plugin.Bangumi/README.md) 0.3.0 提供收藏管理和手动导入、推送。最低主程序版本为 3.0.1，不随基础版预装。首份在线目录尚未发布。
+**搜索**：按作品名称、人物或标签查找番剧。
 
 当前版本暂不提供在线播放。已有观看记录会保留。
 
@@ -29,11 +25,17 @@
 
 ## 下载
 
-Windows x64 安装包从[官网](https://animeido.com/)下载。正式版本以官网和 stable 更新清单为准，不需要到 GitHub Releases 寻找安装包。
+**Windows x64 稳定版：3.0.0。** 可从[官网](https://animeido.com/)或 [GitHub Release](https://github.com/XAN9xXx/AniMeido/releases/tag/v3.0.0)下载安装包。已经在用 3.0.0 的用户不需要重新安装，后续更新可在应用内检查。
+
+从 2.x 升级前请先退出旧版。第一次打开新版时保持联网，让新版匹配已有的追番记录。详见 [3.0.0 更新说明](docs-public/release-notes-3.0.0.md)。
 
 ## 开发路线
 
-Windows 已迁移到 Uno/Skia，支持应用内更新。本地源码版本为 3.0.1。Android 调试版可从源码构建，尚未公开发行；手机标记只保存在本机。双端同步和自定义布局尚未交付。详见 [开发路线](ROADMAP.md)。
+- **Windows 3.0.1（未发布）**：新增新番导视、系列关系树、音乐与曲目、人物与制作方搜索、参与专辑和应用内反馈。
+- **Bangumi 插件 0.3.0（未分发）**：支持收藏和分集管理、手动导入和推送。最低主程序版本为 3.0.1，不随基础版预装。[插件说明](Plugins/AniMeido.Plugin.Bangumi/README.md)
+- **Android（调试版）**：可从源码构建，尚未公开发行。标记只存在手机本机，未接双端同步。
+
+双端同步和自定义布局尚未交付。详见[开发路线](ROADMAP.md)。
 
 路线的一部分依据来自 [2026 年 9 月用户问卷](docs-public/user-feedback-2026-09.md)：呼声最高的是电脑与手机同步。
 
