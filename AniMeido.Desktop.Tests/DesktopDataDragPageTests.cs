@@ -32,7 +32,7 @@ public sealed class DesktopDataDragPageTests
                     var resources = Application.Current.Resources;
                     var rows = UnoVisualEvidence.Descendants(page).OfType<Border>()
                         .Where(row => row.Style == resources["DesktopSettingRowStyle"]).ToArray();
-                    Assert.Equal(page == data ? 7 : ((ItemsControl)zones.FindName("ZoneConfigList")).Items.Count, rows.Length);
+                    Assert.Equal(page == data ? 8 : ((ItemsControl)zones.FindName("ZoneConfigList")).Items.Count, rows.Length);
                     Assert.NotEmpty(rows);
                     foreach (var row in rows)
                     {

@@ -7,6 +7,10 @@
             <TextBlock Text="数据管理" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
             <InfoBar x:Name="DataStatus" IsClosable="True"/>
             <ProgressRing x:Name="DataProgress" IsActive="True" Visibility="Collapsed" Height="28"/>
+            <TextBlock Text="设备同步" Style="{StaticResource DesktopSettingHeadingStyle}"/>
+            <Border Style="{StaticResource DesktopSettingRowStyle}">
+                <Button Content="配对与同步" Click="OpenDeviceSync"/>
+            </Border>
             <TextBlock Text="本地缓存" Style="{StaticResource DesktopSettingHeadingStyle}"/>
             <Border Style="{StaticResource DesktopSettingRowStyle}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">

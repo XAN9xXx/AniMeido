@@ -32,7 +32,7 @@ public sealed class SyncCredentialFile(string path, Func<byte[], byte[]> protect
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    internal void Clear() { if (Directory.Exists(Path.GetDirectoryName(path))) File.Delete(path); }
+    public void Clear() { if (Directory.Exists(Path.GetDirectoryName(path))) File.Delete(path); }
 }
 
 public sealed record SyncDevice(string Id, string Name, bool Current);
