@@ -21,6 +21,12 @@ public sealed class MainActivity : ApplicationActivity
 {
     internal MobileShell? DetailSheet { get; set; }
 
+    protected override void OnResume()
+    {
+        base.OnResume();
+        (Microsoft.UI.Xaml.Application.Current as App)?.OnForeground();
+    }
+
     public override bool DispatchTouchEvent(MotionEvent? e)
     {
         if (e == null || DetailSheet is not {} sheet) return base.DispatchTouchEvent(e!);
