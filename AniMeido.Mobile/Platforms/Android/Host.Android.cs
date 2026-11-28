@@ -21,6 +21,33 @@ public sealed class MainActivity : ApplicationActivity
 {
     internal MobileShell? DetailSheet { get; set; }
 
+    private TaskCompletionSource<bool>? _notificationPermission;
+    internal Task<bool> RequestPlanNotificationsAsync()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33) ||
+            CheckSelfPermission(Android.Manifest.Permission.PostNotifications) == Permission.Granted)
+            return Task.FromResult(true);
+        if (_notificationPermission != null) return _notificationPermission.Task;
+        var pending = _notificationPermission = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        RequestPermissions([Android.Manifest.Permission.PostNotifications], 738);
+        return pending.Task;
+    }
+
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != 738) return;
+        _notificationPermission?.TrySetResult(grantResults.Length == 1 && grantResults[0] == Permission.Granted);
+        _notificationPermission = null;
+    }
+
+    protected override void OnDestroy()
+    {
+        _notificationPermission?.TrySetResult(false);
+        _notificationPermission = null;
+        base.OnDestroy();
+    }
+
     protected override void OnResume()
     {
         base.OnResume();

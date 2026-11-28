@@ -91,6 +91,22 @@ public sealed class MobileLibraryTests
     }
 
     [Fact]
+    public async Task ReminderRejectedBySystemLeavesPlanButNoPendingAlarm()
+    {
+        using var paths = new MockAppDataPaths();
+        var library = await MobileLibrary.OpenAsync(paths);
+        await library.MarkAsync(Work(8), AnimeTrackingStatus.PlanToWatch);
+        await library.SavePlanAsync(8, "补番", AniMeido.Plugin.Base.Models.AnimePlanPriority.Normal, null);
+        var future = DateTimeOffset.UtcNow.AddHours(1);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => library.AddLocalReminderAsync(8, future, _ => throw new InvalidOperationException()));
+        Assert.Empty(await library.Plans.GetRemindersAsync(8, AniMeido.Plugin.Base.Models.PlanReminderState.Pending));
+        await library.AddLocalReminderAsync(8, future, r => Assert.Equal(future, r.ScheduledFor));
+        var pending = Assert.Single(await library.Plans.GetRemindersAsync(8, AniMeido.Plugin.Base.Models.PlanReminderState.Pending));
+        await library.MarkAsync(Work(8), AnimeTrackingStatus.Completed);
+        Assert.False(await library.Plans.TryMarkReminderHandledAsync(pending.ReminderId));
+    }
+
+    [Fact]
     public void CalendarDay_IncludesUnmarkedWorksButNotUnknownDaysOrFuturePremieres()
     {
         var monday = new DateOnly(2026, 11, 30);

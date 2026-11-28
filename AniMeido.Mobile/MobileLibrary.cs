@@ -108,6 +108,19 @@ internal sealed class MobileLibrary(SqliteConnectionFactory db)
         await Plans.UpsertPlanAsync(id, title, priority, date, existing?.SortOrder ?? 0);
     }
 
+    internal async Task AddLocalReminderAsync(int id, DateTimeOffset when, Action<PlanReminder> schedule)
+    {
+        if (when <= DateTimeOffset.Now) throw new InvalidOperationException("请选择未来的提醒时间。");
+        if (await Plans.GetPlanAsync(id) is not { ArchivedAt: null } ||
+            await Tracking.GetStatusAsync(id) != AnimeTrackingStatus.PlanToWatch)
+            throw new InvalidOperationException("这部作品已不在补番列表。");
+        var reminder = new PlanReminder(Guid.NewGuid().ToString("N"), id, PlanReminderKind.Absolute, null, null,
+            when, when, PlanReminderState.Pending, null, null);
+        await Plans.AddReminderAsync(reminder);
+        try { schedule(reminder); }
+        catch { await Plans.CancelReminderAsync(reminder.ReminderId); throw; }
+    }
+
     internal async Task<List<Anime>> LoadMissingAsync(List<int> ids, MetadataDataSource catalog, CancellationToken ct)
     {
         var works = await catalog.GetWorkSummariesAsync(ids, ct);
