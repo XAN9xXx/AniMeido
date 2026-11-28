@@ -73,7 +73,7 @@ public sealed class DevicePairing
 
     public static string NewRecoveryCode() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 
-    private static string CleanRecoveryCode(string input)
+    public static string NormalizeRecoveryCode(string input)
     {
         var value = string.Concat(input.Where(c => !char.IsWhiteSpace(c) && c != '-')).ToUpperInvariant();
         if (value.Length != 32 || !value.All(Uri.IsHexDigit)) throw new ArgumentException("请输入完整的 32 位恢复码。");
@@ -82,14 +82,21 @@ public sealed class DevicePairing
 
     public async Task EnableRecoveryAsync(string code)
     {
-        using var result = await _http.PostAsJsonAsync("recovery-code", new { code = CleanRecoveryCode(code) });
-        result.EnsureSuccessStatusCode();
+        try
+        {
+            using var result = await _http.PostAsJsonAsync("recovery-code", new { code = NormalizeRecoveryCode(code) });
+            result.EnsureSuccessStatusCode();
+        }
+        catch (Exception ex) when (ex is HttpRequestException { StatusCode: null } or OperationCanceledException)
+        {
+            throw new InvalidOperationException("未收到启用确认。请保留新旧两份码，在此重试启用同一个新码。", ex);
+        }
     }
 
     public async Task RecoverAsync(string input, string name)
     {
         if (Connected) throw new InvalidOperationException("请先断开已有连接。");
-        var code = CleanRecoveryCode(input);
+        var code = NormalizeRecoveryCode(input);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var deviceKey = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
         var id = Guid.NewGuid();
@@ -109,7 +116,7 @@ public sealed class DevicePairing
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
             _http.DefaultRequestHeaders.Authorization = Bearer(token);
-            throw new InvalidOperationException("未收到恢复确认。请重新打开设备同步，先在「管理设备」检查连接。", ex);
+            throw new InvalidOperationException("未收到恢复确认。请先在「管理设备」检查这台设备是否已连接。", ex);
         }
         _http.DefaultRequestHeaders.Authorization = Bearer(token);
     }
