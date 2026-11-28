@@ -48,6 +48,31 @@ public sealed class ArchiveService
             DateTimeOffset.UtcNow.ToString("O"), preserveRating: false, preserveSummary: true, cancellationToken: ct);
         transaction.Commit();
     }
+    public async Task SetSummaryNoteAsync(int animeId, string title, string summary, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        using var operation = _dbFactory.Access.BeginWrite();
+        await using var connection = await _dbFactory.OpenAsync(ct);
+        using var tx = connection.BeginTransaction();
+        await UpsertArchiveInTransactionAsync(connection, tx, animeId, title, null, summary, DateTimeOffset.UtcNow.ToString("O"),
+            preserveRating: true, preserveSummary: false, cancellationToken: ct);
+        tx.Commit();
+    }
+
+    public async Task AddEntryForWorkAsync(int animeId, string title, int? episode, string body, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        ArgumentException.ThrowIfNullOrWhiteSpace(body);
+        if (episode is <= 0) throw new ArgumentOutOfRangeException(nameof(episode));
+        using var operation = _dbFactory.Access.BeginWrite();
+        await using var connection = await _dbFactory.OpenAsync(ct);
+        using var tx = connection.BeginTransaction();
+        var now = DateTimeOffset.UtcNow;
+        await EnsureArchiveAndAddEntryInTransactionAsync(connection, tx, Guid.NewGuid().ToString("N"),
+            animeId, title, now, episode, body.Trim(), now.ToString("O"), ct);
+        tx.Commit();
+    }
+
     public async Task SaveArchiveWithTagsAsync(
         int animeId,
         string title,

@@ -116,7 +116,7 @@ public sealed partial class MobileShell : UserControl
         bool retryMore = false, shelfVisible = false;
         try
         {
-            DeviceSyncButton.Visibility = _page == "我的番剧" ? Visibility.Visible : Visibility.Collapsed;
+            ShelfTools.Visibility = DeviceSyncButton.Visibility = _page == "我的番剧" ? Visibility.Visible : Visibility.Collapsed;
             Heading.Text = _page;
             PageTopBar.Visibility = _page == "搜索" ? Visibility.Collapsed : Visibility.Visible;
             var today = DateOnly.FromDateTime(DateTime.Now);
