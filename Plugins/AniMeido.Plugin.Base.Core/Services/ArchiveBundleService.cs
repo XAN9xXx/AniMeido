@@ -14,6 +14,7 @@ public sealed class ArchiveBundleService
     private const int RollbackRetryBudgetMilliseconds = 2000;
     private const int RollbackRetryDelayMilliseconds = 100;
     private const int RollbackMaxAttempts = 21;
+    private readonly string? _pictureRoot;
     private readonly ExportService _export;
     private readonly ArchiveService _archive;
     private readonly BackupService _backup;
@@ -23,12 +24,14 @@ public sealed class ArchiveBundleService
         ExportService export,
         ArchiveService archive,
         BackupService backup,
-        ILogger<ArchiveBundleService> logger)
+        ILogger<ArchiveBundleService> logger,
+        string? pictureRoot = null)
     {
         _export = export;
         _archive = archive;
         _backup = backup;
         _logger = logger;
+        _pictureRoot = pictureRoot;
     }
 
     public async Task ExportAsync(
@@ -162,8 +165,7 @@ public sealed class ArchiveBundleService
                 ? s.Metadata with { AnimeId = publicId } : s.Metadata,
         }).ToList() };
         dataJson = JsonSerializer.Serialize(prepared.Data, JsonOptions);
-        var settings = await _archive.GetScreenshotSettingsAsync(
-            cancellationToken);
+        var pictureRoot = _pictureRoot ?? (await _archive.GetScreenshotSettingsAsync(cancellationToken)).RootDirectory;
         var existing = (await _archive.GetScreenshotsAsync(
             cancellationToken: cancellationToken)).ToDictionary(
                 item => item.ScreenshotId,
@@ -211,7 +213,7 @@ public sealed class ArchiveBundleService
 
                 var localTime = item.Metadata.CapturedAt.ToLocalTime();
                 var directory = Path.Combine(
-                    settings.RootDirectory,
+                    pictureRoot,
                     localTime.ToString("yyyy"),
                     localTime.ToString("MM"));
                 Directory.CreateDirectory(directory);
@@ -445,6 +447,9 @@ public sealed class ArchiveBundleService
     private static void ValidateBundleMetadata(
         ArchiveBundleMetadata metadata)
     {
+        if (metadata.Screenshots is null || metadata.Screenshots.Any(s => s?.Metadata is null
+            || s.Tags is null || s.Tags.Any(t => t is null)))
+            throw new InvalidDataException("截图记录不完整。");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var archivePaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in metadata.Screenshots)
@@ -481,7 +486,7 @@ public sealed class ArchiveBundleService
                 throw new InvalidDataException("截图元数据包含重复归档路径。");
             }
 
-            if (item.Metadata.Sha256.Length != 64
+            if (item.Metadata.Sha256?.Length != 64
                 || !item.Metadata.Sha256.All(Uri.IsHexDigit))
             {
                 throw new InvalidDataException(

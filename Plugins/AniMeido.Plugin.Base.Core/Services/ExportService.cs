@@ -331,6 +331,10 @@ namespace AniMeido.Plugin.Base.Services
             if (export?.Tracking == null)
                 throw new InvalidDataException("导入文件格式无效");
 
+            if (export.Tracking.Any(t => t is null) || export.LegacyAnimeRefs?.Any(r => r is null) == true
+                || export.P4Tables?.Values.Any(rows => rows is null || rows.Any(row => row is null)) == true
+                || export.SavedTags?.Any(tag => tag is null) == true || export.DragZones?.Any(zone => zone is null) == true)
+                throw new InvalidDataException("备份包含空记录。");
             if (export.SchemaVersion <= 0 || export.SchemaVersion > SchemaVersion)
                 throw new InvalidDataException(
                     $"不支持的导出文件版本：{export.SchemaVersion}。当前版本：{SchemaVersion}。");
