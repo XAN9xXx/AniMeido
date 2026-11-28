@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
@@ -8,6 +8,7 @@ namespace AniMeido.Mobile;
 internal sealed class MobileLibrary(SqliteConnectionFactory db)
 {
     internal CacheService Cache { get; } = new(db);
+    internal ArchiveService Archive { get; } = new(db);
     internal TrackingService Tracking { get; } = new(db);
 
     internal static async Task<MobileLibrary> OpenAsync(IAppDataPaths paths)

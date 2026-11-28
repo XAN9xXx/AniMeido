@@ -47,6 +47,7 @@
                                 <TextBlock x:Name="Byline" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#CAC4D0"/>
                                 <Button x:Name="DetailMark" Grid.Column="1" MinHeight="48" Padding="16,4" CornerRadius="24" Click="MarkClick" Background="#EADDFF" Foreground="#301B4D" />
                             </Grid>
+                            <Button x:Name="DetailRating" Content="我的评分" MinHeight="48" Padding="16,4" CornerRadius="24" Click="RatingClick"/>
                             <Border Height="1" Background="#49454F"/>
                             <ContentPresenter x:Name="DetailBusy" Width="28" Height="28" HorizontalAlignment="Left" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Visibility="Collapsed"/>
                             <TextBlock x:Name="Blurb" TextWrapping="Wrap" FontSize="16" IsTextSelectionEnabled="True"/>

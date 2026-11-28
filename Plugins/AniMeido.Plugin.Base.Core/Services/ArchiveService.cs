@@ -1,4 +1,4 @@
-﻿using AniMeido.Plugin.Base.Models;
+using AniMeido.Plugin.Base.Models;
 using Microsoft.Data.Sqlite;
 using System.Globalization;
 
@@ -38,6 +38,16 @@ public sealed class ArchiveService
                 : null;
         }, cancellationToken);
 
+    public async Task SetPersonalRatingAsync(int animeId, string title, double? rating, CancellationToken ct = default)
+    {
+        ValidateRating(rating);
+        using var operation = _dbFactory.Access.BeginWrite();
+        await using var connection = await _dbFactory.OpenAsync(ct);
+        using var transaction = connection.BeginTransaction();
+        await UpsertArchiveInTransactionAsync(connection, transaction, animeId, title, rating, "",
+            DateTimeOffset.UtcNow.ToString("O"), preserveRating: false, preserveSummary: true, cancellationToken: ct);
+        transaction.Commit();
+    }
     public async Task SaveArchiveWithTagsAsync(
         int animeId,
         string title,
