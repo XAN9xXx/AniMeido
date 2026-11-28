@@ -22,6 +22,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Plugins/AniMeido.Plugin.Base.Core/AniMeido.Plugin.Base.Core.csproj" AdditionalProperties="Platform=AnyCPU" />
+    <Compile Include="../AniMeido.Desktop/Services/DesktopLoadingMotion.cs" Link="Loading/DesktopLoadingMotion.cs" />
+    <Compile Include="../AniMeido.Desktop/Services/DesktopLoadingMotionData.cs" Link="Loading/DesktopLoadingMotionData.cs" />
+    <Compile Include="../AniMeido.Desktop/Services/DesktopAppearanceLoading.cs" Link="Loading/DesktopAppearanceLoading.cs" />
     <ApplicationDefinition Include="App.xaml" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3.android" />
     <!-- Android RID 也会匹配 Linux 资产；此处只打包 Android AAR 里的 SQLite。 -->

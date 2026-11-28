@@ -38,6 +38,19 @@ public sealed class DesktopLoadingSelectionTests
 
     [Fact]
     [Trait("Category", "Mechanism")]
+    public void AndroidBuildUsesTheApprovedDesktopTracksAndRandomSelection()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "AniMeido.slnx"))) root = root.Parent;
+        Assert.NotNull(root);
+        var project = XDocument.Load(Path.Combine(root.FullName, "AniMeido.Mobile", "AniMeido.Mobile.csproj"));
+        var paths = project.Descendants("Compile").Select(item => (string?)item.Attribute("Include"));
+        foreach (var source in new[] { "DesktopLoadingMotion", "DesktopLoadingMotionData", "DesktopAppearanceLoading" })
+            Assert.Contains($"../AniMeido.Desktop/Services/{source}.cs", paths);
+    }
+
+    [Fact]
+    [Trait("Category", "Mechanism")]
     public void ProgressRingUsesTheOwnedIndicatorWithTheThemeAccent()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
