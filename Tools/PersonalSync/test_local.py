@@ -1,4 +1,6 @@
 """Local HTTP acceptance. Starts an isolated receiver with a temporary database."""
+import hashlib
+import secrets
 import json
 import os
 import pathlib
@@ -77,6 +79,29 @@ def exercise(dll, directory):
         assert call("/disconnect", {}, other["token"])[0] == 200
         assert call("/state", token=b["token"])[0] == 401
         assert call("/state", token=token)[1] == snapshot
+        # Recovery replaces device access, not the library. A lost response must not strand the space.
+        previous = secrets.token_hex(16).upper()
+        active = secrets.token_hex(16).upper()
+        new_device = secrets.token_hex(32).upper()
+        claim = {"code":active, "deviceKey":hashlib.sha256(new_device.encode()).hexdigest().upper(), "name":"新手机"}
+        assert call("/recovery-code", {"code":previous})[0] == 401
+        assert call("/recovery-code", {"code":previous}, token)[0] == 200
+        assert call("/recovery-code", {"code":active}, token)[0] == 200
+        assert call("/recover", dict(claim, code=previous))[0] == 404
+        _, sibling_invite = call("/invites", {}, token)
+        _, sibling = call("/join", sibling_invite)
+        _, pending = call("/invites", {}, sibling["token"])
+        _, separate = call("/spaces", {"name":"独立设备"})
+        proc.terminate()
+        proc.wait()
+        proc = start()
+        assert call("/recover", claim)[0] == 200
+        assert call("/recover", claim)[0] == 404
+        assert call("/state", token=new_device)[1] == snapshot
+        assert call("/state", token=token)[0] == call("/state", token=sibling["token"])[0] == 401
+        assert call("/join", pending)[0] == 404
+        assert call("/state", token=separate["token"])[0] == 200
+        assert len(call("/devices", token=new_device)[1]) == 1
         root = pathlib.Path(__file__).resolve().parents[2]
         subprocess.run(["dotnet", "test", str(root / "AniMeido.Plugin.Base.Core.Tests"),
                         "--no-restore", "--filter", "FullyQualifiedName~LocalDeviceSyncTests", "-v:q"],
