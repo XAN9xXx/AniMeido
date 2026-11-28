@@ -1,4 +1,4 @@
-﻿# Tools：插件打包与发布辅助脚本
+# Tools：插件打包与发布辅助脚本
 
 本目录的脚本都需要 **PowerShell 7（`pwsh`）**。Windows 自带的 Windows PowerShell 5.1 不支持脚本中用到的 .NET API，
 脚本开头的 `#Requires` 会让不满足版本要求的 PowerShell 直接拒绝运行，而不是执行到一半出错。
@@ -37,6 +37,17 @@ FROM feedback ORDER BY created DESC;
 
 运行接收端测试：`python -B -m unittest discover -s Tools/feedback`。将 `ANIMEIDO_TEST_FEEDBACK_PORT` 设为**独立测试收件箱**的端口，再运行 `dotnet test AniMeido.Desktop.Tests --filter FullyQualifiedName~DesktopFeedbackSubmissionTests`，可让 Uno 表单测试向该收件箱提交两条合成反馈。
 
+## 双端个人同步：本地联调
+
+在仓库根目录运行。服务只监听 127.0.0.1，脚本自建临时服务库和两份临时个人库，不需要手机或真实凭证。
+
+```powershell
+dotnet restore AniMeido.Plugin.Base.Core.Tests
+dotnet build Tools/PersonalSync
+python -B Tools/PersonalSync/test_local.py (Resolve-Path Tools/PersonalSync/bin/x64/Debug/net10.0/PersonalSync.dll)
+```
+
+用一次性配对码连接后，脚本检查半分评分、取消标记、冲突选择、旧预览、服务重启和本机断开。这里只做本地开发，不要把监听端口转发到公网。
 ## 独立桌面窗口性能验收
 
 保持窗口大小、缩放、字体和数据不变。每次采一个场景：设置页静置、连续滚动或切换筛选、回设置页静置。静置对照使用相同时长。
