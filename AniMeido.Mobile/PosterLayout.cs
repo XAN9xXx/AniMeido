@@ -39,11 +39,14 @@ internal sealed class PosterItems : ObservableCollection<Anime>
             if (_ids.Add(work.ID)) Add(work);
     }
 
-    internal PosterItems FilterByStatus(AnimeTrackingStatus? status, IReadOnlyDictionary<int, AnimeTrackingStatus> marks)
+    internal PosterItems FilterByStatus(AnimeTrackingStatus? status, IReadOnlyDictionary<int, AnimeTrackingStatus> marks, string query = "")
     {
-        if (status == null) return this;
+        var text = query.Trim();
+        if (status == null && text.Length == 0) return this;
         var filtered = new PosterItems();
-        filtered.Append(this.Where(w => marks.TryGetValue(w.ID, out var mark) && mark == status));
+        filtered.Append(this.Where(w => (status == null || marks.TryGetValue(w.ID, out var mark) && mark == status)
+            && (text.Length == 0 || w.Title.Contains(text, StringComparison.OrdinalIgnoreCase)
+                || w.AlternateTitles?.Any(t => t.Contains(text, StringComparison.OrdinalIgnoreCase)) == true)));
         return filtered;
     }
 

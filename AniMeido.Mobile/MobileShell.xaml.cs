@@ -122,7 +122,7 @@ public sealed partial class MobileShell : UserControl
             SetNavigationSelection();
             if (!more)
             {
-                ShelfFilters.Visibility = Visibility.Collapsed;
+                ShelfSearchBar.Visibility = ShelfFilters.Visibility = Visibility.Collapsed;
                 ShowCatalog(false);
                 Results.Children.Clear();
                 SetBusy(PageBusy, true);
@@ -148,7 +148,8 @@ public sealed partial class MobileShell : UserControl
                     var byId = works.ToDictionary(w => w.ID);
                     for (int i = 0; i < _shelf.Count; i++)
                         if (byId.TryGetValue(_shelf[i].ID, out var work)) _shelf[i] = work;
-                    _posters.UpdateShelfRows(byId);
+                    if (string.IsNullOrWhiteSpace(_shelfQuery)) _posters.UpdateShelfRows(byId);
+                    else if (byId.Count != 0) ApplyShelfFilter();
                 }
                 return;
             }

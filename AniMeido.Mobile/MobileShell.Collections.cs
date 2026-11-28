@@ -8,6 +8,7 @@ namespace AniMeido.Mobile;
 public sealed partial class MobileShell
 {
     private AnimeTrackingStatus? _shelfFilter;
+    private string _shelfQuery = "";
     private static SolidColorBrush Ink(byte r, byte g, byte b) =>
         new(Windows.UI.Color.FromArgb(255, r, g, b));
 
@@ -62,7 +63,7 @@ public sealed partial class MobileShell
             EmptySearch.Visibility = Visibility.Visible;
             return;
         }
-        ShelfFilters.Visibility = Visibility.Visible;
+        ShelfSearchBar.Visibility = ShelfFilters.Visibility = Visibility.Visible;
         var counts = _marks.Values.CountBy(s => s).ToDictionary();
         if (_shelfFilter is {} old && !counts.ContainsKey(old)) _shelfFilter = null;
         AddFilter(null, "全部", _shelf.Count);
@@ -87,5 +88,14 @@ public sealed partial class MobileShell
         }
     }
 
-    private void ApplyShelfFilter() => BindPosters(_shelf.FilterByStatus(_shelfFilter, _marks), false);
+    private void ApplyShelfFilter()
+    {
+        var matches = _shelf.FilterByStatus(_shelfFilter, _marks, _shelfQuery);
+        if (matches.Count == 0) Message("没有符合条件的作品。");
+        else
+        {
+            Results.Children.Clear();
+            BindPosters(matches, false);
+        }
+    }
 }

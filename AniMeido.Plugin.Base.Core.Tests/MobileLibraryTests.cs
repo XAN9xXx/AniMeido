@@ -176,6 +176,21 @@ public sealed class MobileLibraryTests
     }
 
     [Fact]
+    public void SearchShelf_IntersectsStatusWithLocalTitlesAndAliasesWithoutChangingOrder()
+    {
+        var shelf = new PosterItems();
+        shelf.Append([Work(3) with { Title = "GIRLS und PANZER" },
+            Work(1) with { Title = "少女与战车", AlternateTitles = ["Girls und Panzer"] },
+            Work(2) with { Title = "Girls und Panzer 剧场版" }]);
+        var watching = AnimeTrackingStatus.Watching;
+        var marks = new Dictionary<int, AnimeTrackingStatus> { [3] = watching, [1] = watching, [2] = AnimeTrackingStatus.Completed };
+        Assert.Equal([3, 1], shelf.FilterByStatus(watching, marks, "  panZer ").Select(w => w.ID));
+        Assert.Equal([1], shelf.FilterByStatus(null, marks, "战车").Select(w => w.ID));
+        Assert.Empty(shelf.FilterByStatus(watching, marks, "剧场版"));
+        Assert.Same(shelf, shelf.FilterByStatus(null, marks, "  "));
+    }
+
+    [Fact]
     public void NextPosterPage_AppendsWithoutRecreatingVisibleItems()
     {
         var posters = new PosterItems();
