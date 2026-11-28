@@ -1,4 +1,4 @@
-﻿using AniMeido.Contracts.Models;
+using AniMeido.Contracts.Models;
 using AniMeido.Mobile;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -51,6 +51,127 @@ public sealed class MobileLibraryTests
         var result = MobileLibrary.Schedule(await catalog.GetCurrentBroadcastScheduleAsync(default),
             tracked.ToHashSet(), new DateOnly(2026, 11, 29));
         Assert.Equal(42, Assert.Single(result).Work.ID);
+    }
+
+    [Theory]
+    [InlineData(174, 261)]
+    [InlineData(159, 239)]
+    [InlineData(0, 0)]
+    public void PosterSize_DependsOnViewportNotDecodedImage(int width, int height)
+    {
+        Assert.Equal(height, PosterLayout.HeightForWidth(width));
+    }
+
+    [Theory]
+    [InlineData(270, 1, 1)]
+    [InlineData(320, 1, 2)]
+    [InlineData(392, 1, 2)]
+    [InlineData(600, 1, 3)]
+    [InlineData(800, 1, 4)]
+    [InlineData(392, 1.6, 1)]
+    public void PosterColumns_FitListWidthAndLeaveRoomForScaledText(double width, double fontScale, int columns)
+        => Assert.Equal(columns, PosterLayout.Columns(width, fontScale));
+
+    [Theory]
+    [InlineData(160, 240, 400, 800)]
+    [InlineData(160, 240, 800, 400)]
+    public void OpenPoster_FitsInAvailableAreaWithoutCroppingOrDrifting(int w, int h, int targetW, int targetH)
+    {
+        var (scale, x, y) = PosterLayout.FitDetail(w, h, targetW, targetH);
+        Assert.True(w * scale <= targetW && h * scale <= targetH);
+        Assert.Equal(targetW * .5, x + w * scale * .5, 6);
+        Assert.Equal(targetH * .5, y + h * scale * .5, 6);
+    }
+
+    [Fact]
+    [Trait("Category", "Mechanism")]
+    public void CoverHandoff_KeepsTheSameCropBoxAndTransformForBothResolutions()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "AniMeido.slnx"))) root = root.Parent;
+        Assert.NotNull(root);
+        var page = System.Xml.Linq.XDocument.Load(Path.Combine(root.FullName, "AniMeido.Mobile", "MobileShell.xaml"));
+        var name = System.Xml.Linq.XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml");
+        var preview = page.Descendants().Single(e => (string?)e.Attribute(name) == "MovingCover");
+        var full = page.Descendants().Single(e => (string?)e.Attribute(name) == "Artwork");
+        Assert.Same(preview.Parent, full.Parent);
+        Assert.Contains(preview.Parent!.Descendants(), e => (string?)e.Attribute(name) == "HeroTransform");
+        foreach (var image in new[] { preview, full })
+        {
+            Assert.Equal("Uniform", (string?)image.Attribute("Stretch"));
+            Assert.Null(image.Attribute("Width"));
+            Assert.Null(image.Attribute("HorizontalAlignment"));
+        }
+    }
+
+    [Fact]
+    public void ReturnToCard_UsesItsLastKnownBoundsWhenTheLiveCardWasRecycled()
+    {
+        var opening = (X: 196d, Y: 230d, Width: 168d, Height: 252d);
+        var reordered = (X: 16d, Y: 110d, Width: 150d, Height: 225d);
+        Assert.Equal(opening, PosterLayout.ReturnTarget(null, opening));
+        Assert.Equal(opening, PosterLayout.ReturnTarget((0, 0, 0, 0), opening));
+        Assert.Equal(reordered, PosterLayout.ReturnTarget(reordered, opening));
+    }
+
+    [Theory]
+    [InlineData(340, 0, -80, 420, 0)]
+    [InlineData(780, 0, -90, 820, 50)]
+    [InlineData(820, 90, 60, 820, 30)]
+    [InlineData(820, 30, 90, 760, 0)]
+    [InlineData(350, 0, 80, 340, 0)]
+    [InlineData(820, 190, -60, 820, 200)]
+    public void DetailsSwipe_SharesDistanceBetweenSheetAndBody(double height, double offset,
+        double fingerDelta, double expectedHeight, double expectedOffset)
+    {
+        Assert.Equal((expectedHeight, expectedOffset), SheetDrag.Step(height, offset, fingerDelta, 340, 820, 200));
+    }
+
+    [Fact]
+    public void ShelfFilter_RetainsBookOrderAndReflectsChangedMarks()
+    {
+        var shelf = new PosterItems();
+        shelf.Append([Work(3), Work(1), Work(2)]);
+        var watching = AnimeTrackingStatus.Watching;
+        var marks = new Dictionary<int, AnimeTrackingStatus> { [1] = AnimeTrackingStatus.Completed, [2] = watching, [3] = watching };
+        Assert.Same(shelf, shelf.FilterByStatus(null, marks));
+        Assert.Equal([3, 2], shelf.FilterByStatus(watching, marks).Select(w => w.ID));
+        marks[3] = AnimeTrackingStatus.Completed;
+        Assert.Equal([2], shelf.FilterByStatus(watching, marks).Select(w => w.ID));
+        Assert.Equal(3, shelf.Count);
+    }
+
+    [Fact]
+    public void NextPosterPage_AppendsWithoutRecreatingVisibleItems()
+    {
+        var posters = new PosterItems();
+        var first = Work(1);
+        posters.Append([first, Work(2)]);
+        var changes = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+        posters.CollectionChanged += (_, e) => changes.Add(e.Action);
+        posters.Append([Work(2), Work(3)]);
+        Assert.Same(first, posters[0]);
+        Assert.Equal([1, 2, 3], posters.Select(w => w.ID));
+        Assert.Equal([System.Collections.Specialized.NotifyCollectionChangedAction.Add], changes);
+        posters.Clear();
+        posters.Append([first]);
+        Assert.Same(first, Assert.Single(posters));
+    }
+
+    [Fact]
+    public void WarmThumbnail_SurvivesRebindAndEvictsLeastRecentlyViewedByBytes()
+    {
+        var cache = new ThumbnailCache<object>(10);
+        var first = new object();
+        cache.Put("a", first, 4);
+        cache.Put("b", new(), 4);
+        Assert.Same(first, cache.Get("a"));
+        cache.Put("c", new(), 5);
+        Assert.Null(cache.Get("b"));
+        Assert.Same(first, cache.Get("a"));
+        cache.Put("huge", new(), 12);
+        Assert.Null(cache.Get("huge"));
+        Assert.Same(first, cache.Get("a"));
     }
 
     private sealed class CatalogHandler : HttpMessageHandler

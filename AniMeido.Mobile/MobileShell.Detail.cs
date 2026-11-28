@@ -1,4 +1,4 @@
-﻿using AniMeido.Contracts.Models;
+using AniMeido.Contracts.Models;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -26,47 +26,150 @@ public sealed partial class MobileShell
     private Storyboard? _coverMotion;
     private bool _closing;
 
-    private async Task OpenDetailAsync(Anime w, FrameworkElement origin)
+    private Android.Views.View? _nativeArt;
+    private (double X, double Y, double Width, double Height) _openingCard;
+    private bool _openingThumb, _detailEntering;
+    private Storyboard? _resolutionFade;
+    private bool _fullReady;
+    private TranslateTransform _panel = new();
+
+    private async Task OpenNativeDetailAsync(Anime work, Android.Views.View image, byte[]? bytes)
     {
-        if (_work != null) return;
+        if (_work != null || _openingThumb || _tabExiting) return;
+        _openingThumb = true;
+        var page = _page;
+        var query = _keyword;
+        Microsoft.UI.Xaml.Media.Imaging.BitmapImage? preview = null;
+        try
+        {
+            if (bytes != null)
+            {
+                using var stream = new MemoryStream(bytes, writable: false);
+                var source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = Math.Max(image.Width, 1) };
+                await source.SetSourceAsync(stream.AsRandomAccessStream());
+                preview = source;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or InvalidOperationException)
+        { Android.Util.Log.Debug("AniMeido", "封面预览不可用"); }
+        finally { _openingThumb = false; }
+        if (_work != null || page != _page || query != _keyword || !_posters.IsShowing(work.ID, image)) return;
+        _nativeArt = image;
+        await OpenDetailAsync(work, null, preview);
+    }
+
+    private Rect? OriginBounds()
+    {
+        if (_origin is { IsLoaded: true } origin)
+            return new Rect(origin.TransformToVisual(Home).TransformPoint(new Point()), new Size(origin.ActualWidth, origin.ActualHeight));
+        if (_nativeArt is not { IsAttachedToWindow: true } image || _work == null || !_posters.IsShowing(_work.ID, image)) return null;
+        int[] art = new int[2], list = new int[2];
+        image.GetLocationOnScreen(art); _posterView.GetLocationOnScreen(list);
+        var host = PosterHost.TransformToVisual(Home).TransformPoint(new Point());
+        var scale = XamlRoot?.RasterizationScale ?? Activity.Resources!.DisplayMetrics!.Density;
+        return new Rect(host.X + (art[0] - list[0]) / scale, host.Y + (art[1] - list[1]) / scale, image.Width / scale, image.Height / scale);
+    }
+
+    private async Task OpenDetailAsync(Anime w, FrameworkElement? origin, Microsoft.UI.Xaml.Media.ImageSource? preview = null)
+    {
+        if (_work != null || _tabExiting) return;
         _origin = origin;
         _work = w;
+        if (Activity is MainActivity host) host.DetailSheet = this;
+        var entry = OriginBounds();
+        _openingCard = entry is { Width: > 0, Height: > 0 } r ? (r.X, r.Y, r.Width, r.Height)
+            : (Home.ActualWidth * .3, Home.ActualHeight * .3, Math.Max(1, Home.ActualWidth * .4), Math.Max(1, Home.ActualHeight * .4));
         Home.IsHitTestVisible = false;
+        MovingCover.Source = preview ?? (origin as Image)?.Source ?? ImageSource(w);
+        ResetResolution();
+        Sheet.RenderTransform = _panel = new();
         Detail.Visibility = Visibility.Visible;
         _expanded = false;
         SetSheet(false);
         CopyScroll.ChangeView(null, 0, null, true);
-        ShowWork(w);
-        MoveCover(false);
+        _detailEntering = true;
+        ShowWork(w, requestArtwork: MovingCover.Source == null);
+        MoveCover(false, () =>
+        {
+            _detailEntering = false;
+            RevealResolution();
+            if (_detailLoad != null) SetBusy(DetailBusy, true);
+            DetailBack.Focus(FocusState.Programmatic);
+        });
+        HideNativeBars(true);
         await LoadDetailAsync(w);
     }
 
-    private void MoveCover(bool returning, Action? finished = null)
+    private void MoveCover(bool returning, Action finished)
     {
-        _coverMotion?.Stop();
-        var transform = new CompositeTransform();
-        Detail.RenderTransform = transform;
-        if (_origin is not { IsLoaded: true } origin || origin.ActualWidth < 1 || Home.ActualHeight < 1
-            || Home.ActualWidth < 1 || !new UISettings().AnimationsEnabled)
+        double w = Home.ActualWidth, h = Home.ActualHeight;
+        var live = returning ? OriginBounds() : null;
+        var rect = PosterLayout.ReturnTarget(live is {} r ? (r.X, r.Y, r.Width, r.Height) : null, _openingCard);
+        if (!returning)
         {
-            finished?.Invoke();
-            return;
+            HeroFrame.Width = rect.Width; HeroFrame.Height = rect.Height;
+            HeroTransform.ScaleX = HeroTransform.ScaleY = 1;
+            HeroTransform.TranslateX = rect.X; HeroTransform.TranslateY = rect.Y;
+            _panel.Y = SheetHeight(false) * .55;
+            Sheet.Opacity = DetailBack.Opacity = DetailBackplate.Opacity = 0;
         }
-        var p = origin.TransformToVisual(Home).TransformPoint(new Point());
-        var board = _coverMotion = new Storyboard();
-        Add(nameof(CompositeTransform.TranslateX), p.X, 0);
-        Add(nameof(CompositeTransform.TranslateY), p.Y, 0);
-        Add(nameof(CompositeTransform.ScaleX), origin.ActualWidth / Home.ActualWidth, 1);
-        Add(nameof(CompositeTransform.ScaleY), origin.ActualHeight / Home.ActualHeight, 1);
-        board.Completed += (_, _) => { if (_coverMotion == board) finished?.Invoke(); };
+        CoverWindow.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
+        var (scale, x, y) = PosterLayout.FitDetail(HeroFrame.Width, HeroFrame.Height, w, Math.Max(1, h - SheetHeight(false)));
+        var board = new Storyboard();
+        int time = returning ? 320 : 310;
+        Add(HeroTransform, "ScaleX", HeroTransform.ScaleX, returning ? rect.Width / HeroFrame.Width : scale);
+        Add(HeroTransform, "ScaleY", HeroTransform.ScaleY, returning ? rect.Width / HeroFrame.Width : scale);
+        Add(HeroTransform, "TranslateX", HeroTransform.TranslateX, returning ? rect.X : x);
+        Add(HeroTransform, "TranslateY", HeroTransform.TranslateY, returning ? rect.Y : y);
+        Add(_panel, "Y", _panel.Y, returning ? SheetHeight(_expanded) * .55 : 0);
+        Add(Sheet, "Opacity", Sheet.Opacity, returning ? 0 : 1);
+        Add(DetailBack, "Opacity", DetailBack.Opacity, returning ? 0 : 1);
+        Add(DetailBackplate, "Opacity", DetailBackplate.Opacity, returning ? 0 : 1);
+        if (returning)
+        {
+            foreach (var host in new[] { PosterHost, NavigationBar, SearchBar })
+            {
+                var reveal = new DoubleAnimation { From = 0, To = 1, BeginTime = TimeSpan.FromMilliseconds(150),
+                    Duration = TimeSpan.FromMilliseconds(time - 150) };
+                Storyboard.SetTarget(reveal, host); Storyboard.SetTargetProperty(reveal, "Opacity"); board.Children.Add(reveal);
+            }
+        }
+        var previous = _coverMotion;
+        _coverMotion = board;
+        previous?.Stop();
+        void Complete()
+        {
+            if (_coverMotion != board) return;
+            _coverMotion = null;
+            if (!returning)
+            {
+                HeroTransform.ScaleX = HeroTransform.ScaleY = scale; HeroTransform.TranslateX = x; HeroTransform.TranslateY = y;
+                _panel.Y = 0;
+                Sheet.Opacity = DetailBack.Opacity = DetailBackplate.Opacity = 1;
+            }
+            // 先写回静止位置，再释放动画，避免露出卡片起点的一帧。
+            if (!returning) { board.Stop(); FitPreview(); }
+            finished();
+            if (returning) board.Stop();
+        }
+        if (!MotionEnabled || w < 1 || h < 1) { Complete(); return; }
+        board.Completed += (_, _) => Complete();
         board.Begin();
-        void Add(string property, double small, double full)
+        void Add(DependencyObject target, string prop, double from, double to)
         {
-            var a = new DoubleAnimation { From = returning ? full : small, To = returning ? small : full,
-                Duration = TimeSpan.FromMilliseconds(returning ? 210 : 280),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            Storyboard.SetTarget(a, transform); Storyboard.SetTargetProperty(a, property); board.Children.Add(a);
+            var a = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(time),
+                EasingFunction = new CubicEase { EasingMode = returning ? EasingMode.EaseInOut : EasingMode.EaseOut } };
+            Storyboard.SetTarget(a, target); Storyboard.SetTargetProperty(a, prop); board.Children.Add(a);
         }
+    }
+
+    private void FitPreview()
+    {
+        double w = Home.ActualWidth, h = Home.ActualHeight;
+        if (_coverMotion != null || _work == null || w <= 0 || h <= 0 || !(HeroFrame.Width > 0 && HeroFrame.Height > 0)) return;
+        CoverWindow.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
+        var (scale, x, y) = PosterLayout.FitDetail(HeroFrame.Width, HeroFrame.Height, w, Math.Max(1, h - SheetHeight(false)));
+        HeroTransform.ScaleX = HeroTransform.ScaleY = scale; HeroTransform.TranslateX = x; HeroTransform.TranslateY = y;
     }
 
     private async Task LoadDetailAsync(Anime work)
@@ -74,6 +177,7 @@ public sealed partial class MobileShell
         _detailLoad?.Cancel();
         var load = _detailLoad = new();
         var ct = load.Token;
+        if (!_detailEntering) SetBusy(DetailBusy, true);
         RetryDetail.Visibility = Visibility.Collapsed;
         try
         {
@@ -89,16 +193,48 @@ public sealed partial class MobileShell
             if (string.IsNullOrEmpty(work.Description)) Blurb.Text = "暂时没能读取详情。";
             RetryDetail.Visibility = Visibility.Visible;
         }
-        finally { if (_detailLoad == load) _detailLoad = null; load.Dispose(); }
+        finally { if (_detailLoad == load) { _detailLoad = null; SetBusy(DetailBusy, false); } load.Dispose(); }
     }
 
-    private void ShowWork(Anime w)
+    private void ShowWork(Anime w, bool requestArtwork = true)
     {
         TitleText.Text = w.Title;
-        Artwork.Source = ImageSource(w);
+        if (requestArtwork && Uri.TryCreate(w.CoverURL, UriKind.Absolute, out var uri)
+            && (Artwork.Source as Microsoft.UI.Xaml.Media.Imaging.BitmapImage)?.UriSource != uri)
+        {
+            ResetResolution();
+            var source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+            source.ImageOpened += (_, _) =>
+            {
+                if (!ReferenceEquals(Artwork.Source, source) || _work?.ID != w.ID) return;
+                _fullReady = true;
+                RevealResolution();
+            };
+            Artwork.Source = source;
+            source.UriSource = uri;
+        }
         DetailMark.Content = MarkName(w.ID);
         Byline.Text = string.Join("　", new[] { w.AirDate?.ToString("yyyy-MM-dd"), w.Studio }.Where(x => !string.IsNullOrWhiteSpace(x)));
         Blurb.Text = string.IsNullOrWhiteSpace(w.Description) ? "暂无简介" : w.Description;
+    }
+
+    private void ResetResolution()
+    {
+        _resolutionFade?.Stop();
+        _resolutionFade = null; _fullReady = false;
+        Artwork.Opacity = 0;
+    }
+
+    private void RevealResolution()
+    {
+        if (!_fullReady || _detailEntering || _closing || Artwork.Opacity >= 1 || _resolutionFade != null) return;
+        Artwork.Opacity = 1;
+        if (!MotionEnabled) return;
+        var fade = new DoubleAnimation { From = 0, To = 1, Duration = TimeSpan.FromMilliseconds(140) };
+        Storyboard.SetTarget(fade, Artwork); Storyboard.SetTargetProperty(fade, "Opacity");
+        var board = _resolutionFade = new Storyboard(); board.Children.Add(fade);
+        board.Completed += (_, _) => { if (_resolutionFade == board) { _resolutionFade = null; board.Stop(); } };
+        board.Begin();
     }
 
     private async void RetryClick(object sender, RoutedEventArgs e) { if (_work is { } w) await LoadDetailAsync(w); }
@@ -107,25 +243,44 @@ public sealed partial class MobileShell
     {
         if (_closing || _work == null) return;
         _closing = true;
+        ResetSheetTouch();
+        if (Activity is MainActivity host) host.DetailSheet = null;
         Detail.IsHitTestVisible = false;
         _detailLoad?.Cancel();
+        SetBusy(DetailBusy, false);
+        _detailEntering = false;
         MoveCover(true, FinishClose);
     }
     private async void FinishClose()
     {
         _closing = false;
-        _origin = null;
+        var restore = _origin;
+        var native = _nativeArt;
+        _origin = null; _nativeArt = null;
         _work = null;
         Detail.Visibility = Visibility.Collapsed;
         Detail.IsHitTestVisible = true;
         Home.IsHitTestVisible = true;
-        Artwork.Source = null;
+        HideNativeBars(false);
+        ResetResolution();
+        Artwork.Source = MovingCover.Source = null;
+        if (native?.Parent is Android.Views.View target) target.RequestFocus();
+        else if (restore != null)
+        {
+            DependencyObject? ancestor = restore;
+            while (ancestor != null && ancestor is not Button) ancestor = VisualTreeHelper.GetParent(ancestor);
+            (ancestor as Button)?.Focus(FocusState.Programmatic);
+        }
         if (_dirty)
         {
             _dirty = false;
-            var offset = ListScroll.VerticalOffset;
+            var index = _grid.FindFirstVisibleItemPosition();
+            var offset = _grid.FindViewByPosition(index)?.Top - _posterView.PaddingTop ?? 0;
+            var listOffset = ListScroll.VerticalOffset;
             await RenderAsync();
-            ListScroll.ChangeView(null, offset, null, true);
+            if (PosterHost.Visibility == Visibility.Visible && index >= 0)
+                _grid.ScrollToPositionWithOffset(index, offset);
+            else ListScroll.ChangeView(null, listOffset, null, true);
         }
     }
 
@@ -137,7 +292,7 @@ public sealed partial class MobileShell
         _sheetMotion?.Stop(); _sheetMotion = null;
         _expanded = expand;
         Sheet.Height = SheetHeight(expand);
-        if (!animate || before <= 0 || Math.Abs(before - Sheet.Height) < 1) return;
+        if (!animate || !MotionEnabled || before <= 0 || Math.Abs(before - Sheet.Height) < 1) return;
         var move = new DoubleAnimation { From = before, To = Sheet.Height,
             Duration = new Duration(TimeSpan.FromMilliseconds(210)), EnableDependentAnimation = true,
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
@@ -166,26 +321,18 @@ public sealed partial class MobileShell
         _markOpen = true;
         try
         {
-            var grid = new Grid { ColumnDefinitions = { new(), new() }, RowSpacing = 6, ColumnSpacing = 6 };
-            var dialog = new ContentDialog { Title = work.Title, Content = grid, CloseButtonText = "取消", XamlRoot = XamlRoot };
-            AnimeTrackingStatus? selected = null;
             var current = _marks.GetValueOrDefault(work.ID);
-            var index = 0;
-            foreach (var (value, name) in Choices)
-            {
-                if (current == AnimeTrackingStatus.None && value == current) continue;
-                var button = new Button { Content = value == current ? "✓ " + name : name,
-                    MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
-                if (index % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                Grid.SetColumn(button, index % 2); Grid.SetRow(button, index++ / 2); grid.Children.Add(button);
-                button.Click += (_, _) => { selected = value; dialog.Hide(); };
-            }
-            await dialog.ShowAsync();
+            var selected = await PickNativeAsync(work.Title, current);
             if (selected is not { } mark || current == mark) return;
             await _library!.MarkAsync(work, mark);
             if (mark == AnimeTrackingStatus.None) _marks.Remove(work.ID); else _marks[work.ID] = mark;
-            if (_work != null) { DetailMark.Content = MarkName(work.ID); _dirty = true; }
-            else await RenderAsync();
+            if (_work != null)
+            {
+                DetailMark.Content = MarkName(work.ID);
+                _dirty = _page != "搜索";
+            }
+            if (_page == "搜索") _posters.RefreshMark(work.ID);
+            else if (_work == null) await RenderAsync();
         }
         catch (Exception ex) when (CanRetry(ex))
         {
