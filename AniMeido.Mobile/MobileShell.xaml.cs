@@ -69,6 +69,9 @@ public sealed partial class MobileShell : UserControl
             return;
         }
         await RenderAsync();
+        try { await PlanAlarms.RestoreAsync(Android.App.Application.Context, _library!); }
+        catch (Exception ex) when (CanRetry(ex) || ex is Java.Lang.SecurityException)
+        { Android.Util.Log.Warn("AniMeido", $"PlanAlarm: {ex.GetType().Name}"); }
     }
 
     internal async void OnForeground()
