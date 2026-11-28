@@ -8,7 +8,7 @@ namespace AniMeido.Mobile;
 
 internal sealed record MobilePlan(int Id, string Title, AnimePlanPriority Priority, DateOnly? Date);
 
-internal sealed class MobileLibrary(SqliteConnectionFactory db)
+internal sealed partial class MobileLibrary(SqliteConnectionFactory db)
 {
     internal SqliteConnectionFactory Database => db;
     internal CacheService Cache { get; } = new(db);

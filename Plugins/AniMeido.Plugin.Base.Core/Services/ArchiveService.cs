@@ -892,6 +892,23 @@ public sealed class ArchiveService
         CancellationToken cancellationToken)
         => ArchiveScreenshotStore.ReadScreenshotsAsync(connection, transaction, animeId, year, cancellationToken);
 
+    public async Task LinkSharedPictureAsync(string screenshotId, int animeId, string title, CancellationToken ct = default)
+    {
+        using var operation = _dbFactory.Access.BeginWrite();
+        using var connection = await _dbFactory.OpenAsync(ct);
+        using var tx = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "UPDATE screenshots SET AnimeId=@work, AnimeTitle=@title WHERE ScreenshotId=@id";
+        command.Parameters.AddWithValue("@work", animeId);
+        command.Parameters.AddWithValue("@title", title);
+        command.Parameters.AddWithValue("@id", screenshotId);
+        if (await command.ExecuteNonQueryAsync(ct) != 1) throw new InvalidOperationException("图片不存在。");
+        await UpsertArchiveInTransactionAsync(connection, tx, animeId, title, null, "", DateTimeOffset.UtcNow.ToString("O"),
+            preserveRating: true, preserveSummary: true, ct);
+        tx.Commit();
+    }
+
     public Task InsertScreenshotAsync(
         AnimeScreenshot item,
         CancellationToken cancellationToken = default)
