@@ -1,4 +1,4 @@
-﻿using AniMeido.Plugin.Base.Models;
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Exceptions;
@@ -213,6 +213,9 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         return TagCodes(work).Select(code => vocab.FirstOrDefault(v => v.Category == code.Category && v.Code == code.Code))
             .Where(v => v is not null).Select(v => new Tag(v!.NameZh)).DistinctBy(t => t.Name).ToList();
     }
+
+    public Task<List<Anime>> GetWorkSummariesAsync(IEnumerable<int> ids, CancellationToken ct)
+        => WorksByIdsAsync(ids, ct, includeLowVotes: true);
 
     private async Task<List<Anime>> WorksByIdsAsync(IEnumerable<int> ids, CancellationToken ct, ServiceReadBudget? budget = null, bool includeLowVotes = false, string? expectedVersion = null)
     {
