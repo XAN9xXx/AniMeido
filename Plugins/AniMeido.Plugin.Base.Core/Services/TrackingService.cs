@@ -1,4 +1,4 @@
-﻿using AniMeido.Contracts;
+using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
 using AniMeido.Contracts.Notifications;
 using AniMeido.Plugin.Base.Models;
@@ -261,24 +261,31 @@ namespace AniMeido.Plugin.Base.Services
             {
                 using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
                 using var transaction = connection.BeginTransaction();
-                using var command = connection.CreateCommand();
-                command.Transaction = transaction;
-                command.CommandText = "DELETE FROM tracking WHERE AnimeId = @animeId";
-                command.Parameters.AddWithValue("@animeId", animeId);
-
-                var wasRemoved = await command.ExecuteNonQueryAsync().ConfigureAwait(false) == 1;
-                await ArchivePlanAsync(
-                    connection,
-                    transaction,
-                    animeId,
-                    DateTime.UtcNow.ToString("O"),
-                    CancellationToken.None).ConfigureAwait(false);
+                var wasRemoved = await RemoveStatusInTransactionAsync(connection, transaction, animeId, CancellationToken.None);
                 transaction.Commit();
                 return wasRemoved;
             });
 
             await CancelPlanNotificationsAsync(animeId);
             return removed;
+        }
+
+        internal static async Task<bool> RemoveStatusInTransactionAsync(SqliteConnection connection,
+            SqliteTransaction transaction, int animeId, CancellationToken ct)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "DELETE FROM tracking WHERE AnimeId = @animeId";
+            command.Parameters.AddWithValue("@animeId", animeId);
+
+            var wasRemoved = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+            await ArchivePlanAsync(
+                connection,
+                transaction,
+                animeId,
+                DateTime.UtcNow.ToString("O"),
+                ct).ConfigureAwait(false);
+            return wasRemoved;
         }
 
         /// <summary>
