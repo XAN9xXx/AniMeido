@@ -81,6 +81,13 @@ internal sealed class MobileLibrary(SqliteConnectionFactory db)
         return works;
     }
 
+    internal static IEnumerable<Anime> CalendarDay(IEnumerable<Anime> season, DateOnly date, IReadOnlySet<int>? only = null)
+    {
+        int weekday = ((int)date.DayOfWeek + 6) % 7 + 1;
+        return season.Where(w => w.Weekday == weekday && (w.AirDate is null || w.AirDate <= date)
+            && (only == null || only.Contains(w.ID))).OrderBy(w => w.Title, StringComparer.CurrentCulture);
+    }
+
     internal static List<(DateOnly Date, Anime Work)> Schedule(IEnumerable<Anime> season, IReadOnlySet<int> tracking, DateOnly today)
     {
         var weekday = ((int)today.DayOfWeek + 6) % 7 + 1;

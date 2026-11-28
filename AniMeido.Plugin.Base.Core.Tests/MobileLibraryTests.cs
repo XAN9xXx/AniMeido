@@ -70,6 +70,17 @@ public sealed class MobileLibraryTests
     }
 
     [Fact]
+    public void CalendarDay_IncludesUnmarkedWorksButNotUnknownDaysOrFuturePremieres()
+    {
+        var monday = new DateOnly(2026, 11, 30);
+        var season = new[] { Work(1, 1), Work(2, 1, monday), Work(3, 2), Work(4), Work(5, 1, monday.AddDays(7)) };
+        Assert.Equal([1, 2], MobileLibrary.CalendarDay(season, monday).Select(w => w.ID));
+        Assert.Equal([2], MobileLibrary.CalendarDay(season, monday, new HashSet<int> { 2, 3 }).Select(w => w.ID));
+        Assert.Equal([3], MobileLibrary.CalendarDay(season, monday.AddDays(1)).Select(w => w.ID));
+        Assert.Empty(MobileLibrary.CalendarDay(season, monday.AddDays(2)));
+    }
+
+    [Fact]
     public async Task CatalogSelection_CanBeMarkedAndDisplayedOnItsBroadcastDay()
     {
         using var paths = new MockAppDataPaths();

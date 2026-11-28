@@ -73,7 +73,8 @@ public sealed partial class MobileShell : UserControl
 
     internal async void OnForeground()
     {
-        if (_page != "今天" || _todayShown is not {} day || day == DateOnly.FromDateTime(DateTime.Now)) return;
+        var shown = _page switch { "今天" => _todayShown, "放送日历" => _calendarStart, _ => null };
+        if (shown is not {} day || day == DateOnly.FromDateTime(DateTime.Now)) return;
         if (_work != null) _dirty = true; // 先保留用户正在看的详情，返回再更新首页。
         else await RenderAsync();
     }
@@ -122,7 +123,7 @@ public sealed partial class MobileShell : UserControl
             SetNavigationSelection();
             if (!more)
             {
-                ShelfSearchBar.Visibility = ShelfFilters.Visibility = Visibility.Collapsed;
+                CalendarTools.Visibility = ShelfSearchBar.Visibility = ShelfFilters.Visibility = Visibility.Collapsed;
                 ShowCatalog(false);
                 Results.Children.Clear();
                 SetBusy(PageBusy, true);
@@ -156,6 +157,13 @@ public sealed partial class MobileShell : UserControl
             var statuses = await _library!.Tracking.GetAllTrackingAsync();
             ct.ThrowIfCancellationRequested();
             _marks = statuses.ToDictionary(x => x.AnimeId, x => x.Status);
+            if (_page == "放送日历")
+            {
+                var season = await _catalog!.GetCurrentBroadcastScheduleAsync(ct);
+                ct.ThrowIfCancellationRequested();
+                ShowCalendar(today, season);
+                return;
+            }
             if (_page == "搜索")
             {
                 if (_keyword.Length == 0) { Message("输入作品名称来搜索。"); return; }
