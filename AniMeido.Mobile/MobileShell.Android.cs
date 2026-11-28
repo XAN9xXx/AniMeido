@@ -55,19 +55,21 @@ public sealed partial class MobileShell
         };
         NavigationBar.Content = _nav;
 
-        var search = new SearchView(Activity);
-        search.SetIconifiedByDefault(false);
-        search.SetQueryHint("搜索作品名称");
-        search.SetImeOptions(Android.Views.InputMethods.ImeAction.Search);
-        var shape = new GradientDrawable();
-        shape.SetColor(Android.Graphics.Color.Rgb(43, 41, 48)); shape.SetCornerRadius(Dp(26));
-        search.Background = shape;
+        var shelfSearch = SearchField("在我的番剧中搜索");
+        shelfSearch.QueryTextChange += (_, e) =>
+        {
+            _shelfQuery = e.NewText ?? "";
+            if (_page != "我的番剧" || _shelf.Count == 0 || _work != null) return;
+            ApplyShelfFilter();
+            _grid.ScrollToPositionWithOffset(0, 0);
+        };
+        shelfSearch.QueryTextSubmit += (_, e) => { e.Handled = true; DismissKeyboard(shelfSearch); };
+        ShelfSearchBar.Content = shelfSearch;
+        var search = SearchField("搜索作品名称");
         search.QueryTextSubmit += async (_, e) =>
         {
             e.Handled = true;
-            search.ClearFocus();
-            var ime = Activity.GetSystemService(Android.Content.Context.InputMethodService) as Android.Views.InputMethods.InputMethodManager;
-            ime?.HideSoftInputFromWindow(search.WindowToken, 0);
+            DismissKeyboard(search);
             await SearchAsync(e.Query ?? "");
         };
         search.QueryTextChange += async (_, e) =>
@@ -76,6 +78,25 @@ public sealed partial class MobileShell
                 await SearchAsync("");
         };
         SearchBar.Content = search;
+    }
+
+    private static SearchView SearchField(string hint)
+    {
+        var search = new SearchView(Activity);
+        search.SetIconifiedByDefault(false);
+        search.SetQueryHint(hint);
+        search.SetImeOptions(Android.Views.InputMethods.ImeAction.Search);
+        var shape = new GradientDrawable();
+        shape.SetColor(Android.Graphics.Color.Rgb(43, 41, 48)); shape.SetCornerRadius(Dp(26));
+        search.Background = shape;
+        return search;
+    }
+
+    private static void DismissKeyboard(SearchView search)
+    {
+        search.ClearFocus();
+        var ime = Activity.GetSystemService(Android.Content.Context.InputMethodService) as Android.Views.InputMethods.InputMethodManager;
+        ime?.HideSoftInputFromWindow(search.WindowToken, 0);
     }
 
     private void SizePosterGrid(double width)
@@ -103,7 +124,7 @@ public sealed partial class MobileShell
 
     private void HideNativeBars(bool hide)
     {
-        PosterHost.Opacity = NavigationBar.Opacity = SearchBar.Opacity = hide ? 0 : 1;
+        PosterHost.Opacity = NavigationBar.Opacity = ShelfSearchBar.Opacity = SearchBar.Opacity = hide ? 0 : 1;
     }
 
     private static async Task<AnimeTrackingStatus?> PickNativeAsync(string title, AnimeTrackingStatus current)

@@ -128,7 +128,7 @@ public sealed partial class MobileShell
         Add(DetailBackplate, "Opacity", DetailBackplate.Opacity, returning ? 0 : 1);
         if (returning)
         {
-            foreach (var host in new[] { PosterHost, NavigationBar, SearchBar })
+            foreach (var host in new[] { PosterHost, NavigationBar, SearchBar, ShelfSearchBar })
             {
                 var reveal = new DoubleAnimation { From = 0, To = 1, BeginTime = TimeSpan.FromMilliseconds(150),
                     Duration = TimeSpan.FromMilliseconds(time - 150) };
