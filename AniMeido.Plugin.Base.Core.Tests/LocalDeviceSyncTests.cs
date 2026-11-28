@@ -63,6 +63,54 @@ public class LocalDeviceSyncTests
             { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
     }
 
+    [LocalDeviceSyncFact]
+    public async Task ReplacementPhone_JoinsWithoutOverwritingItsShelf_RevokedPreviewCannotPublish()
+    {
+        int port = int.Parse(Environment.GetEnvironmentVariable("ANIMEIDO_TEST_SYNC_PORT")!);
+        HttpClient Client() => new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+            { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        using var desktop = Client();
+        using var oldPhone = Client();
+        using var replacement = Client();
+        using var oldPaths = new MockAppDataPaths();
+        using var newPaths = new MockAppDataPaths();
+        var oldLibrary = await MobileLibrary.OpenAsync(oldPaths);
+        var newLibrary = await MobileLibrary.OpenAsync(newPaths);
+        var oldDb = oldLibrary.Database;
+        var newDb = newLibrary.Database;
+        var oldHistory = Path.Combine(oldPaths.RootDirectory, "sync");
+        var newHistory = Path.Combine(newPaths.RootDirectory, "sync");
+        desktop.DefaultRequestHeaders.Authorization = new("Bearer", await Post(desktop, "/spaces", new { name="电脑" }, "token"));
+        async Task Join(HttpClient device, string name)
+        {
+            var code = await Post(desktop, "/invites", new {}, "code");
+            device.DefaultRequestHeaders.Authorization = new("Bearer", await Post(device, "/join", new { code, name }, "token"));
+        }
+        await Join(oldPhone, "旧手机");
+        await oldLibrary.Archive.SetPersonalRatingAsync(42, "合成作品", 8.5);
+        await Sync(oldPhone, oldDb, oldHistory);
+        await oldLibrary.Archive.SetPersonalRatingAsync(42, "合成作品", 10);
+        var pending = await DeviceSyncClient.PreviewAsync(oldPhone, oldDb, oldHistory);
+
+        var members = await desktop.GetFromJsonAsync<SyncDevice[]>("/devices");
+        var lost = Assert.Single(members!, m => !m.Current);
+        using var revoke = await desktop.PostAsJsonAsync("/devices/revoke", new { lost.Id });
+        revoke.EnsureSuccessStatusCode();
+        var denied = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            DeviceSyncClient.ConfirmAsync(oldPhone, oldDb, pending, new()));
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.Equal(10, (await oldLibrary.Archive.GetArchiveAsync(42))!.PersonalRating);
+
+        await newLibrary.Archive.SetPersonalRatingAsync(42, "合成作品", 6.5);
+        await Join(replacement, "新手机");
+        var review = await DeviceSyncClient.PreviewAsync(replacement, newDb, newHistory);
+        var row = Assert.Single(review.Rows);
+        Assert.True(row.Conflict);
+        Assert.Equal((SyncField.Rating, (double?)6.5, (double?)8.5), (row.Field, row.Local, row.Remote));
+        Assert.Equal(6.5, (await newLibrary.Archive.GetArchiveAsync(42))!.PersonalRating);
+        await DeviceSyncClient.ConfirmAsync(replacement, newDb, review, new() { [(42, SyncField.Rating)] = true });
+        Assert.Equal(8.5, (await newLibrary.Archive.GetArchiveAsync(42))!.PersonalRating);
+    }
     private static async Task<string> Post(HttpClient client, string route, object data, string property)
     {
         using var resp = await client.PostAsJsonAsync(route, data);
