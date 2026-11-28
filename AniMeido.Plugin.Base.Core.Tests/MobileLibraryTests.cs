@@ -12,6 +12,19 @@ public sealed class MobileLibraryTests
         new(id, $"作品 {id}", null, [], start, null, "", 2026, 10, day);
 
     [Fact]
+    public async Task SyncedMarks_LoadMissingPosterAndTitleThenReopenOffline()
+    {
+        using var paths = new MockAppDataPaths();
+        var mobile = await MobileLibrary.OpenAsync(paths);
+        await mobile.Tracking.SetStatusAsync(42, AnimeTrackingStatus.Completed);
+        using var client = new HttpClient(new CatalogHandler());
+        var catalog = MetadataDataSource.Create(client, mobile.Cache, NullLogger<MetadataDataSource>.Instance);
+        var shelf = await mobile.ReadAsync(default, catalog);
+        Assert.Equal(("合成作品", AnimeTrackingStatus.Completed), (shelf.Single().Work.Title, shelf.Single().Status));
+        var reopened = await MobileLibrary.OpenAsync(paths);
+        Assert.Equal("合成作品", (await reopened.ReadAsync(default)).Single().Work.Title);
+    }
+    [Fact]
     public async Task MarkAndUnmark_AreReadBackAfterReopeningWithoutNetwork()
     {
         using var paths = new MockAppDataPaths();

@@ -120,7 +120,7 @@ public sealed partial class MobileShell : UserControl
             else _posters.SetFooter(true);
             if (_page == "我的番剧")
             {
-                var shelf = await _library!.ReadAsync(ct);
+                var shelf = await _library!.ReadAsync(ct, _catalog);
                 ct.ThrowIfCancellationRequested();
                 _marks = shelf.ToDictionary(x => x.Work.ID, x => x.Status);
                 Results.Children.Clear();

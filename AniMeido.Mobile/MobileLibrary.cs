@@ -7,6 +7,7 @@ namespace AniMeido.Mobile;
 
 internal sealed class MobileLibrary(SqliteConnectionFactory db)
 {
+    internal SqliteConnectionFactory Database => db;
     internal CacheService Cache { get; } = new(db);
     internal ArchiveService Archive { get; } = new(db);
     internal TrackingService Tracking { get; } = new(db);
@@ -46,15 +47,35 @@ internal sealed class MobileLibrary(SqliteConnectionFactory db)
         await Tracking.SetStatusAsync(work.ID, status);
     }
 
-    internal async Task<List<(Anime Work, AnimeTrackingStatus Status)>> ReadAsync(CancellationToken ct)
+    internal async Task<List<(Anime Work, AnimeTrackingStatus Status)>> ReadAsync(CancellationToken ct, MetadataDataSource? catalog = null)
     {
         List<(Anime, AnimeTrackingStatus)> shelf = [];
+        Dictionary<int, int> missing = [];
         foreach (var (id, status, _) in await Tracking.GetAllTrackingAsync())
         {
             ct.ThrowIfCancellationRequested();
             var json = await Cache.GetCacheAllowExpiredAsync($"mobile:shelf:{id}");
             var work = json is null ? null : JsonSerializer.Deserialize<Anime>(json);
+            if (work == null) missing[id] = shelf.Count;
             shelf.Add((work ?? new(id, $"作品 {id}", null, [], null, null, "", 0, 0), status));
+        }
+        if (catalog != null && missing.Count != 0)
+        {
+            try
+            {
+                foreach (var work in await catalog.GetWorkSummariesAsync(missing.Keys, ct))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int index = missing[work.ID];
+                    shelf[index] = (work, shelf[index].Item2);
+                    await Cache.SetCacheAsync($"mobile:shelf:{work.ID}", JsonSerializer.Serialize(work), TimeSpan.FromDays(3650));
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException
+                or AniMeido.Plugin.Base.Exceptions.MetadataServiceException or OperationCanceledException)
+            {
+                // 资料暂不可读时仍允许离线打开书架和修改标记。
+            }
         }
         return shelf;
     }
