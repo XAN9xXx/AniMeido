@@ -372,7 +372,10 @@ public sealed partial class MobileShell
             var current = _marks.GetValueOrDefault(work.ID);
             var selected = await PickNativeAsync(work.Title, current);
             if (selected is not { } mark || current == mark) return;
-            await _library!.MarkAsync(work, mark);
+            // 书架可能正在离线显示编号；改标记不能把临时标题写回展示缓存。
+            if (_page == "我的番剧" && current != AnimeTrackingStatus.None && mark != AnimeTrackingStatus.None)
+                await _library!.Tracking.SetStatusAsync(work.ID, mark);
+            else await _library!.MarkAsync(work, mark);
             if (mark == AnimeTrackingStatus.None) _marks.Remove(work.ID); else _marks[work.ID] = mark;
             if (_work != null)
             {

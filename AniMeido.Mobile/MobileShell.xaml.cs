@@ -101,7 +101,7 @@ public sealed partial class MobileShell : UserControl
         _listLoad?.Cancel();
         var load = _listLoad = new();
         var ct = load.Token;
-        bool retryMore = false;
+        bool retryMore = false, shelfVisible = false;
         try
         {
             DeviceSyncButton.Visibility = _page == "我的番剧" ? Visibility.Visible : Visibility.Collapsed;
@@ -121,13 +121,26 @@ public sealed partial class MobileShell : UserControl
             else _posters.SetFooter(true);
             if (_page == "我的番剧")
             {
-                var shelf = await _library!.ReadAsync(ct, _catalog);
+                List<int> missing = [];
+                var shelf = await _library!.ReadAsync(ct, missing);
                 ct.ThrowIfCancellationRequested();
                 _marks = shelf.ToDictionary(x => x.Work.ID, x => x.Status);
                 Results.Children.Clear();
                 _shelf.Clear();
                 _shelf.Append(shelf.Select(x => x.Work));
                 DrawShelf();
+                SetBusy(PageBusy, false);
+                EnterBody();
+                shelfVisible = true;
+                if (missing.Count != 0)
+                {
+                    var works = await _library.LoadMissingAsync(missing, _catalog!, ct);
+                    ct.ThrowIfCancellationRequested();
+                    var byId = works.ToDictionary(w => w.ID);
+                    for (int i = 0; i < _shelf.Count; i++)
+                        if (byId.TryGetValue(_shelf[i].ID, out var work)) _shelf[i] = work;
+                    _posters.UpdateShelfRows(byId);
+                }
                 return;
             }
             var statuses = await _library!.Tracking.GetAllTrackingAsync();
@@ -177,7 +190,7 @@ public sealed partial class MobileShell : UserControl
         {
             Android.Util.Log.Warn("AniMeido", ex.GetType().Name);
             if (more) retryMore = true;
-            else Message("没能读取，请稍后重试。", "重试", () => RenderAsync());
+            else if (!shelfVisible) Message("没能读取，请稍后重试。", "重试", () => RenderAsync());
         }
         catch (Exception ex) when (CanRetry(ex) && ct.IsCancellationRequested) { }
         finally
@@ -187,7 +200,7 @@ public sealed partial class MobileShell : UserControl
                 _listLoad = null;
                 SetBusy(PageBusy, false);
                 if (more) _posters.SetFooter(false, retryMore);
-                if (!more && !ct.IsCancellationRequested) EnterBody();
+                if (!more && !shelfVisible && !ct.IsCancellationRequested) EnterBody();
             }
             load.Dispose();
         }

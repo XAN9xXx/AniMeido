@@ -47,37 +47,38 @@ internal sealed class MobileLibrary(SqliteConnectionFactory db)
         await Tracking.SetStatusAsync(work.ID, status);
     }
 
-    internal async Task<List<(Anime Work, AnimeTrackingStatus Status)>> ReadAsync(CancellationToken ct, MetadataDataSource? catalog = null)
+    internal async Task<List<(Anime Work, AnimeTrackingStatus Status)>> ReadAsync(CancellationToken ct, List<int>? missing = null)
     {
         List<(Anime, AnimeTrackingStatus)> shelf = [];
-        Dictionary<int, int> missing = [];
         foreach (var (id, status, _) in await Tracking.GetAllTrackingAsync())
         {
             ct.ThrowIfCancellationRequested();
             var json = await Cache.GetCacheAllowExpiredAsync($"mobile:shelf:{id}");
-            var work = json is null ? null : JsonSerializer.Deserialize<Anime>(json);
-            if (work == null) missing[id] = shelf.Count;
-            shelf.Add((work ?? new(id, $"作品 {id}", null, [], null, null, "", 0, 0), status));
-        }
-        if (catalog != null && missing.Count != 0)
-        {
-            try
+            Anime? work = null;
+            if (json != null)
             {
-                foreach (var work in await catalog.GetWorkSummariesAsync(missing.Keys, ct))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    int index = missing[work.ID];
-                    shelf[index] = (work, shelf[index].Item2);
-                    await Cache.SetCacheAsync($"mobile:shelf:{work.ID}", JsonSerializer.Serialize(work), TimeSpan.FromDays(3650));
-                }
+                try { work = JsonSerializer.Deserialize<Anime>(json); }
+                catch (JsonException) { /* 展示缓存可重取，不能挡住本地标记。 */ }
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException
-                or AniMeido.Plugin.Base.Exceptions.MetadataServiceException or OperationCanceledException)
+            if (work?.ID != id || string.IsNullOrWhiteSpace(work.Title))
             {
-                // 资料暂不可读时仍允许离线打开书架和修改标记。
+                missing?.Add(id);
+                work = new(id, $"作品 {id}", null, [], null, null, "", 0, 0);
             }
+            shelf.Add((work, status));
         }
         return shelf;
+    }
+
+    internal async Task<List<Anime>> LoadMissingAsync(List<int> ids, MetadataDataSource catalog, CancellationToken ct)
+    {
+        var works = await catalog.GetWorkSummariesAsync(ids, ct);
+        foreach (var work in works)
+        {
+            ct.ThrowIfCancellationRequested();
+            await Cache.SetCacheAsync($"mobile:shelf:{work.ID}", JsonSerializer.Serialize(work), TimeSpan.FromDays(3650));
+        }
+        return works;
     }
 
     internal static List<(DateOnly Date, Anime Work)> Schedule(IEnumerable<Anime> season, IReadOnlySet<int> tracking, DateOnly today)
