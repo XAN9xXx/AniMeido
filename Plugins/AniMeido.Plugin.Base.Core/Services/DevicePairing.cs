@@ -65,67 +65,20 @@ public sealed class DevicePairing
     public Task CreateAsync(string name) => ConnectAsync("spaces", new { name });
     public Task JoinAsync(string code, string name)
     {
-        var clean = string.Concat(code.Where(c => !char.IsWhiteSpace(c) && c != '-')).ToUpperInvariant();
-        if (clean.Length != 16 || !clean.All(Uri.IsHexDigit)) throw new ArgumentException("请输入完整的 16 位配对码。");
+        var clean = string.Concat(code.Where(c => !char.IsWhiteSpace(c) && c != '-'));
+        if (clean.Length != 6 || !clean.All(char.IsAsciiDigit)) throw new ArgumentException("请输入 6 位数字配对码。");
         return ConnectAsync("join", new { code = clean, name });
     }
     public string HistoryDirectory(string root) => _historyId is Guid id ? Path.Combine(root, id.ToString("N")) : root;
 
-    public static string NewRecoveryCode() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-
-    public static string NormalizeRecoveryCode(string input)
-    {
-        var value = string.Concat(input.Where(c => !char.IsWhiteSpace(c) && c != '-')).ToUpperInvariant();
-        if (value.Length != 32 || !value.All(Uri.IsHexDigit)) throw new ArgumentException("请输入完整的 32 位恢复码。");
-        return value;
-    }
-
-    public async Task EnableRecoveryAsync(string code)
-    {
-        try
-        {
-            using var result = await _http.PostAsJsonAsync("recovery-code", new { code = NormalizeRecoveryCode(code) });
-            result.EnsureSuccessStatusCode();
-        }
-        catch (Exception ex) when (ex is HttpRequestException { StatusCode: null } or OperationCanceledException)
-        {
-            throw new InvalidOperationException("未收到启用确认。请保留新旧两份码，在此重试启用同一个新码。", ex);
-        }
-    }
-
-    public async Task RecoverAsync(string input, string name)
-    {
-        if (Connected) throw new InvalidOperationException("请先断开已有连接。");
-        var code = NormalizeRecoveryCode(input);
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var deviceKey = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
-        var id = Guid.NewGuid();
-        // 请求一旦成功旧设备都会失效。因此先落盘新凭证，并与本机过去的同步记录隔离。
-        _store.Save($"{token}:{id:N}");
-        _historyId = id;
-        try
-        {
-            using var result = await _http.PostAsJsonAsync("recover", new { code, deviceKey, name });
-            if (result.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
-            {
-                Forget();
-                throw new InvalidOperationException("无法使用这个恢复码。请核对输入，或使用最后一次启用的恢复码。");
-            }
-            result.EnsureSuccessStatusCode();
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
-        {
-            _http.DefaultRequestHeaders.Authorization = Bearer(token);
-            throw new InvalidOperationException("未收到恢复确认。请先在「管理设备」检查这台设备是否已连接。", ex);
-        }
-        _http.DefaultRequestHeaders.Authorization = Bearer(token);
-    }
     private async Task ConnectAsync(string route, object data)
     {
         if (Connected) throw new InvalidOperationException("请先断开已有连接。");
         using var response = await _http.PostAsJsonAsync(route, data);
         if (route == "join" && response.StatusCode == HttpStatusCode.NotFound)
             throw new InvalidOperationException("配对码已失效，请在另一台设备上重新生成。");
+        if (route == "join" && response.StatusCode == HttpStatusCode.TooManyRequests)
+            throw new InvalidOperationException("配对尝试过多，请等一分钟再试。");
         response.EnsureSuccessStatusCode();
         string token = (await response.Content.ReadFromJsonAsync<Credential>())?.Token ?? "";
         var bearer = Bearer(token);

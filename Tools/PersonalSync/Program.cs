@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.Sqlite;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +17,16 @@ builder.WebHost.ConfigureKestrel(o =>
     o.Limits.MaxRequestBodySize = 1024 * 1024;
 });
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow);
+// The USB receiver serves one local host; forwarded headers must not reset the guessing budget.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddFixedWindowLimiter("pair", limit =>
+    {
+        limit.PermitLimit = 10;
+        limit.Window = TimeSpan.FromMinutes(1);
+    });
+});
 var app = builder.Build();
 using (var store = Open())
 {
@@ -24,7 +36,7 @@ using (var store = Open())
         CREATE TABLE IF NOT EXISTS devices(key TEXT PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces(id));
         CREATE TABLE IF NOT EXISTS device_info(id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE REFERENCES devices(key) ON DELETE CASCADE, name TEXT NOT NULL);
         INSERT INTO device_info SELECT lower(hex(randomblob(16))), key, '已配对设备' FROM devices WHERE key NOT IN (SELECT key FROM device_info);
-        CREATE TABLE IF NOT EXISTS recovery_codes(space INTEGER PRIMARY KEY REFERENCES spaces(id), verifier TEXT NOT NULL UNIQUE);
+        DROP TABLE IF EXISTS recovery_codes;
         CREATE TABLE IF NOT EXISTS invites(code TEXT PRIMARY KEY, issuer TEXT NOT NULL REFERENCES devices(key) ON DELETE CASCADE UNIQUE, expires INTEGER NOT NULL);
         """;
     init.ExecuteNonQuery();
@@ -36,6 +48,7 @@ app.Use(async (context, next) =>
     context.Response.Headers.CacheControl = "no-store";
     await next();
 });
+app.UseRateLimiter();
 app.MapPost("/spaces", (Register registration) => InTransaction((db, tx) =>
 {
     long space = Convert.ToInt64(Query(db, tx, "INSERT INTO spaces(publicId) VALUES ($a) RETURNING id", Guid.NewGuid().ToString("N")));
@@ -43,40 +56,26 @@ app.MapPost("/spaces", (Register registration) => InTransaction((db, tx) =>
 }));
 app.MapPost("/invites", (HttpContext ctx) => Authorized(ctx, (db, tx, _, key) =>
 {
-    string code = Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
-    Query(db, tx, "DELETE FROM invites WHERE expires <= unixepoch() OR issuer=$a", key);
-    Query(db, tx, "INSERT INTO invites VALUES ($a,$b,unixepoch()+300)", code, key);
-    return Results.Ok(new { code });
+    Query(db, tx, "DELETE FROM invites WHERE expires <= unixepoch()");
+    for (int attempt = 0; attempt < 16; attempt++)
+    {
+        string code = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", CultureInfo.InvariantCulture);
+        // A collision must not replace another invitation or reissue our own active code.
+        if (Query(db, tx, "SELECT 1 FROM invites WHERE code=$a", code) != null) continue;
+        Query(db, tx, "DELETE FROM invites WHERE issuer=$a", key);
+        Query(db, tx, "INSERT INTO invites VALUES ($a,$b,unixepoch()+300)", code, key);
+        return Results.Ok(new { code });
+    }
+    return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 }));
 app.MapPost("/join", (Invitation invitation) => InTransaction((db, tx) =>
 {
-    if (invitation.Code?.Length != 16) return Results.BadRequest();
+    if (invitation.Code is not { Length: 6 } || !invitation.Code.All(char.IsAsciiDigit)) return Results.BadRequest();
     object? space = Query(db, tx, "SELECT d.space FROM invites i JOIN devices d ON d.key=i.issuer WHERE code=$a AND expires>unixepoch()", invitation.Code);
     if (space is null) return Results.NotFound();
     Query(db, tx, "DELETE FROM invites WHERE code=$a", invitation.Code);
     return Device(db, tx, Convert.ToInt64(space), invitation.Name);
-}));
-app.MapPost("/recovery-code", (HttpContext ctx, RecoveryCode request) => Authorized(ctx, (db, tx, space, _) =>
-{
-    if (!IsHex(request.Code, 32)) return Results.BadRequest();
-    Query(db, tx, "INSERT INTO recovery_codes VALUES ($a,$b) ON CONFLICT(space) DO UPDATE SET verifier=excluded.verifier",
-        space, Key(request.Code.ToUpperInvariant()));
-    return Results.Ok();
-}));
-app.MapPost("/recover", (RecoveryClaim claim) => InTransaction((db, tx) =>
-{
-    if (!IsHex(claim.Code, 32) || !IsHex(claim.DeviceKey, 64)) return Results.BadRequest();
-    var verifier = Key(claim.Code.ToUpperInvariant());
-    if (Query(db, tx, "SELECT space FROM recovery_codes WHERE verifier=$a", verifier) is not long space)
-        return Results.NotFound();
-    var key = claim.DeviceKey.ToUpperInvariant();
-    if (Query(db, tx, "SELECT 1 FROM devices WHERE key=$a", key) != null) return Results.BadRequest();
-    // 新设备已在本地安全保存凭证，回包丢失也不影响它再次访问。旧邀请随签发设备一并删除。
-    Query(db, tx, "DELETE FROM recovery_codes WHERE space=$a", space);
-    Query(db, tx, "DELETE FROM devices WHERE space=$a", space);
-    AddDevice(db, tx, space, claim.Name, key);
-    return Results.Ok();
-}));
+})).RequireRateLimiting("pair");
 app.MapGet("/devices", (HttpContext ctx) => Authorized(ctx, (db, tx, space, key) =>
 {
     using var cmd = db.CreateCommand();
@@ -146,7 +145,6 @@ static void AddDevice(SqliteConnection db, SqliteTransaction tx, long space, str
     Query(db, tx, "INSERT INTO device_info VALUES ($a,$b,$c)", Guid.NewGuid().ToString("N"), key,
         name?.Trim() is { Length: > 0 and <= 40 } n && !n.Any(char.IsControl) ? n : "已配对设备");
 }
-static bool IsHex(string? text, int length) => text?.Length == length && text.All(Uri.IsHexDigit);
 static string Key(string token) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
 static object? Query(SqliteConnection db, SqliteTransaction tx, string sql, params object[] args)
 {
@@ -155,8 +153,6 @@ static object? Query(SqliteConnection db, SqliteTransaction tx, string sql, para
     for (int i = 0; i < args.Length; i++) cmd.Parameters.AddWithValue("$" + (char)('a' + i), args[i]);
     return cmd.ExecuteScalar();
 }
-record RecoveryCode(string Code);
-record RecoveryClaim(string Code, string DeviceKey, string? Name);
 record Register(string? Name);
 record Revoke(string Id);
 record Invitation(string? Code, string? Name);

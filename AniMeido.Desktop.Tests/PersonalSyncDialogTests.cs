@@ -51,7 +51,7 @@ public class PersonalSyncDialogTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public Task RecoveryRequiresAnExplicitConfirmation(bool alreadyPaired)
+    public Task ConnectNewDeviceShowsOneCodeAndKeepsExistingIdentity(bool alreadyPaired)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
@@ -72,33 +72,25 @@ public class PersonalSyncDialogTests
                     Invoke(body.Children.OfType<Button>().Single(b => Equals(b.Content, label)));
                     await dialog.PendingAction;
                 }
-                async Task Prepare()
-                {
-                    await Click(alreadyPaired ? "设置恢复码" : "用恢复码找回");
-                    if (!alreadyPaired)
-                    {
-                        Assert.Single(body.Children.OfType<PasswordBox>()).Password = DevicePairing.NewRecoveryCode();
-                        await Click("继续");
-                    }
-                }
-                await Prepare();
-                await Click("取消");
                 Assert.Empty(transport.Methods);
-                await Prepare();
-                await Click(alreadyPaired ? "已保存，启用恢复码" : "找回并撤销旧设备");
-                Assert.Equal(["POST"], transport.Methods);
+                await Click("连接新设备");
+                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text == "001 234");
+                Assert.Equal(alreadyPaired ? ["/invites"] : new[] { "/spaces", "/invites" }, transport.Paths);
                 Assert.False(dialog.Applied);
-                Assert.Contains(((StackPanel)dialog.Content).Children.OfType<TextBlock>(), block =>
-                    block.Text.StartsWith(alreadyPaired ? "恢复码已启用" : "已找回", StringComparison.Ordinal));
             }
             finally { dialog.Hide(); await shown; }
         });
     private sealed class Receiver : HttpMessageHandler
     {
         public List<string> Methods { get; } = [];
+        public List<string> Paths { get; } = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Methods.Add(request.Method.Method);
+            Paths.Add(request.RequestUri!.AbsolutePath);
+            if (Paths.Last() is "/spaces" or "/invites")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = Paths.Last() == "/spaces"
+                    ? JsonContent.Create(new { token = new string('B', 64) }) : JsonContent.Create(new { code = "001234" }) });
             var works = Enumerable.Range(1, 9).ToDictionary(i => i, _ => new SyncWork(null, 8.5));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 { Content = JsonContent.Create(new { space = new string('1',32), revision=1, works }) });

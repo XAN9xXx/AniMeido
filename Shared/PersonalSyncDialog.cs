@@ -100,73 +100,46 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
         {
             _body.Children.Add(Text("已配对"));
             Action("预览标记和评分", PreviewAsync);
-            Action("生成配对码", async () =>
-            {
-                var code = await _pairing.InviteAsync();
-                Reset("在另一台设备上输入。配对码 5 分钟内有效，只能使用一次。");
-                var formatted = string.Join(" ", code.Chunk(4).Select(c => new string(c)));
-                var display = Text(formatted); display.IsTextSelectionEnabled = true; display.FontSize = 22;
-                _body.Children.Add(display);
-                Action("复制配对码", () => Show(() => { var data = new DataPackage(); data.SetText(code); Clipboard.SetContent(data); Notice("已复制配对码。"); }));
-                Back();
-            });
+            Action("连接新设备", ShowInviteAsync);
             Action("管理设备", DevicesAsync);
-            Action("设置恢复码", () => Show(PrepareRecoveryCode));
-            Action("断开本机", () => Show(() => Confirm("断开这台设备？本机书架和评分会保留。", "断开连接",
+            Action("断开本机", () => Show(() => Confirm("断开这台设备？本机书架和评分会保留。如果这是最后一台已配对设备，以后就无法连接回原来的书架。", "断开连接",
                 async () => { await _pairing.DisconnectAsync(); Home("已断开。"); }, () => Home())));
         }
         else
         {
-            _body.Children.Add(Text("首次使用时，在一台设备创建同步空间，再让另一台输入配对码。"));
             var name = new TextBox { Header = "这台设备的名称", Text = _platform, MaxLength = 40 };
             _body.Children.Add(name);
-            Action("创建同步空间", async () => { await _pairing.CreateAsync(Name()); Home("已创建。生成配对码即可连接另一台设备。"); });
-            var code = new TextBox { Header = "另一台设备的配对码", MaxLength = 32 };
-            _body.Children.Add(code);
-            Action("加入已有空间", async () => { await _pairing.JoinAsync(code.Text, Name()); Home("已配对。书架尚未同步。"); });
-            Action("用恢复码找回", () => Show(() => EnterRecoveryCode(Name())));
+            Action("连接新设备", async () =>
+            {
+                await _pairing.CreateAsync(Name());
+                Home(); // 即使取码失败，重试时也沿用刚保存的设备身份。
+                await ShowInviteAsync();
+            });
+            Action("输入配对码", () => Show(() => Join(Name())));
             string Name() => string.IsNullOrWhiteSpace(name.Text) ? _platform : name.Text.Trim();
         }
     }
-    private void PrepareRecoveryCode()
+    private async Task ShowInviteAsync()
     {
-        var code = DevicePairing.NewRecoveryCode();
-        Reset("请把新码保存在这台设备之外，例如密码管理器中。持有码的人可以接管你的同步空间。");
-        var display = Text(string.Join(" ", code.Chunk(4).Select(c => new string(c))));
-        display.FontSize = 22;
+        var code = await _pairing!.InviteAsync();
+        Reset("在另一台设备上输入这 6 位数字。5 分钟内有效，只能用一次。");
+        var display = Text(string.Join(" ", code.Chunk(3).Select(c => new string(c))));
         display.IsTextSelectionEnabled = true;
+        display.FontSize = 26;
         _body.Children.Add(display);
-        _body.Children.Add(Text("只有点启用才会替换旧码。离开后不能再次查看。"));
-        Action("已保存，启用恢复码", async () =>
-        {
-            await _pairing!.EnableRecoveryAsync(code);
-            Home("恢复码已启用。之前的恢复码已失效。");
-        });
-        Action("取消", () => Show(() => Home()));
+        Action("复制配对码", () => Show(() => { var data = new DataPackage(); data.SetText(code); Clipboard.SetContent(data); Notice("已复制配对码。"); }));
+        Back();
     }
 
-    private void EnterRecoveryCode(string name)
+    private void Join(string name)
     {
         Reset();
-        var input = new PasswordBox { Header = "一次性恢复码", MaxLength = 64 };
+        var input = new TextBox { Header = "另一台设备的 6 位配对码", MaxLength = 12,
+            InputScope = new Microsoft.UI.Xaml.Input.InputScope { Names = { new Microsoft.UI.Xaml.Input.InputScopeName
+                { NameValue = Microsoft.UI.Xaml.Input.InputScopeNameValue.Number } } } };
         _body.Children.Add(input);
-        Action("继续", () => Show(() =>
-        {
-            var compact = DevicePairing.NormalizeRecoveryCode(input.Password);
-            input.Password = "";
-            Confirm("找回后，原空间里的所有旧设备和配对码都将失效。本机书架不会改变。",
-                "找回并撤销旧设备", async () =>
-                {
-                    try { await _pairing!.RecoverAsync(compact, name); }
-                    catch (InvalidOperationException ex) when (_pairing!.Connected)
-                    {
-                        Home(ex.Message);
-                        return;
-                    }
-                    Home("已找回。请重新设置恢复码，再预览需要合并的标记和评分。");
-                }, () => Home());
-        }));
-        Action("取消", () => Show(() => Home()));
+        Action("连接", async () => { await _pairing!.JoinAsync(input.Text, name); Home("已连接。书架尚未同步。"); });
+        Back();
     }
     private void Back() => Action("返回", () => Show(() => Home()));
     private async Task DevicesAsync()
