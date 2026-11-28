@@ -123,6 +123,7 @@ public sealed partial class MobileShell : UserControl
             SetNavigationSelection();
             if (!more)
             {
+                TodayPlans.Visibility = Visibility.Collapsed;
                 CalendarTools.Visibility = ShelfSearchBar.Visibility = ShelfFilters.Visibility = Visibility.Collapsed;
                 ShowCatalog(false);
                 Results.Children.Clear();
@@ -181,6 +182,8 @@ public sealed partial class MobileShell : UserControl
             }
             else
             {
+                await ShowTodayPlansAsync(ct);
+                ct.ThrowIfCancellationRequested();
                 var tracking = statuses.Where(x => x.Status == AnimeTrackingStatus.Watching).Select(x => x.AnimeId).ToHashSet();
                 if (tracking.Count == 0)
                 {

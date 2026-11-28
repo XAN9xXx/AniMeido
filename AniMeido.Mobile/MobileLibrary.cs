@@ -2,13 +2,17 @@ using System.Text.Json;
 using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
+using AniMeido.Plugin.Base.Models;
 
 namespace AniMeido.Mobile;
+
+internal sealed record MobilePlan(int Id, string Title, AnimePlanPriority Priority, DateOnly? Date);
 
 internal sealed class MobileLibrary(SqliteConnectionFactory db)
 {
     internal SqliteConnectionFactory Database => db;
     internal CacheService Cache { get; } = new(db);
+    internal ActionCenterService Plans { get; } = new(db);
     internal ArchiveService Archive { get; } = new(db);
     internal TrackingService Tracking { get; } = new(db);
 
@@ -53,13 +57,7 @@ internal sealed class MobileLibrary(SqliteConnectionFactory db)
         foreach (var (id, status, _) in await Tracking.GetAllTrackingAsync())
         {
             ct.ThrowIfCancellationRequested();
-            var json = await Cache.GetCacheAllowExpiredAsync($"mobile:shelf:{id}");
-            Anime? work = null;
-            if (json != null)
-            {
-                try { work = JsonSerializer.Deserialize<Anime>(json); }
-                catch (JsonException) { /* 展示缓存可重取，不能挡住本地标记。 */ }
-            }
+            var work = await ReadSnapshotAsync(id);
             if (work?.ID != id || string.IsNullOrWhiteSpace(work.Title))
             {
                 missing?.Add(id);
@@ -68,6 +66,46 @@ internal sealed class MobileLibrary(SqliteConnectionFactory db)
             shelf.Add((work, status));
         }
         return shelf;
+    }
+
+    private async Task<Anime?> ReadSnapshotAsync(int id)
+    {
+        var json = await Cache.GetCacheAllowExpiredAsync($"mobile:shelf:{id}");
+        if (json == null) return null;
+        try { return JsonSerializer.Deserialize<Anime>(json); }
+        catch (JsonException) { return null; } // 资料可重新读取，不能挡住个人记录。
+    }
+
+    internal async Task<List<MobilePlan>> ReadPlansAsync(CancellationToken ct)
+    {
+        var ids = await Tracking.GetAnimeIdsByStatusAsync(AnimeTrackingStatus.PlanToWatch);
+        if (ids.Count == 0) return [];
+        var plans = (await Plans.GetPlansAsync(includeArchived: true, ct)).ToDictionary(p => p.AnimeId);
+        List<MobilePlan> rows = [];
+        foreach (int id in ids)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (plans.TryGetValue(id, out var plan))
+            {
+                if (plan.ArchivedAt == null) rows.Add(new(id, plan.TitleSnapshot, plan.Priority, plan.TargetStartDate));
+            }
+            else
+            {
+                var work = await ReadSnapshotAsync(id);
+                rows.Add(new(id, work?.ID == id && !string.IsNullOrWhiteSpace(work.Title) ? work.Title : $"作品 {id}",
+                    AnimePlanPriority.Normal, null));
+            }
+        }
+        return rows.OrderByDescending(p => p.Priority).ThenBy(p => p.Date ?? DateOnly.MaxValue)
+            .ThenBy(p => p.Title, StringComparer.CurrentCulture).ToList();
+    }
+
+    internal async Task SavePlanAsync(int id, string title, AnimePlanPriority priority, DateOnly? date)
+    {
+        if (await Tracking.GetStatusAsync(id) != AnimeTrackingStatus.PlanToWatch)
+            throw new InvalidOperationException("这部作品已不在补番列表。");
+        var existing = await Plans.GetPlanAsync(id);
+        await Plans.UpsertPlanAsync(id, title, priority, date, existing?.SortOrder ?? 0);
     }
 
     internal async Task<List<Anime>> LoadMissingAsync(List<int> ids, MetadataDataSource catalog, CancellationToken ct)

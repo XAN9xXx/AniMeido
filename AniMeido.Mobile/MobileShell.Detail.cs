@@ -215,6 +215,7 @@ public sealed partial class MobileShell
             source.UriSource = uri;
         }
         DetailMark.Content = MarkName(w.ID);
+        ShowPlanButton(w.ID);
         Byline.Text = string.Join("　", new[] { w.AirDate?.ToString("yyyy-MM-dd"), w.Studio }.Where(x => !string.IsNullOrWhiteSpace(x)));
         Blurb.Text = string.IsNullOrWhiteSpace(w.Description) ? "暂无简介" : w.Description;
     }
@@ -380,6 +381,7 @@ public sealed partial class MobileShell
             if (_work != null)
             {
                 DetailMark.Content = MarkName(work.ID);
+                ShowPlanButton(work.ID);
                 _dirty = _page != "搜索";
             }
             if (_page == "搜索") _posters.RefreshMark(work.ID);
