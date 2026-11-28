@@ -8,7 +8,7 @@ namespace AniMeido.Mobile;
 
 internal sealed record MobilePlan(int Id, string Title, AnimePlanPriority Priority, DateOnly? Date);
 
-internal sealed partial class MobileLibrary(SqliteConnectionFactory db)
+internal sealed partial class MobileLibrary(SqliteConnectionFactory db, IAppDataPaths paths)
 {
     internal SqliteConnectionFactory Database => db;
     internal CacheService Cache { get; } = new(db);
@@ -35,7 +35,7 @@ internal sealed partial class MobileLibrary(SqliteConnectionFactory db)
             if (await PersonalDatabaseSchema.GetSchemaVersionAsync(conn) != PersonalDatabaseSchema.CurrentVersion)
                 throw new InvalidOperationException("暂时无法打开本机番剧库。");
         }
-        return new MobileLibrary(factory);
+        return new MobileLibrary(factory, paths);
     }
 
     // 标记以 tracking 为准；留下展示快照，断网重开书架也不必逐部查询。

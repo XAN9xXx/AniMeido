@@ -12,6 +12,7 @@
                 </Grid>
                 <StackPanel x:Name="ShelfTools" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
                     <Button Content="档案馆" MinHeight="48" CornerRadius="24" Click="OpenArchiveLibrary"/>
+                    <Button Content="数据管理" MinHeight="48" CornerRadius="24" Click="OpenDataManagement"/>
                 </StackPanel>
                 <StackPanel x:Name="CalendarTools" Spacing="4" Visibility="Collapsed">
                     <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"

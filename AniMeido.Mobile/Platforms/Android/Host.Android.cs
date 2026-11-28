@@ -17,7 +17,7 @@ public sealed class AndroidHost(IntPtr handle, JniHandleOwnership ownership) : N
 [Activity(MainLauncher = true, Exported = true, ConfigurationChanges = ConfigChanges.Orientation
     | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.KeyboardHidden | ConfigChanges.Density
     | ConfigChanges.UiMode, WindowSoftInputMode = Android.Views.SoftInput.AdjustResize)]
-public sealed class MainActivity : ApplicationActivity
+public sealed partial class MainActivity : ApplicationActivity
 {
     internal MobileShell? DetailSheet { get; set; }
 
@@ -45,6 +45,8 @@ public sealed class MainActivity : ApplicationActivity
     {
         _notificationPermission?.TrySetResult(false);
         _notificationPermission = null;
+        _document?.TrySetResult(null);
+        _document = null;
         base.OnDestroy();
     }
 

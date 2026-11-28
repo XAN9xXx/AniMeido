@@ -12,6 +12,59 @@ public sealed class MobileLibraryTests
         new(id, $"作品 {id}", null, [], start, null, "", 2026, 10, day);
 
     [Fact]
+    public async Task PortableBackup_RejectsNullRowsAsInvalidInput()
+    {
+        using var paths = new MockAppDataPaths();
+        _ = await MobileLibrary.OpenAsync(paths);
+        var path = Path.Combine(Path.GetDirectoryName(paths.DatabasePath)!, "invalid.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            zip.CreateEntry("screenshots.json");
+            zip.CreateEntry("sha256.txt");
+            using var writer = new StreamWriter(zip.CreateEntry("data.json").Open());
+            writer.Write("""{"schemaVersion":6,"idSpace":"animeido-public","tracking":[null]}""");
+        }
+        await Assert.ThrowsAsync<InvalidDataException>(() => MobileLibrary.PreviewPortableAsync(path));
+    }
+
+    [Fact]
+    public async Task PortableBackup_PreviousRecordsStayUntilConfirmationAndPicturesAreRelocated()
+    {
+        using var source = new MockAppDataPaths();
+        using var target = new MockAppDataPaths();
+        var from = await MobileLibrary.OpenAsync(source);
+        await from.MarkAsync(Work(8), AnimeTrackingStatus.Watching);
+        await from.Archive.SetSummaryNoteAsync(8, "作品 8", "备份笔记");
+        await from.Archive.AddEntryForWorkAsync(8, "作品 8", 3, "第三集");
+        await from.SaveSharedPngAsync(new MemoryStream([1, 2, 3]), 1, 1);
+        var archive = Path.Combine(Path.GetDirectoryName(source.DatabasePath)!, "portable.zip");
+        await from.ExportPortableAsync(archive);
+        var to = await MobileLibrary.OpenAsync(target);
+        await to.MarkAsync(Work(9), AnimeTrackingStatus.Completed);
+        var preview = await MobileLibrary.PreviewPortableAsync(archive);
+        Assert.Equal((1, 1, 1, 1), (preview.Marks, preview.Archives, preview.Entries, preview.Images));
+        Assert.Null(await to.Archive.GetArchiveAsync(8));
+        await to.RestorePortableAsync(archive);
+        Assert.Equal("备份笔记", (await to.Archive.GetArchiveAsync(8))!.SummaryNote);
+        Assert.Equal(2, (await to.ReadAsync(default)).Count);
+        var image = Assert.Single(await to.Archive.GetScreenshotsAsync());
+        Assert.True(to.IsPrivatePicture(image.FilePath));
+        Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(image.FilePath));
+    }
+
+    [Fact]
+    public async Task PortableBackup_RejectsUnknownFileBeforeWriting()
+    {
+        using var paths = new MockAppDataPaths();
+        var mobile = await MobileLibrary.OpenAsync(paths);
+        await mobile.MarkAsync(Work(7), AnimeTrackingStatus.Watching);
+        var path = Path.Combine(Path.GetDirectoryName(paths.DatabasePath)!, "bad.zip");
+        await File.WriteAllTextAsync(path, "not a backup");
+        await Assert.ThrowsAsync<InvalidDataException>(() => mobile.RestorePortableAsync(path));
+        Assert.Equal(7, Assert.Single(await mobile.ReadAsync(default)).Work.ID);
+    }
+
+    [Fact]
     public async Task SharedPicture_StaysPrivateAndCanBeLinkedWithoutChangingNotes()
     {
         using var paths = new MockAppDataPaths();
