@@ -8,6 +8,12 @@ public sealed partial class App : Application
     private Window? _window;
     public App() => InitializeComponent();
 
+    internal void OnForeground()
+    {
+        if (_window is {} window)
+            window.DispatcherQueue.TryEnqueue(() => (window.Content as MobileShell)?.OnForeground());
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         _window ??= new Window { Content = new MobileShell() };

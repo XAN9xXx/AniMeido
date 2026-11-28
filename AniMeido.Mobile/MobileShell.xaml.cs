@@ -27,6 +27,7 @@ public sealed partial class MobileShell : UserControl
     private int _next, _total;
     private Dictionary<int, AnimeTrackingStatus> _marks = [];
     private Anime? _work;
+    private DateOnly? _todayShown;
     private bool _expanded, _markOpen, _dirty;
 
     public MobileShell()
@@ -70,6 +71,13 @@ public sealed partial class MobileShell : UserControl
         await RenderAsync();
     }
 
+    internal async void OnForeground()
+    {
+        if (_page != "今天" || _todayShown is not {} day || day == DateOnly.FromDateTime(DateTime.Now)) return;
+        if (_work != null) _dirty = true; // 先保留用户正在看的详情，返回再更新首页。
+        else await RenderAsync();
+    }
+
     private async Task GoAsync(string page)
     {
         if (_library == null || _catalog == null || _work != null) return;
@@ -108,6 +116,7 @@ public sealed partial class MobileShell : UserControl
             Heading.Text = _page;
             PageTopBar.Visibility = _page == "搜索" ? Visibility.Collapsed : Visibility.Visible;
             var today = DateOnly.FromDateTime(DateTime.Now);
+            if (_page == "今天") _todayShown = today;
             EmptySearch.Visibility = Visibility.Collapsed;
             SearchBar.Visibility = _page == "搜索" ? Visibility.Visible : Visibility.Collapsed;
             SetNavigationSelection();
