@@ -37,6 +37,21 @@ FROM feedback ORDER BY created DESC;
 
 运行接收端测试：`python -B -m unittest discover -s Tools/feedback`。将 `ANIMEIDO_TEST_FEEDBACK_PORT` 设为**独立测试收件箱**的端口，再运行 `dotnet test AniMeido.Desktop.Tests --filter FullyQualifiedName~DesktopFeedbackSubmissionTests`，可让 Uno 表单测试向该收件箱提交两条合成反馈。
 
+## Android 官网 APK：本地准备
+
+在仓库根目录用 JDK 21、Android SDK 36 和 .NET 10 Android 工作负载构建未签名候选。正式包名与调试／隔离包分开。不要用 Debug 的依赖还原结果跳过 Release 还原。
+
+```powershell
+dotnet build AniMeido.Mobile/AniMeido.Mobile.csproj -c Release -t:Package `
+  -p:BuildingInsideVisualStudio=true -p:BuildProjectReferences=true `
+  -p:ApplicationId=com.animeido.mobile `
+  "-p:AndroidSdkDirectory=$env:ANDROID_HOME" "-p:JavaSdkDirectory=$env:JAVA_HOME"
+```
+
+此组合使用 SDK 的打包目标，不走命令行构建默认的调试密钥签名。产物是 `AniMeido.Mobile/bin/Release/net10.0-android/com.animeido.mobile.apk`。不要把这个未签名文件、隔离验收包或调试签名包上传官网。
+
+正式分发由维护者操作：先用 [zipalign](https://developer.android.com/tools/zipalign) 对齐，再用 [apksigner](https://developer.android.com/tools/apksigner) 在本机签名并验证。新版本提高 Android 版本号，用同一正式包名和签名做覆盖安装，核对原有档案与设备连接仍可使用，再发布。正式密钥、密码和个人备份不放进仓库。
+
 ## 双端个人同步：本地联调
 
 在仓库根目录运行。服务只监听 127.0.0.1，脚本自建临时服务库和两份临时个人库，不需要手机或真实凭证。
