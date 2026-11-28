@@ -111,6 +111,7 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
                 Back();
             });
             Action("管理设备", DevicesAsync);
+            Action("设置恢复码", () => Show(PrepareRecoveryCode));
             Action("断开本机", () => Show(() => Confirm("断开这台设备？本机书架和评分会保留。", "断开连接",
                 async () => { await _pairing.DisconnectAsync(); Home("已断开。"); }, () => Home())));
         }
@@ -123,8 +124,49 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
             var code = new TextBox { Header = "另一台设备的配对码", MaxLength = 32 };
             _body.Children.Add(code);
             Action("加入已有空间", async () => { await _pairing.JoinAsync(code.Text, Name()); Home("已配对。书架尚未同步。"); });
+            Action("用恢复码找回", () => Show(() => EnterRecoveryCode(Name())));
             string Name() => string.IsNullOrWhiteSpace(name.Text) ? _platform : name.Text.Trim();
         }
+    }
+    private void PrepareRecoveryCode()
+    {
+        var code = DevicePairing.NewRecoveryCode();
+        Reset("请把新码保存在这台设备之外，例如密码管理器中。持有码的人可以接管你的同步空间。");
+        var display = Text(string.Join(" ", code.Chunk(4).Select(c => new string(c))));
+        display.FontSize = 22;
+        display.IsTextSelectionEnabled = true;
+        _body.Children.Add(display);
+        _body.Children.Add(Text("只有点启用才会替换旧码。离开后不能再次查看。"));
+        Action("已保存，启用恢复码", async () =>
+        {
+            await _pairing!.EnableRecoveryAsync(code);
+            Home("恢复码已启用。之前的恢复码已失效。");
+        });
+        Action("取消", () => Show(() => Home()));
+    }
+
+    private void EnterRecoveryCode(string name)
+    {
+        Reset();
+        var input = new PasswordBox { Header = "一次性恢复码", MaxLength = 64 };
+        _body.Children.Add(input);
+        Action("继续", () => Show(() =>
+        {
+            var compact = DevicePairing.NormalizeRecoveryCode(input.Password);
+            input.Password = "";
+            Confirm("找回后，原空间里的所有旧设备和配对码都将失效。本机书架不会改变。",
+                "找回并撤销旧设备", async () =>
+                {
+                    try { await _pairing!.RecoverAsync(compact, name); }
+                    catch (InvalidOperationException ex) when (_pairing!.Connected)
+                    {
+                        Home(ex.Message);
+                        return;
+                    }
+                    Home("已找回。请重新设置恢复码，再预览需要合并的标记和评分。");
+                }, () => Home());
+        }));
+        Action("取消", () => Show(() => Home()));
     }
     private void Back() => Action("返回", () => Show(() => Home()));
     private async Task DevicesAsync()
@@ -143,7 +185,7 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
 
     private async Task PreviewAsync()
     {
-        _preview = await DeviceSyncClient.PreviewAsync(_http, _db, _directory);
+        _preview = await DeviceSyncClient.PreviewAsync(_http, _db, _pairing!.HistoryDirectory(_directory));
         _choices.Clear();
         await PageAsync(0);
     }
