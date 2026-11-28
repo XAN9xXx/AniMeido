@@ -111,6 +111,37 @@ public class LocalDeviceSyncTests
         await DeviceSyncClient.ConfirmAsync(replacement, newDb, review, new() { [(42, SyncField.Rating)] = true });
         Assert.Equal(8.5, (await newLibrary.Archive.GetArchiveAsync(42))!.PersonalRating);
     }
+    [LocalDeviceSyncFact]
+    public async Task RecoveryWithNoRemainingDevices_PreservesLocalShelfUntilFreshConflictReview()
+    {
+        var port = int.Parse(Environment.GetEnvironmentVariable("ANIMEIDO_TEST_SYNC_PORT")!);
+        HttpClient Client() => new(new HttpClientHandler { UseProxy=false, AllowAutoRedirect=false })
+            { BaseAddress=new Uri($"http://127.0.0.1:{port}") };
+        using var paths = new MockAppDataPaths();
+        using var old = Client();
+        using var fresh = Client();
+        var store = new SyncCredentialFile(Path.Combine(paths.RootDirectory, "key"), b=>b.ToArray(), b=>b.ToArray());
+        var phone = await MobileLibrary.OpenAsync(paths);
+        var pair = new DevicePairing(old, store);
+        await pair.CreateAsync("设备一");
+        var code = DevicePairing.NewRecoveryCode();
+        await pair.EnableRecoveryAsync(code);
+        await phone.Archive.SetPersonalRatingAsync(42, "合成作品", 8.5);
+        await Sync(old, phone.Database, paths.RootDirectory);
+        await pair.DisconnectAsync(); // 空间内不再有设备，但事先保留的恢复码仍应可用。
+        await phone.Archive.SetPersonalRatingAsync(42, "合成作品", 6.5);
+        var next = new DevicePairing(fresh, store);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => next.RecoverAsync(DevicePairing.NewRecoveryCode(), "设备二"));
+        Assert.False(next.Connected);
+        await next.RecoverAsync(code, "设备二");
+        Assert.Equal(6.5, (await phone.Archive.GetArchiveAsync(42))!.PersonalRating);
+        var preview = await DeviceSyncClient.PreviewAsync(fresh, phone.Database, next.HistoryDirectory(paths.RootDirectory));
+        var conflict = Assert.Single(preview.Rows);
+        Assert.True(conflict.Conflict);
+        Assert.Equal((6.5,8.5), (conflict.Local!.Value,conflict.Remote!.Value));
+        await DeviceSyncClient.ConfirmAsync(fresh, phone.Database, preview, new(){[(42,SyncField.Rating)]=true});
+        Assert.Equal(8.5, (await phone.Archive.GetArchiveAsync(42))!.PersonalRating);
+    }
     private static async Task<string> Post(HttpClient client, string route, object data, string property)
     {
         using var resp = await client.PostAsJsonAsync(route, data);

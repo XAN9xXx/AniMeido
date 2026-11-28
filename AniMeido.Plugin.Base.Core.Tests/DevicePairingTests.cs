@@ -25,6 +25,43 @@ public class DevicePairingTests
         Assert.Equal(["/join", "/devices", "/disconnect"], handler.Requests);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recovery_PersistsNewIdentityBeforeRequestAndStartsFreshHistory(bool loseReply)
+    {
+        using var paths = new MockAppDataPaths();
+        string file = Path.Combine(paths.RootDirectory, "connection");
+        var store = new SyncCredentialFile(file, Mask, Mask);
+        var transport = new RecoveryHandler(store, loseReply);
+        using var http = new HttpClient(transport) { BaseAddress = new("http://127.0.0.1/") };
+        var pair = new DevicePairing(http, store);
+        var code = DevicePairing.NewRecoveryCode();
+        if (loseReply) await Assert.ThrowsAsync<InvalidOperationException>(() => pair.RecoverAsync(code, "新手机"));
+        else await pair.RecoverAsync(code, "新手机");
+        var reopened = new DevicePairing(http, store);
+        Assert.True(reopened.Connected);
+        Assert.NotEqual(paths.RootDirectory, reopened.HistoryDirectory(paths.RootDirectory));
+        Assert.Equal(pair.HistoryDirectory(paths.RootDirectory), reopened.HistoryDirectory(paths.RootDirectory));
+        var token = http.DefaultRequestHeaders.Authorization!.Parameter!;
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(token))), transport.Key);
+        Assert.DoesNotContain(code, store.Load()!);
+    }
+
+    private sealed class RecoveryHandler(SyncCredentialFile store, bool loseReply) : HttpMessageHandler
+    {
+        public string? Key { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/recover", request.RequestUri!.AbsolutePath);
+            Assert.NotNull(store.Load());
+            Assert.Null(request.Headers.Authorization);
+            var data = await request.Content!.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
+            Key = data.GetProperty("deviceKey").GetString();
+            if (loseReply) throw new HttpRequestException("模拟丢失回包");
+            return new(HttpStatusCode.OK);
+        }
+    }
     private static byte[] Mask(byte[] data) => data.Select(b => (byte)(b ^ 71)).ToArray();
     private sealed class PairingHandler : HttpMessageHandler
     {
