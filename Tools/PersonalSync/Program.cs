@@ -22,6 +22,8 @@ using (var store = Open())
     init.CommandText = """
         CREATE TABLE IF NOT EXISTS spaces(id INTEGER PRIMARY KEY, publicId TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL DEFAULT 0, works TEXT NOT NULL DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS devices(key TEXT PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces(id));
+        CREATE TABLE IF NOT EXISTS device_info(id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE REFERENCES devices(key) ON DELETE CASCADE, name TEXT NOT NULL);
+        INSERT INTO device_info SELECT lower(hex(randomblob(16))), key, '已配对设备' FROM devices WHERE key NOT IN (SELECT key FROM device_info);
         CREATE TABLE IF NOT EXISTS invites(code TEXT PRIMARY KEY, issuer TEXT NOT NULL REFERENCES devices(key) ON DELETE CASCADE UNIQUE, expires INTEGER NOT NULL);
         """;
     init.ExecuteNonQuery();
@@ -33,10 +35,10 @@ app.Use(async (context, next) =>
     context.Response.Headers.CacheControl = "no-store";
     await next();
 });
-app.MapPost("/spaces", () => InTransaction((db, tx) =>
+app.MapPost("/spaces", (Register registration) => InTransaction((db, tx) =>
 {
     long space = Convert.ToInt64(Query(db, tx, "INSERT INTO spaces(publicId) VALUES ($a) RETURNING id", Guid.NewGuid().ToString("N")));
-    return Device(db, tx, space);
+    return Device(db, tx, space, registration.Name);
 }));
 app.MapPost("/invites", (HttpContext ctx) => Authorized(ctx, (db, tx, _, key) =>
 {
@@ -51,7 +53,25 @@ app.MapPost("/join", (Invitation invitation) => InTransaction((db, tx) =>
     object? space = Query(db, tx, "SELECT d.space FROM invites i JOIN devices d ON d.key=i.issuer WHERE code=$a AND expires>unixepoch()", invitation.Code);
     if (space is null) return Results.NotFound();
     Query(db, tx, "DELETE FROM invites WHERE code=$a", invitation.Code);
-    return Device(db, tx, Convert.ToInt64(space));
+    return Device(db, tx, Convert.ToInt64(space), invitation.Name);
+}));
+app.MapGet("/devices", (HttpContext ctx) => Authorized(ctx, (db, tx, space, key) =>
+{
+    using var cmd = db.CreateCommand();
+    cmd.Transaction = tx;
+    cmd.CommandText = "SELECT i.id, i.name, d.key=$key FROM device_info i JOIN devices d USING(key) WHERE d.space=$space ORDER BY 3 DESC, i.name, i.id";
+    cmd.Parameters.AddWithValue("$key", key);
+    cmd.Parameters.AddWithValue("$space", space);
+    using var reader = cmd.ExecuteReader();
+    List<object> devices = [];
+    while (reader.Read()) devices.Add(new { id = reader.GetString(0), name = reader.GetString(1), current = reader.GetBoolean(2) });
+    return Results.Ok(devices);
+}));
+app.MapPost("/devices/revoke", (HttpContext ctx, Revoke target) => Authorized(ctx, (db, tx, space, key) =>
+{
+    if (!Guid.TryParseExact(target.Id, "N", out _)) return Results.BadRequest();
+    var found = Query(db, tx, "DELETE FROM devices WHERE space=$a AND key<>$b AND key=(SELECT key FROM device_info WHERE id=$c) RETURNING 1", space, key, target.Id);
+    return found is null ? Results.NotFound() : Results.Ok();
 }));
 app.MapPost("/disconnect", (HttpContext ctx) => Authorized(ctx, (db, tx, _, key) =>
 {
@@ -92,10 +112,12 @@ IResult Authorized(HttpContext ctx, Func<SqliteConnection, SqliteTransaction, lo
     return InTransaction((db, tx) => Query(db, tx, "SELECT space FROM devices WHERE key=$a", key) is long space
         ? action(db, tx, space, key) : Results.Unauthorized());
 }
-static IResult Device(SqliteConnection db, SqliteTransaction tx, long space)
+static IResult Device(SqliteConnection db, SqliteTransaction tx, long space, string? name)
 {
     string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     Query(db, tx, "INSERT INTO devices VALUES ($a,$b)", Key(token), space);
+    Query(db, tx, "INSERT INTO device_info VALUES ($a,$b,$c)", Guid.NewGuid().ToString("N"), Key(token),
+        name?.Trim() is { Length: > 0 and <= 40 } n && !n.Any(char.IsControl) ? n : "已配对设备");
     return Results.Ok(new { token });
 }
 static string Key(string token) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
@@ -106,6 +128,8 @@ static object? Query(SqliteConnection db, SqliteTransaction tx, string sql, para
     for (int i = 0; i < args.Length; i++) cmd.Parameters.AddWithValue("$" + (char)('a' + i), args[i]);
     return cmd.ExecuteScalar();
 }
-record Invitation(string? Code);
+record Register(string? Name);
+record Revoke(string Id);
+record Invitation(string? Code, string? Name);
 record Work(int? Mark, double? Rating);
 record Snapshot(string? Space, long? Revision, Dictionary<int, Work?>? Works);

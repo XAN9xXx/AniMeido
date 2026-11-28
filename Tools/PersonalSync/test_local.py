@@ -45,10 +45,10 @@ def exercise(dll, directory):
             raise
     proc = start()
     try:
-        _, a = call("/spaces", {})
+        _, a = call("/spaces", {"name":"测试电脑"})
         token = a["token"]
         _, invite = call("/invites", {}, token)
-        status, b = call("/join", invite)
+        status, b = call("/join", dict(invite, name="测试手机"))
         assert status == 200
         assert call("/join", invite)[0] != 200
         space = call("/state", token=token)[1]["space"]
@@ -65,7 +65,16 @@ def exercise(dll, directory):
         _, other = call("/spaces", {})
         assert call("/state", token=other["token"])[1]["works"] == {}
         assert call("/state", state, other["token"])[0] == 409
-        assert call("/disconnect", {}, b["token"])[0] == 200
+        members = call("/devices", token=token)[1]
+        assert sorted(m["name"] for m in members) == ["测试手机", "测试电脑"]
+        assert next(m for m in members if m["current"])["name"] == "测试电脑"
+        lost = next(m["id"] for m in members if not m["current"])
+        assert call("/devices/revoke", {"id":lost}, other["token"])[0] == 404
+        _, pending = call("/invites", {}, b["token"])
+        assert call("/devices/revoke", {"id":lost}, token)[0] == 200
+        assert call("/join", pending)[0] != 200
+        assert len(call("/devices", token=token)[1]) == 1
+        assert call("/disconnect", {}, other["token"])[0] == 200
         assert call("/state", token=b["token"])[0] == 401
         assert call("/state", token=token)[1] == snapshot
         root = pathlib.Path(__file__).resolve().parents[2]
