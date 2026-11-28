@@ -8,6 +8,8 @@
     <UnoFeatures>Skia</UnoFeatures>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Shared/WindowsUserProtection.cs" Link="Shared/WindowsUserProtection.cs" />
+    <Compile Include="../../Shared/PersonalSyncDialog.cs" Link="Sync/PersonalSyncDialog.cs" />
     <None Remove="**/*.xaml" />
   </ItemGroup>
   <ItemGroup>

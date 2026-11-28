@@ -1,4 +1,4 @@
 ﻿<manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
-  <application android:label="AniMeido" android:icon="@drawable/animeido" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Theme.Material3.Dark.NoActionBar" />
+  <application android:label="AniMeido" android:icon="@drawable/animeido" android:allowBackup="false" android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/sync_loopback" android:theme="@style/Theme.Material3.Dark.NoActionBar" />
 </manifest>

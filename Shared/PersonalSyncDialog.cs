@@ -1,0 +1,213 @@
+using AniMeido.Plugin.Base.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using System.Net;
+using Windows.ApplicationModel.DataTransfer;
+
+namespace AniMeido.Shared;
+
+internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
+{
+    private readonly SqliteConnectionFactory _db;
+    private readonly MetadataDataSource? _catalog;
+    private readonly string _directory, _platform;
+    private readonly SyncCredentialFile _secret;
+    private readonly HttpClient _http;
+    internal Task PendingAction { get; private set; } = Task.CompletedTask;
+    private DevicePairing? _pairing;
+    private readonly StackPanel _body = new() { Spacing = 10 };
+    private readonly TextBlock _message = Text("");
+    private readonly ProgressRing _progress = new() { Width = 24, Height = 24, Visibility = Visibility.Collapsed };
+    private readonly Dictionary<(int, SyncField), bool> _choices = [];
+    private readonly Dictionary<int, string> _titles = [];
+    private DeviceSyncPreview? _preview;
+    private bool _busy, _disposed;
+    public bool Applied { get; private set; }
+
+    internal PersonalSyncDialog(XamlRoot root, SqliteConnectionFactory db, MetadataDataSource? catalog,
+        string directory, string platform, SyncCredentialFile secret, HttpMessageHandler? transport = null)
+    {
+        _http = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
+            { BaseAddress = new Uri("http://127.0.0.1:18768/"), Timeout = TimeSpan.FromSeconds(15) };
+        XamlRoot = root; _db = db; _catalog = catalog; _directory = directory; _platform = platform; _secret = secret;
+        Title = "设备同步"; CloseButtonText = "关闭";
+        var outer = new StackPanel { Spacing = 10 };
+        outer.Children.Add(_progress);
+        outer.Children.Add(_message);
+        outer.Children.Add(new ScrollViewer { Content = _body, MaxHeight = Math.Max(150, root.Size.Height * .58),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Content = outer;
+        Closing += (_, e) => { if (_busy) e.Cancel = true; };
+        try { _pairing = new(_http, secret); Home(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        { Recover("本机连接凭证无法读取。可以移除这份凭证后重新配对。"); }
+    }
+
+    private static TextBlock Text(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap };
+    private Button Action(string label, Func<Task> run)
+    {
+        var button = new Button { Content = label, MinHeight = 44 };
+        button.Click += async (_, _) => await (PendingAction = RunAsync(run));
+        _body.Children.Add(button);
+        return button;
+    }
+    private Task Show(Action draw) { draw(); return Task.CompletedTask; }
+    private void Reset(string message = "")
+    {
+        _body.Children.Clear();
+        Notice(message);
+    }
+    private void Notice(string message)
+    {
+        _message.Text = message;
+        _message.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (_busy || _disposed) return;
+        _busy = true; _body.IsHitTestVisible = false; _progress.IsActive = true; _progress.Visibility = Visibility.Visible;
+        try { await action(); }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+        { Recover("这台设备已失去访问权限，请移除本机连接后重新配对。"); }
+        catch (HttpRequestException) { Notice("未能连接同步服务。请检查本地服务和 USB 连接，再重试。"); }
+        catch (OperationCanceledException) { Notice("连接超时。请检查本地服务，再重新预览。"); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        { Notice(ex.Message); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        { Notice("这次操作没有完成。请检查连接与本机存储后重试。"); }
+        finally { _busy = false; _body.IsHitTestVisible = true; _progress.IsActive = false; _progress.Visibility = Visibility.Collapsed; }
+    }
+
+    private void Recover(string message)
+    {
+        Reset(message);
+        Action("移除本机连接", () => Show(() => Confirm("只移除本机凭证，不删除追番标记和评分。", "移除", () =>
+        {
+            _secret.Clear(); _pairing = new(_http, _secret); Home(); return Task.CompletedTask;
+        }, () => Recover(message))));
+    }
+    private void Confirm(string question, string label, Func<Task> apply, Action back)
+    {
+        Reset(question);
+        Action(label, apply);
+        Action("取消", () => Show(back));
+    }
+    private void Home(string message = "")
+    {
+        _preview = null; _choices.Clear();
+        Reset(message);
+        if (_pairing!.Connected)
+        {
+            _body.Children.Add(Text("已配对"));
+            Action("预览标记和评分", PreviewAsync);
+            Action("生成配对码", async () =>
+            {
+                var code = await _pairing.InviteAsync();
+                Reset("在另一台设备上输入。配对码 5 分钟内有效，只能使用一次。");
+                var formatted = string.Join(" ", code.Chunk(4).Select(c => new string(c)));
+                var display = Text(formatted); display.IsTextSelectionEnabled = true; display.FontSize = 22;
+                _body.Children.Add(display);
+                Action("复制配对码", () => Show(() => { var data = new DataPackage(); data.SetText(code); Clipboard.SetContent(data); Notice("已复制配对码。"); }));
+                Back();
+            });
+            Action("管理设备", DevicesAsync);
+            Action("断开本机", () => Show(() => Confirm("断开这台设备？本机书架和评分会保留。", "断开连接",
+                async () => { await _pairing.DisconnectAsync(); Home("已断开。"); }, () => Home())));
+        }
+        else
+        {
+            _body.Children.Add(Text("首次使用时，在一台设备创建同步空间，再让另一台输入配对码。"));
+            var name = new TextBox { Header = "这台设备的名称", Text = _platform, MaxLength = 40 };
+            _body.Children.Add(name);
+            Action("创建同步空间", async () => { await _pairing.CreateAsync(Name()); Home("已创建。生成配对码即可连接另一台设备。"); });
+            var code = new TextBox { Header = "另一台设备的配对码", MaxLength = 32 };
+            _body.Children.Add(code);
+            Action("加入已有空间", async () => { await _pairing.JoinAsync(code.Text, Name()); Home("已配对。书架尚未同步。"); });
+            string Name() => string.IsNullOrWhiteSpace(name.Text) ? _platform : name.Text.Trim();
+        }
+    }
+    private void Back() => Action("返回", () => Show(() => Home()));
+    private async Task DevicesAsync()
+    {
+        var devices = await _pairing!.DevicesAsync();
+        Reset();
+        foreach (var device in devices)
+        {
+            var label = $"{device.Name}（{device.Id[..6]}）";
+            if (device.Current) _body.Children.Add(Text($"{label}　这台设备"));
+            else Action($"撤销 {label}", () => Show(() => Confirm($"撤销「{label}」的访问权限？该设备将无法继续同步。", "撤销访问",
+                async () => { await _pairing.RevokeAsync(device.Id); await DevicesAsync(); }, () => Home())));
+        }
+        Back();
+    }
+
+    private async Task PreviewAsync()
+    {
+        _preview = await DeviceSyncClient.PreviewAsync(_http, _db, _directory);
+        _choices.Clear();
+        await PageAsync(0);
+    }
+    private async Task PageAsync(int page)
+    {
+        var preview = _preview!;
+        const int size = 8;
+        var rows = preview.Rows.Skip(page * size).Take(size).ToArray();
+        var missing = rows.Select(x => x.AnimeId).Distinct().Where(id => !_titles.ContainsKey(id)).ToArray();
+        if (_catalog != null && missing.Length != 0)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try
+            {
+                foreach (var work in await _catalog.GetWorkSummariesAsync(missing, timeout.Token))
+                    _titles[work.ID] = work.Title;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or AniMeido.Plugin.Base.Exceptions.MetadataServiceException)
+            { /* 资料断线不阻止本地同步。 */ }
+        }
+        int total = preview.Rows.Count, conflicts = preview.Rows.Count(x => x.Conflict);
+        Reset(total == 0 ? "两端标记和评分一致。" : $"共 {total} 项变化，{conflicts} 项需要选择。");
+        var confirm = new Button { Content = total == 0 ? "确认一致" : "确认同步", MinHeight = 44, IsEnabled = _choices.Count == conflicts };
+        foreach (var row in rows)
+        {
+            var title = Text(_titles.GetValueOrDefault(row.AnimeId) ?? $"作品 {row.AnimeId}");
+            title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; _body.Children.Add(title);
+            string field = row.Field == SyncField.Mark ? "标记" : "评分";
+            string Local() => Value(row.Field, row.Local);
+            string Remote() => Value(row.Field, row.Remote);
+            _body.Children.Add(Text($"{field}　　本机：{Local()}　　同步空间：{Remote()}"));
+            if (!row.Conflict)
+                _body.Children.Add(Text(row.Proposed == null ? $"将清除{field}" : $"同步后：{Value(row.Field, row.Proposed)}"));
+            else
+            {
+                var key = (row.AnimeId, row.Field);
+                var choice = new ComboBox { PlaceholderText = "选择要保留的值", Items = { $"保留本机：{Local()}", $"采用同步空间：{Remote()}" },
+                    SelectedIndex = _choices.TryGetValue(key, out var remote) ? remote ? 1 : 0 : -1 };
+                choice.SelectionChanged += (_, _) =>
+                {
+                    if (choice.SelectedIndex < 0) return;
+                    _choices[key] = choice.SelectedIndex == 1;
+                    confirm.IsEnabled = _choices.Count == conflicts;
+                };
+                _body.Children.Add(choice);
+            }
+        }
+        if (page > 0) Action("上一页", () => PageAsync(page - 1));
+        if ((page + 1) * size < total) Action("下一页", () => PageAsync(page + 1));
+        _body.Children.Add(confirm);
+        confirm.Click += async (_, _) => await (PendingAction = RunAsync(async () =>
+        {
+            // 写入开始后，无论结果如何都不重用这份预览。
+            var decisions = new Dictionary<(int, SyncField), bool>(_choices);
+            Home();
+            await DeviceSyncClient.ConfirmAsync(_http, _db, preview, decisions);
+            Applied = true; Home("同步完成。");
+        }));
+        Action("取消", () => Show(() => Home()));
+
+    }
+
+    private static string Value(SyncField field, double? value) => value == null ? "无" : field == SyncField.Rating ? $"{value:0.#} 分"
+        : (int)value switch { 1 => "追番", 2 => "补番", 3 => "不感兴趣", 4 => "关注", 5 => "完结", 6 => "弃坑", 7 => "屏蔽", _ => "未知标记" };
+
+    public new void Dispose() { _disposed = true; _http.Dispose(); base.Dispose(); }
+}

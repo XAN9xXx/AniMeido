@@ -104,6 +104,7 @@ public sealed partial class MobileShell : UserControl
         bool retryMore = false;
         try
         {
+            DeviceSyncButton.Visibility = _page == "我的番剧" ? Visibility.Visible : Visibility.Collapsed;
             Heading.Text = _page;
             PageTopBar.Visibility = _page == "搜索" ? Visibility.Collapsed : Visibility.Visible;
             var today = DateOnly.FromDateTime(DateTime.Now);
@@ -192,6 +193,20 @@ public sealed partial class MobileShell : UserControl
         }
     }
 
+    private async void OpenDeviceSync(object sender, RoutedEventArgs e)
+    {
+        if (_library == null || _markOpen || XamlRoot is not {} xamlRoot) return;
+        _markOpen = true;
+        try
+        {
+            var root = Path.Combine(Activity.NoBackupFilesDir!.AbsolutePath, "device-sync");
+            var secret = new SyncCredentialFile(Path.Combine(root, "connection"), AndroidSyncKey.Protect, AndroidSyncKey.Unprotect);
+            using var dialog = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _library.Database, _catalog, root, "Android", secret);
+            await dialog.ShowAsync();
+            if (dialog.Applied) await RenderAsync();
+        }
+        finally { _markOpen = false; }
+    }
     private async void EmptySearchClick(object sender, RoutedEventArgs e) => await GoAsync("搜索");
 
     private static bool CanRetry(Exception ex) => ex is IOException or SqliteException or UnauthorizedAccessException

@@ -11,6 +11,8 @@ namespace AniMeido.Plugin.Base.Views;
 
 public sealed partial class DataManagementSettingsPage : Page
 {
+    private readonly SqliteConnectionFactory _database;
+    private readonly MetadataDataSource? _catalog;
     private readonly CacheService _cache;
     private readonly PersonalDataTransferService _transfer;
     private readonly IAppDataPaths _paths;
@@ -26,8 +28,9 @@ public sealed partial class DataManagementSettingsPage : Page
     internal Func<Task<(int count, double sizeKB)>> ReadCacheStatsAsync { get; set; }
 
     public DataManagementSettingsPage(CacheService cacheService, PersonalDataTransferService transfer,
-        IAppDataPaths paths, IWindowHandleProvider windowHandleProvider, ILogger<DataManagementSettingsPage> logger)
+        IAppDataPaths paths, IWindowHandleProvider windowHandleProvider, ILogger<DataManagementSettingsPage> logger, SqliteConnectionFactory database, MetadataDataSource? catalog = null)
     {
+        _database = database; _catalog = catalog;
         _cache = cacheService; _transfer = transfer; _paths = paths; _window = windowHandleProvider; _logger = logger;
         SelectFileAsync = PickFileAsync;
         ReadCacheStatsAsync = cacheService.GetCacheStatsAsync;
@@ -37,6 +40,18 @@ public sealed partial class DataManagementSettingsPage : Page
         Unloaded += (_, _) => { ++_visit; _dialog?.Hide(); };
     }
 
+    private async void OpenDeviceSync(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _dialog != null || XamlRoot is not {} xamlRoot) return;
+        string root = Path.Combine(Path.GetDirectoryName(_paths.DatabasePath)!, "device-sync");
+        var secret = new SyncCredentialFile(Path.Combine(root, "connection"),
+            bytes => AniMeido.Shared.WindowsUserProtection.Transform(bytes, true),
+            bytes => AniMeido.Shared.WindowsUserProtection.Transform(bytes, false));
+        using var sync = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _database, _catalog, root, "Windows", secret);
+        _dialog = sync;
+        try { await sync.ShowAsync(); }
+        finally { _dialog = null; }
+    }
     private bool Current(int visit) => IsLoaded && visit == _visit;
     private async Task ActivateAsync()
     {

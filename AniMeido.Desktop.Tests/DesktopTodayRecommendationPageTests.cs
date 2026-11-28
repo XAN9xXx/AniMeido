@@ -782,7 +782,7 @@ public sealed class DesktopTodayRecommendationPageTests
             var backup = new BackupService(Factory, this);
             var bundle = new ArchiveBundleService(export, archive, backup, NullLogger<ArchiveBundleService>.Instance);
             return new(new CacheService(Factory), new PersonalDataTransferService(Factory, export, backup, bundle), this,
-                new NoWindow(), NullLogger<DataManagementSettingsPage>.Instance);
+                new NoWindow(), NullLogger<DataManagementSettingsPage>.Instance, Factory);
         }
 
         public async ValueTask DisposeAsync()

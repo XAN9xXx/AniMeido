@@ -8,6 +8,7 @@
                 <Grid x:Name="PageTopBar" MinHeight="48">
                     <TextBlock x:Name="Heading" Text="今天" FontSize="28" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
+                    <Button x:Name="DeviceSyncButton" Content="设备同步" HorizontalAlignment="Right" VerticalAlignment="Center" MinHeight="48" CornerRadius="24" Click="OpenDeviceSync" Visibility="Collapsed"/>
                 </Grid>
                 <ScrollViewer x:Name="ShelfFilters" Visibility="Collapsed" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                     <StackPanel x:Name="FilterRow" Orientation="Horizontal" Spacing="8" Margin="0,6,0,2"/>
