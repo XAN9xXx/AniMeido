@@ -18,6 +18,7 @@
     <Compile Include="../AniMeido.Mobile/SheetDrag.cs" Link="Mobile/SheetDrag.cs" />
     <Compile Include="../AniMeido.Mobile/PosterLayout.cs" Link="Mobile/PosterLayout.cs" />
     <Compile Include="../AniMeido.Mobile/ThumbnailCache.cs" Link="Mobile/ThumbnailCache.cs" />
+    <Compile Include="../AniMeido.Mobile/MobileLibrary.Archive.cs" Link="Mobile/MobileLibrary.Archive.cs" />
     <Compile Include="../AniMeido.Mobile/MobileLibrary.cs" Link="Mobile/MobileLibrary.cs" />
     <Compile Include="../AniMeido.Tests/PausedUiContext.cs" Link="TestSupport/PausedUiContext.cs" />
     <Compile Include="../AniMeido.Tests/MockAppDataPaths.cs" Link="TestSupport/MockAppDataPaths.cs" />

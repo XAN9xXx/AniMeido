@@ -12,6 +12,27 @@ public sealed class MobileLibraryTests
         new(id, $"作品 {id}", null, [], start, null, "", 2026, 10, day);
 
     [Fact]
+    public async Task SharedPicture_StaysPrivateAndCanBeLinkedWithoutChangingNotes()
+    {
+        using var paths = new MockAppDataPaths();
+        var mobile = await MobileLibrary.OpenAsync(paths);
+        var bytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+rR7sAAAAASUVORK5CYII=");
+        await mobile.SaveSharedPngAsync(new MemoryStream(bytes), 1, 1);
+        var pic = Assert.Single(await mobile.Archive.GetScreenshotsAsync());
+        Assert.Null(pic.AnimeId);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(pic.FilePath));
+        Assert.True(mobile.IsPrivatePicture(pic.FilePath));
+        Assert.False(mobile.IsPrivatePicture(paths.DatabasePath));
+        await mobile.Archive.LinkSharedPictureAsync(pic.ScreenshotId, 1, "作品 1");
+        Assert.Equal(1, Assert.Single(await mobile.Archive.GetArchiveListAsync()).ScreenshotCount);
+        await mobile.Archive.SetSummaryNoteAsync(1, "作品 1", "笔记");
+        await mobile.Archive.LinkSharedPictureAsync(pic.ScreenshotId, 1, "作品 1");
+        Assert.Equal("笔记", (await mobile.Archive.GetArchiveAsync(1))!.SummaryNote);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => mobile.Archive.LinkSharedPictureAsync("missing", 2, "作品 2"));
+        Assert.Null(await mobile.Archive.GetArchiveAsync(2));
+    }
+
+    [Fact]
     public async Task SyncedMarks_LoadMissingPosterAndTitleThenReopenOffline()
     {
         using var paths = new MockAppDataPaths();
