@@ -13,7 +13,7 @@ namespace AniMeido.Mobile;
 
 public sealed partial class MobileShell
 {
-    private static readonly string[] Tabs = ["今天", "我的番剧", "搜索"];
+    private static readonly string[] Tabs = ["放送日历", "今天", "我的番剧", "搜索"];
     private RecyclerView _posterView = null!;
     private NativePosters _posters = null!;
     private GridLayoutManager _grid = null!;
@@ -38,15 +38,17 @@ public sealed partial class MobileShell
         PageBusy.Content = new NativeLoadingView(Activity, "正在加载");
         DetailBusy.Content = new NativeLoadingView(Activity, "正在读取详情");
 
-        _nav = new BottomNavigationView(Activity) { ItemHorizontalTranslationEnabled = false };
+        _nav = new BottomNavigationView(Activity) { ItemHorizontalTranslationEnabled = false,
+            LabelVisibilityMode = Google.Android.Material.Navigation.NavigationBarView.LabelVisibilityLabeled };
         _nav.ItemTextAppearanceActive = _nav.ItemTextAppearanceInactive;
         // The Uno safe-area grid already ends above Android's navigation buttons.
         _nav.SetOnApplyWindowInsetsListener(new HostOwnsInsets());
         _nav.SetPadding(0, 0, 0, 0);
-        int[] icons = [Android.Resource.Drawable.IcMenuToday, Android.Resource.Drawable.IcMenuAgenda,
+        int[] icons = [Android.Resource.Drawable.IcMenuMonth, Android.Resource.Drawable.IcMenuToday, Android.Resource.Drawable.IcMenuAgenda,
             Android.Resource.Drawable.IcMenuSearch];
         for (var i = 0; i < Tabs.Length; i++)
             _nav.Menu.Add(0, i + 1, i, Tabs[i])!.SetIcon(icons[i]);
+        SetNavigationSelection();
         _nav.ItemSelected += async (_, e) =>
         {
             e.Handled = true;

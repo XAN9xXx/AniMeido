@@ -16,7 +16,7 @@ public sealed partial class MobileShell
     private void SetContentAlpha(float alpha)
     {
         _contentAlpha = alpha;
-        ListScroll.Opacity = PageTopBar.Opacity = ShelfFilters.Opacity = EmptySearch.Opacity = alpha;
+        ListScroll.Opacity = PageTopBar.Opacity = CalendarTools.Opacity = ShelfFilters.Opacity = EmptySearch.Opacity = alpha;
         _posterView.Alpha = alpha;
     }
 
