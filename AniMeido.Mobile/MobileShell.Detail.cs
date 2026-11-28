@@ -97,7 +97,8 @@ public sealed partial class MobileShell
             DetailBack.Focus(FocusState.Programmatic);
         });
         HideNativeBars(true);
-        await LoadDetailAsync(w);
+        DetailRating.Content = "我的评分";
+        await Task.WhenAll(LoadDetailAsync(w), ReadRatingAsync(w));
     }
 
     private void MoveCover(bool returning, Action finished)
@@ -313,6 +314,53 @@ public sealed partial class MobileShell
         if (Math.Abs(dy) >= 3) SetSheet(dy < 0, true);
     }
 
+    private async Task ReadRatingAsync(Anime work)
+    {
+        DetailRating.IsEnabled = false;
+        try
+        {
+            var archive = await _library!.Archive.GetArchiveAsync(work.ID);
+            if (_work?.ID == work.ID) DetailRating.Content = RatingName(archive?.PersonalRating);
+        }
+        catch (Exception ex) when (CanRetry(ex)) { Android.Util.Log.Warn("AniMeido", ex.GetType().Name); }
+        finally { if (_work?.ID == work.ID) DetailRating.IsEnabled = true; }
+    }
+
+    private static string RatingName(double? rating) => rating is {} value ? $"我的评分  {value:0.#}" : "我的评分";
+
+    private async void RatingClick(object sender, RoutedEventArgs e)
+    {
+        if (_work is not {} work || _markOpen) return;
+        _markOpen = true;
+        try
+        {
+            var archive = await _library!.Archive.GetArchiveAsync(work.ID);
+            var current = archive?.PersonalRating;
+            using var picker = new Android.Widget.NumberPicker(Activity) { MinValue = 1, MaxValue = 20,
+                WrapSelectorWheel = false, Value = (int)((current ?? 5) * 2),
+                DescendantFocusability = Android.Views.DescendantFocusability.BlockDescendants };
+            picker.SetDisplayedValues(Enumerable.Range(1, 20).Select(i => $"{i / 2d:0.#}").ToArray());
+            var result = new TaskCompletionSource<double?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var builder = new Android.App.AlertDialog.Builder(Activity);
+            builder.SetTitle("我的评分");
+            builder.SetView(picker);
+            builder.SetPositiveButton("保存", (_, _) => result.TrySetResult(picker.Value / 2d));
+            builder.SetNegativeButton("取消", (_, _) => result.TrySetResult(current));
+            if (current.HasValue) builder.SetNeutralButton("清除评分", (_, _) => result.TrySetResult(null));
+            using var dialog = builder.Create()!;
+            dialog.DismissEvent += (_, _) => result.TrySetResult(current);
+            dialog.Show();
+            var selected = await result.Task;
+            if (selected == current) return;
+            await _library.Archive.SetPersonalRatingAsync(work.ID, work.Title, selected);
+            if (_work?.ID == work.ID) DetailRating.Content = RatingName(selected);
+        }
+        catch (Exception ex) when (CanRetry(ex))
+        {
+            await new ContentDialog { Title = "没能读取或保存评分，请重试。", CloseButtonText = "关闭", XamlRoot = XamlRoot }.ShowAsync();
+        }
+        finally { _markOpen = false; }
+    }
     private async void MarkClick(object sender, RoutedEventArgs e) { if (_work is { } w) await PickAsync(w); }
 
     private async Task PickAsync(Anime work)
