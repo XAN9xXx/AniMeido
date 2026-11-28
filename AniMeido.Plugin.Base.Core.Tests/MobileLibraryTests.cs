@@ -70,6 +70,27 @@ public sealed class MobileLibraryTests
     }
 
     [Fact]
+    public async Task LocalPlan_EditingPreservesMarkAndSurvivesReopen_LeavingPlanToWatchRemovesFromToday()
+    {
+        using var paths = new MockAppDataPaths();
+        var library = await MobileLibrary.OpenAsync(paths);
+        await library.MarkAsync(Work(8), AnimeTrackingStatus.PlanToWatch);
+        await library.MarkAsync(Work(9), AnimeTrackingStatus.Watching);
+        var draft = Assert.Single(await library.ReadPlansAsync(default));
+        Assert.Equal(8, draft.Id);
+        Assert.Null(draft.Date);
+        var target = new DateOnly(2026, 12, 3);
+        await library.SavePlanAsync(draft.Id, draft.Title, AniMeido.Plugin.Base.Models.AnimePlanPriority.High, target);
+        var reopened = await MobileLibrary.OpenAsync(paths);
+        var saved = Assert.Single(await reopened.ReadPlansAsync(default));
+        Assert.Equal((target, AniMeido.Plugin.Base.Models.AnimePlanPriority.High), (saved.Date, saved.Priority));
+        Assert.Equal(AnimeTrackingStatus.PlanToWatch, await reopened.Tracking.GetStatusAsync(8));
+        await reopened.MarkAsync(Work(8), AnimeTrackingStatus.Completed);
+        Assert.Empty(await reopened.ReadPlansAsync(default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.SavePlanAsync(8, saved.Title, saved.Priority, target));
+    }
+
+    [Fact]
     public void CalendarDay_IncludesUnmarkedWorksButNotUnknownDaysOrFuturePremieres()
     {
         var monday = new DateOnly(2026, 11, 30);

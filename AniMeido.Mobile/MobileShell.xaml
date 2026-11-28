@@ -26,7 +26,10 @@
             </StackPanel>
             <Grid x:Name="PageBody" Grid.Row="1">
                 <ScrollViewer x:Name="ListScroll" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel x:Name="Results" Margin="16,10,16,20" Spacing="14"/>
+                    <StackPanel Margin="16,10,16,20" Spacing="14">
+                        <StackPanel x:Name="Results" Spacing="14"/>
+                        <StackPanel x:Name="TodayPlans" Spacing="8" Visibility="Collapsed"/>
+                    </StackPanel>
                 </ScrollViewer>
                 <ContentPresenter x:Name="PosterHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Visibility="Collapsed"/>
                 <ContentPresenter x:Name="PageBusy" Width="40" Height="40" HorizontalAlignment="Center" VerticalAlignment="Center" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Visibility="Collapsed"/>
@@ -57,6 +60,8 @@
                                 <TextBlock x:Name="Byline" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#CAC4D0"/>
                                 <Button x:Name="DetailMark" Grid.Column="1" MinHeight="48" Padding="16,4" CornerRadius="24" Click="MarkClick" Background="#EADDFF" Foreground="#301B4D" />
                             </Grid>
+                            <Button x:Name="DetailPlan" Content="调整补番计划" MinHeight="48" Padding="16,4"
+                                    CornerRadius="24" Click="DetailPlanClick" Visibility="Collapsed"/>
                             <Button x:Name="DetailRating" Content="我的评分" MinHeight="48" Padding="16,4" CornerRadius="24" Click="RatingClick"/>
                             <Border Height="1" Background="#49454F"/>
                             <ContentPresenter x:Name="DetailBusy" Width="28" Height="28" HorizontalAlignment="Left" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Visibility="Collapsed"/>
