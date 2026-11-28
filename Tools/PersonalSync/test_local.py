@@ -1,0 +1,82 @@
+"""Local HTTP acceptance. Starts an isolated receiver with a temporary database."""
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+def exercise(dll, directory):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    db = str(pathlib.Path(directory, "sync.sqlite"))
+    def call(path, payload=None, token=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        data = None if payload is None else json.dumps(payload).encode()
+        request = urllib.request.Request(base + path, data, headers)
+        try:
+            with urllib.request.urlopen(request, timeout=3) as res:
+                raw = res.read()
+                return res.status, json.loads(raw) if raw else None
+        except urllib.error.HTTPError as exc:
+            return exc.code, None
+    def start():
+        proc = subprocess.Popen(["dotnet", dll, "--port", str(port), "--db", db], stdout=subprocess.DEVNULL)
+        try:
+            for _ in range(120):
+                if proc.poll() is not None:
+                    raise RuntimeError("receiver exited")
+                try:
+                    if call("/state")[0] == 401: return proc
+                except OSError:
+                    time.sleep(.1)
+            raise RuntimeError("receiver did not start")
+        except BaseException:
+            proc.terminate()
+            proc.wait()
+            raise
+    proc = start()
+    try:
+        _, a = call("/spaces", {})
+        token = a["token"]
+        _, invite = call("/invites", {}, token)
+        status, b = call("/join", invite)
+        assert status == 200
+        assert call("/join", invite)[0] != 200
+        space = call("/state", token=token)[1]["space"]
+        state = {"space":space, "revision":0, "works":{"12":{"mark":1,"rating":7.5}}}
+        assert call("/state", state, token)[0] == 200
+        assert call("/state", state, b["token"])[0] == 409
+        bad = {"space":space, "revision":1, "works":{"12":{"rating":7.4}}}
+        assert call("/state", bad, token)[0] == 400
+        proc.terminate()
+        proc.wait()
+        proc = start()
+        code, snapshot = call("/state", token=b["token"])
+        assert code == 200 and snapshot == dict(state, revision=1)
+        _, other = call("/spaces", {})
+        assert call("/state", token=other["token"])[1]["works"] == {}
+        assert call("/state", state, other["token"])[0] == 409
+        assert call("/disconnect", {}, b["token"])[0] == 200
+        assert call("/state", token=b["token"])[0] == 401
+        assert call("/state", token=token)[1] == snapshot
+        root = pathlib.Path(__file__).resolve().parents[2]
+        subprocess.run(["dotnet", "test", str(root / "AniMeido.Plugin.Base.Core.Tests"),
+                        "--no-restore", "--filter", "FullyQualifiedName~LocalDeviceSyncTests", "-v:q"],
+                       env=dict(os.environ, ANIMEIDO_TEST_SYNC_PORT=str(port)), check=True)
+    finally:
+        proc.terminate()
+        proc.wait()
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        exercise(sys.argv[1], folder)
+    print("PASS: pairing, single use, private spaces, half rating, stale preview, restart, disconnect")
