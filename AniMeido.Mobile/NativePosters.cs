@@ -44,6 +44,16 @@ internal sealed class NativePosters(Context context, HttpClient http, Func<int, 
         }
     }
 
+    internal void UpdateShelfRows(IReadOnlyDictionary<int, Anime> replacements)
+    {
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (!replacements.TryGetValue(_items[i].ID, out var work)) continue;
+            _items[i] = work;
+            NotifyItemChanged(i);
+        }
+    }
+
     internal void SetFooter(bool busy, bool retry = false)
     {
         _busy = busy; _retry = retry;

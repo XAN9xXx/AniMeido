@@ -19,11 +19,32 @@ public sealed class MobileLibraryTests
         await mobile.Tracking.SetStatusAsync(42, AnimeTrackingStatus.Completed);
         using var client = new HttpClient(new CatalogHandler());
         var catalog = MetadataDataSource.Create(client, mobile.Cache, NullLogger<MetadataDataSource>.Instance);
-        var shelf = await mobile.ReadAsync(default, catalog);
+        List<int> missing = [];
+        var local = await mobile.ReadAsync(default, missing);
+        Assert.Equal(42, Assert.Single(local).Work.ID);
+        Assert.Equal([42], missing);
+        var works = await mobile.LoadMissingAsync(missing, catalog, default);
+        Assert.Equal("合成作品", Assert.Single(works).Title);
+        var shelf = await mobile.ReadAsync(default);
         Assert.Equal(("合成作品", AnimeTrackingStatus.Completed), (shelf.Single().Work.Title, shelf.Single().Status));
         var reopened = await MobileLibrary.OpenAsync(paths);
         Assert.Equal("合成作品", (await reopened.ReadAsync(default)).Single().Work.Title);
     }
+    [Fact]
+    public async Task BadDisplaySnapshotDoesNotHideLocalMarksOrOtherTitles()
+    {
+        using var paths = new MockAppDataPaths();
+        var mobile = await MobileLibrary.OpenAsync(paths);
+        await mobile.MarkAsync(Work(1), AnimeTrackingStatus.Watching);
+        await mobile.MarkAsync(Work(2), AnimeTrackingStatus.Completed);
+        await mobile.Cache.SetCacheAsync("mobile:shelf:2", "{", TimeSpan.FromDays(1));
+        List<int> missing = [];
+        var shelf = await mobile.ReadAsync(default, missing);
+        Assert.Equal([2], missing);
+        Assert.Contains(shelf, x => x.Work.Title == "作品 1" && x.Status == AnimeTrackingStatus.Watching);
+        Assert.Contains(shelf, x => x.Work.ID == 2 && x.Status == AnimeTrackingStatus.Completed);
+    }
+
     [Fact]
     public async Task MarkAndUnmark_AreReadBackAfterReopeningWithoutNetwork()
     {
