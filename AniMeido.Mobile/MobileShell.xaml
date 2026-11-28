@@ -10,6 +10,9 @@
 
                     <Button x:Name="DeviceSyncButton" Content="设备同步" HorizontalAlignment="Right" VerticalAlignment="Center" MinHeight="48" CornerRadius="24" Click="OpenDeviceSync" Visibility="Collapsed"/>
                 </Grid>
+                <StackPanel x:Name="ShelfTools" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                    <Button Content="档案馆" MinHeight="48" CornerRadius="24" Click="OpenArchiveLibrary"/>
+                </StackPanel>
                 <StackPanel x:Name="CalendarTools" Spacing="4" Visibility="Collapsed">
                     <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
                                   VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
@@ -60,6 +63,7 @@
                                 <TextBlock x:Name="Byline" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#CAC4D0"/>
                                 <Button x:Name="DetailMark" Grid.Column="1" MinHeight="48" Padding="16,4" CornerRadius="24" Click="MarkClick" Background="#EADDFF" Foreground="#301B4D" />
                             </Grid>
+                            <Button Content="作品档案" MinHeight="48" CornerRadius="24" Click="OpenWorkArchive"/>
                             <Button x:Name="DetailPlan" Content="调整补番计划" MinHeight="48" Padding="16,4"
                                     CornerRadius="24" Click="DetailPlanClick" Visibility="Collapsed"/>
                             <Button x:Name="DetailRating" Content="我的评分" MinHeight="48" Padding="16,4" CornerRadius="24" Click="RatingClick"/>

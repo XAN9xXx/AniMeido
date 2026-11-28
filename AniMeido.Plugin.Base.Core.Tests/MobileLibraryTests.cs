@@ -107,6 +107,26 @@ public sealed class MobileLibraryTests
     }
 
     [Fact]
+    public async Task SavingMobileNoteAndFirstReflectionNeverReplacesRatingTagsOrMark()
+    {
+        using var paths = new MockAppDataPaths();
+        var library = await MobileLibrary.OpenAsync(paths);
+        await library.MarkAsync(Work(41), AnimeTrackingStatus.Watching);
+        await library.Archive.SaveArchiveWithTagsAsync(41, "原名", 7.5, "旧正文", ["保留标签"]);
+        await library.Archive.SetSummaryNoteAsync(41, "新名", "新正文");
+        await library.Archive.AddEntryForWorkAsync(41, "新名", 3, "第三集的感想");
+        await library.Archive.AddEntryForWorkAsync(42, "只有感想", null, "第一条");
+        var reopened = await MobileLibrary.OpenAsync(paths);
+        var existing = await reopened.Archive.GetArchiveAsync(41);
+        Assert.Equal(("新正文", 7.5), (existing!.SummaryNote, existing.PersonalRating));
+        Assert.Equal(["保留标签"], await reopened.Archive.GetAnimeTagsAsync(41));
+        Assert.Equal(AnimeTrackingStatus.Watching, await reopened.Tracking.GetStatusAsync(41));
+        Assert.Equal(3, Assert.Single(await reopened.Archive.GetEntriesAsync(41)).EpisodeNumber);
+        var stats = await reopened.Archive.GetStatisticsAsync();
+        Assert.Equal((2, 2), (stats.ArchiveCount, stats.EntryCount));
+    }
+
+    [Fact]
     public void CalendarDay_IncludesUnmarkedWorksButNotUnknownDaysOrFuturePremieres()
     {
         var monday = new DateOnly(2026, 11, 30);
