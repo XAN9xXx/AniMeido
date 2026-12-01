@@ -20,11 +20,12 @@ public class PersonalSyncDialogTests
             var scores = new ArchiveService(db);
             await scores.SetPersonalRatingAsync(1, "测试作品", 6.5);
             string dir = Path.GetDirectoryName(db.DatabasePath)!;
-            string file = Path.Combine(dir, "connection");
+            string file = Path.Combine(dir, "cloud-v1", "connection");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllBytes(file, WindowsUserProtection.Transform(System.Text.Encoding.ASCII.GetBytes(new string('A', 64)), true));
-            var store = new SyncCredentialFile(file, b => WindowsUserProtection.Transform(b, true), b => WindowsUserProtection.Transform(b, false));
             var transport = new Receiver();
-            using var dialog = new PersonalSyncDialog(root.XamlRoot!, db, null, dir, "测试设备", store, transport);
+            using var dialog = new PersonalSyncDialog(root.XamlRoot!, db, null, dir, "测试设备", SyncDestination.Cloud,
+                b => WindowsUserProtection.Transform(b, true), b => WindowsUserProtection.Transform(b, false), transport);
             var shown = dialog.ShowAsync();
             try
             {
@@ -57,12 +58,16 @@ public class PersonalSyncDialogTests
             await using var fixture = await Fixture.CreateAsync();
             var db = fixture.Factory;
             string dir = Path.GetDirectoryName(db.DatabasePath)!;
-            string file = Path.Combine(dir, "connection");
+            string file = Path.Combine(dir, "cloud-v1", "connection");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            var usbFile = Path.Combine(dir, "connection");
+            var oldCipher = WindowsUserProtection.Transform(System.Text.Encoding.ASCII.GetBytes(new string('C', 64)), true);
+            File.WriteAllBytes(usbFile, oldCipher);
             if (alreadyPaired)
                 File.WriteAllBytes(file, WindowsUserProtection.Transform(System.Text.Encoding.ASCII.GetBytes(new string('A', 64)), true));
-            var store = new SyncCredentialFile(file, b => WindowsUserProtection.Transform(b, true), b => WindowsUserProtection.Transform(b, false));
             var transport = new Receiver();
-            using var dialog = new PersonalSyncDialog(root.XamlRoot!, db, null, dir, "测试设备", store, transport);
+            using var dialog = new PersonalSyncDialog(root.XamlRoot!, db, null, dir, "测试设备", SyncDestination.Cloud,
+                b => WindowsUserProtection.Transform(b, true), b => WindowsUserProtection.Transform(b, false), transport);
             var shown = dialog.ShowAsync();
             try
             {
@@ -76,18 +81,85 @@ public class PersonalSyncDialogTests
                 await Click("连接新设备");
                 Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text == "001 234");
                 Assert.Equal(alreadyPaired ? ["/invites"] : new[] { "/spaces", "/invites" }, transport.Paths);
+                Assert.All(transport.Requests, uri => Assert.Equal(
+                    "https://api.animeido.com:38443/personal-sync/v1/" + uri.Segments.Last(), uri.AbsoluteUri));
+                Assert.True(File.Exists(file));
+                Assert.Equal(oldCipher, File.ReadAllBytes(usbFile));
                 Assert.False(dialog.Applied);
             }
             finally { dialog.Hide(); await shown; }
         });
+    [Theory]
+    [InlineData(false, null, false)]
+    [InlineData(false, "1", false)]
+    [InlineData(true, null, false)]
+    [InlineData(true, "https://another.example", false)]
+    [InlineData(true, "1", true)]
+    public void OnlyExplicitIsolatedWindowsRunsUseUsbCredentials(bool isolated, string? optIn, bool usb)
+    {
+        var target = SyncDestination.ForWindows(isolated, optIn);
+        Assert.Equal(usb ? "http://127.0.0.1:18768/" : "https://api.animeido.com:38443/personal-sync/v1/", target.Address.AbsoluteUri);
+        Assert.Equal(usb ? "device-sync" : Path.Combine("device-sync", "cloud-v1"), target.DirectoryFor("device-sync"));
+    }
+
+    [Theory]
+    [InlineData("/spaces", HttpStatusCode.TooManyRequests, "请求过多")]
+    [InlineData("/spaces", HttpStatusCode.ServiceUnavailable, "服务暂时不可用")]
+    [InlineData("/join", HttpStatusCode.TooManyRequests, "请求过多")]
+    [InlineData("/join", HttpStatusCode.Conflict, "设备数已满")]
+    [InlineData("/invites", HttpStatusCode.Conflict, "设备数已满")]
+    public Task ServerRefusalsShowActionableFeedbackWithoutRetry(string route, HttpStatusCode code, string expected)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var db = fixture.Factory;
+            var dir = Path.GetDirectoryName(db.DatabasePath)!;
+            var file = Path.Combine(dir, "cloud-v1", "connection");
+            if (route == "/invites")
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllBytes(file, System.Text.Encoding.ASCII.GetBytes(new string('A', 64)));
+            }
+            var transport = new Receiver { Failure = code };
+            using var dialog = new PersonalSyncDialog(root.XamlRoot!, db, null, dir, "测试", SyncDestination.Cloud,
+                b => b, b => b, transport);
+            var shown = dialog.ShowAsync();
+            try
+            {
+                var outer = (StackPanel)dialog.Content;
+                var body = (StackPanel)((ScrollViewer)outer.Children.Last()).Content;
+                async Task Click(string label)
+                {
+                    Invoke(body.Children.OfType<Button>().Single(b => Equals(b.Content, label)));
+                    await dialog.PendingAction;
+                }
+                if (route == "/join")
+                {
+                    await Click("输入配对码");
+                    body.Children.OfType<TextBox>().Single().Text = "123456";
+                    await Click("连接");
+                }
+                else await Click("连接新设备");
+                Assert.Equal(route, Assert.Single(transport.Paths));
+                Assert.Contains(expected, outer.Children.OfType<TextBlock>().Single().Text);
+                Assert.Equal(route == "/invites", File.Exists(file));
+            }
+            finally { dialog.Hide(); await shown; }
+        });
+
     private sealed class Receiver : HttpMessageHandler
     {
+        public HttpStatusCode? Failure { get; init; }
         public List<string> Methods { get; } = [];
+        public List<Uri> Requests { get; } = [];
         public List<string> Paths { get; } = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Methods.Add(request.Method.Method);
-            Paths.Add(request.RequestUri!.AbsolutePath);
+            Assert.NotEqual(new string('C', 64), request.Headers.Authorization?.Parameter);
+            Requests.Add(request.RequestUri!);
+            Paths.Add("/" + request.RequestUri!.Segments.Last());
+            if (Failure is {} code) return Task.FromResult(new HttpResponseMessage(code));
             if (Paths.Last() is "/spaces" or "/invites")
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = Paths.Last() == "/spaces"
                     ? JsonContent.Create(new { token = new string('B', 64) }) : JsonContent.Create(new { code = "001234" }) });

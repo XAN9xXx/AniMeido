@@ -2,5 +2,5 @@
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-  <application android:label="AniMeido" android:icon="@drawable/animeido" android:allowBackup="false" android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/sync_loopback" android:theme="@style/Theme.Material3.Dark.NoActionBar" />
+  <application android:label="AniMeido" android:icon="@drawable/animeido" android:allowBackup="false" android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/transport" android:theme="@style/Theme.Material3.Dark.NoActionBar" />
 </manifest>

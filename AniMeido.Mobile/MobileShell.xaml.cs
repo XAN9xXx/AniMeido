@@ -237,8 +237,13 @@ public sealed partial class MobileShell : UserControl
         try
         {
             var root = Path.Combine(Activity.NoBackupFilesDir!.AbsolutePath, "device-sync");
-            var secret = new SyncCredentialFile(Path.Combine(root, "connection"), AndroidSyncKey.Protect, AndroidSyncKey.Unprotect);
-            using var dialog = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _library.Database, _catalog, root, "Android", secret);
+#if ANIMEIDO_SYNC_LOOPBACK
+            var destination = AniMeido.Shared.SyncDestination.Usb;
+#else
+            var destination = AniMeido.Shared.SyncDestination.Cloud;
+#endif
+            using var dialog = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _library.Database, _catalog, root, "Android",
+                destination, AndroidSyncKey.Protect, AndroidSyncKey.Unprotect);
             await dialog.ShowAsync();
             if (dialog.Applied) await RenderAsync();
         }

@@ -77,9 +77,7 @@ public sealed class DevicePairing
         using var response = await _http.PostAsJsonAsync(route, data);
         if (route == "join" && response.StatusCode == HttpStatusCode.NotFound)
             throw new InvalidOperationException("配对码已失效，请在另一台设备上重新生成。");
-        if (route == "join" && response.StatusCode == HttpStatusCode.TooManyRequests)
-            throw new InvalidOperationException("配对尝试过多，请等一分钟再试。");
-        response.EnsureSuccessStatusCode();
+        EnsurePairingAvailable(response, addingDevice: route == "join");
         string token = (await response.Content.ReadFromJsonAsync<Credential>())?.Token ?? "";
         var bearer = Bearer(token);
         try { _store.Save(token); }
@@ -96,9 +94,16 @@ public sealed class DevicePairing
     public async Task<string> InviteAsync()
     {
         using var response = await _http.PostAsJsonAsync("invites", new {});
-        response.EnsureSuccessStatusCode();
+        EnsurePairingAvailable(response, addingDevice: true);
         return (await response.Content.ReadFromJsonAsync<Invitation>())!.Code;
     }
+    private static void EnsurePairingAvailable(HttpResponseMessage response, bool addingDevice)
+    {
+        if (addingDevice && response.StatusCode == HttpStatusCode.Conflict)
+            throw new InvalidOperationException("这个同步空间的设备数已满。请在已配对的设备上撤销不用的设备，再生成配对码。");
+        response.EnsureSuccessStatusCode();
+    }
+
     public async Task<SyncDevice[]> DevicesAsync() =>
         await _http.GetFromJsonAsync<SyncDevice[]>("devices") ?? throw new InvalidDataException();
 

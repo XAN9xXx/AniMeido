@@ -6,6 +6,20 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace AniMeido.Shared;
 
+internal sealed class SyncDestination
+{
+    internal static SyncDestination Cloud { get; } = new("https://api.animeido.com:38443/personal-sync/v1/", "cloud-v1");
+    internal static SyncDestination Usb { get; } = new("http://127.0.0.1:18768/", null);
+    internal static SyncDestination ForWindows(bool isolated, string? optIn) => isolated && optIn == "1" ? Usb : Cloud;
+
+    internal Uri Address { get; }
+    private readonly string? _folder;
+    private SyncDestination(string address, string? folder) => (Address, _folder) = (new Uri(address), folder);
+
+    // 旧 USB 安装的凭证和同步基线就在根目录。切到公网时从新目录配对，不搬运任何旧身份。
+    internal string DirectoryFor(string root) => _folder == null ? root : Path.Combine(root, _folder);
+}
+
 internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
 {
     private readonly SqliteConnectionFactory _db;
@@ -25,11 +39,14 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
     public bool Applied { get; private set; }
 
     internal PersonalSyncDialog(XamlRoot root, SqliteConnectionFactory db, MetadataDataSource? catalog,
-        string directory, string platform, SyncCredentialFile secret, HttpMessageHandler? transport = null)
+        string directory, string platform, SyncDestination destination, Func<byte[], byte[]> protect,
+        Func<byte[], byte[]> unprotect, HttpMessageHandler? transport = null)
     {
-        _http = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
-            { BaseAddress = new Uri("http://127.0.0.1:18768/"), Timeout = TimeSpan.FromSeconds(15) };
-        XamlRoot = root; _db = db; _catalog = catalog; _directory = directory; _platform = platform; _secret = secret;
+        _http = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseProxy = !destination.Address.IsLoopback })
+            { BaseAddress = destination.Address, Timeout = TimeSpan.FromSeconds(15) };
+        XamlRoot = root; _db = db; _catalog = catalog; _platform = platform;
+        _directory = destination.DirectoryFor(directory);
+        _secret = new(Path.Combine(_directory, "connection"), protect, unprotect);
         Title = "设备同步"; CloseButtonText = "关闭";
         var outer = new StackPanel { Spacing = 10 };
         outer.Children.Add(_progress);
@@ -38,7 +55,7 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Content = outer;
         Closing += (_, e) => { if (_busy) e.Cancel = true; };
-        try { _pairing = new(_http, secret); Home(); }
+        try { _pairing = new(_http, _secret); Home(); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         { Recover("本机连接凭证无法读取。可以移除这份凭证后重新配对。"); }
     }
@@ -69,8 +86,12 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
         try { await action(); }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         { Recover("这台设备已失去访问权限，请移除本机连接后重新配对。"); }
-        catch (HttpRequestException) { Notice("未能连接同步服务。请检查本地服务和 USB 连接，再重试。"); }
-        catch (OperationCanceledException) { Notice("连接超时。请检查本地服务，再重新预览。"); }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+        { Notice("请求过多，请稍后再试。"); }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.ServiceUnavailable)
+        { Notice("同步服务暂时不可用，请稍后再试。"); }
+        catch (HttpRequestException) { Notice("未能连接同步服务，请检查网络后重试。"); }
+        catch (OperationCanceledException) { Notice("连接超时，请检查网络后重试。"); }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         { Notice(ex.Message); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
