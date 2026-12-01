@@ -62,7 +62,17 @@ dotnet build Tools/PersonalSync
 python -B Tools/PersonalSync/test_local.py (Resolve-Path Tools/PersonalSync/bin/x64/Debug/net10.0/PersonalSync.dll)
 ```
 
-用一次性配对码连接后，脚本检查半分评分、取消标记、冲突选择、旧预览、服务重启和本机断开。USB 验收时使用独立 Windows 数据根和独立 Android 包，运行 `adb reverse tcp:18768 tcp:18768`，让手机从回环地址访问电脑服务。入口分别是电脑「设置 → 数据管理 → 配对与同步」和手机「我的番剧 → 设备同步」。这里不启用公网监听。
+脚本检查单次配对、半分评分、取消标记、冲突选择、旧预览、服务重启和断开。Windows 隔离数据目录配合 `ANIMEIDO_SYNC_LOOPBACK=1` 才走本地；Android 须为独立 Debug 包（`com.animeido.mobile.debug` 或 `com.animeido.mobile.recovery.review`）并显式传 `-p:AniMeidoSyncLoopback=true`，再用 `adb reverse tcp:18768 tcp:18768`。否则两端走公网 HTTPS。本地测试凭证及基线保留在原处，不能拿到公网使用。
+
+### 雨云宿迁同步后端
+
+公网入口为 `https://api.animeido.com:38443/personal-sync/v1/`。这里复用现有 TLS 证书，**只共用 nginx，不共用资料库或 Debian 隧道**。服务只监听宿迁的 `127.0.0.1:18768`。手机端从「我的番剧 → 设备同步」进入，Windows 从「设置 → 数据管理 → 配对与同步」进入。
+
+- 程序：`dotnet publish Tools/PersonalSync -c Release -r linux-x64 --self-contained true`；安装到 `/opt/animeido-personal-sync/releases/<版本>`，用 `current` 指向该目录。Windows 上传的程序文件要恢复 Linux 权限：目录 0755、普通文件 0644、入口程序 0755，均由 root 拥有；不要直接使用归档内的权限。
+- 服务：[systemd 单元](PersonalSync/animeido-personal-sync.service) 安装为 `animeido-personal-sync.service`。SQLite 位于 `/var/lib/animeido-personal-sync/sync.sqlite`；目录 0700，不对外提供文件。同步只保留当前状态，不是异地备份。
+- nginx：[限流配置](PersonalSync/deploy/nginx-limits.conf) 放在 `/etc/nginx/conf.d/personal-sync-limits.conf`；[路径配置](PersonalSync/deploy/nginx-location.conf) 放在 `/etc/nginx/snippets/animeido-api.d/personal-sync.conf`。更新或重新下发 metadata 的 nginx 模板时，**在 `api.animeido.com` 的 TLS server 内保留 `include /etc/nginx/snippets/animeido-api.d/*.conf;`**，不加到 img 站点。先 `nginx -t`，再 reload。
+- 无凭证检查：对公网前缀下的 `state` 发 GET，应返回 `401` 和 `Cache-Control: no-store`；`404` 优先检查 nginx include，`502` 检查回环服务。当前限制为每空间 16 台设备、服务最多 1024 个空间；6 位配对码单次可用，5 分钟失效，活跃码和兑换频率均有限制。最后一台设备主动断开后删除服务上的空间。
+- 公网合成验收只在明确需要时运行：在一个新的 PowerShell 进程设置 `ANIMEIDO_TEST_PUBLIC_SYNC=1`，运行 `dotnet test AniMeido.Plugin.Base.Core.Tests --filter FullyQualifiedName~PublicDeviceSyncTests`。它会在公网创建临时空间、确认合成的标记和评分、撤销设备并断开清理，默认测试不会触网。
 ## 独立桌面窗口性能验收
 
 保持窗口大小、缩放、字体和数据不变。每次采一个场景：设置页静置、连续滚动或切换筛选、回设置页静置。静置对照使用相同时长。
