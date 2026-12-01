@@ -44,10 +44,10 @@ public sealed partial class DataManagementSettingsPage : Page
     {
         if (_busy || _dialog != null || XamlRoot is not {} xamlRoot) return;
         string root = Path.Combine(Path.GetDirectoryName(_paths.DatabasePath)!, "device-sync");
-        var secret = new SyncCredentialFile(Path.Combine(root, "connection"),
+        var destination = AniMeido.Shared.SyncDestination.ForWindows(AppDataRoots.IsIsolated, Environment.GetEnvironmentVariable("ANIMEIDO_SYNC_LOOPBACK"));
+        using var sync = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _database, _catalog, root, "Windows", destination,
             bytes => AniMeido.Shared.WindowsUserProtection.Transform(bytes, true),
             bytes => AniMeido.Shared.WindowsUserProtection.Transform(bytes, false));
-        using var sync = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _database, _catalog, root, "Windows", secret);
         _dialog = sync;
         try { await sync.ShowAsync(); }
         finally { _dialog = null; }

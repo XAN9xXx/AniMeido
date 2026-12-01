@@ -20,6 +20,13 @@
     <DefaultLanguage>zh-CN</DefaultLanguage>
     <AndroidManifest>Platforms/Android/AndroidManifest.xml</AndroidManifest>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(AniMeidoSyncLoopback)' == 'true' and '$(Configuration)' == 'Debug' and ('$(ApplicationId)' == 'com.animeido.mobile.debug' or '$(ApplicationId)' == 'com.animeido.mobile.recovery.review')">
+    <_AllowLocalSync>true</_AllowLocalSync>
+    <DefineConstants>$(DefineConstants);ANIMEIDO_SYNC_LOOPBACK</DefineConstants>
+  </PropertyGroup>
+  <Target Name="ValidateLocalSyncBuild" BeforeTargets="PrepareForBuild" Condition="'$(AniMeidoSyncLoopback)' == 'true' and '$(_AllowLocalSync)' != 'true'">
+    <Error Text="本机同步仅适用于独立调试包。正式包必须使用 HTTPS。" />
+  </Target>
   <ItemGroup>
     <ProjectReference Include="../Plugins/AniMeido.Plugin.Base.Core/AniMeido.Plugin.Base.Core.csproj" AdditionalProperties="Platform=AnyCPU" />
     <Compile Include="../AniMeido.Desktop/Services/DesktopLoadingMotion.cs" Link="Loading/DesktopLoadingMotion.cs" />
@@ -30,7 +37,8 @@
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3.android" />
     <!-- Android RID 也会匹配 Linux 资产；此处只打包 Android AAR 里的 SQLite。 -->
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" ExcludeAssets="native" />
-    <AndroidResource Include="Platforms/Android/Resources/xml/sync_loopback.xml" Link="Resources/xml/sync_loopback.xml" />
+    <AndroidResource Include="Platforms/Android/Resources/xml/sync_loopback.xml" Link="Resources/xml/transport.xml" Condition="'$(_AllowLocalSync)' == 'true'" />
+    <AndroidResource Include="Platforms/Android/Resources/xml/transport.xml" Link="Resources/xml/transport.xml" Condition="'$(_AllowLocalSync)' != 'true'" />
     <AndroidResource Include="../AniMeido.Desktop/Assets/Icon.png" Link="Resources/drawable-nodpi/animeido.png" />
   </ItemGroup>
 </Project>
