@@ -7,6 +7,10 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.Sqlite;
 
+const int maxSpaces = 1024;
+const int maxActiveInvites = 8;
+const int maxDevicesPerSpace = 16;
+
 var builder = WebApplication.CreateBuilder(args);
 string path = builder.Configuration["db"] ?? throw new ArgumentException("指定独立收件库：--db <absolute path>");
 if (!Path.IsPathFullyQualified(path)) throw new ArgumentException("请使用绝对路径");
@@ -17,10 +21,15 @@ builder.WebHost.ConfigureKestrel(o =>
     o.Limits.MaxRequestBodySize = 1024 * 1024;
 });
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow);
-// The USB receiver serves one local host; forwarded headers must not reset the guessing budget.
+// 代理另做按 IP 限流。全局预算不取决于客户端提供的地址，约束六位码同时暴露的数量和猜测次数。
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddFixedWindowLimiter("spaces", limit =>
+    {
+        limit.PermitLimit = 30;
+        limit.Window = TimeSpan.FromMinutes(1);
+    });
     options.AddFixedWindowLimiter("pair", limit =>
     {
         limit.PermitLimit = 10;
@@ -32,8 +41,10 @@ using (var store = Open())
 {
     using var init = store.CreateCommand();
     init.CommandText = """
+        PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS spaces(id INTEGER PRIMARY KEY, publicId TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL DEFAULT 0, works TEXT NOT NULL DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS devices(key TEXT PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces(id));
+        CREATE INDEX IF NOT EXISTS ix_devices_space ON devices(space);
         CREATE TABLE IF NOT EXISTS device_info(id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE REFERENCES devices(key) ON DELETE CASCADE, name TEXT NOT NULL);
         INSERT INTO device_info SELECT lower(hex(randomblob(16))), key, '已配对设备' FROM devices WHERE key NOT IN (SELECT key FROM device_info);
         DROP TABLE IF EXISTS recovery_codes;
@@ -51,12 +62,17 @@ app.Use(async (context, next) =>
 app.UseRateLimiter();
 app.MapPost("/spaces", (Register registration) => InTransaction((db, tx) =>
 {
+    if (Convert.ToInt64(Query(db, tx, "SELECT count(*) FROM spaces")) >= maxSpaces)
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     long space = Convert.ToInt64(Query(db, tx, "INSERT INTO spaces(publicId) VALUES ($a) RETURNING id", Guid.NewGuid().ToString("N")));
     return Device(db, tx, space, registration.Name);
-}));
-app.MapPost("/invites", (HttpContext ctx) => Authorized(ctx, (db, tx, _, key) =>
+})).RequireRateLimiting("spaces");
+app.MapPost("/invites", (HttpContext ctx) => Authorized(ctx, (db, tx, space, key) =>
 {
+    if (Full(db, tx, space)) return Results.Conflict();
     Query(db, tx, "DELETE FROM invites WHERE expires <= unixepoch()");
+    if (Convert.ToInt64(Query(db, tx, "SELECT count(*) FROM invites WHERE issuer<>$a", key)) >= maxActiveInvites)
+        return Results.StatusCode(StatusCodes.Status429TooManyRequests);
     for (int attempt = 0; attempt < 16; attempt++)
     {
         string code = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", CultureInfo.InvariantCulture);
@@ -72,9 +88,10 @@ app.MapPost("/join", (Invitation invitation) => InTransaction((db, tx) =>
 {
     if (invitation.Code is not { Length: 6 } || !invitation.Code.All(char.IsAsciiDigit)) return Results.BadRequest();
     object? space = Query(db, tx, "SELECT d.space FROM invites i JOIN devices d ON d.key=i.issuer WHERE code=$a AND expires>unixepoch()", invitation.Code);
-    if (space is null) return Results.NotFound();
+    if (space is not long id) return Results.NotFound();
+    if (Full(db, tx, id)) return Results.Conflict();
     Query(db, tx, "DELETE FROM invites WHERE code=$a", invitation.Code);
-    return Device(db, tx, Convert.ToInt64(space), invitation.Name);
+    return Device(db, tx, id, invitation.Name);
 })).RequireRateLimiting("pair");
 app.MapGet("/devices", (HttpContext ctx) => Authorized(ctx, (db, tx, space, key) =>
 {
@@ -87,16 +104,17 @@ app.MapGet("/devices", (HttpContext ctx) => Authorized(ctx, (db, tx, space, key)
     List<object> devices = [];
     while (reader.Read()) devices.Add(new { id = reader.GetString(0), name = reader.GetString(1), current = reader.GetBoolean(2) });
     return Results.Ok(devices);
-}));
+}, readOnly: true));
 app.MapPost("/devices/revoke", (HttpContext ctx, Revoke target) => Authorized(ctx, (db, tx, space, key) =>
 {
     if (!Guid.TryParseExact(target.Id, "N", out _)) return Results.BadRequest();
     var found = Query(db, tx, "DELETE FROM devices WHERE space=$a AND key<>$b AND key=(SELECT key FROM device_info WHERE id=$c) RETURNING 1", space, key, target.Id);
     return found is null ? Results.NotFound() : Results.Ok();
 }));
-app.MapPost("/disconnect", (HttpContext ctx) => Authorized(ctx, (db, tx, _, key) =>
+app.MapPost("/disconnect", (HttpContext ctx) => Authorized(ctx, (db, tx, space, key) =>
 {
     Query(db, tx, "DELETE FROM devices WHERE key=$a", key);
+    Query(db, tx, "DELETE FROM spaces WHERE id=$a AND NOT EXISTS(SELECT 1 FROM devices WHERE space=$a)", space);
     return Results.Ok();
 }));
 app.MapGet("/state", (HttpContext ctx) => Authorized(ctx, (db, tx, space, _) =>
@@ -104,7 +122,7 @@ app.MapGet("/state", (HttpContext ctx) => Authorized(ctx, (db, tx, space, _) =>
     long revision = Convert.ToInt64(Query(db, tx, "SELECT revision FROM spaces WHERE id=$a", space));
     string json = (string)Query(db, tx, "SELECT works FROM spaces WHERE id=$a", space)!;
     return Results.Ok(new { space = (string)Query(db, tx, "SELECT publicId FROM spaces WHERE id=$a", space)!, revision, works = JsonSerializer.Deserialize<JsonElement>(json) });
-}));
+}, readOnly: true));
 app.MapPost("/state", (HttpContext ctx, Snapshot state) => Authorized(ctx, (db, tx, space, _) =>
 {
     if (state.Revision is null or < 0 || state.Works is null || state.Works.Count > 10000 ||
@@ -117,22 +135,25 @@ app.MapPost("/state", (HttpContext ctx, Snapshot state) => Authorized(ctx, (db, 
 app.Run();
 
 SqliteConnection Open() { var db = new SqliteConnection(connectionString); db.Open(); return db; }
-IResult InTransaction(Func<SqliteConnection, SqliteTransaction, IResult> action)
+IResult InTransaction(Func<SqliteConnection, SqliteTransaction, IResult> action, bool readOnly = false)
 {
     using var db = Open();
-    using var tx = db.BeginTransaction();
+    using var tx = db.BeginTransaction(deferred: readOnly);
     var result = action(db, tx);
     tx.Commit();
     return result;
 }
-IResult Authorized(HttpContext ctx, Func<SqliteConnection, SqliteTransaction, long, string, IResult> action)
+IResult Authorized(HttpContext ctx, Func<SqliteConnection, SqliteTransaction, long, string, IResult> action, bool readOnly = false)
 {
     var header = ctx.Request.Headers.Authorization.ToString();
     if (!header.StartsWith("Bearer ", StringComparison.Ordinal) || header.Length != 71) return Results.Unauthorized();
     var key = Key(header[7..]);
     return InTransaction((db, tx) => Query(db, tx, "SELECT space FROM devices WHERE key=$a", key) is long space
-        ? action(db, tx, space, key) : Results.Unauthorized());
+        ? action(db, tx, space, key) : Results.Unauthorized(), readOnly);
 }
+static bool Full(SqliteConnection db, SqliteTransaction tx, long space) =>
+    Convert.ToInt64(Query(db, tx, "SELECT count(*) FROM devices WHERE space=$a", space)) >= maxDevicesPerSpace;
+
 static IResult Device(SqliteConnection db, SqliteTransaction tx, long space, string? name)
 {
     string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

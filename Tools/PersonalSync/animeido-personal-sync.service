@@ -1,0 +1,25 @@
+[Unit]
+Description=AniMeido personal sync
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=animeido-personal-sync
+StateDirectoryMode=0700
+WorkingDirectory=/opt/animeido-personal-sync/current
+ExecStart=/opt/animeido-personal-sync/current/PersonalSync --db /var/lib/animeido-personal-sync/sync.sqlite --port 18768
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=DOTNET_EnableDiagnostics=0
+Environment=Logging__LogLevel__Microsoft=Warning
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
