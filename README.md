@@ -26,13 +26,13 @@ AniMeido 帮你整理正在追的番、安排补番计划，也能把评分、�
 
 ## 开发路线
 
-- **Windows 3.0.1 候选版**：新增新番导视、系列关系树、人物与制作方搜索、参与专辑和应用内反馈。作品详情已能查看音乐发行和署名。新版资料上线后，这里还会列出曲目和收听链接。
-- **[Bangumi 插件](Plugins/AniMeido.Plugin.Bangumi/README.md) 0.3.0**：可管理收藏和分集，手动导入或推送标记和评分。插件单独发布，需要 Windows 3.0.1 或更高版本，目前还没开放下载。
-- **Android 开发版**：可从源码构建。打开应用先看到「今天」，底栏最左侧是放送日历。在「我的番剧」里可离线按名称、别名和状态筛选，也能进入档案馆和数据管理。手机上可以设置补番提醒，把相册分享过来的图片关联到作品，还能通过系统文件选择器导出和恢复完整档案 ZIP。
+- **[Windows 3.0.1 候选版](docs-public/release-notes-3.0.1.md)**：新增新番导视、系列关系树、人物与制作方搜索、参与专辑、公网设备同步、在线插件目录和应用内反馈。作品详情已展示音乐发行和署名；新版资料上线后，还会列出曲目和收听链接。
+- **[Bangumi 插件 0.3.0](Plugins/AniMeido.Plugin.Bangumi/README.md)**：可管理收藏和分集，手动导入或推送标记和评分。插件单独发布，需要 Windows 3.0.1 或更高版本。
+- **Android 0.1.1 候选版**：可从源码构建。打开应用先看到「今天」，底栏最左侧是放送日历。在「我的番剧」里可离线按名称、别名和状态筛选，也能进入档案馆和数据管理。你可以设置补番提醒，把相册分享的图片关联到作品，并通过系统文件选择器导出和恢复完整档案 ZIP。
 
-[9 月问卷](docs-public/user-feedback-2026-09.md)里，大家最想要的是电脑和手机同步。两端开发版已经可以用 6 位配对码连接，预览差异后手动同步标记和评分。同步通过 HTTPS 进行，下一步是用手机和电脑在不同网络下实测。
+[9 月问卷](docs-public/user-feedback-2026-09.md)里，大家最想要的功能是电脑和手机同步。Windows 3.0.1 和 Android 0.1.1 候选版已支持用 6 位配对码连接，预览差异后手动同步标记和评分，并通过 HTTPS 传输。
 
-目前官网提供 Windows 3.0.0，尚未提供支持公网同步的新版 APK。Windows 3.0.0 没有同步入口，旧 Android 0.1.0 签名包只支持本地联调。进展见[开发路线](ROADMAP.md)。
+公网设备同步需要 Windows 3.0.1 和 Android 0.1.1 或更高版本；进展见[开发路线](ROADMAP.md)。
 
 ## 参与
 
@@ -56,7 +56,7 @@ Android 工程独立于 Windows 解决方案。使用 .NET 10 Android 工作负�
 dotnet build AniMeido.Mobile -c Debug -p:Platform=AnyCPU
 ```
 
-如本机装有多套 SDK，在命令后追加 `"-p:JavaSdkDirectory=$env:JAVA_HOME" "-p:AndroidSdkDirectory=$env:ANDROID_HOME"`，并让这两个变量指向对应目录。安装文件为 `AniMeido.Mobile/bin/Debug/net10.0-android/com.animeido.mobile.debug-Signed.apk`，支持 arm64 和 x86_64。
+如本机装有多套 SDK，在命令后追加 `"-p:JavaSdkDirectory=$env:JAVA_HOME" "-p:AndroidSdkDirectory=$env:ANDROID_HOME"`，并确保这两个变量指向目标目录。生成的安装包是 `AniMeido.Mobile/bin/Debug/net10.0-android/com.animeido.mobile.debug-Signed.apk`，支持 arm64 和 x86_64。
 
 ## 许可证
 
