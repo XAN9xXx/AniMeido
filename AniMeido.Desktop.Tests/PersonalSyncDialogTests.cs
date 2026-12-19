@@ -37,6 +37,7 @@ public class PersonalSyncDialogTests
                 await Click("预览标记和评分");
                 var message = ((StackPanel)dialog.Content).Children.OfType<TextBlock>().Single();
                 Assert.Contains("1 部旧作品", message.Text);
+                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("上传全部") && t.Text.Contains("标记和评分"));
                 Assert.DoesNotContain(body.Children.OfType<TextBlock>(), t => t.Text == "作品 -1");
                 Assert.False(Button("确认同步").IsEnabled);
                 var choice = Assert.Single(body.Children.OfType<ComboBox>());
@@ -52,6 +53,7 @@ public class PersonalSyncDialogTests
                 Assert.Equal(7, (await scores.GetArchiveAsync(-1))!.PersonalRating);
                 await Click("预览标记和评分");
                 Assert.Contains("1 部旧作品", message.Text);
+                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("上传全部") && t.Text.Contains("标记和评分"));
                 Assert.True(Button("确认一致").IsEnabled);
             }
             finally { dialog.Hide(); await shown; }
@@ -86,6 +88,7 @@ public class PersonalSyncDialogTests
                     await dialog.PendingAction;
                 }
                 Assert.Empty(transport.Methods);
+                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("同步服务") && t.Text.Contains("标记和评分"));
                 await Click("连接新设备");
                 Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text == "001 234");
                 Assert.Equal(alreadyPaired ? ["/invites"] : new[] { "/spaces", "/invites" }, transport.Paths);

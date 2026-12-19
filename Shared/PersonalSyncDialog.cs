@@ -117,13 +117,14 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
     {
         _preview = null; _choices.Clear();
         Reset(message);
+        _body.Children.Add(Text("配对时，同步服务会登记设备名。确认后才会上传标记和评分，服务端能读取这些记录。"));
         if (_pairing!.Connected)
         {
             _body.Children.Add(Text("已配对"));
             Action("预览标记和评分", PreviewAsync);
             Action("连接新设备", ShowInviteAsync);
             Action("管理设备", DevicesAsync);
-            Action("断开本机", () => Show(() => Confirm("断开这台设备？本机书架和评分会保留。如果这是最后一台已配对设备，以后就无法连接回原来的书架。", "断开连接",
+            Action("断开本机", () => Show(() => Confirm("断开这台设备？本机书架和评分会保留。如果这是最后一台已配对设备，服务器会删除同步空间和其中的记录。", "断开连接",
                 async () => { await _pairing.DisconnectAsync(); Home("已断开。"); }, () => Home())));
         }
         else
@@ -198,7 +199,7 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
                     _titles[work.ID] = work.Title;
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or AniMeido.Plugin.Base.Exceptions.MetadataServiceException)
-            { /* 资料断线不阻止本地同步。 */ }
+            { /* 查不到作品名也可以继续同步。 */ }
         }
         int total = preview.Rows.Count, conflicts = preview.Rows.Count(x => x.Conflict);
         var summary = total == 0 ? "可同步的标记和评分已一致。" : $"共 {total} 项变化，{conflicts} 项需要选择。";
@@ -232,6 +233,7 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
         }
         if (page > 0) Action("上一页", () => PageAsync(page - 1));
         if ((page + 1) * size < total) Action("下一页", () => PageAsync(page + 1));
+        _body.Children.Add(Text("确认后会上传全部可同步的标记和评分，包括没有变化的作品。"));
         _body.Children.Add(confirm);
         confirm.Click += async (_, _) => await (PendingAction = RunAsync(async () =>
         {
