@@ -5,8 +5,8 @@
     <RootNamespace>AniMeido.Mobile</RootNamespace>
     <ApplicationId>com.animeido.mobile.debug</ApplicationId>
     <ApplicationTitle>AniMeido</ApplicationTitle>
-    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
-    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.1</ApplicationDisplayVersion>
+    <ApplicationVersion>2</ApplicationVersion>
     <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
     <Platforms>AnyCPU</Platforms>
     <Platform>AnyCPU</Platform>
