@@ -1,6 +1,6 @@
 ﻿# AniMeido
 
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)](https://animeido.com/)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-0078D6)](https://animeido.com/)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE.txt)
 
 AniMeido 帮你整理正在追的番、安排补番计划，也能把评分、随手写下的感想和截图收进每部作品的档案。个人记录默认保存在本机。
@@ -20,19 +20,21 @@ AniMeido 帮你整理正在追的番、安排补番计划，也能把评分、�
 
 ## 下载
 
-**Windows x64 · 3.0.0**　[从官网下载](https://animeido.com/) · [从 GitHub 下载](https://github.com/XAN9xXx/AniMeido/releases/tag/v3.0.0)
+**Windows x64**　[3.0.1 安装包](https://dl.animeido.com/AniMeido_setup_3.0.1.exe) · [更新说明](docs-public/release-notes-3.0.1.md)
 
-从 2.x 升级时，先退出旧版。第一次打开新版时保持联网，让 AniMeido 把已有的追番记录与作品匹配起来。用上 3.0.0 后，就可以在应用内检查更新。详见 [3.0.0 更新说明](docs-public/release-notes-3.0.0.md)。
+**Android**　[官网下载](https://animeido.com/) · 支持 arm64 和 x86_64，APK 由[独立工作流](.github/workflows/release-android-to-r2.yml)签名发布。
+
+从 2.x 升级时，先退出旧版。第一次打开新版时保持联网，让 AniMeido 把已有的追番记录与作品匹配起来。已安装 Windows 3.0.0 的用户可在「设置 → 关于」检查更新。
 
 ## 开发路线
 
-- **[Windows 3.0.1 候选版](docs-public/release-notes-3.0.1.md)**：新增新番导视、系列关系树、人物与制作方搜索、参与专辑、公网设备同步、在线插件目录和应用内反馈。作品详情已展示音乐发行和署名；新版资料上线后，还会列出曲目和收听链接。
+- **[Windows 3.0.1](docs-public/release-notes-3.0.1.md)**：新增新番导视、系列关系树、人物与制作方搜索、参与专辑、公网设备同步、在线插件目录和应用内反馈。作品详情已展示音乐发行和署名；新版资料上线后，还会列出曲目和收听链接。
 - **[Bangumi 插件 0.3.0](Plugins/AniMeido.Plugin.Bangumi/README.md)**：可管理收藏和分集，手动导入或推送标记和评分。插件单独发布，需要 Windows 3.0.1 或更高版本。
-- **Android 0.1.1 候选版**：可从源码构建。打开应用先看到「今天」，底栏最左侧是放送日历。在「我的番剧」里可离线按名称、别名和状态筛选，也能进入档案馆和数据管理。你可以设置补番提醒，把相册分享的图片关联到作品，并通过系统文件选择器导出和恢复完整档案 ZIP。
+- **Android 0.1.1**：打开应用先看到「今天」，底栏最左侧是放送日历。在「我的番剧」里可离线按名称、别名和状态筛选，也能进入档案馆和数据管理。你可以设置补番提醒，把相册分享的图片关联到作品，并通过系统文件选择器导出和恢复完整档案 ZIP。
 
-[9 月问卷](docs-public/user-feedback-2026-09.md)里，大家最想要的功能是电脑和手机同步。Windows 3.0.1 和 Android 0.1.1 候选版已支持用 6 位配对码连接，预览差异后手动同步标记和评分，并通过 HTTPS 传输。
+[9 月问卷](docs-public/user-feedback-2026-09.md)里，大家最想要的功能是电脑和手机同步。Windows 3.0.1 和 Android 0.1.1 可用 6 位配对码连接，预览差异后手动同步标记和评分，并通过 HTTPS 传输。
 
-公网设备同步需要 Windows 3.0.1 和 Android 0.1.1 或更高版本；进展见[开发路线](ROADMAP.md)。
+如果手机上装过签名不同的测试版，请先在「数据管理」中导出完整档案。正式 APK 不能直接覆盖这些测试包。
 
 ## 参与
 

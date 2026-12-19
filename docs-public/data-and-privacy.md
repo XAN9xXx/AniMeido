@@ -1,6 +1,6 @@
 # 数据与隐私
 
-Windows 稳定版是 **3.0.0**。在线插件目录和应用内反馈已加入 **Windows 3.0.1 候选版**。公网设备同步已在 **Windows 3.0.1** 和 **Android 0.1.1 候选版**中实现。使用 Bangumi 账号功能需另装 **Bangumi 插件**。
+**Windows 3.0.1** 支持在线插件目录和应用内反馈，可与 **Android 0.1.1** 手动同步追番标记和评分。使用 Bangumi 账号功能需另装 **Bangumi 插件**。
 
 ## 保存在本地的内容
 
@@ -17,17 +17,17 @@ Android 把书架、图片、作品笔记和感想保存在应用自己的目录
 | 地址 | 用途 |
 | --- | --- |
 | `api.animeido.com:38443`、`img.animeido.com:38443` | 前者提供番剧资料，后者提供图片；Windows 和 Android 都会访问 |
-| `animeido.com`、`dl.animeido.com` | Windows 检查和下载更新；Windows 3.0.1 候选版还可手动浏览插件目录、下载并安装所选插件 |
-| `https://api.animeido.com:38443/personal-sync/v1/` | Windows 3.0.1 和 Android 0.1.1 候选版配对、管理设备、手动同步标记和评分 |
-| `feedback.animeido.com` | Windows 3.0.1 候选版确认后提交反馈 |
+| `animeido.com`、`dl.animeido.com` | Windows 检查和下载更新；用户可手动浏览插件目录、下载并安装所选插件 |
+| `https://api.animeido.com:38443/personal-sync/v1/` | Windows 3.0.1 和 Android 0.1.1 配对、管理设备、手动同步标记和评分 |
+| `feedback.animeido.com` | 在 Windows 版中确认后提交反馈 |
 
 资料请求按需发送作品、人物或制作方编号、公共标签代码和搜索关键词。作品搜索还可能发送作品形式、分页位置、数据版本、搜索规则版本和查询日期，保持整轮结果一致。Windows 在本机计算推荐，但会根据偏好查询相关标签、声优和制作方的作品。资料查询不附带个人追番状态、评分或私人标签。离线时仍可浏览本机已缓存的内容。
 
-**外部链接**：Windows 可打开项目官网、GitHub 和 Bangumi 原条目。在 Windows 3.0.1 候选版中，有收听链接的作品会显示「在…收听」。只有点击后，系统才会用浏览器或关联应用打开对应的 Apple Music、Spotify、QQ 音乐、网易云音乐或 YouTube Music 页面。
+**外部链接**：Windows 可打开项目官网、GitHub 和 Bangumi 原条目。在 Windows 3.0.1 中，有收听链接的作品会显示「在…收听」。只有点击后，系统才会用浏览器或关联应用打开对应的 Apple Music、Spotify、QQ 音乐、网易云音乐或 YouTube Music 页面。
 
 当前版本暂不提供在线播放，已停止通过播放器访问视频网站或更新播放源订阅。已有播放设置和观看记录留在本机。
 
-## 设备同步（Windows 3.0.1 / Android 0.1.1 候选版）
+## 设备同步（Windows 3.0.1 / Android 0.1.1）
 
 只有使用「设备同步」时，应用才会连接独立的同步服务。
 
@@ -59,7 +59,7 @@ Bangumi 插件 0.3.0 需要 Windows 3.0.1 或更高版本。Android 不连接外
 
 插件仅在你手动操作时同步。遇到未确认的写入，需要你核对后再决定是否重试。上次同步结果和待核对记录按 Bangumi 账号编号保存在插件本机目录。断开连接后这些记录仍会保留，不上传到授权中转服务、Worker 或反馈服务。
 
-## 问题与建议（Windows 3.0.1 候选版）
+## 问题与建议（Windows 3.0.1）
 
 在「设置 → 问题与建议」里填写描述，可以附上一张截图和一份文本日志。提交前会显示类型、正文、附件文件名和日志全文。截图和日志可能包含个人信息，请先检查。
 
