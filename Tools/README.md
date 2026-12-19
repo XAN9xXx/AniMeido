@@ -38,6 +38,17 @@ FROM feedback ORDER BY created DESC;
 
 运行接收端测试：`python -B -m unittest discover -s Tools/feedback`。将 `ANIMEIDO_TEST_FEEDBACK_PORT` 设为**独立测试收件箱**的端口，再运行 `dotnet test AniMeido.Desktop.Tests --filter FullyQualifiedName~DesktopFeedbackSubmissionTests`，可让 Uno 表单测试向该收件箱提交两条合成反馈。
 
+## Android 正式发布
+
+在 `AniMeido.Mobile/AniMeido.Mobile.csproj` 中同时递增 `ApplicationDisplayVersion`（如 `0.1.1`）和 `ApplicationVersion`（如 `2`）。等 `main` 上对应提交的 push CI 通过，再在 GitHub Actions 手动运行 [Release Android to R2](../.github/workflows/release-android-to-r2.yml)，分支选 `main`。普通推送不发包。两端发布共用队列，避免同时写官网。
+
+1. **构建**：用 .NET 10、JDK 21、Android SDK Build Tools 36.0.0 生成正式包名的 Release APK，先对齐。工具从 APK 读取实际版本和版本号，对照官网 `android.json`，两项都必须比上一版大。首次发布时官网版本和链接为空。
+2. **签名**：独立任务只下载本次构建的对齐包。`android-signing` 环境只允许 `main`，配置 `ANDROID_KEYSTORE_BASE64`（PKCS#12 文件的 Base64）和 `ANDROID_KEYSTORE_PASSWORD`。别名为 `animeido-android`，密钥和密钥库使用同一密码。仅签名步骤接触这两项凭据，后续检查 APK 签名与 16 KB 对齐。
+3. **上传**：沿用 Windows 的 R2 配置，在桶根目录创建 `AniMeido-<版本>-android.apk`。同名对象不会被覆盖。
+4. **官网交接**：`website-release` 任务重新核对网站仓库中的版本，检查签名，下载公开 APK 与签名产物逐字节比较。一致后只提交 `android.json`。Windows 的 `version.json` 独立更新。
+
+如果上传后官网任务失败，在原运行中重跑失败的任务，复用同一份签名产物。若同名对象与签名产物不同，先查清原因，再递增两个版本号重新发布。
+
 ## Android 官网 APK：本地准备
 
 在仓库根目录用 JDK 21、Android SDK 36 和 .NET 10 Android 工作负载打包。正式版使用独立包名。即使已经还原 Debug 依赖，也要为 Release 重新还原。
@@ -53,7 +64,7 @@ SDK 的 `Package` 目标生成未签名的 `AniMeido.Mobile/bin/Release/net10.0-
 
 #### 签名和覆盖安装
 
-维护者用与旧版相同的正式密钥签名。以下以 0.1.1（版本号 2）为例。事先把 `$out` 设为仓库外的输出目录，`$keystore` 和 `$keyAlias` 指向原来的密钥库和别名。密码在提示时输入。
+0.1.1（版本号 2）是首个使用正式发布密钥的版本。后续版本沿用这把密钥。手动签名时，把 `$out` 设为仓库外的输出目录，`$keystore` 和 `$keyAlias` 指向正式密钥库和别名。密码在提示时输入。
 
 ```powershell
 $env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\build-tools\36.0.0;$env:ANDROID_HOME\platform-tools;$env:PATH"
@@ -68,19 +79,19 @@ apksigner verify --verbose $apk
 
 已有对齐包就从 `zipalign -c` 开始。每步成功后再继续。先[对齐](https://developer.android.com/tools/zipalign)，再[签名](https://developer.android.com/tools/apksigner)，签名后不再改包。
 
-1. 在只装有测试数据的手机上，先用 0.1.0 留下书架、半分评分、笔记、图片和补番计划。执行 `adb install -r $apk` 覆盖安装，打开 0.1.1 核对原记录。安装失败时检查包名、签名和版本号，保留旧安装。
+1. 首次发布用独立测试设备全新安装。若有旧测试包，先导出完整档案，不要直接卸载。签名不同的同包名 APK 无法覆盖安装。后续版本在上一正式版中留下书架、半分评分、笔记、图片和补番计划，再用 `adb install -r $apk` 覆盖安装，核对记录。
 2. 旧版 USB 配对只用于本地联调。切到公网后应显示未配对。让手机用移动网络、电脑用另一张网，在手机「我的番剧 → 设备同步」和电脑「设置 → 数据管理 → 配对与同步」用 6 位码重新连接。
 3. 配对后先核对两端书架没有自动变化。手机确认上传，电脑预览后确认；再由电脑改评分，手机确认。两边分别把同一评分改成不同值，先让一端提交，再在另一端选择要保留的分数。检查笔记、图片和计划仍各自留在本机。最后撤销测试设备、断开最后一台，清理测试空间。
 
 #### 官网下载入口
 
-验收通过后，维护者将签名包上传到 `https://dl.animeido.com/AniMeido-0.1.1-android.apk`。在主仓库根目录运行：
+工作流会自动交接。手动交接时，以 0.1.1 为例，先将正式签名包上传到 `https://dl.animeido.com/AniMeido-0.1.1-android.apk`，再在主仓库根目录运行：
 
 ```powershell
 python -B Tools/website_version.py promote-android 0.1.1 $apk ..\AniMeido-Website\android.json
 ```
 
-脚本检查包名、版本、调试标记和签名，再从公开地址下载 APK，与本机签名包逐字节比较。核对成功只更新官网仓库的 `android.json`。维护者审阅后单独发布官网，检查中英文首页的按钮和实际下载。Android 清单初始为空，按钮隐藏；Windows 继续使用独立的 `version.json`。
+脚本检查正式包名、版本、版本号、调试标记和签名，核对公网内容后只更新本地官网仓库的 `android.json`。手动交接时需另行推送。上线后检查中英文首页的按钮和实际下载。
 
 ## 双端个人同步：本地联调
 

@@ -67,12 +67,40 @@ def promote(version, assets, destination):
     destination.write_bytes((assets / "version.json").read_bytes())
 
 
-def verify_android_apk(version, apk):
+def android_manifest(apk):
     info = subprocess.run(["aapt2", "dump", "badging", str(apk)], check=True,
                           stdout=subprocess.PIPE, encoding="utf-8").stdout.splitlines()
     if (not info or not info[0].startswith("package: name='com.animeido.mobile' ")
-            or f" versionName='{version}'" not in info[0] or "application-debuggable" in info):
-        raise ValueError("Expected a non-debuggable com.animeido.mobile APK of the requested version")
+            or "application-debuggable" in info):
+        raise ValueError("Expected a non-debuggable com.animeido.mobile APK")
+    name = re.search(rf" versionName='({VERSION})'", info[0])
+    code = re.search(r" versionCode='([1-9][0-9]*)'", info[0])
+    if not name or not code:
+        raise ValueError("Expected a stable Android version and a positive versionCode")
+    version = name[1]
+    return {"latestVersion": version, "versionCode": int(code[1]),
+            "downloadUrl": f"{CDN}/AniMeido-{version}-android.apk"}
+
+
+def require_android_upgrade(current, release):
+    if current["latestVersion"] is None and current["downloadUrl"] is None:
+        return
+    previous = current["latestVersion"]
+    code = current.get("versionCode")
+    if not isinstance(previous, str) or not re.fullmatch(VERSION, previous) or type(code) is not int or code <= 0:
+        raise ValueError("Invalid Android version in the website feed")
+    if (tuple(map(int, previous.split("."))) >= tuple(map(int, release["latestVersion"].split(".")))
+            or code >= release["versionCode"]):
+        raise ValueError("Increase both ApplicationDisplayVersion and ApplicationVersion before releasing")
+
+
+def prepare_android(apk, feed):
+    release = android_manifest(apk)
+    require_android_upgrade(read(feed), release)
+    return release["latestVersion"]
+
+
+def verify_android_signature(apk):
     signer = shutil.which("apksigner")
     if not signer:
         raise FileNotFoundError("Add the Android SDK build-tools directory to PATH")
@@ -80,20 +108,18 @@ def verify_android_apk(version, apk):
 
 
 def promote_android(version, apk, destination):
-    """Run after signing, upgrade acceptance and upload. Only update the local Android feed."""
+    """Publish the link only when the public download matches the signed release artifact."""
     if not re.fullmatch(VERSION, version) or apk.name != f"AniMeido-{version}-android.apk":
         raise ValueError("Expected a versioned stable Android APK")
     if destination.name != "android.json" or destination.is_symlink():
         raise ValueError("Expected the website android.json")
-    next_release = {"latestVersion": version, "downloadUrl": f"{CDN}/{apk.name}"}
+    next_release = android_manifest(apk)
+    if next_release["latestVersion"] != version:
+        raise ValueError("Expected an APK of the requested version")
     current = read(destination)
-    previous = current["latestVersion"]
-    if previous is not None and current != next_release:
-        if not isinstance(previous, str) or not re.fullmatch(VERSION, previous):
-            raise ValueError("Invalid version in the Android feed")
-        if tuple(map(int, previous.split("."))) >= tuple(map(int, version.split("."))):
-            raise ValueError("Refusing to downgrade or replace an existing Android release")
-    verify_android_apk(version, apk)
+    if current != next_release:
+        require_android_upgrade(current, next_release)
+    verify_android_signature(apk)
     verify_download(apk, next_release["downloadUrl"], {"User-Agent": f"AniMeido-ReleaseVerifier/{version}"})
     if current != next_release:
         destination.write_text(json.dumps(next_release, indent=2) + "\n", encoding="utf-8")
@@ -104,8 +130,11 @@ if __name__ == "__main__":
         verify_public(sys.argv[2], Path(sys.argv[3]))
     elif len(sys.argv) == 5 and sys.argv[1] == "promote":
         promote(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "prepare-android":
+        print(prepare_android(Path(sys.argv[2]), Path(sys.argv[3])))
     elif len(sys.argv) == 5 and sys.argv[1] == "promote-android":
         promote_android(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))
     else:
         sys.exit("usage: website_version.py verify-public VERSION ASSETS | promote VERSION ASSETS DESTINATION "
+                 "| prepare-android ALIGNED_APK WEBSITE/android.json "
                  "| promote-android VERSION SIGNED_APK WEBSITE/android.json")
