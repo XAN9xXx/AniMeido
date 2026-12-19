@@ -136,6 +136,33 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     }
 
     [Fact]
+    public async Task DeviceSync_AfterMigrationOnlyExchangesMatchedWorksAndPreservesLocalRecords()
+    {
+        await CreateV8Async();
+        await ExecuteAsync("""
+            INSERT INTO tracking VALUES(1,1,@at), (2,4,@at);
+            INSERT INTO anime_archives VALUES(2,'旧作品',7.5,'旧笔记',@at,@at);
+            """);
+        using var handler = new MappingHandler { Work = id => id == 1 ? (10, "active") : (null, "not_found") };
+        using var client = Client(handler);
+        await Service(client).MigrateAsync();
+
+        var snapshot = await DeviceSync.ReadAsync(DbFactory);
+        Assert.Equal(new KeyValuePair<int, SyncWork>(10, new(1, null)), Assert.Single(snapshot));
+        await DeviceSync.ApplyLocalAsync(DbFactory, snapshot, new() { [10] = new(2, 8.5) });
+        Assert.Equal(new SyncWork(2, 8.5), (await DeviceSync.ReadAsync(DbFactory))[10]);
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM tracking WHERE AnimeId=-2 AND Status=4"));
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM anime_archives WHERE AnimeId=-2 AND PersonalRating=7.5 AND SummaryNote='旧笔记'"));
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM legacy_anime_refs WHERE LocalId=-2"));
+
+        var beforeMatch = await DeviceSync.ReadAsync(DbFactory);
+        var remap = new PersonalIdRemapService(DbFactory, NullLogger<PersonalIdRemapService>.Instance);
+        await remap.RebindAsync(-2, 20, allowMerge: false);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DeviceSync.ApplyLocalAsync(DbFactory, beforeMatch, beforeMatch));
+        Assert.Equal(new SyncWork(4, 7.5), (await DeviceSync.ReadAsync(DbFactory))[20]);
+    }
+
+    [Fact]
     public async Task TitleSnapshots_UseAllSourcesInPriorityOrderBeforeClearingCache()
     {
         await CreateV8Async();

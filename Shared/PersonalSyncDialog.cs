@@ -201,7 +201,10 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
             { /* 资料断线不阻止本地同步。 */ }
         }
         int total = preview.Rows.Count, conflicts = preview.Rows.Count(x => x.Conflict);
-        Reset(total == 0 ? "两端标记和评分一致。" : $"共 {total} 项变化，{conflicts} 项需要选择。");
+        var summary = total == 0 ? "可同步的标记和评分已一致。" : $"共 {total} 项变化，{conflicts} 项需要选择。";
+        if (preview.LocalOnlyCount > 0)
+            summary += $"有 {preview.LocalOnlyCount} 部旧作品尚未匹配，标记和评分只保留在本机。";
+        Reset(summary);
         var confirm = new Button { Content = total == 0 ? "确认一致" : "确认同步", MinHeight = 44, IsEnabled = _choices.Count == conflicts };
         foreach (var row in rows)
         {
