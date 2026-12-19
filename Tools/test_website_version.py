@@ -99,8 +99,47 @@ class WebsiteVersionTests(unittest.TestCase):
             site.promote_android("0.1.1", apk, dest)
         url = "https://dl.animeido.com/AniMeido-0.1.1-android.apk"
         self.assertEqual(url, request.call_args.args[0].full_url)
-        self.assertEqual({"latestVersion": "0.1.1", "downloadUrl": url}, site.read(dest))
+        self.assertEqual({"latestVersion": "0.1.1", "versionCode": 2, "downloadUrl": url}, site.read(dest))
         self.assertEqual(self.legacy, site.read(self.assets / "version.json"))
+
+    @patch("subprocess.run")
+    def test_android_preflight_uses_the_built_apk_and_checks_both_versions(self, run):
+        apk = self.assets / "aligned.apk"
+        feed = self.write("android.json", {"latestVersion": None, "downloadUrl": None})
+        valid = "package: name='com.animeido.mobile' versionCode='2' versionName='0.1.1'\n"
+        run.return_value.stdout = valid
+        self.assertEqual("0.1.1", site.prepare_android(apk, feed))
+        for bad in (valid.replace("0.1.1", "0.1.1-preview"), valid.replace("mobile", "mobile.debug"),
+                    valid.replace("Code='2'", "Code='0'"), valid.replace("Code='2'", "Code='invalid'"),
+                    valid + "application-debuggable\n"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                run.return_value.stdout = bad
+                site.prepare_android(apk, feed)
+        run.return_value.stdout = valid
+        for previous, code in [("0.1.0", 1), ("0.1.0", 2), ("0.1.0", 3), ("0.1.1", 2),
+                               ("0.1.2", 1), ("invalid", 1), ("0.1.0", None)]:
+            feed = self.write("android.json", {"latestVersion": previous, "versionCode": code,
+                              "downloadUrl": f"{site.CDN}/AniMeido-{previous}-android.apk"})
+            before = feed.read_bytes()
+            with self.subTest(previous=previous, code=code):
+                if (previous, code) == ("0.1.0", 1):
+                    self.assertEqual("0.1.1", site.prepare_android(apk, feed))
+                else:
+                    with self.assertRaises(ValueError):
+                        site.prepare_android(apk, feed)
+                self.assertEqual(before, feed.read_bytes())
+
+    @patch("subprocess.run")
+    def test_android_promotion_rechecks_version_code_if_website_advanced(self, run):
+        apk = self.assets / "AniMeido-0.1.2-android.apk"
+        run.return_value.stdout = "package: name='com.animeido.mobile' versionCode='2' versionName='0.1.2'\n"
+        dest = self.write("android.json", {"latestVersion": "0.1.1", "versionCode": 2,
+                          "downloadUrl": f"{site.CDN}/AniMeido-0.1.1-android.apk"})
+        before = dest.read_bytes()
+        with patch.object(site, "urlopen") as download, self.assertRaises(ValueError):
+            site.promote_android("0.1.2", apk, dest)
+        download.assert_not_called()
+        self.assertEqual(before, dest.read_bytes())
 
     @patch("shutil.which", return_value="apksigner")
     @patch("subprocess.run")
@@ -124,10 +163,12 @@ class WebsiteVersionTests(unittest.TestCase):
             request.assert_not_called()
             self.assertEqual(before, dest.read_bytes())
 
-    def test_android_handoff_rejects_wrong_package_feed_and_downgrade_before_download(self):
+    @patch("subprocess.run")
+    def test_android_handoff_rejects_wrong_package_feed_and_downgrade_before_download(self, run):
+        run.return_value.stdout = "package: name='com.animeido.mobile' versionCode='2' versionName='0.1.1'\n"
         apk = self.assets / "AniMeido-0.1.1-android.apk"
         apk.write_bytes(b"PK")
-        dest = self.write("android.json", {"latestVersion": "0.1.2", "downloadUrl": "existing"})
+        dest = self.write("android.json", {"latestVersion": "0.1.2", "versionCode": 3, "downloadUrl": "existing"})
         with patch.object(site, "urlopen") as request:
             for version, file, target in [
                 ("0.1.1", apk, dest),

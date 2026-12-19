@@ -1,0 +1,181 @@
+name: Release Android to R2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Both platforms push to the same website branch.
+concurrency:
+  group: release-to-r2
+  cancel-in-progress: false
+  queue: max
+
+env:
+  BUILD_TOOLS: '36.0.0'
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Require successful main CI and read the current Android feed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          [[ -n "$run" ]] || { echo "::error::Wait for push CI on main to pass, then retry."; exit 1; }
+          gh api 'repos/XAN9xXx/animeido.com/contents/android.json?ref=main' \
+            -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/android.json"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and align the unsigned production APK
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/$BUILD_TOOLS:$PATH"
+          dotnet workload install android --skip-manifest-update
+          dotnet build AniMeido.Mobile/AniMeido.Mobile.csproj -c Release -t:Package \
+            -p:BuildingInsideVisualStudio=true -p:BuildProjectReferences=true \
+            -p:ApplicationId=com.animeido.mobile \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
+          raw=AniMeido.Mobile/bin/Release/net10.0-android/com.animeido.mobile.apk
+          zipalign -P 16 4 "$raw" "$RUNNER_TEMP/aligned.apk"
+          version=$(python3 Tools/website_version.py prepare-android "$RUNNER_TEMP/aligned.apk" "$RUNNER_TEMP/android.json")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: artifact
+        with:
+          name: android-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/aligned.apk
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  sign:
+    needs: package
+    runs-on: ubuntu-24.04
+    environment: android-signing
+    timeout-minutes: 10
+    env:
+      APK: AniMeido-${{ needs.package.outputs.version }}-android.apk
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          path: ${{ runner.temp }}/unsigned
+          merge-multiple: true
+      - name: Sign the aligned APK without checking out application code
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/release.p12"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          unset KEYSTORE
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign --ks "$key" --ks-type PKCS12 \
+            --ks-key-alias animeido-android --ks-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/$APK" "$RUNNER_TEMP/unsigned/aligned.apk"
+      - name: Verify release signature and 16 KB alignment
+        shell: bash
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/$BUILD_TOOLS:$PATH"
+          apksigner verify --verbose "$RUNNER_TEMP/$APK"
+          zipalign -c -P 16 4 "$RUNNER_TEMP/$APK"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: artifact
+        with:
+          name: android-signed-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ env.APK }}
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  upload:
+    needs: [package, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/signed
+          merge-multiple: true
+      - name: Create the versioned R2 object without replacing an existing APK
+        shell: bash
+        working-directory: ${{ runner.temp }}/signed
+        env:
+          APK: AniMeido-${{ needs.package.outputs.version }}-android.apk
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          BUCKET: ${{ secrets.R2_BUCKET_NAME }}
+        run: |
+          set -euo pipefail
+          first=$(aws s3api list-objects-v2 --endpoint-url "$R2_ENDPOINT" --bucket "$BUCKET" \
+            --prefix "$APK" --max-keys 1 --no-paginate --query 'Contents[0].Key' --output text)
+          if [[ "$first" == "$APK" ]]; then
+            echo "Already present. The website job will compare the public APK with this run's signed artifact."
+          else
+            aws s3api put-object --endpoint-url "$R2_ENDPOINT" --bucket "$BUCKET" \
+              --key "$APK" --body "$APK" --if-none-match '*' --content-type application/vnd.android.package-archive
+          fi
+
+  website:
+    needs: [package, sign, upload]
+    runs-on: ubuntu-24.04
+    environment: website-release
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/signed
+          merge-multiple: true
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: XAN9xXx/animeido.com
+          ref: main
+          path: website
+          ssh-key: ${{ secrets.WEBSITE_DEPLOY_KEY }}
+      - name: Verify the public APK and update only android.json
+        shell: bash
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/$BUILD_TOOLS:$PATH"
+          apk="$RUNNER_TEMP/signed/AniMeido-$VERSION-android.apk"
+          python3 Tools/website_version.py promote-android "$VERSION" "$apk" website/android.json
+          git -C website add -- android.json
+          if git -C website diff --cached --quiet -- android.json; then exit 0; fi
+          git -C website -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "chore(release): 更新 Android 下载至 $VERSION" -- android.json
+          git -C website push origin HEAD:refs/heads/main
