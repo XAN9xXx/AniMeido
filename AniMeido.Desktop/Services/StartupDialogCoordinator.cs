@@ -36,8 +36,8 @@ public sealed class StartupDialogCoordinator
         {
             Title = "隐私声明",
             Content = "AniMeido 会联网获取番剧资料、图片和更新信息。搜索与资料查询会向相应服务发送关键词、作品编号等必要参数。\n\n"
-                + "追番状态、个人评分、计划、笔记、浏览历史和截图保存在本机。当前应用不提供这些个人记录的云端同步。应用设置也保存在当前数据目录中。\n\n"
-                + "请只安装和使用你信任的插件。",
+                + "追番记录和设置默认保存在本机。使用设备同步时，配对会登记设备名，确认后才会上传作品编号、标记和评分。同步服务能读取这些记录。计划、笔记、浏览历史和截图不参与同步。\n\n"
+                + "提交反馈时会发送你预览的内容和所选附件。请只安装和使用你信任的插件。",
 
             PrimaryButtonText = "同意",
             CloseButtonText = "拒绝",
@@ -58,9 +58,8 @@ public sealed class StartupDialogCoordinator
         var dialog = new ContentDialog
         {
             Title = "开发公告",
-            Content = "AniMeido 正在持续开发中，功能会逐步完善。\n\n"
-                    + "官方网站：animeido.com\n\n"
-                    + "如果您有新想法或需要报告 Bug，请通过设置页的「关于」卡片中提供的联系方式与我们取得联系。",
+            Content = "有新想法或遇到问题，可以在「设置 → 问题与建议」里告诉我们。\n\n"
+                    + "官方网站：animeido.com",
             PrimaryButtonText = "知道了",
             XamlRoot = root.XamlRoot
         };

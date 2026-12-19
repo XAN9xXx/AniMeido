@@ -8,6 +8,7 @@ using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using System.Reflection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
@@ -17,6 +18,34 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopSettingsAdmissionTests
 {
+    [Fact]
+    public Task FirstRunPrivacyExplainsOptionalSyncBeforeAcceptance()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            var privacy = new PrivacyService(store);
+            var dialogs = new StartupDialogCoordinator(privacy, store);
+            using var closing = new CancellationTokenSource();
+            var shown = dialogs.ShowPrivacyDialogAsync(root, closing.Token);
+            try
+            {
+                await UnoVisualEvidence.WaitForAsync(() => VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot!).Any(p => p.IsOpen));
+                var popup = Assert.Single(VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot!), p => p.IsOpen);
+                var text = Assert.IsType<string>(Assert.IsType<ContentDialog>(popup.Child).Content);
+                Assert.Contains("确认", text);
+                Assert.Contains("上传", text);
+                Assert.Contains("标记和评分", text);
+                Assert.DoesNotContain("不提供", text);
+            }
+            finally
+            {
+                closing.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => shown);
+            }
+            Assert.False(await privacy.IsAcceptedAsync());
+        });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
