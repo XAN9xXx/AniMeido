@@ -412,6 +412,49 @@ public sealed class DesktopSearchPageTests
         });
 
     [Fact]
+    public Task ParticipantAlbumsRemainReadableWithoutWorkCardsAndDisappearInVoiceOnlyView()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await SearchFixture.CreateAsync(new SearchSource());
+            using var client = new HttpClient(new ParticipantResponses());
+            var source = MetadataDataSource.Create(client, new CacheService(fixture.Factory), NullLogger<MetadataDataSource>.Instance);
+            var page = fixture.PersonPage(source);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.OnNavigatedToAsync(new ParticipantNameResult(7, "音乐人", "", null));
+                Assert.Equal("合成专辑", Assert.Single(page.ViewModel.Albums).DisplayTitle);
+                var scroller = (ScrollViewer)page.FindName("ResultScroller");
+                await UnoVisualEvidence.WaitForAsync(() => ReferenceEquals(scroller, page.LoadSurface.ReadyTarget) &&
+                    Children<TextBlock>(scroller).Any(t => t.Text == "合成专辑" && t.ActualHeight > 0));
+                foreach (var label in new[] { "参与专辑", "作曲、编曲", "2026-11-25" })
+                    Assert.Contains(Children<TextBlock>(scroller), t => t.Text == label && t.ActualHeight > 0);
+
+                await page.OnNavigatedToAsync((7, "音乐人"));
+                await UnoVisualEvidence.WaitForAsync(() => ReferenceEquals(page.FindName("ResultCount"), page.LoadSurface.ReadyTarget));
+                Assert.Empty(page.ViewModel.Albums);
+                Assert.Equal("声优作品：音乐人", ((TextBlock)page.FindName("TitleBlock")).Text);
+            }
+            finally { await DetachAsync(root, page); await page.PendingActivation; }
+        });
+
+    private sealed class ParticipantResponses : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.RequestUri!.AbsolutePath switch
+            {
+                "/v1/participants/7/albums" => """{"total":1,"items":[{"id":9,"title":"合成专辑","releaseDate":"2026-11-25","roles":["作曲","编曲"]}]}""",
+                "/v1/participants/7/works" => """{"total":0,"items":[]}""",
+                _ => throw new InvalidOperationException(request.RequestUri.AbsolutePath),
+            };
+            var response = new HttpResponseMessage { Content = new StringContent(body) };
+            response.Headers.Add("X-Data-Version", "fixture-v1");
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
     public void PersonRowsKeepEveryWorkAndUseSnapshotDatesOnlyForMissingDates()
     {
         var anime = new[] { Item(1, "一"), Item(2, "二"), Item(3, "三") with { AirDate = null }, Item(4, "四") with { AirDate = null } };
@@ -490,7 +533,7 @@ public sealed class DesktopSearchPageTests
             => new(load, _services.GetRequiredService<TrackingService>().GetBlockedAnimeIdsAsync, NullLogger.Instance);
         internal TagSearchResultPage TagPage(TagSearchResultsViewModel vm)
             => new(vm, _services.GetRequiredService<DragDropService>(), SavedTags, new Navigator(), NullLogger<TagSearchResultPage>.Instance);
-        internal PersonSearchResultPage PersonPage() => new(_services.GetRequiredService<IAnimeDataSource>(),
+        internal PersonSearchResultPage PersonPage(IAnimeDataSource? source = null) => new(source ?? _services.GetRequiredService<IAnimeDataSource>(),
             _services.GetRequiredService<TrackingService>(), _services.GetRequiredService<DragDropService>(),
             new Navigator(), NullLogger<PersonSearchResultPage>.Instance);
         public async ValueTask DisposeAsync()
