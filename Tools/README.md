@@ -51,7 +51,36 @@ dotnet build AniMeido.Mobile/AniMeido.Mobile.csproj -c Release -t:Package `
 
 SDK 的 `Package` 目标生成未签名的 `AniMeido.Mobile/bin/Release/net10.0-android/com.animeido.mobile.apk`，跳过默认的调试签名。未签名包、隔离验收包和调试签名包都禁止上传官网。
 
-正式分发由维护者操作：先用 [zipalign](https://developer.android.com/tools/zipalign) 对齐，再用 [apksigner](https://developer.android.com/tools/apksigner) 在本机签名并验证。新版本提高 Android 版本号，用同一正式包名和签名做覆盖安装，核对原有档案与设备连接仍可使用，再发布。正式密钥、密码和个人备份不放进仓库。
+#### 签名和覆盖安装
+
+维护者用与旧版相同的正式密钥签名。以下以 0.1.1（版本号 2）为例。事先把 `$out` 设为仓库外的输出目录，`$keystore` 和 `$keyAlias` 指向原来的密钥库和别名。密码在提示时输入。
+
+```powershell
+$env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\build-tools\36.0.0;$env:ANDROID_HOME\platform-tools;$env:PATH"
+$raw = 'AniMeido.Mobile/bin/Release/net10.0-android/com.animeido.mobile.apk'
+$aligned = Join-Path $out 'AniMeido-0.1.1-android-unsigned-aligned.apk'
+$apk = Join-Path $out 'AniMeido-0.1.1-android.apk'
+zipalign -P 16 4 $raw $aligned
+zipalign -c -P 16 4 $aligned
+apksigner sign --ks $keystore --ks-key-alias $keyAlias --out $apk $aligned
+apksigner verify --verbose $apk
+```
+
+已有对齐包就从 `zipalign -c` 开始。每步成功后再继续。先[对齐](https://developer.android.com/tools/zipalign)，再[签名](https://developer.android.com/tools/apksigner)，签名后不再改包。
+
+1. 在只装有测试数据的手机上，先用 0.1.0 留下书架、半分评分、笔记、图片和补番计划。执行 `adb install -r $apk` 覆盖安装，打开 0.1.1 核对原记录。安装失败时检查包名、签名和版本号，保留旧安装。
+2. 旧版 USB 配对只用于本地联调。切到公网后应显示未配对。让手机用移动网络、电脑用另一张网，在手机「我的番剧 → 设备同步」和电脑「设置 → 数据管理 → 配对与同步」用 6 位码重新连接。
+3. 配对后先核对两端书架没有自动变化。手机确认上传，电脑预览后确认；再由电脑改评分，手机确认。两边分别把同一评分改成不同值，先让一端提交，再在另一端选择要保留的分数。检查笔记、图片和计划仍各自留在本机。最后撤销测试设备、断开最后一台，清理测试空间。
+
+#### 官网下载入口
+
+验收通过后，维护者将签名包上传到 `https://dl.animeido.com/AniMeido-0.1.1-android.apk`。在主仓库根目录运行：
+
+```powershell
+python -B Tools/website_version.py promote-android 0.1.1 $apk ..\AniMeido-Website\android.json
+```
+
+脚本检查包名、版本、调试标记和签名，再从公开地址下载 APK，与本机签名包逐字节比较。核对成功只更新官网仓库的 `android.json`。维护者审阅后单独发布官网，检查中英文首页的按钮和实际下载。Android 清单初始为空，按钮隐藏；Windows 继续使用独立的 `version.json`。
 
 ## 双端个人同步：本地联调
 
@@ -80,7 +109,7 @@ python -B Tools/PersonalSync/test_local.py (Resolve-Path Tools/PersonalSync/bin/
 - 服务：[systemd 单元](PersonalSync/animeido-personal-sync.service) 安装为 `animeido-personal-sync.service`。SQLite 位于 `/var/lib/animeido-personal-sync/sync.sqlite`；目录 0700，禁止对外提供文件。同步只保留当前状态，历史版本需要另行备份。
 - nginx：[限流配置](PersonalSync/deploy/nginx-limits.conf) 放在 `/etc/nginx/conf.d/personal-sync-limits.conf`；[路径配置](PersonalSync/deploy/nginx-location.conf) 放在 `/etc/nginx/snippets/animeido-api.d/personal-sync.conf`。更新或重新下发 metadata 的 nginx 模板时，**在 `api.animeido.com` 的 TLS server 内保留 `include /etc/nginx/snippets/animeido-api.d/*.conf;`**，不加到 img 站点。先 `nginx -t`，再 reload。
 - 无凭证检查：对公网前缀下的 `state` 发 GET，应返回 `401` 和 `Cache-Control: no-store`；`404` 优先检查 nginx include，`502` 检查回环服务。当前限制为每空间 16 台设备、服务最多 1024 个空间；6 位配对码单次可用，5 分钟失效，服务全局最多同时保留 8 个活跃码，兑换另有限流。最后一台设备主动断开后删除服务上的空间。
-- 数据限制：「确认同步」和「确认一致」都会提交合并后的整份标记和评分。请求体上限 1 MiB，最多 10,000 部作品，作品 ID 必须为正数。未匹配的旧记录若以负数 ID 携带标记或评分，服务会拒绝整次请求。请保留原档案，先核对旧记录的作品关联。
+- 数据限制：「确认同步」和「确认一致」都会提交合并后的整份标记和评分。请求体上限 1 MiB，最多 10,000 部作品，作品 ID 必须为正数。客户端在预览、提交和写回时都跳过未匹配的旧作品，并在预览中显示数量。重新匹配后再预览，这些记录就可以参与同步。
 - 公网合成验收只在明确需要时运行：在一个新的 PowerShell 进程设置 `ANIMEIDO_TEST_PUBLIC_SYNC=1`，运行 `dotnet test AniMeido.Plugin.Base.Core.Tests --filter FullyQualifiedName~PublicDeviceSyncTests`。它会在公网创建临时空间、确认合成的标记和评分、撤销设备并断开清理，默认测试不会触网。
 
 ## 独立桌面窗口性能验收
@@ -396,7 +425,7 @@ dotnet run --project Tools/AniMeido.UpdateSigner -- verify-catalog --public $pub
 ```
 
 先上传包，再发布相应通道的目录和签名。两者暂不同步时客户端会拒绝目录，不会安装。
-发布后通过设置 → 插件 → 浏览在线插件目录检查。桌面主程序发布工作流不代发插件目录。
+发布后通过「设置 → 插件管理 → 浏览在线插件目录」检查。桌面主程序发布工作流不代发插件目录。
 
 ## U4 完整安装包与本地发布（Publish-Release.ps1）
 

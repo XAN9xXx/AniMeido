@@ -1,6 +1,8 @@
-"""Stable release handoff to the legacy website update feed."""
+"""Stable Windows and Android download handoff to the website."""
 import json
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -27,19 +29,22 @@ def website_manifest(version, assets):
     return legacy
 
 
-def verify_public(version, assets):
-    legacy = website_manifest(version, assets)
-    installer = assets / f"AniMeido_setup_{version}.exe"
-    if not installer.stat().st_size:
-        raise ValueError("Empty installer")
-    headers = {"User-Agent": f"AniMeido-ReleaseVerifier/{version}"}
-    # Use the public URL without R2 credentials. A 200 HTML error or a partial installer must not pass.
-    with installer.open("rb") as local, urlopen(Request(legacy["downloadUrl"], headers=headers), timeout=45) as public:
+def verify_download(artifact, url, headers):
+    if not artifact.stat().st_size:
+        raise ValueError("Empty release artifact")
+    # A 200 HTML error or a partial download must not activate the button.
+    with artifact.open("rb") as local, urlopen(Request(url, headers=headers), timeout=45) as public:
         while chunk := local.read(1024 * 1024):
             if public.read(len(chunk)) != chunk:
-                raise ValueError("Public installer differs from the release artifact")
+                raise ValueError("Public download differs from the release artifact")
         if public.read(1):
-            raise ValueError("Unexpected bytes after end of installer")
+            raise ValueError("Unexpected bytes after end of download")
+
+
+def verify_public(version, assets):
+    legacy = website_manifest(version, assets)
+    headers = {"User-Agent": f"AniMeido-ReleaseVerifier/{version}"}
+    verify_download(assets / f"AniMeido_setup_{version}.exe", legacy["downloadUrl"], headers)
     # A failed website-only job can be rerun after another stable release has gone live.
     manifest = (assets / "release.json").read_bytes()
     with urlopen(Request(f"{CDN}/updates/win-x64/stable/release.json", headers=headers), timeout=30) as public:
@@ -62,10 +67,45 @@ def promote(version, assets, destination):
     destination.write_bytes((assets / "version.json").read_bytes())
 
 
+def verify_android_apk(version, apk):
+    info = subprocess.run(["aapt2", "dump", "badging", str(apk)], check=True,
+                          stdout=subprocess.PIPE, encoding="utf-8").stdout.splitlines()
+    if (not info or not info[0].startswith("package: name='com.animeido.mobile' ")
+            or f" versionName='{version}'" not in info[0] or "application-debuggable" in info):
+        raise ValueError("Expected a non-debuggable com.animeido.mobile APK of the requested version")
+    signer = shutil.which("apksigner")
+    if not signer:
+        raise FileNotFoundError("Add the Android SDK build-tools directory to PATH")
+    subprocess.run([signer, "verify", apk.name], cwd=apk.parent, check=True)
+
+
+def promote_android(version, apk, destination):
+    """Run after signing, upgrade acceptance and upload. Only update the local Android feed."""
+    if not re.fullmatch(VERSION, version) or apk.name != f"AniMeido-{version}-android.apk":
+        raise ValueError("Expected a versioned stable Android APK")
+    if destination.name != "android.json" or destination.is_symlink():
+        raise ValueError("Expected the website android.json")
+    next_release = {"latestVersion": version, "downloadUrl": f"{CDN}/{apk.name}"}
+    current = read(destination)
+    previous = current["latestVersion"]
+    if previous is not None and current != next_release:
+        if not isinstance(previous, str) or not re.fullmatch(VERSION, previous):
+            raise ValueError("Invalid version in the Android feed")
+        if tuple(map(int, previous.split("."))) >= tuple(map(int, version.split("."))):
+            raise ValueError("Refusing to downgrade or replace an existing Android release")
+    verify_android_apk(version, apk)
+    verify_download(apk, next_release["downloadUrl"], {"User-Agent": f"AniMeido-ReleaseVerifier/{version}"})
+    if current != next_release:
+        destination.write_text(json.dumps(next_release, indent=2) + "\n", encoding="utf-8")
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "verify-public":
         verify_public(sys.argv[2], Path(sys.argv[3]))
     elif len(sys.argv) == 5 and sys.argv[1] == "promote":
         promote(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))
+    elif len(sys.argv) == 5 and sys.argv[1] == "promote-android":
+        promote_android(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))
     else:
-        sys.exit("usage: website_version.py verify-public VERSION ASSETS | promote VERSION ASSETS DESTINATION")
+        sys.exit("usage: website_version.py verify-public VERSION ASSETS | promote VERSION ASSETS DESTINATION "
+                 "| promote-android VERSION SIGNED_APK WEBSITE/android.json")
