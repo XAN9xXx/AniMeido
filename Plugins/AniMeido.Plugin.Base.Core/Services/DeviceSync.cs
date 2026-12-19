@@ -12,12 +12,17 @@ public static class DeviceSync
 {
     // 一个查询取同一时刻的两种字段。没有标记、只有评分的作品也要送入预览。
     public static async Task<Dictionary<int, SyncWork>> ReadAsync(SqliteConnectionFactory db, CancellationToken ct = default)
+        => (await ReadSnapshotAsync(db, ct)).Works;
+
+    internal static async Task<(Dictionary<int, SyncWork> Works, int LocalOnlyCount)> ReadSnapshotAsync(
+        SqliteConnectionFactory db, CancellationToken ct)
     {
         await using var conn = await db.OpenAsync(ct);
-        return await ReadAsync(conn, null, ct);
+        return await ReadSnapshotAsync(conn, null, ct);
     }
 
-    private static async Task<Dictionary<int, SyncWork>> ReadAsync(SqliteConnection conn, SqliteTransaction? tx, CancellationToken ct)
+    private static async Task<(Dictionary<int, SyncWork> Works, int LocalOnlyCount)> ReadSnapshotAsync(
+        SqliteConnection conn, SqliteTransaction? tx, CancellationToken ct)
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
@@ -30,10 +35,20 @@ public static class DeviceSync
             """;
         using var reader = await cmd.ExecuteReaderAsync(ct);
         Dictionary<int, SyncWork> result = [];
+        int localOnlyCount = 0;
         while (await reader.ReadAsync(ct))
-            result.Add(reader.GetInt32(0), new(reader.IsDBNull(1) ? null : reader.GetInt32(1),
+        {
+            int id = reader.GetInt32(0);
+            // 旧库未匹配的编号只在本机有效。预览、提交和写回都用同一份公共作品集合。
+            if (id <= 0)
+            {
+                localOnlyCount++;
+                continue;
+            }
+            result.Add(id, new(reader.IsDBNull(1) ? null : reader.GetInt32(1),
                 reader.IsDBNull(2) ? null : reader.GetDouble(2)));
-        return result;
+        }
+        return (result, localOnlyCount);
     }
 
     public static IReadOnlyList<SyncDifference> Preview(Dictionary<int, SyncWork> baseline,
@@ -85,7 +100,7 @@ public static class DeviceSync
         using var operation = db.Access.BeginWrite();
         using var conn = await db.OpenAsync(ct);
         using var tx = conn.BeginTransaction();
-        var current = await ReadAsync(conn, tx, ct);
+        var (current, _) = await ReadSnapshotAsync(conn, tx, ct);
         if (current.Count != expected.Count || expected.Any(p => !current.TryGetValue(p.Key, out var v) || v != p.Value))
             throw new InvalidOperationException("本机数据已变化，请重新预览。");
 

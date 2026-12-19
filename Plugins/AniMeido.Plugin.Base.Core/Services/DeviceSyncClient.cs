@@ -6,18 +6,21 @@ namespace AniMeido.Plugin.Base.Services;
 
 public sealed class DeviceSyncPreview
 {
-    internal DeviceSyncPreview(string space, string historyFile, long revision, Dictionary<int, SyncWork> local, IReadOnlyList<SyncDifference> rows)
+    internal DeviceSyncPreview(string space, string historyFile, long revision, Dictionary<int, SyncWork> local,
+        int localOnlyCount, IReadOnlyList<SyncDifference> rows)
     {
         Space = space;
         HistoryFile = historyFile;
         Revision = revision;
         Local = local;
+        LocalOnlyCount = localOnlyCount;
         Rows = rows;
     }
     internal string Space { get; }
     internal string HistoryFile { get; }
     internal long Revision { get; }
     internal Dictionary<int, SyncWork> Local { get; }
+    public int LocalOnlyCount { get; }
     public IReadOnlyList<SyncDifference> Rows { get; }
 }
 
@@ -30,7 +33,7 @@ public static class DeviceSyncClient
     {
         var remote = await paired.GetFromJsonAsync<Snapshot>("state", ct)
             ?? throw new InvalidDataException("无法读取同步空间，请重试。");
-        var local = await DeviceSync.ReadAsync(db, ct);
+        var (local, localOnlyCount) = await DeviceSync.ReadSnapshotAsync(db, ct);
         if (!Guid.TryParseExact(remote.Space, "N", out var id)) throw new InvalidDataException("同步空间无效。");
         string file = Path.Combine(privateHistoryDirectory, id.ToString("N") + ".json");
         Dictionary<int, SyncWork> baseline;
@@ -42,7 +45,7 @@ public static class DeviceSyncClient
         }
         catch (FileNotFoundException) { baseline = []; }
         catch (DirectoryNotFoundException) { baseline = []; }
-        return new(remote.Space, file, remote.Revision, local, DeviceSync.Preview(baseline, local, remote.Works));
+        return new(remote.Space, file, remote.Revision, local, localOnlyCount, DeviceSync.Preview(baseline, local, remote.Works));
     }
 
     // 只在两边都完成后更新私有目录内的基线。断线或冲突重新预览，不自动重发。

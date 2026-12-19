@@ -35,6 +35,9 @@ public class LocalDeviceSyncTests
         b.DefaultRequestHeaders.Authorization = new("Bearer", await Post(b, "/join", new {code}, "token"));
 
         await p.Tracking.SetStatusAsync(39, AnimeTrackingStatus.Watching);
+        // 旧库中保留的本机条目不能阻止其他作品同步，也不能并入编号相反的作品。
+        await p.Tracking.SetStatusAsync(-39, AnimeTrackingStatus.Completed);
+        await p.Archive.UpsertArchiveAsync(-39, "旧条目", 6.5, "只保存在手机");
         await d.Archive.UpsertArchiveAsync(39, "合成作品", 8.5, "不上传的笔记");
         var ph = Path.Combine(phone.RootDirectory, "sync");
         var dh = Path.Combine(desktop.RootDirectory, "sync");
@@ -57,6 +60,9 @@ public class LocalDeviceSyncTests
         bBase = await DeviceSyncClient.ConfirmAsync(b, ddb, preview, new() {[(39, SyncField.Rating)] = false});
         await Sync(a, pdb, ph);
         Assert.Equal(new SyncWork(null, 7), (await DeviceSync.ReadAsync(pdb))[39]);
+        Assert.Equal(AnimeTrackingStatus.Completed, await p.Tracking.GetStatusAsync(-39));
+        Assert.Equal(6.5, (await p.Archive.GetArchiveAsync(-39))!.PersonalRating);
+        Assert.Null(await d.Archive.GetArchiveAsync(-39));
         Assert.Equal("不上传的笔记", (await d.Archive.GetArchiveAsync(39))!.SummaryNote);
 
         HttpClient Client() => new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })

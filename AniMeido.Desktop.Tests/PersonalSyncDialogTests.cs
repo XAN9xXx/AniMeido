@@ -19,6 +19,7 @@ public class PersonalSyncDialogTests
             var db = fixture.Factory;
             var scores = new ArchiveService(db);
             await scores.SetPersonalRatingAsync(1, "测试作品", 6.5);
+            await scores.SetPersonalRatingAsync(-1, "未匹配的旧作品", 7);
             string dir = Path.GetDirectoryName(db.DatabasePath)!;
             string file = Path.Combine(dir, "cloud-v1", "connection");
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -34,6 +35,9 @@ public class PersonalSyncDialogTests
                 async Task Click(string label) { Invoke(Button(label)); await dialog.PendingAction; }
                 Assert.Empty(transport.Methods);
                 await Click("预览标记和评分");
+                var message = ((StackPanel)dialog.Content).Children.OfType<TextBlock>().Single();
+                Assert.Contains("1 部旧作品", message.Text);
+                Assert.DoesNotContain(body.Children.OfType<TextBlock>(), t => t.Text == "作品 -1");
                 Assert.False(Button("确认同步").IsEnabled);
                 var choice = Assert.Single(body.Children.OfType<ComboBox>());
                 choice.SelectedIndex = 1;
@@ -45,6 +49,10 @@ public class PersonalSyncDialogTests
                 Assert.True(dialog.Applied);
                 Assert.Equal(["GET", "POST"], transport.Methods);
                 Assert.Equal(8.5, (await scores.GetArchiveAsync(1))!.PersonalRating);
+                Assert.Equal(7, (await scores.GetArchiveAsync(-1))!.PersonalRating);
+                await Click("预览标记和评分");
+                Assert.Contains("1 部旧作品", message.Text);
+                Assert.True(Button("确认一致").IsEnabled);
             }
             finally { dialog.Hide(); await shown; }
         });
