@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,3 +79,64 @@ class WebsiteVersionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 site.promote(self.version, self.assets, dest)
             self.assertEqual(before, dest.read_bytes())
+
+    @patch("shutil.which", return_value="apksigner")
+    @patch("subprocess.run")
+    def test_android_handoff_requires_the_published_apk_and_leaves_windows_alone(self, run, _):
+        run.return_value.stdout = "package: name='com.animeido.mobile' versionCode='2' versionName='0.1.1'\n"
+        apk = self.assets / "AniMeido-0.1.1-android.apk"
+        apk.write_bytes(b"PK" + bytes(1024))
+        dest = self.write("android.json", {"latestVersion": None, "downloadUrl": None})
+        before = dest.read_bytes()
+        for response in [OSError("404"), b"<html>not found</html>", b"PK", apk.read_bytes() + b"extra"]:
+            result = response if isinstance(response, OSError) else io.BytesIO(response)
+            with self.subTest(response=str(response)[:12]), patch.object(site, "urlopen", side_effect=[result]):
+                with self.assertRaises((ValueError, OSError)):
+                    site.promote_android("0.1.1", apk, dest)
+                self.assertEqual(before, dest.read_bytes())
+        with patch.object(site, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(apk.read_bytes())) as request:
+            site.promote_android("0.1.1", apk, dest)
+            site.promote_android("0.1.1", apk, dest)
+        url = "https://dl.animeido.com/AniMeido-0.1.1-android.apk"
+        self.assertEqual(url, request.call_args.args[0].full_url)
+        self.assertEqual({"latestVersion": "0.1.1", "downloadUrl": url}, site.read(dest))
+        self.assertEqual(self.legacy, site.read(self.assets / "version.json"))
+
+    @patch("shutil.which", return_value="apksigner")
+    @patch("subprocess.run")
+    def test_android_rejects_renamed_debug_wrong_version_and_unsigned_packages(self, run, _):
+        apk = self.assets / "AniMeido-0.1.1-android.apk"
+        apk.write_bytes(b"PK")
+        dest = self.write("android.json", {"latestVersion": None, "downloadUrl": None})
+        before = dest.read_bytes()
+        valid = "package: name='com.animeido.mobile' versionCode='2' versionName='0.1.1'\n"
+        with patch.object(site, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(apk.read_bytes())) as request:
+            for output in (valid.replace("mobile", "mobile.debug"), valid.replace("0.1.1", "0.1.0"),
+                           valid + "application-debuggable\n"):
+                run.return_value.stdout = output
+                with self.subTest(output=output), self.assertRaises(ValueError):
+                    site.promote_android("0.1.1", apk, dest)
+            run.side_effect = [subprocess.CompletedProcess([], 0, valid), subprocess.CalledProcessError(1, "apksigner")]
+            with self.assertRaises(subprocess.CalledProcessError):
+                site.promote_android("0.1.1", apk, dest)
+            self.assertEqual(["apksigner", "verify", apk.name], run.call_args.args[0])
+            self.assertTrue(run.call_args.kwargs["check"])
+            request.assert_not_called()
+            self.assertEqual(before, dest.read_bytes())
+
+    def test_android_handoff_rejects_wrong_package_feed_and_downgrade_before_download(self):
+        apk = self.assets / "AniMeido-0.1.1-android.apk"
+        apk.write_bytes(b"PK")
+        dest = self.write("android.json", {"latestVersion": "0.1.2", "downloadUrl": "existing"})
+        with patch.object(site, "urlopen") as request:
+            for version, file, target in [
+                ("0.1.1", apk, dest),
+                ("0.1.1", apk, self.assets / "version.json"),
+                ("0.1.2", self.assets / "AniMeido-0.1.2-android.apk", dest),
+                ("0.1.3", apk, dest),
+                ("0.1.3-debug", self.assets / "AniMeido-0.1.3-debug-android.apk", dest),
+                ("0.1.3", self.assets / "com.animeido.mobile.debug-Signed.apk", dest),
+            ]:
+                with self.subTest(version=version, file=file), self.assertRaises(ValueError):
+                    site.promote_android(version, file, target)
+            request.assert_not_called()
