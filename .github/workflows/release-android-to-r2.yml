@@ -18,7 +18,7 @@ env:
 jobs:
   package:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     timeout-minutes: 35
     permissions:
       contents: read
@@ -43,23 +43,25 @@ jobs:
             -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/android.json"
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '10.0.405'
       - name: Build and align the unsigned production APK
         id: release
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/$BUILD_TOOLS:$PATH"
-          dotnet workload install android --skip-manifest-update
-          dotnet build AniMeido.Mobile/AniMeido.Mobile.csproj -c Release -t:Package \
-            -p:BuildingInsideVisualStudio=true -p:BuildProjectReferences=true \
-            -p:ApplicationId=com.animeido.mobile \
-            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
-          raw=AniMeido.Mobile/bin/Release/net10.0-android/com.animeido.mobile.apk
-          zipalign -P 16 4 "$raw" "$RUNNER_TEMP/aligned.apk"
-          version=$(python3 Tools/website_version.py prepare-android "$RUNNER_TEMP/aligned.apk" "$RUNNER_TEMP/android.json")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:JAVA_HOME = $env:JAVA_HOME_21_X64
+          $env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\build-tools\$env:BUILD_TOOLS;$env:PATH"
+          # Match the local release toolchain (Android SDK workload 36.1.118).
+          dotnet workload install android --version 10.0.403
+          dotnet build AniMeido.Mobile/AniMeido.Mobile.csproj -c Release -t:Package `
+            -p:BuildingInsideVisualStudio=true -p:BuildProjectReferences=true `
+            -p:ApplicationId=com.animeido.mobile -p:UseCurrentRuntimeIdentifier=false `
+            "-p:AndroidSdkDirectory=$env:ANDROID_HOME" "-p:JavaSdkDirectory=$env:JAVA_HOME"
+          $raw = 'AniMeido.Mobile/bin/Release/net10.0-android/com.animeido.mobile.apk'
+          $aligned = "$env:RUNNER_TEMP/aligned.apk"
+          zipalign -P 16 4 $raw $aligned
+          $version = python Tools/website_version.py prepare-android $aligned "$env:RUNNER_TEMP/android.json"
+          "version=$version" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: artifact
         with:
