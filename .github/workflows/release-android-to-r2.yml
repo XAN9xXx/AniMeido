@@ -29,6 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Require successful main CI and read the current Android feed
         shell: bash
@@ -36,8 +37,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          run=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" \
-            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          successful_ci() {
+            gh run list --workflow ci.yml --branch main --event push --commit "$1" \
+              --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+          }
+          run=$(successful_ci "$GITHUB_SHA")
+          if [[ -z "$run" && "$(git diff --no-renames --name-only HEAD^ HEAD)" == '.github/workflows/release-android-to-r2.yml' ]]; then
+            parent=$(git rev-parse HEAD^)
+            echo "Only this workflow changed. Checking main CI for $parent."
+            run=$(successful_ci "$parent")
+          fi
           [[ -n "$run" ]] || { echo "::error::Wait for push CI on main to pass, then retry."; exit 1; }
           gh api 'repos/XAN9xXx/animeido.com/contents/android.json?ref=main' \
             -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/android.json"
@@ -53,11 +62,14 @@ jobs:
           $env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\build-tools\$env:BUILD_TOOLS;$env:PATH"
           # Match the local release toolchain (Android SDK workload 36.1.118).
           dotnet workload install android --version 10.0.403
+          # Let MSBuild build project references; IDE mode assumes they already exist.
+          $artifacts = "$env:RUNNER_TEMP/android"
           dotnet build AniMeido.Mobile/AniMeido.Mobile.csproj -c Release -t:Package `
-            -p:BuildingInsideVisualStudio=true -p:BuildProjectReferences=true `
+            --artifacts-path $artifacts -p:Platform=AnyCPU `
             -p:ApplicationId=com.animeido.mobile -p:UseCurrentRuntimeIdentifier=false `
             "-p:AndroidSdkDirectory=$env:ANDROID_HOME" "-p:JavaSdkDirectory=$env:JAVA_HOME"
-          $raw = 'AniMeido.Mobile/bin/Release/net10.0-android/com.animeido.mobile.apk'
+          # Only the unsigned APK goes to the signing runner, never the SDK's debug-signed sibling.
+          $raw = "$artifacts/bin/AniMeido.Mobile/release/com.animeido.mobile.apk"
           $aligned = "$env:RUNNER_TEMP/aligned.apk"
           zipalign -P 16 4 $raw $aligned
           $version = python Tools/website_version.py prepare-android $aligned "$env:RUNNER_TEMP/android.json"
