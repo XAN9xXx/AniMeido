@@ -1,7 +1,6 @@
 # Tools：插件打包与发布辅助脚本
 
-本目录的脚本都需要 **PowerShell 7（`pwsh`）**。Windows 自带的 Windows PowerShell 5.1 不支持脚本中用到的 .NET API，
-脚本开头的 `#Requires` 会让不满足版本要求的 PowerShell 直接拒绝运行，而不是执行到一半出错。
+用 **PowerShell 7（`pwsh`）或更高版本**运行本目录下的脚本。Windows 自带的 PowerShell 5.1 缺少所需的 .NET API，脚本会在启动时检查版本。
 
 `New-DevInstall.ps1` 和 `Publish-Release.ps1` 会在 PowerShell 进程内加载 net10.0 的更新核心，
 因此需要 **PowerShell 7.6 或更高版本（基于 .NET 10）**；仅安装 .NET 10 SDK 不会升级旧版 PowerShell 的运行时。
@@ -10,13 +9,15 @@
 
 | 脚本 | 作用 | 由谁调用 |
 | --- | --- | --- |
-| `pack-plugin.ps1` | 把插件构建输出打成 `.animeido-plugin` 包（ZIP，内含带 SHA-256 的 `plugin.json` 清单） | Player / AI 项目的 `PackPlugin` 构建目标自动调用，也可手动调用 |
+| `pack-plugin.ps1` | 把插件构建输出打成 `.animeido-plugin` 包（ZIP，内含带 SHA-256 的 `plugin.json` 清单） | 执行 Player / AI / Bangumi 项目的 `PackPlugin` 构建目标时调用，也可手动调用 |
 | `prepare-libmpv.ps1` | 下载并校验固定版本的 libmpv，放到 Player 插件的 `runtimes\win-x64\native\` | 维护者手动执行；打包 Player 前执行一次即可 |
 | `pack-player-source.ps1` | 把一个播放源目录打成 `.animeido-source` 包 | 手动调用 |
 
 ## 用本机 metadata 验收作品详情
 
-先启动查询服务并让它监听回环地址。在启动桌面端的同一个 PowerShell 窗口里，将 `ANIMEIDO_DATA_ROOT` 设为专用的绝对路径，将 `ANIMEIDO_LOCAL_METADATA_PORT` 设为本机查询服务的端口。使用新的独立目录可避免命中上一版的作品详情缓存。图片仍取自既有图片服务。正常数据目录不读取这个端口设置。
+1. 启动查询服务，让它只监听本机回环地址。
+2. 在 PowerShell 里把 `ANIMEIDO_DATA_ROOT` 设为新目录的绝对路径，避免读到旧版详情缓存。将 `ANIMEIDO_LOCAL_METADATA_PORT` 设为查询服务的端口。
+3. 在同一窗口启动桌面端。只有独立数据目录使用这个端口，图片仍从线上图片服务获取。
 
 ## 本机反馈收件箱
 
@@ -39,7 +40,7 @@ FROM feedback ORDER BY created DESC;
 
 ## Android 官网 APK：本地准备
 
-在仓库根目录用 JDK 21、Android SDK 36 和 .NET 10 Android 工作负载构建未签名候选。正式包名与调试／隔离包分开。不要用 Debug 的依赖还原结果跳过 Release 还原。
+在仓库根目录用 JDK 21、Android SDK 36 和 .NET 10 Android 工作负载打包。正式版使用独立包名。即使已经还原 Debug 依赖，也要为 Release 重新还原。
 
 ```powershell
 dotnet build AniMeido.Mobile/AniMeido.Mobile.csproj -c Release -t:Package `
@@ -48,7 +49,7 @@ dotnet build AniMeido.Mobile/AniMeido.Mobile.csproj -c Release -t:Package `
   "-p:AndroidSdkDirectory=$env:ANDROID_HOME" "-p:JavaSdkDirectory=$env:JAVA_HOME"
 ```
 
-此组合使用 SDK 的打包目标，不走命令行构建默认的调试密钥签名。产物是 `AniMeido.Mobile/bin/Release/net10.0-android/com.animeido.mobile.apk`。不要把这个未签名文件、隔离验收包或调试签名包上传官网。
+SDK 的 `Package` 目标生成未签名的 `AniMeido.Mobile/bin/Release/net10.0-android/com.animeido.mobile.apk`，跳过默认的调试签名。未签名包、隔离验收包和调试签名包都禁止上传官网。
 
 正式分发由维护者操作：先用 [zipalign](https://developer.android.com/tools/zipalign) 对齐，再用 [apksigner](https://developer.android.com/tools/apksigner) 在本机签名并验证。新版本提高 Android 版本号，用同一正式包名和签名做覆盖安装，核对原有档案与设备连接仍可使用，再发布。正式密钥、密码和个人备份不放进仓库。
 
@@ -62,17 +63,26 @@ dotnet build Tools/PersonalSync
 python -B Tools/PersonalSync/test_local.py (Resolve-Path Tools/PersonalSync/bin/x64/Debug/net10.0/PersonalSync.dll)
 ```
 
-脚本检查单次配对、半分评分、取消标记、冲突选择、旧预览、服务重启和断开。Windows 隔离数据目录配合 `ANIMEIDO_SYNC_LOOPBACK=1` 才走本地；Android 须为独立 Debug 包（`com.animeido.mobile.debug` 或 `com.animeido.mobile.recovery.review`）并显式传 `-p:AniMeidoSyncLoopback=true`，再用 `adb reverse tcp:18768 tcp:18768`。否则两端走公网 HTTPS。本地测试凭证及基线保留在原处，不能拿到公网使用。
+脚本检查单次配对、半分评分、取消标记、冲突选择、旧预览、服务重启和断开。
+
+**两个客户端默认走公网 HTTPS。** 手动连接本地服务时按平台设置：
+
+- Windows：使用独立数据目录，设置 `ANIMEIDO_SYNC_LOOPBACK=1`。
+- Android：构建独立 Debug 包（`com.animeido.mobile.debug` 或 `com.animeido.mobile.recovery.review`）时传入 `-p:AniMeidoSyncLoopback=true`，再执行 `adb reverse tcp:18768 tcp:18768`。
+
+本地测试凭证和上次同步记录留在原目录。切换到公网后需要重新配对。
 
 ### 雨云宿迁同步后端
 
-公网入口为 `https://api.animeido.com:38443/personal-sync/v1/`。这里复用现有 TLS 证书，**只共用 nginx，不共用资料库或 Debian 隧道**。服务只监听宿迁的 `127.0.0.1:18768`。手机端从「我的番剧 → 设备同步」进入，Windows 从「设置 → 数据管理 → 配对与同步」进入。
+公网入口为 `https://api.animeido.com:38443/personal-sync/v1/`。同步和资料服务共用 nginx 与 TLS 证书。nginx 将同步请求直接转到宿迁的 `127.0.0.1:18768`，数据写入独立数据库，不经过 Debian 隧道。手机端从「我的番剧 → 设备同步」进入，Windows 从「设置 → 数据管理 → 配对与同步」进入。
 
 - 程序：`dotnet publish Tools/PersonalSync -c Release -r linux-x64 --self-contained true`；安装到 `/opt/animeido-personal-sync/releases/<版本>`，用 `current` 指向该目录。Windows 上传的程序文件要恢复 Linux 权限：目录 0755、普通文件 0644、入口程序 0755，均由 root 拥有；不要直接使用归档内的权限。
-- 服务：[systemd 单元](PersonalSync/animeido-personal-sync.service) 安装为 `animeido-personal-sync.service`。SQLite 位于 `/var/lib/animeido-personal-sync/sync.sqlite`；目录 0700，不对外提供文件。同步只保留当前状态，不是异地备份。
+- 服务：[systemd 单元](PersonalSync/animeido-personal-sync.service) 安装为 `animeido-personal-sync.service`。SQLite 位于 `/var/lib/animeido-personal-sync/sync.sqlite`；目录 0700，禁止对外提供文件。同步只保留当前状态，历史版本需要另行备份。
 - nginx：[限流配置](PersonalSync/deploy/nginx-limits.conf) 放在 `/etc/nginx/conf.d/personal-sync-limits.conf`；[路径配置](PersonalSync/deploy/nginx-location.conf) 放在 `/etc/nginx/snippets/animeido-api.d/personal-sync.conf`。更新或重新下发 metadata 的 nginx 模板时，**在 `api.animeido.com` 的 TLS server 内保留 `include /etc/nginx/snippets/animeido-api.d/*.conf;`**，不加到 img 站点。先 `nginx -t`，再 reload。
-- 无凭证检查：对公网前缀下的 `state` 发 GET，应返回 `401` 和 `Cache-Control: no-store`；`404` 优先检查 nginx include，`502` 检查回环服务。当前限制为每空间 16 台设备、服务最多 1024 个空间；6 位配对码单次可用，5 分钟失效，活跃码和兑换频率均有限制。最后一台设备主动断开后删除服务上的空间。
+- 无凭证检查：对公网前缀下的 `state` 发 GET，应返回 `401` 和 `Cache-Control: no-store`；`404` 优先检查 nginx include，`502` 检查回环服务。当前限制为每空间 16 台设备、服务最多 1024 个空间；6 位配对码单次可用，5 分钟失效，服务全局最多同时保留 8 个活跃码，兑换另有限流。最后一台设备主动断开后删除服务上的空间。
+- 数据限制：「确认同步」和「确认一致」都会提交合并后的整份标记和评分。请求体上限 1 MiB，最多 10,000 部作品，作品 ID 必须为正数。未匹配的旧记录若以负数 ID 携带标记或评分，服务会拒绝整次请求。请保留原档案，先核对旧记录的作品关联。
 - 公网合成验收只在明确需要时运行：在一个新的 PowerShell 进程设置 `ANIMEIDO_TEST_PUBLIC_SYNC=1`，运行 `dotnet test AniMeido.Plugin.Base.Core.Tests --filter FullyQualifiedName~PublicDeviceSyncTests`。它会在公网创建临时空间、确认合成的标记和评分、撤销设备并断开清理，默认测试不会触网。
+
 ## 独立桌面窗口性能验收
 
 保持窗口大小、缩放、字体和数据不变。每次采一个场景：设置页静置、连续滚动或切换筛选、回设置页静置。静置对照使用相同时长。
@@ -86,7 +96,7 @@ Get-Process AniMeido.App | Select-Object Id, MainWindowTitle
 
 ## 打包 Player 插件
 
-在线播放器已暂停提供。以下命令留作维护参考，当前不分发 Player 包，也不把实际播放列为发布验收项。
+在线播放器已停用，主程序拒绝安装旧播放器包。以下命令供维护 Player 源码时使用。当前版本不分发 Player，发布验收也不涉及实际播放。
 
 默认解决方案不构建新旧 Player，也不运行其播放、播放源、libmpv 和插件包专用测试。基础版仍测试旧 Player 停用、个人数据保留，以及通用插件宿主的启动和退出。CI 使用同一解决方案。
 
@@ -111,7 +121,7 @@ AI 插件（`AniMeido.Plugin.AI`）是保留的实验源码，默认不启用；
 
 ## 手动调用 pack-plugin.ps1
 
-适用于不经过 MSBuild、直接打包一个已准备好的插件目录：
+先准备好插件目录，再从仓库根目录直接打包。下面沿用旧版 Player 的示例参数；执行前按所用清单填写版本号、最低 App 版本和输出文件名，否则脚本会拒绝打包。
 
 ```powershell
 .\Tools\pack-plugin.ps1 `
@@ -124,8 +134,6 @@ AI 插件（`AniMeido.Plugin.AI`）是保留的实验源码，默认不启用；
   -ManifestTemplatePath .\Plugins\AniMeido.Plugin.Player\plugin.manifest.json `
   -OutputPath .\artifacts\AniMeido.Plugin.Player-0.4.0.animeido-plugin
 ```
-
-示例中的版本号仅作说明，不是当前发布版本。
 
 ## 打包播放源
 
@@ -147,25 +155,21 @@ AI 插件（`AniMeido.Plugin.AI`）是保留的实验源码，默认不启用；
 pwsh -File .\Tools\test-coverage.ps1
 ```
 
-脚本通过现有 Microsoft.NET.Test.Sdk 17.8.0 的 Code Coverage 采集器和根目录 `coverage.runsettings`，
-分别构建并运行两个测试项目（`--no-restore`，不联网、不安装包或工具）。输出位于已忽略的
-`TestResults/coverage/<时间戳-GUID>/<测试项目>/`，打印各产品程序集的 Cobertura 行/分支覆盖率。
-两个项目不合并；未采集到的程序集明确列为 `not collected`，不当作 0%。
-PluginHost 为单独进程，单元测试不运行它，因而本配置不采集它。测试或采集/报告失败返回非零退出码。
+脚本使用 Microsoft.NET.Test.Sdk 17.8.0 的 Code Coverage 采集器和根目录的 `coverage.runsettings`，分别构建并运行四个测试项目（`--no-restore`）：`AniMeido.Plugin.Base.Core.Tests`、`AniMeido.PluginProtocol.Tests`、`AniMeido.Updates.Tests` 和 `AniMeido.Tests`。采集范围不含 `AniMeido.Desktop.Tests`、`AniMeido.Plugin.Bangumi.Tests` 和独立进程 PluginHost。
+
+每个项目单独生成 Cobertura 报告，保存在 Git 忽略的 `TestResults/coverage/<时间戳-GUID>/<测试项目>/`。终端列出各程序集的行覆盖率和分支覆盖率。`not collected` 表示缺少采样数据。测试、采集或生成报告失败时，脚本返回非零退出码。
 
 ## 安装与安全说明
 
-插件包在 AniMeido 的"应用设置"页安装；安装或更新后，在设置中重新加载可选插件宿主即可生效，不需要重启主程序。
+在「应用设置」中安装受支持的可选插件包；安装或更新后，在设置中重新加载可选插件宿主即可生效，不需要重启主程序。已停用的 Player 不适用。
 
-AniMeido 插件与应用本身拥有相同的本地权限。插件包没有发布者签名，只应安装来源可信的插件。
-清单中的哈希只能发现打包后或安装后的意外损坏，不能证明插件由谁制作。
+插件和主程序拥有相同的本地权限。安装本地包前，请先确认来源可信。插件包没有发布者签名，包内清单中的哈希用于检查文件与清单是否一致。通过在线目录安装时，主程序还会验证目录签名，并按目录核对下载包的大小和哈希。
 
 ## 应用更新清单与离线签名（AniMeido.UpdateSigner）
 
-工具只处理本地文件，**不会上传任何文件，也不会发出 HTTP 请求**。生产私钥保留离线备份；发布工作流的签名任务使用受限环境密钥。签名为 ECDSA P-256 / SHA-256，
-对 release.json 原始字节签名，使用固定 64 字节 P1363 格式；修改空白或换行也必须重新签名。
+签名工具全程离线，只读写本地文件。生产私钥保留离线备份；发布工作流的签名任务使用受限环境密钥。工具用 ECDSA P-256 / SHA-256 对 `release.json` 的原始字节签名，输出固定 64 字节的 P1363 签名。即使只改空格或换行，也必须重新签名。
 
-以下命令在仓库根目录执行（示例版本和地址不代表当前发布）：
+在仓库根目录执行，先将示例版本和下载地址换成目标版本的值：
 
 ```powershell
 # 生成 PKCS#8 PEM 私钥与单行 SPKI Base64 公钥；任一目标已存在就拒绝
@@ -190,29 +194,25 @@ manifest 的输出文件也拒绝覆盖。退出码：0 成功、1 校验/签名
 
 ## U2 开发安装与版本回滚验收（New-DevInstall.ps1）
 
-这是供维护者**手动验收**的安装结构，不是 Inno 安装包，也不创建快捷方式/卸载登记。
-启动器是 Native AOT 程序，安装根同时放置 AniMeido.exe 与 e_sqlite3.dll；后者用于读取恢复数据的实际 SQLite 版本，不从 app-* 目录借用。
-需要本机缓存中已有 App 和 win-x64 Native AOT 发布依赖，以及 Native AOT 所需的 C++ 工具链。
+`New-DevInstall.ps1` 直接生成用于手动验收的安装目录，跳过 Inno 安装、快捷方式和卸载登记。安装根下的 Native AOT 启动器 `AniMeido.exe` 用同目录的 `e_sqlite3.dll` 读取恢复数据的 SQLite 版本。
+
+先安装 Native AOT 所需的 C++ 工具链，在本机 NuGet 缓存中备好 App 和 win-x64 Native AOT 发布依赖。脚本只从缓存还原，缺少依赖时会停止并保留原有的 `state.json`。
 若启动器发布报 `'vswhere.exe' 不是内部或外部命令`（本机 VS 18 的环境脚本按 PATH 查找 vswhere），先执行 `$env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;" + $env:PATH` 再运行脚本。
-脚本只从本机 NuGet 缓存还原，不下载缺失依赖；缺失时停止，不替换 `state.json`。
 
-**验收请指定 `-DataRoot`，并通过生成的 `Start-Dev.cmd` 启动。**
-数据分别映射到 `<DataRoot>\Roaming`、`Local`、`Pictures`；Launcher、App、PluginHost 和内置插件共用同一规则。
-变量未设置时所有默认路径保持不变；直接双击 Launcher 不会读取 Start-Dev.cmd 里的设置。
-独立根必须是普通绝对路径，不能位于真实 Roaming/Local 数据和 `%LOCALAPPDATA%\Programs\AniMeido` 中；路径不能含 junction/符号链接，也不能是文件。无效值直接报错退出，绝不回退。
-注册表偏好、通知身份和安装登记不隔离。验收前请退出使用同一开发安装的 AniMeido/PluginHost。
-不要使用 Program Files、`%LocalAppData%\Programs\AniMeido` 或真实用户数据目录作为 `-Root`。
-新根必须为空，版本目录已存在则拒绝；已有安装必须加 `-AsPending`，让启动器负责切换。
-失败的发布暂存目录会保留，检查后由维护者自行清理，不自动覆盖。
+**请用独立的 Windows 测试账号或虚拟机验收启动器、安装和更新。** 通知身份和安装登记仍由同一 Windows 用户共享。主程序向启动器报告健康后，可能改写该用户已有的正式版卸载项 `DisplayVersion`。开始前，退出使用同一开发安装的 AniMeido 和 PluginHost。
 
-在仓库根目录打开 PowerShell 7，下面版本均为**示例**（验收时替换成递增的合法 SemVer）：
+- `-Root`：为新安装选择空目录，避开 Program Files、`%LOCALAPPDATA%\Programs\AniMeido` 和真实用户数据目录。为已有安装添加版本时必须加 `-AsPending`，由启动器切换。脚本拒绝覆盖已有版本目录。发布失败会保留暂存目录，供维护者检查后清理。
+- `-DataRoot`（必填）：指定普通目录的绝对路径，避开真实的 Roaming、Local 数据目录和 `%LOCALAPPDATA%\Programs\AniMeido`。路径中不能含目录联接或符号链接。无效路径会让程序报错退出。
+- **用 `Start-Dev.cmd` 启动。** 直接双击启动器会跳过脚本设置；未设置环境变量时会使用真实用户数据目录。启动器、主程序、PluginHost 和内置插件都使用数据根下的 `Roaming`、`Local` 和 `Pictures`。桌面偏好随数据根保存在 `desktop-settings.json`，独立模式跳过旧注册表偏好的导入。
+
+在仓库根目录打开 PowerShell 7.6 或更高版本，将示例版本号换成递增的合法 SemVer：
 
 ```powershell
 # 1. 建立第一版，App 按现有 win-x64 profile 自包含发布（包含 PluginHost）
 .\Tools\New-DevInstall.ps1 -Root D:\AniMeido-U2-Dev -DataRoot D:\AniMeidoDev\u2 -Version 2.2.0
 & D:\AniMeido-U2-Dev\Start-Dev.cmd
 # 数据库完成初始化且主窗口 Activate 后，state.json 的 currentHealthy 应为 true
-# 关闭主程序（若驻留托盘，请用“退出”，不是仅关闭窗口）
+# 如果主程序驻留托盘，从托盘菜单选择“退出”
 
 # 2. 加入新版本；此时只设 pending，current 仍为 2.2.0
 .\Tools\New-DevInstall.ps1 -Root D:\AniMeido-U2-Dev -DataRoot D:\AniMeidoDev\u2 -Version 2.3.0 -AsPending
@@ -231,19 +231,19 @@ manifest 的输出文件也拒绝覆盖。退出码：0 成功、1 校验/签名
 
 预期：`failedVersions` 包含 `2.4.0`；回滚提示读取后 `rolledBackFrom` 清空；
 健康后清理多余 `app-*`、`*.staging` 与旧更新包，保留 current、previous 和已有 pending。
-`-Broken` 不执行数据库迁移，所以验证的是**无迁移自动回滚**分支。
-迁移后回滚应另用确实升级 schema 且无法显示主窗口的版本人工验收：选择“是”先另存 db/wal/shm，
-再恢复迁移前备份；“否”保留新版本、重新给两次机会。回滚前数据保存在
-`<DataRoot>\Roaming\Backups\update\AniMeido-rollback-from-*\`，不会被迁移备份滚动清理删除。
+
+`-Broken` 模拟数据库迁移前启动失败。要验收**迁移后回滚**，请另用已升级数据库结构但无法显示主窗口的测试版本：
+
+- 选“是”：先另存 db、wal 和 shm 文件，再恢复迁移前备份。回滚前的数据保存在 `<DataRoot>\Roaming\Backups\update\AniMeido-rollback-from-*\`，迁移备份轮换时会保留该目录。
+- 选“否”：保留新版本，再尝试启动两次。
 
 独立模式启动器日志为 `<DataRoot>\Roaming\logs\launcher.log`（超过 1 MB 后轮换为 `launcher.1.log`）。
 `--wait-pid <PID>` 最长等待 30 秒，超时不切换；当前安装已有主程序运行时只按 current 多开，不计失败。
-安装模式使用固定 AppUserModelID `AniMeido.Desktop`；U4 快捷方式必须设置相同值，
-**切换版本后通知设置是否保留、通知激活路径、托盘和退出行为仍需人工验收**。
+安装模式和 U4 快捷方式共用 AppUserModelID `AniMeido.Desktop`。版本切换后复验托盘与退出行为。Windows 通知设置与激活路径另行验收。
 
 ## C2b 合成库与独立数据验收
 
-`ANIMEIDO_C2B_FIXTURE_DIRECTORY` 指定合成库生成位置。输出到一个新根的 `<根>\Roaming\`，即可通过 `ANIMEIDO_DATA_ROOT=<根>` 直接启动，不再需要 Windows 沙盒。
+`ANIMEIDO_C2B_FIXTURE_DIRECTORY` 指定合成库生成位置。输出到一个新根的 `<根>\Roaming\`，再用 `ANIMEIDO_DATA_ROOT=<根>` 直接调试桌面项目。以下示例不走启动器。
 生成器拒绝覆盖已有目录；在第一次启动 App 前生成，不复制真实用户数据库。
 
 ```powershell
@@ -254,33 +254,34 @@ try {
 } finally {
     $env:ANIMEIDO_C2B_FIXTURE_DIRECTORY = $previous
 }
-.\Tools\New-DevInstall.ps1 -Root D:\AniMeidoDev\install -DataRoot D:\AniMeidoDev\c2b -Version 2.1.2
-& D:\AniMeidoDev\install\Start-Dev.cmd
+$previousRoot = $env:ANIMEIDO_DATA_ROOT
+try {
+    $env:ANIMEIDO_DATA_ROOT = 'D:\AniMeidoDev\c2b'
+    dotnet run --project .\AniMeido.Desktop\AniMeido.Desktop.csproj
+} finally {
+    $env:ANIMEIDO_DATA_ROOT = $previousRoot
+}
 ```
 
-确认主窗口标题和托盘提示包含“（独立数据：c2b）”，`Roaming\logs` 中有根目录明确的 Warning。
-在“待确认记录”执行一次 C2b 操作，再确认真实 `%APPDATA%\AniMeido` 和 `%LOCALAPPDATA%\AniMeido` 的修改时间未变化。
-以上是维护者人工验收步骤，不由脚本或测试自动启动 UI。
+维护者手动检查主窗口标题和托盘提示是否包含“（独立数据：c2b）”，并在 `Roaming\logs` 中查找标明数据根目录的 Warning。
+在“待确认记录”中处理一条合成记录。退出后用同一数据根重开，核对刚才的修改。不要用真实用户数据或注册表做对照。
 
 ## Uno 桌面开发安装
 
 `New-DevInstall.ps1` 和 `Publish-Release.ps1` 默认选择 `AniMeido.Desktop`。已有命令仍可带 `-Uno`。主程序仍叫 `AniMeido.App.exe`，可选插件使用独立的 Uno 宿主 `PluginHost/AniMeido.PluginHost.exe`。基础安装不内置 Player。
 
-在仓库根目录生成一份独立开发安装：
+在独立 Windows 测试账号或虚拟机中，为安装目录和数据目录各选一个新路径。从仓库根目录运行第一条命令生成安装目录，再由维护者执行第二条命令启动：
 
 ```powershell
 .\Tools\New-DevInstall.ps1 -Root D:\AniMeidoDev\uno-install -DataRoot D:\AniMeidoDev\uno-data -Version 3.0.0-uno.1 -Uno
 & D:\AniMeidoDev\uno-install\Start-Dev.cmd
 ```
 
-两个目录须为本次验收选定的新路径。脚本仅生成开发安装，启动由维护者执行。新外壳的全面页面验收、安装更新和回滚复验仍在进行。
-
-`Publish-Release.ps1` 同样使用 Uno 外壳；正式发布由维护者手动触发 CI；安装验收独立进行。
+正式发布由维护者手动触发 CI。请另用生成的安装包验收安装流程。
 
 ## U3 应用内更新人工验收（本地签名源）
 
-以下全部由维护者手动执行。构建、单元测试不代表 WinUI、托盘退出或版本切换已验收。
-沿用 U2：使用独立安装根和 `-DataRoot`，通过 `Start-Dev.cmd` 启动。脚本不会启动应用；未指定数据根时仍遵循当前环境变量。
+维护者按 U2 的方式准备独立 Windows 测试账号或虚拟机，指定安装根和必填的 `-DataRoot`。通过 `Start-Dev.cmd` 启动后，手动检查 Uno 桌面、托盘退出和版本切换。
 
 ### 测试密钥与编译开关
 
@@ -288,9 +289,8 @@ try {
 `New-DevInstall.ps1 -UpdateTestSource` 将属性传给 Updates 构建与 App 发布；正式发布不设此属性。
 单独设置环境变量不能启用映射。普通安装只接受内置生产公钥签名的清单，不接受本地测试签名。
 
-当前条件编译公钥配套私钥经维护者批准新生成，位于仓库外：
-`D:\AniMeidoDev\u4\keys\update-test.pem`（U4 验收沿用同一把）；同目录的 `update-test-public.txt` 是单行 SPKI Base64 公钥。
-**私钥不进仓库、不放 CI、不复制到更新源目录，不输出其内容。**
+U3 和 U4 验收共用仓库外的测试私钥 `D:\AniMeidoDev\u4\keys\update-test.pem`。同目录的 `update-test-public.txt` 是单行 SPKI Base64 公钥。
+**测试私钥不进仓库、不放 CI、不复制到更新源目录，不输出其内容。**
 换机器或遗失私钥时，在新的仓库外路径用签名工具生成密钥，再将公钥文件的单行内容填入
 `AniMeido.Updates/UpdateTrustedKeys.cs` 的 `#if UPDATE_TEST_SOURCE` 分支，并重建测试安装：
 
@@ -304,8 +304,8 @@ dotnet run --project .\Tools\AniMeido.UpdateSigner "-p:RestoreSources=$cache" -p
 
 ### 准备安装、两个通道的包与签名清单
 
-在仓库根目录使用 PowerShell 7。下面使用当前配套的 `update-test.pem`，不能用不匹配的私钥。
-安装根必须为空或尚不存在。ZIP 必须包含完整程序和 PluginHost，根级有 `AniMeido.App.exe`，不能再套一层目录。
+在仓库根目录使用 PowerShell 7.6 或更高版本，选择与测试公钥配套的 `update-test.pem`。
+安装根必须为空或尚不存在。ZIP 须包含完整程序和 PluginHost，将 `AniMeido.App.exe` 直接放在 ZIP 根目录。
 
 ```powershell
 $acceptance = 'D:\AniMeido-U3-Acceptance'
@@ -339,7 +339,7 @@ foreach ($release in @(
     if ($LASTEXITCODE -ne 0) { throw "验签 $channel 清单失败" }
 }
 $env:ANIMEIDO_UPDATE_TEST_ROOT = $source
-& (Join-Path $install 'AniMeido.exe')
+& (Join-Path $install 'Start-Dev.cmd')
 ```
 
 映射根对应 URL 的 `/updates/`，所以两个目录是 `source/win-x64/stable/` 和 `source/win-x64/preview/`，
@@ -351,17 +351,17 @@ $env:ANIMEIDO_UPDATE_TEST_ROOT = $source
 
 1. **stable**：2.2.0 启动提示 2.3.0；下载中取消一次，确认 `packages/<sha256>.zip.partial` 保留，
    再重试续传。可用较大的完整包便于点击取消；准备完成后 ZIP 已删除。
-2. 选择“立即重启”：启动器等旧 PID 退出，切到 2.3.0；数据库初始化完成且主窗口显示后，
-   currentHealthy 为 true，保留 current/previous，清理多余版本和已完成 ZIP。
+2. 选择“立即重启”：启动器等旧 PID 退出，切到 2.3.0；数据库初始化完成且主窗口调用 `Activate()` 后，
+   `currentHealthy` 为 true，保留 current/previous，清理多余版本和已完成 ZIP。首帧显示、联网迁移和后台任务的完成时间需分别观察。
    `.partial` 最后修改时间在 14 天内保留，早于 14 天才删除。
 3. **preview**：设置页切到预览版立即检查到 2.4.0-preview.1；下载后选“下次启动时更新”，
-   current 不变、pending 已设置。完整退出，再从 AniMeido.exe 启动，应切到预览版。
+   current 不变、pending 已设置。完整退出，在同一 PowerShell 窗口通过 `Start-Dev.cmd` 启动，应切到预览版。
 4. **切回 stable**：显示已是最新，不降级；切换通道不会撤销已经准备好的 pending。
 5. **篡改清单**：在没有 pending 时改 release.json 一个字节、不重签。手动检查显示签名失败，
    提示不出现清单中的版本、说明或包地址；启动检查只记 Warning。之后还原原始字节或重签。
 6. **非安装模式**：直接运行不在 `app-<版本> + state.json` 结构里的 AniMeido.App.exe，
    仍读 version.json 并通过浏览器下载；设置页不显示通道，显示旧安装方式说明。
-7. **托盘常驻**：开启常驻后选择立即重启，主程序与 PluginHost 均完整退出，不只是隐藏窗口；
+7. **托盘常驻**：开启常驻后选择立即重启，确认主程序与 PluginHost 进程均已退出；
    新版本正常启动。启动器缺失/创建失败时提示错误，不退出主程序，pending 保留。
    `--wait-pid` 超过 30 秒由启动器提示手动关闭、不切换，下次启动仍可切换。
 
@@ -374,7 +374,7 @@ $env:ANIMEIDO_UPDATE_TEST_ROOT = $source
   同名 app-* 已存在但不是 pending 时拒绝且不删除；SetPending 失败不改 current。
 - U2 迁移后回滚产生 `Backups/update/AniMeido-rollback-from-*` 时，安装模式设置页显示来源版本/时间；
   打开文件夹仅查看所选目录；删除前确认，不能删除当前数据库、更新前备份或其他目录。
-  没有数据时隐藏；**不做恢复功能**，恢复入口留到首次结构升级前的独立批次。
+  没有数据时隐藏。安装模式已支持「恢复并重启」：检查确认框是否提示覆盖回退后新增的记录；确认后由启动器先另存当前数据库，再恢复所选数据。用合成记录核对结果及 `Backups/update/AniMeido-before-restore-*` 副本。
 - 普通构建不设 AniMeidoUpdateTestSource：PublicKeys 只含生产公钥、App 无 UpdateTestSourceHandler 类型，
   且没有 ANIMEIDO_UPDATE_TEST_ROOT 映射代码；切勿将开发测试构建用于正式分发。
 
@@ -405,9 +405,8 @@ dotnet run --project Tools/AniMeido.UpdateSigner -- verify-catalog --public $pub
 
 ### 生产密钥：离线生成与保管（仅由维护者执行）
 
-本批已经填入维护者提供的 2026-10-04 生产公钥；**不要为本次验收再次生成不同密钥**。
-请先确认配套私钥仍在离线介质中、且已有两份独立备份。下面是将来首次准备或换钥的操作步骤，
-不是让 AI 执行，也不是让 AI 查看私钥：
+正式构建已内置 2026-10-04 准备的生产公钥。日常验收请使用测试密钥。
+先确认配套私钥仍在离线介质中，且已有两份独立备份。以下步骤仅供维护者首次准备密钥或换钥时亲自执行。禁止向 AI、聊天或工单提供私钥。
 
 1. 在离线 Windows 环境预先准备 .NET SDK、签名工具与已有构建依赖。离线构建签名工具：
 
@@ -439,7 +438,7 @@ PATH 找不到 `vswhere.exe` 时，脚本会自动补上 `%ProgramFiles(x86)%\Mi
 
 先审查并提交本批修改、版本说明与生产公钥，确保工作区干净（含未跟踪文件）；
 脚本拒绝覆盖已存在的 `artifacts\release\<版本>\`。失败时保留本次目录供检查，不自动清理或重试覆盖。
-命令在仓库根目录执行；下面路径均是维护者自行选择的示例，不代表当前私钥位置：
+在仓库根目录执行本地签名命令前，先换成待发布的版本号和实际私钥路径。**3.0.0 已发布，禁止重新打包覆盖线上产物。**
 
 ```powershell
 pwsh -File .\Tools\Publish-Release.ps1 -Version 3.0.0 -Channel stable -PrivateKey E:\OfflineKeys\update.pem -Notes .\release-notes.txt
@@ -451,7 +450,7 @@ stable 3.0.0 会强制加入安装位置迁移、应用内更新、旧版卸载�
 `-MinUpdatableFrom` 默认 `3.0.0`。stable 不能带预发布后缀，preview 必须带；构建元数据不参与
 更新版本比较，stable 的旧客户端 `latestVersion` 去掉构建元数据、仅保留三段数字。
 
-步骤：检查 SemVer/通道/干净工作区 → 发布 App（含 PluginHost）→ AOT 发布启动器 → 完整 ZIP
+本地签名模式：检查 SemVer/通道/干净工作区 → 发布 App（含 PluginHost）→ AOT 发布启动器 → 完整 ZIP
 → 生成清单/离线签名/用内置生产公钥验签 → 生成初始安装镜像与 Inno 安装包 → stable 的
 `version.json` → 检查生产公钥存在、测试公钥/本地映射不存在 → 打印附件清单和 SHA-256。
 普通构建显式设 `AniMeidoUpdateTestSource=false`，不会启用测试源。
@@ -463,8 +462,8 @@ stable 3.0.0 会强制加入安装位置迁移、应用内更新、旧版卸载�
 - `release.json` 与 `release.json.sig`：更新清单及离线签名。
 - `version.json`（仅 stable）：旧客户端清单，字段为 latestVersion、downloadUrl、releaseNotes、minAppVersion；
   minAppVersion 固定 `1.0.0`，latestVersion 仅三段数字，releaseNotes 非空。
-- `install\`：仅启动器、`app-<版本>\` 与初始 `state.json`；previous/pending 为空，currentHealthy 为 false。
-  `launcher\` 和 `release-notes.txt` 是本地中间产物，**不是 Release 附件**。
+- `install\`：启动器、`e_sqlite3.dll`、`app-<版本>\` 与初始 `state.json`；previous/pending 为空，currentHealthy 为 false。
+  `launcher\` 和 `release-notes.txt` 仅供本地打包使用，发布附件时跳过。
 
 只编译已有镜像时，安装脚本不含本机绝对路径，三个参数均由编译命令传入：
 
@@ -477,8 +476,9 @@ stable 3.0.0 会强制加入安装位置迁移、应用内更新、旧版卸载�
 1. 将发布提交推送到 `main`。版本取自 `Directory.Build.props`；提交必须包含对应的 `docs-public/release-notes-<版本>.md`。确认该提交的 push CI 通过。
 2. 打开 **Actions → Release to R2 → Run workflow**，选择 `main`。也可执行 `gh workflow run release-to-r2.yml --ref main`。无需先建 tag 或 GitHub Release。
 3. Windows 构建安装包和更新 ZIP。签名任务只签本次构建的 `release.json`，使用 `release-signing` 环境的 `UPDATE_SIGNING_PEM`。上传任务重新验签、核对 ZIP 并检查 R2 通道版本。测试、公钥校验或版本检查失败时不会切换更新通道。
-4. CI 将安装包传到 R2 根目录，ZIP 传到 `updates/win-x64/<stable 或 preview>/`；最后传签名，再传清单。稳定版和预览版使用不同通道。签名覆盖更新清单，不是 Windows 安装包的 Authenticode 签名。
+4. CI 将安装包传到 R2 根目录，ZIP 传到 `updates/win-x64/<stable 或 preview>/`；最后传签名，再传清单。稳定版和预览版使用不同通道。此签名只覆盖更新清单，Windows 安装包未做 Authenticode 签名。
 5. 如果上传中断，在同一次运行点 **Re-run failed jobs**，复用原产物；不要重新构建同一版本替换线上包。Actions 附件保留 14 天。稳定版上传后，CI 从公网完整下载本次安装包，与本次构建逐字节比对，并确认公网 stable 清单已经切到本版。成功后只更新官网仓库 `XAN9xXx/animeido.com` 的 `main:version.json`，沿用该次构建的更新说明。下载、核对或推送失败时不会强推；重跑不会降级或产生空提交。预览版跳过整个官网任务。
+6. 单独核对官网中英文首页显示的版本、下载地址和实际安装包。工作流不会改首页内写死的版本或链接，也不创建 GitHub Release、不发布插件目录；这些入口须分别检查。
 
 官网使用独立的 `website-release` 环境（只允许 `main`），其中 `WEBSITE_DEPLOY_KEY` 对应官网仓库的可写部署密钥。官网任务不使用产品签名私钥或 R2 写入凭据。
 
@@ -494,4 +494,4 @@ Get-Content -Raw -LiteralPath '<离线 PEM 路径>' | gh secret set UPDATE_SIGNI
 旧版若登记在 HKCU，还要检查卸载后新快捷方式仍存在且指向启动器；安装器会在 Inno 临时目录中
 暂存并恢复新快捷方式，避免旧卸载日志删除同名的当前用户链接，同时保留 AppUserModelID。
 主窗口“卸载旧版本”按钮也会将现有链接暂存在内存中，只恢复被旧卸载程序删掉的链接，不覆盖仍存在的链接。
-通知设置、托盘、快捷键、PluginHost 完整退出和 Defender 更新耗时仍需按 U4 方案 D9 人工验收。
+另按实际候选包复验托盘、快捷键、PluginHost 完整退出和 Defender 更新耗时。

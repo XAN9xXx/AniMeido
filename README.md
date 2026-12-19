@@ -3,41 +3,36 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)](https://animeido.com/)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE.txt)
 
-[官网下载](https://animeido.com/) · [GitHub Releases](https://github.com/XAN9xXx/AniMeido/releases) · [开发路线](ROADMAP.md) · [反馈问题](https://github.com/XAN9xXx/AniMeido/issues/new/choose)
+AniMeido 帮你整理正在追的番、安排补番计划，也能把评分、随手写下的感想和截图收进每部作品的档案。个人记录默认保存在本机。
 
-## 功能
+[官网下载](https://animeido.com/) · [GitHub Releases](https://github.com/XAN9xXx/AniMeido/releases) · [开发路线](ROADMAP.md) · [反馈问题](https://github.com/XAN9xXx/AniMeido/issues/new/choose) · [数据与隐私](docs-public/data-and-privacy.md)
 
-**今天与计划**：今日放送、未来七天、最近浏览，补番计划和提醒。
+## Windows 稳定版功能
 
-**放送日历与番剧库**：按星期浏览本季放送，番剧库支持季度、形态筛选和多种排序。
+- **今天与计划**：查看今天和未来七天的放送安排，回到最近浏览的作品，给补番计划设个提醒。
+- **放送日历与番剧库**：按星期查看本季放送，或在番剧库按季度、作品形式筛选和排序。
+- **我的番剧**：把作品标成追番中、补番中、关注、已看完、弃番或不感兴趣，也可以屏蔽作品。列表里能直接修改，也能批量操作。
+- **档案馆**：用 Markdown 写长笔记，随时记一条感想、存一张截图。沿着时间线回看自己的观看记录，还能查看统计、导出年度回顾。
+- **本地推荐**：AniMeido 在本机根据你的评分、追番状态和浏览记录推荐作品。推荐不合口味时，可以手动调整。
+- **搜索**：按名称查找番剧，或从作品详情点开标签、声优，看看还有哪些相关作品。
 
-**我的番剧**：追番中、补番中、关注、已看完、弃番，不感兴趣或屏蔽；行内修改和批量操作。
-
-**档案馆**：每部作品的长期笔记（支持 Markdown）、按时间记下的感想、观看时间线、截图和统计，导出年度回顾。
-
-**本地推荐**：根据你的评分、状态和浏览记录在本机计算推荐，可手动纠正。
-
-**搜索**：按作品名称、人物或标签查找番剧。
-
-当前版本暂不提供在线播放。已有观看记录会保留。
-
-[数据与隐私](docs-public/data-and-privacy.md)。
+在线播放已暂停，原有观看记录仍保存在本机。
 
 ## 下载
 
-**Windows x64 稳定版：3.0.0。** 可从[官网](https://animeido.com/)或 [GitHub Release](https://github.com/XAN9xXx/AniMeido/releases/tag/v3.0.0)下载安装包。已经在用 3.0.0 的用户不需要重新安装，后续更新可在应用内检查。
+**Windows x64 · 3.0.0**　[从官网下载](https://animeido.com/) · [从 GitHub 下载](https://github.com/XAN9xXx/AniMeido/releases/tag/v3.0.0)
 
-从 2.x 升级前请先退出旧版。第一次打开新版时保持联网，让新版匹配已有的追番记录。详见 [3.0.0 更新说明](docs-public/release-notes-3.0.0.md)。
+从 2.x 升级时，先退出旧版。第一次打开新版时保持联网，让 AniMeido 把已有的追番记录与作品匹配起来。用上 3.0.0 后，就可以在应用内检查更新。详见 [3.0.0 更新说明](docs-public/release-notes-3.0.0.md)。
 
 ## 开发路线
 
-- **Windows 3.0.1（未发布）**：新增新番导视、系列关系树、音乐与曲目、人物与制作方搜索、参与专辑和应用内反馈。
-- **Bangumi 插件 0.3.0（未分发）**：支持收藏和分集管理、手动导入和推送。最低主程序版本为 3.0.1，不随基础版预装。[插件说明](Plugins/AniMeido.Plugin.Bangumi/README.md)
-- **Android（调试版）**：可从源码构建，尚未公开发行。默认打开「今天」，底栏最左侧是独立放送日历。「我的番剧」支持按名称、别名和状态离线筛选。补番计划可设置本机提醒；从「我的番剧」进入档案馆和数据管理。相册中主动分享的图片可关联作品，完整档案 ZIP 可用系统文件选择器导出和恢复。开发版可用 6 位码与 Windows 配对，通过 HTTPS 手动预览并同步追番标记和评分，不依赖 USB。
+- **Windows 3.0.1 候选版**：新增新番导视、系列关系树、人物与制作方搜索、参与专辑和应用内反馈。作品详情已能查看音乐发行和署名。新版资料上线后，这里还会列出曲目和收听链接。
+- **[Bangumi 插件](Plugins/AniMeido.Plugin.Bangumi/README.md) 0.3.0**：可管理收藏和分集，手动导入或推送标记和评分。插件单独发布，需要 Windows 3.0.1 或更高版本，目前还没开放下载。
+- **Android 开发版**：可从源码构建。打开应用先看到「今天」，底栏最左侧是放送日历。在「我的番剧」里可离线按名称、别名和状态筛选，也能进入档案馆和数据管理。手机上可以设置补番提醒，把相册分享过来的图片关联到作品，还能通过系统文件选择器导出和恢复完整档案 ZIP。
 
-同步后端运行在雨云宿迁。已有 Android 0.1.0 签名包仍使用旧的本地同步入口；包含公网入口的客户端尚未分发。Windows、插件目录和 Android 官网交付延后，自定义布局暂缓。详见[开发路线](ROADMAP.md)。
+[9 月问卷](docs-public/user-feedback-2026-09.md)里，大家最想要的是电脑和手机同步。两端开发版已经可以用 6 位配对码连接，预览差异后手动同步标记和评分。同步通过 HTTPS 进行，下一步是用手机和电脑在不同网络下实测。
 
-路线的一部分依据来自 [2026 年 9 月用户问卷](docs-public/user-feedback-2026-09.md)：呼声最高的是电脑与手机同步。
+目前官网提供 Windows 3.0.0，尚未提供支持公网同步的新版 APK。Windows 3.0.0 没有同步入口，旧 Android 0.1.0 签名包只支持本地联调。进展见[开发路线](ROADMAP.md)。
 
 ## 参与
 
@@ -45,7 +40,7 @@
 
 ### 从源码构建
 
-默认桌面入口是 `AniMeido.Desktop`，使用 Uno Skia 的 Win32 宿主。界面库为 `Plugins/AniMeido.Plugin.Base.Desktop`，Windows 截图和通知由 `AniMeido.Platform.Windows` 适配。在 Windows 上使用独立数据目录启动：
+Windows 桌面用 `AniMeido.Desktop` 启动（Uno Skia，Win32 宿主）。页面和控件在 `Plugins/AniMeido.Plugin.Base.Desktop`，截图与通知由 `AniMeido.Platform.Windows` 适配。调试时请指定独立数据目录，避免改动日常使用的追番记录：
 
 ```powershell
 dotnet build AniMeido.slnx -c Release

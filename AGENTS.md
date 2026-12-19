@@ -1,13 +1,13 @@
 ﻿# 代理说明
 
-AniMeido 是本地优先的个人追番管理应用：Windows x64 桌面程序，.NET 10、C# 14、Uno Skia（Win32 宿主），SDK 版本由 `global.json` 固定。业务集中在必需的 Base 插件里；可选插件在独立进程中运行。在线播放器暂时停用，源码保留。界面目前只有中文。
+AniMeido 是本地优先的个人追番管理应用，使用 .NET 10、C# 14 和 Uno Skia。Windows x64 桌面端使用 Win32 宿主，必需的 Base 插件在进程内运行，可选插件在独立进程运行。Android 客户端单独构建，复用 Base.Core，不加载桌面插件。在线播放器暂时停用，源码保留。界面目前只有中文。
 
 ## 构建系统
 
 使用 .NET SDK（`dotnet` CLI）。关键文件：
-- `AniMeido.slnx` — 完整解决方案
-- `global.json` — 固定 .NET SDK 版本
-- `Directory.Build.props` — 所有项目共用的可空性、分析器、x64 平台和产品版本 `AniMeidoVersion`
+- `AniMeido.slnx` — Windows 解决方案，不含 `AniMeido.Mobile` 和 `Tools/PersonalSync`
+- `global.json` — 固定 Uno.Sdk；.NET SDK 从 10.0.100 起按 `latestFeature` 选择 10.0 正式版
+- `Directory.Build.props` — 共用的可空性、分析器、默认 x64 平台和桌面产品版本 `AniMeidoVersion`；Android 使用 AnyCPU 和独立版本号
 - `Directory.Packages.props` — 中央包管理：NuGet 版本只写在这里，csproj 里的 `PackageReference` 不写版本
 
 完整解决方案和桌面相关项目（含 `AniMeido.Tests`）只能在 Windows 上构建和测试。纯 `net10.0` 的业务核心 `AniMeido.Plugin.Base.Core` 及其测试 `AniMeido.Plugin.Base.Core.Tests` 可以在其他平台单独构建和测试。
@@ -18,7 +18,7 @@ AniMeido 是本地优先的个人追番管理应用：Windows x64 桌面程序�
 # 构建
 dotnet build AniMeido.slnx
 
-# 运行全部测试
+# 运行 Windows 解决方案内的测试
 dotnet test AniMeido.slnx
 
 # 运行某个测试项目
@@ -41,9 +41,11 @@ dotnet build AniMeido.slnx   # 不能有新警告
 dotnet test AniMeido.slnx
 ```
 
-手动试改动时一定设置 `ANIMEIDO_DATA_ROOT`。不设置时，应用直接使用真实的 `%APPDATA%\AniMeido`，启动时还会就地升级数据库结构，可能改掉你自己的追番记录。
+手动试桌面改动时一定设置 `ANIMEIDO_DATA_ROOT`。不设置时，应用直接使用真实的 `%APPDATA%\AniMeido`，启动时还会就地升级数据库结构，可能改掉你自己的追番记录。
 
-CI（`.github/workflows/ci.yml`）在 `windows-latest` 上做 Release 构建并运行全部测试；另在 `ubuntu-latest` 上运行业务核心测试，并用 CA1416 检查业务核心没有调用平台专用 API。
+Android 使用应用私有目录。即使设置了独立数据根，设备同步默认仍连接公网。需要本地联调时，按 [Tools](Tools/README.md#双端个人同步本地联调) 配置两端。
+
+CI（`.github/workflows/ci.yml`）在 `windows-latest` 上做 Release 构建并运行解决方案测试；在 `ubuntu-latest` 上运行核心测试、官网版本交接测试和发布工具定向测试，并用 CA1416 检查业务核心的平台兼容性。
 
 ## 边界
 
@@ -70,6 +72,8 @@ CI（`.github/workflows/ci.yml`）在 `windows-latest` 上做 Release 构建并�
 
 ```
 AniMeido.Desktop/                   # 默认 Uno 桌面外壳
+AniMeido.Mobile/                    # 独立 Uno Android 客户端，构建见 README
+AniMeido.Platform.Windows/          # Windows 截图和通知适配
 AniMeido.Contracts/                 # 跨边界的共享模型与能力契约（纯 net10.0）
 AniMeido.PluginProtocol/            # 插件清单与 JSON 管道 RPC 协议
 AniMeido.PluginHost/                # 可选插件的独立宿主进程
@@ -77,22 +81,28 @@ AniMeido.Updates/                   # 应用更新核心：验签、下载、安
 AniMeido.Launcher/                  # Native AOT 启动器：选择版本、失败回退
 Plugins/AniMeido.Plugin.Base.Desktop/ # 默认 Uno 业务界面
 Plugins/AniMeido.Plugin.Base.Core/  # Base 的业务核心（纯 net10.0）：番剧资料、追番、计划、档案、推荐、个人数据库
+Plugins/AniMeido.Plugin.Bangumi/    # 可选外站账号插件，不随基础版预装
 Plugins/AniMeido.Plugin.Player/     # 已下线播放器保留的源码，由 Player.Desktop 工程编译
 Plugins/AniMeido.Plugin.AI/         # 实验源码，未启用
 Shared/                             # 多个项目链接的共享源码，如数据目录 AppDataRoots
 AniMeido.Tests/                     # 应用与插件测试（Windows 专用）
+AniMeido.Desktop.Tests/             # Uno 桌面外壳与界面测试
+AniMeido.Plugin.Bangumi.Tests/      # 账号插件与中转测试
 AniMeido.Plugin.Base.Core.Tests/    # 业务核心测试（不依赖 Windows）
 AniMeido.PluginProtocol.Tests/      # 插件协议测试
 AniMeido.Updates.Tests/             # 更新核心测试
 Installer/                          # Inno Setup 安装脚本
 Tools/                              # 更新签名工具，打包、发布与开发安装脚本
+Tools/BangumiRelay/                 # Bangumi 授权中转与出站 Worker
+Tools/PersonalSync/                 # 设备同步服务，独立构建和部署
+Tools/feedback/                     # 独立的反馈接收端
 docs-public/                        # 公开文档，如数据与隐私说明
 ```
 
 ## 关键约定
 
 - 业务功能写在 Base 插件里：业务逻辑和存储放 `Base.Core`，不引用 WinUI 和 Windows API；`Base.Desktop` 放页面、视图模型和插件装配。App 只负责窗口、导航和设置这类外壳功能。
-- App 只引用 Base。可选插件在 PluginHost 进程里运行、经插件协议通信，App 不直接引用它们；宿主提供给插件的接口保持窄，不暴露具体服务或 SQLite 连接。
+- 在业务插件中，桌面 App 只直接引用 Base。可选插件在 PluginHost 进程里运行、经插件协议通信，App 不直接引用它们；宿主提供给插件的接口保持窄，不暴露具体服务或 SQLite 连接。
 - Contracts 只放跨边界的稳定契约；只在一个插件里用到的接口和服务留在插件内。
 - 基础功能不能依赖 Player；不要启用 AI 插件。
 - 修改应用访问的网络地址或上传的内容时，同步更新 [数据与隐私](docs-public/data-and-privacy.md)。
