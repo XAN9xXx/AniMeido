@@ -18,10 +18,11 @@
 
 ## 提交代码
 
-1. 小修复可以直接提 PR。新功能或跨模块的改动，请先开 Issue 讨论范围。
+1. 小修复可以直接提 PR。新功能或跨模块改动，请先开 Issue 讨论范围。
 2. 业务逻辑与存储写在 `Plugins/AniMeido.Plugin.Base.Core`；Uno 页面写在 `Plugins/AniMeido.Plugin.Base.Desktop`。桌面外壳 `AniMeido.Desktop` 负责窗口、导航、应用设置和插件宿主。
-3. 如果改动涉及插件协议、数据库结构或 Contracts，请在 PR 里说明兼容性和数据迁移的影响。
-4. PR 描述写清楚：改了什么、为什么改、你实际测试了哪些场景。
+3. 改动涉及插件协议、数据库结构或 Contracts 时，请在 PR 里说明兼容性和数据迁移影响。
+4. 改动应用访问的网络地址或上传内容时，请同步更新 [数据与隐私](docs-public/data-and-privacy.md)。
+5. PR 描述请写清：改了什么、为什么改、实际测试了哪些场景。
 
 ### 构建与测试
 
