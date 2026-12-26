@@ -1,4 +1,5 @@
 ﻿using AniMeido.App.Controls;
+using AniMeido.Contracts.Models;
 using AniMeido.App.Services;
 using AniMeido.App.Themes;
 using AniMeido.App.Views;
@@ -19,6 +20,376 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopAcceptanceInputTests
 {
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10, "DesktopUnderlinedSectionTabStyle")]
+    [InlineData(DesktopVisualStyle.Fluent11, "DesktopFilledSectionTabStyle")]
+    public Task WindowsSectionHoverUsesTheSameMotionPreference(DesktopVisualStyle visual, string style)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        {
+            var resources = Application.Current.Resources;
+            var previous = resources["DesktopMotionEnabled"];
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 4, 4);
+            var item = new ToggleButton { Style = (Style)resources[style], Content = "新番", Width = 130, Height = 48,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            try
+            {
+                resources["DesktopMotionEnabled"] = false;
+                root.Children.Add(item);
+                await WaitForAsync(() => item.IsLoaded && item.ActualWidth > 0);
+                var surface = Find<ContentPresenter>(item, "ContentPresenter");
+                mouse.MoveTo(item);
+                Assert.Null(surface.BackgroundTransition);
+                Assert.Same(resources["DesktopButtonHoverBrush"], surface.Background);
+                mouse.MoveTo(root, 4, 4);
+                resources["DesktopMotionEnabled"] = true;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+                mouse.MoveTo(item);
+                Assert.NotNull(surface.BackgroundTransition);
+            }
+            finally
+            {
+                root.Children.Remove(item);
+                resources["DesktopMotionEnabled"] = previous;
+            }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper, false)]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, false)]
+    [InlineData(DesktopVisualStyle.Fluent11, true)]
+    public Task FirstCardHoverBlendsBothWaysAndStopsWithSystemMotion(DesktopVisualStyle visual, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            var resources = Application.Current.Resources;
+            var previous = resources["DesktopMotionEnabled"];
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 8, 8);
+            var button = new Button { Style = (Style)resources["DesktopCardButtonStyle"], Width = 180, Height = 64,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            try
+            {
+                resources["DesktopMotionEnabled"] = true;
+                root.Children.Add(button);
+                await WaitForAsync(() => button.IsLoaded && button.ActualWidth > 0);
+                var surface = Find<ContentPresenter>(button, "Surface");
+                Assert.Null(surface.BackgroundTransition);
+                var normal = await ReadBlueAsync();
+                var hover = ((SolidColorBrush)resources["DesktopCardHoverBrush"]).Color.B;
+                Assert.NotEqual(normal, hover);
+                mouse.MoveTo(button);
+                await Task.Delay(48);
+                var middle = await ReadBlueAsync();
+                Assert.InRange((int)middle, Math.Min(normal, hover) + 1, Math.Max(normal, hover) - 1);
+                mouse.MoveTo(root, 8, 8);
+                Assert.InRange(Math.Abs(await ReadBlueAsync() - middle), 0, 2);
+                await Task.Delay(155);
+                Assert.Equal(normal, await ReadBlueAsync());
+
+                mouse.MoveTo(button);
+                await Task.Delay(45);
+                resources["DesktopMotionEnabled"] = false;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+                Assert.Null(surface.BackgroundTransition);
+                Assert.Equal(hover, await ReadBlueAsync());
+                await Task.Delay(24);
+                mouse.MoveTo(root, 8, 8);
+                Assert.Equal(normal, await ReadBlueAsync());
+
+                async Task<byte> ReadBlueAsync()
+                {
+                    var image = new RenderTargetBitmap();
+                    await image.RenderAsync(button);
+                    var pixels = (await image.GetPixelsAsync()).ToArray();
+                    return pixels[4 * (image.PixelWidth * (image.PixelHeight / 2) + image.PixelWidth / 2)];
+                }
+            }
+            finally
+            {
+                root.Children.Remove(button);
+                resources["DesktopMotionEnabled"] = previous;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+            }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper, false)]
+    [InlineData(DesktopVisualStyle.Fluent10, true)]
+    [InlineData(DesktopVisualStyle.Fluent11, false)]
+    public Task CalendarActionsReturnFromTheirCurrentOpacityAndStopOnReuse(DesktopVisualStyle visual, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            var resources = Application.Current.Resources;
+            var previous = resources["DesktopMotionEnabled"];
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 8, 8);
+            var card = new AnimeCard { Anime = DesktopTodayRecommendationPageTests.Item(1) with { Score = 9 }, ShowQuickActions = true,
+                TrackingStatus = AniMeido.Contracts.Models.AnimeTrackingStatus.Watching,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            try
+            {
+                resources["DesktopMotionEnabled"] = true;
+                root.Children.Add(card);
+                await UnoVisualEvidence.WaitForAsync(() => card.IsLoaded);
+                root.UpdateLayout();
+                var panel = (Grid)card.FindName("QuickActions");
+                var score = (Border)card.FindName("ScoreBadge");
+                var action = (Button)card.FindName("FollowActionButton");
+                Assert.Equal(Visibility.Collapsed, panel.Visibility);
+                mouse.MoveTo(card, 80, 28);
+                await Task.Delay(64);
+                Assert.Equal(Visibility.Visible, panel.Visibility);
+                var middle = panel.Opacity;
+                Assert.InRange(middle, .001, .999);
+                Assert.InRange(score.Opacity, .001, .999);
+                mouse.MoveTo(root, 8, 8);
+                Assert.Equal(middle, panel.Opacity);
+                Assert.False(panel.IsHitTestVisible);
+                Assert.False(action.IsTabStop);
+                mouse.MoveTo(card, 80, 28);
+                Assert.Equal(middle, panel.Opacity);
+                Assert.False(panel.IsHitTestVisible);
+                Assert.False(action.IsTabStop);
+                await UnoVisualEvidence.WaitForAsync(() => panel.Opacity == 1);
+                Assert.True(panel.IsHitTestVisible);
+                Assert.True(action.IsTabStop);
+                root.UpdateLayout();
+                var watch = (Button)card.FindName("WatchActionButton");
+                Assert.Equal("追番中 ✓", watch.Content);
+                Assert.Equal(action.ActualHeight, watch.ActualHeight);
+                Assert.True(watch.ActualHeight >= 32);
+                Assert.Equal(Visibility.Collapsed, score.Visibility);
+                mouse.MoveTo(root, 8, 8);
+                Assert.Equal(Visibility.Visible, score.Visibility);
+                Assert.Equal(0, score.Opacity);
+                await UnoVisualEvidence.WaitForAsync(() => panel.Visibility == Visibility.Collapsed);
+                Assert.Equal(1, score.Opacity);
+
+                mouse.MoveTo(card, 80, 28);
+                await Task.Delay(40);
+                card.Anime = DesktopTodayRecommendationPageTests.Item(2) with { Score = 8 };
+                Assert.Equal(Visibility.Collapsed, panel.Visibility);
+                Assert.False(panel.IsHitTestVisible);
+                Assert.False(action.IsTabStop);
+                Assert.Equal(1, score.Opacity);
+                mouse.MoveTo(root, 8, 8);
+                mouse.MoveTo(card, 80, 28);
+                resources["DesktopMotionEnabled"] = false;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+                Assert.Equal(1, panel.Opacity);
+                Assert.True(action.IsTabStop);
+                Assert.False(panel.IsHitTestVisible);
+                await UnoVisualEvidence.WaitForAsync(() => panel.IsHitTestVisible);
+                mouse.MoveTo(root, 8, 8);
+                Assert.Equal(Visibility.Collapsed, panel.Visibility);
+                Assert.Equal(1, score.Opacity);
+            }
+            finally
+            {
+                root.Children.Remove(card);
+                resources["DesktopMotionEnabled"] = previous;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+            }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper, false)]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, false)]
+    [InlineData(DesktopVisualStyle.Fluent10, true)]
+    [InlineData(DesktopVisualStyle.Fluent11, false)]
+    [InlineData(DesktopVisualStyle.Fluent11, true)]
+    public Task CalendarPosterClicksStillOpenDetailsUntilTheActionsAreReady(DesktopVisualStyle visual, bool hold)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        {
+            var resources = Application.Current.Resources;
+            var previous = resources["DesktopMotionEnabled"];
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 8, 8);
+            using var cover = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252);
+            var card = new AnimeCard
+            {
+                Anime = DesktopTodayRecommendationPageTests.Item(cover.Id) with { Score = 9, CoverURL = cover.Url }, ShowQuickActions = true,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            var opened = new List<int>();
+            var actions = new List<AnimeTrackingStatus>();
+            card.CardClicked += (_, e) => opened.Add(e.Anime.ID);
+            card.TrackingActionRequested += (_, e) => actions.Add(e.Status);
+            try
+            {
+                resources["DesktopMotionEnabled"] = true;
+                root.Children.Add(card);
+                await UnoVisualEvidence.WaitForAsync(() => card.IsLoaded);
+                var panel = (Grid)card.FindName("QuickActions");
+                var score = (Border)card.FindName("ScoreBadge");
+                var watch = (Button)card.FindName("WatchActionButton");
+                var follow = (Button)card.FindName("FollowActionButton");
+                mouse.MoveTo(card, 80, 28);
+                root.UpdateLayout();
+                Assert.Equal(0, panel.Opacity);
+                Assert.True(watch.ActualHeight > 0 && score.ActualHeight > 0);
+                if (hold)
+                    await UnoVisualEvidence.WaitForAsync(() => panel.Opacity is > 0 and < 1);
+                // 评分上方是“关注”，左侧同一高度是“追番”。按下后等操作条完全显示再松手也属于卡片。
+                mouse.MoveTo(hold ? watch : score);
+                mouse.Press();
+                try
+                {
+                    if (hold) await UnoVisualEvidence.WaitForAsync(() => panel.Opacity == 1);
+                }
+                finally { mouse.Release(); }
+                Assert.Empty(actions);
+                Assert.Equal(cover.Id, Assert.Single(opened));
+
+                await UnoVisualEvidence.WaitForAsync(() => panel.Opacity == 1);
+                mouse.Click(watch);
+                mouse.Click(follow);
+                Assert.Equal([AnimeTrackingStatus.Watching, AnimeTrackingStatus.Following], actions);
+                Assert.Single(opened);
+
+                mouse.MoveTo(root, 8, 8);
+                await UnoVisualEvidence.WaitForAsync(() => panel.Visibility == Visibility.Collapsed);
+                Assert.True(card.Focus(FocusState.Keyboard));
+                await UnoVisualEvidence.WaitForAsync(() => panel.Opacity == 1);
+                mouse.Key(Windows.System.VirtualKey.Enter);
+                Assert.Equal(2, opened.Count);
+                mouse.Key(Windows.System.VirtualKey.Tab);
+                Assert.Same(watch, Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot!));
+                mouse.Key(Windows.System.VirtualKey.Space);
+                Assert.Equal([AnimeTrackingStatus.Watching, AnimeTrackingStatus.Following, AnimeTrackingStatus.Watching], actions);
+                Assert.Equal(2, opened.Count);
+            }
+            finally
+            {
+                root.Children.Remove(card);
+                resources["DesktopMotionEnabled"] = previous;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+            }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper)]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    public Task CalendarStaticActionsCannotTakeThePressThatRevealsThem(DesktopVisualStyle visual)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        {
+            var resources = Application.Current.Resources;
+            var previous = resources["DesktopMotionEnabled"];
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 8, 8);
+            using var replacement = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252);
+            var card = new AnimeCard
+            {
+                Anime = DesktopTodayRecommendationPageTests.Item(1) with { Score = 9 }, ShowQuickActions = true,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            var opened = new List<int>();
+            var actions = new List<AnimeTrackingStatus>();
+            card.CardClicked += (_, e) => opened.Add(e.Anime.ID);
+            card.TrackingActionRequested += (_, e) => actions.Add(e.Status);
+            try
+            {
+                resources["DesktopMotionEnabled"] = false;
+                root.Children.Add(card);
+                await UnoVisualEvidence.WaitForAsync(() => card.IsLoaded && card.ActualWidth > 0);
+                var panel = (Grid)card.FindName("QuickActions");
+                var score = (Border)card.FindName("ScoreBadge");
+                var follow = (Button)card.FindName("FollowActionButton");
+
+                // 先悬停过一次，让“关注”按钮已经量出尺寸。再经过评分的同一输入轮按下。
+                mouse.MoveTo(card, 80, 28);
+                var hitBeforePaint = true;
+                await TwoFramesAsync(() => hitBeforePaint = panel.IsHitTestVisible);
+                Assert.False(hitBeforePaint);
+                Assert.True(panel.IsHitTestVisible && follow.ActualHeight > 0);
+                foreach (var hold in new[] { false, true })
+                {
+                    mouse.MoveTo(root, 8, 8);
+                    root.UpdateLayout();
+                    Assert.Equal(Visibility.Visible, score.Visibility);
+                    Assert.Equal(Visibility.Collapsed, panel.Visibility);
+                    mouse.MoveTo(score);
+                    Assert.Equal(1, panel.Opacity);
+                    Assert.True(follow.IsTabStop);
+                    mouse.Press();
+                    var pressed = follow.IsPressed;
+                    try
+                    {
+                        if (hold) await TwoFramesAsync();
+                    }
+                    finally { mouse.Release(); }
+                    Assert.Empty(actions);
+                    Assert.False(pressed);
+                    Assert.Equal(hold ? 2 : 1, opened.Count);
+                    await UnoVisualEvidence.WaitForAsync(() => panel.IsHitTestVisible);
+                }
+
+                resources["DesktopMotionEnabled"] = true;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+                resources["DesktopMotionEnabled"] = false;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+                Assert.True(panel.IsHitTestVisible);
+                mouse.Click(follow);
+                Assert.Equal([AnimeTrackingStatus.Following], actions);
+                Assert.Equal([1, 1], opened);
+
+                mouse.MoveTo(root, 8, 8);
+                mouse.MoveTo(card, 80, 28);
+                card.Anime = DesktopTodayRecommendationPageTests.Item(replacement.Id) with { Score = 8, CoverURL = replacement.Url };
+                await TwoFramesAsync();
+                Assert.False(panel.IsHitTestVisible);
+                Assert.False(follow.IsTabStop);
+                mouse.MoveTo(root, 8, 8);
+                mouse.MoveTo(card, 80, 28);
+                mouse.MoveTo(root, 8, 8);
+                await TwoFramesAsync();
+                Assert.Equal(Visibility.Collapsed, panel.Visibility);
+                Assert.False(panel.IsHitTestVisible);
+                mouse.MoveTo(card, 80, 28);
+                root.Children.Remove(card);
+                await TwoFramesAsync();
+                Assert.False(panel.IsHitTestVisible);
+                Assert.False(follow.IsTabStop);
+
+                mouse.MoveTo(root, 8, 8);
+                root.Children.Add(card);
+                await UnoVisualEvidence.WaitForAsync(() => card.IsLoaded &&
+                    ((Image)card.FindName("CoverImage")).Source is BitmapImage { PixelWidth: > 0 });
+                Assert.True(card.Focus(FocusState.Keyboard));
+                mouse.MoveTo(card, 80, 28);
+                root.UpdateLayout();
+                Assert.False(panel.IsHitTestVisible);
+                Assert.True(follow.IsTabStop);
+                mouse.Key(Windows.System.VirtualKey.Tab);
+                Assert.Same(card.FindName("WatchActionButton"), Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot!));
+                mouse.Key(Windows.System.VirtualKey.Space);
+                Assert.Equal([AnimeTrackingStatus.Following, AnimeTrackingStatus.Watching], actions);
+            }
+            finally
+            {
+                root.Children.Remove(card);
+                resources["DesktopMotionEnabled"] = previous;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+            }
+
+            static async Task TwoFramesAsync(Action? first = null)
+            {
+                var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var frames = 0;
+                void OnFrame(object? sender, object args)
+                {
+                    if (++frames == 1) first?.Invoke();
+                    else ready.TrySetResult();
+                }
+                CompositionTarget.Rendering += OnFrame;
+                try { await ready.Task.WaitAsync(TimeSpan.FromSeconds(3)); }
+                finally { CompositionTarget.Rendering -= OnFrame; }
+            }
+        });
+
     [Fact]
     public Task PaperButtonsOnANewPageStartAtRestAndStillRespondToMouseAndKeyboard()
         => UnoHeadlessTestHost.RunAsync(async root =>

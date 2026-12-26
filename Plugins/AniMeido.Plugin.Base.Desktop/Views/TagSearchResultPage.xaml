@@ -82,7 +82,8 @@
                 </GridView.ItemContainerStyle>
                 <GridView.ItemTemplate>
                     <DataTemplate>
-                        <controls:AnimeCard Anime="{Binding}" DisplayMode="Poster" ShowQuickActions="False" CardClicked="OnAnimeCardClicked"/>
+                        <controls:AnimeCard Anime="{Binding}" DisplayMode="Poster" ShowQuickActions="False"
+                                            Loading="OnPosterLoading" CardClicked="OnAnimeCardClicked"/>
                     </DataTemplate>
                 </GridView.ItemTemplate>
                 <GridView.Footer>

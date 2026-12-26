@@ -14,18 +14,19 @@
         <!-- 形态筛选标签：带本季数量，选中时为强调色 -->
         <DataTemplate x:Key="FormatChipTemplate" x:DataType="vm:DesktopCatalogFormatChip">
             <ToggleButton Tag="{x:Bind Chip, Mode=OneWay}"
+                          Style="{StaticResource DesktopUnderlinedSectionTabStyle}"
                           IsChecked="{x:Bind Chip.IsSelected, Mode=OneWay}"
                           IsEnabled="{x:Bind CanSelect, Mode=OneWay}"
                           Click="OnFormatChipClick"
                           CornerRadius="{ThemeResource ControlCornerRadius}"
-                          Padding="9,4"
+                          Padding="12,4,4,4"
                           AutomationProperties.Name="{x:Bind Chip.Label}">
-                <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="4">
+                <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="6">
                     <TextBlock Text="{x:Bind Chip.Label}"/>
-                    <TextBlock Grid.Column="1" Style="{StaticResource DesktopDataTextStyle}"
-                               Text="{x:Bind Chip.Count, Mode=OneWay}" Opacity="0.7" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                    <TextBlock Grid.Column="1" FontSize="{ThemeResource DesktopDataTextSize}"
+                               Text="{x:Bind Chip.Count, Mode=OneWay}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
                     <!-- 用同字号的数字占位，换季时计数位数变化也不推挤后面的按钮。 -->
-                    <TextBlock Grid.Column="1" Style="{StaticResource DesktopDataTextStyle}" Text="8888" Opacity="0"
+                    <TextBlock Grid.Column="1" FontSize="{ThemeResource DesktopDataTextSize}" Text="8888" Opacity="0"
                                IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
                 </Grid>
             </ToggleButton>
@@ -44,7 +45,7 @@
                                 ShowSeasonDate="True"
                                 Loading="OnCatalogCardLoading" Unloaded="OnCatalogCardUnloaded"
                                 CardClicked="OnAnimeCardClicked"
-                                VerticalAlignment="Top" Margin="0,0,16,20"/>
+                                VerticalAlignment="Top" Margin="0,0,0,20"/>
         </DataTemplate>
         <DataTemplate x:Key="DesktopDetailedTemplate" x:DataType="vm:PastSeasonEntry">
             <controls:AnimeCard Anime="{Binding Anime, Mode=OneWay}"
@@ -69,7 +70,7 @@
         <DataTemplate x:Key="DesktopPosterRowTemplate" x:DataType="vm:DesktopCatalogPosterRow">
             <ItemsControl ItemsSource="{x:Bind Entries}" MinHeight="{x:Bind MinimumHeight, Mode=OneWay}">
                 <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="16"/></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -96,17 +97,73 @@
             <KeyboardAccelerator Key="F5" Invoked="OnRefreshInvoked"/>
         </Grid.KeyboardAccelerators>
 
-        <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}" Margin="0,0,0,24">
-            <StackPanel Orientation="Horizontal" Spacing="14">
-                <TextBlock Text="番剧库" Style="{StaticResource AniMeidoPageTitleStyle}"/>
-                <TextBlock x:Name="SeasonSummary"
-                           Style="{StaticResource AniMeidoPageSubtitleStyle}"
-                           VerticalAlignment="Bottom"
-                           Margin="0,0,0,4"/>
-                <TextBlock x:Name="SeasonSwitchHint" Text="正在切换季度…" Visibility="Collapsed"
-                           Style="{StaticResource AniMeidoPageSubtitleStyle}" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="0,0,0,16">
+            <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}" SizeChanged="OnHeadingSizeChanged">
+                <StackPanel x:Name="HeadingText" Orientation="Horizontal" Spacing="14">
+                    <TextBlock Text="番剧库" Style="{StaticResource AniMeidoPageTitleStyle}"/>
+                    <TextBlock x:Name="SeasonSummary" Style="{StaticResource DesktopDataTextStyle}"
+                               VerticalAlignment="Bottom" Margin="0,0,0,4" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </ContentControl>
+            <!-- 季度切换器：左右逐季翻，点中间选年份与季度 -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Button x:Name="PrevSeasonButton"
+                        Click="OnPrevSeasonClick"
+                        Padding="8,7"
+                        AutomationProperties.Name="上一季">
+                    <FontIcon Glyph="&#xE76B;" FontSize="12"/>
+                </Button>
+                <Button x:Name="SeasonPickerButton" MinWidth="116" Padding="8,5" AutomationProperties.Name="选择季度">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock x:Name="SeasonLabel"/>
+                        <TextBlock x:Name="SeasonSwitchHint" Text="…" Visibility="Collapsed"
+                                   AutomationProperties.Name="正在切换季度"/>
+                        <controls:DesktopDisclosureChevron FontSize="10" VerticalAlignment="Center" PaperOnly="True"
+                            Flyout="{Binding Flyout, ElementName=SeasonPickerButton}"/>
+                    </StackPanel>
+                    <Button.Flyout>
+                        <Flyout x:Name="SeasonFlyout" Placement="BottomEdgeAlignedLeft" Opening="OnSeasonFlyoutOpening">
+                            <StackPanel Width="272" Spacing="12">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <Button x:Name="FlyoutPrevYearButton"
+                                            Click="OnFlyoutPrevYearClick"
+                                            Padding="8,7"
+                                            AutomationProperties.Name="上一年">
+                                        <FontIcon Glyph="&#xE76B;" FontSize="12"/>
+                                    </Button>
+                                    <NumberBox x:Name="FlyoutYearBox"
+                                               Grid.Column="1"
+                                               SpinButtonPlacementMode="Hidden"
+                                               ValidationMode="InvalidInputOverwritten"
+                                               ValueChanged="OnFlyoutYearChanged"
+                                               AutomationProperties.Name="年份"/>
+                                    <Button x:Name="FlyoutNextYearButton"
+                                            Grid.Column="2"
+                                            Click="OnFlyoutNextYearClick"
+                                            Padding="8,7"
+                                            AutomationProperties.Name="下一年">
+                                        <FontIcon Glyph="&#xE76C;" FontSize="12"/>
+                                    </Button>
+                                </Grid>
+                                <Grid x:Name="FlyoutSeasonGrid" ColumnDefinitions="*,*,*,*" ColumnSpacing="6"/>
+                                <Grid ColumnDefinitions="*,Auto">
+
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                        <Button Content="最新一季" Click="OnLatestSeasonClick"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+                <Button x:Name="NextSeasonButton"
+                        Click="OnNextSeasonClick"
+                        Padding="8,7"
+                        AutomationProperties.Name="下一季">
+                    <FontIcon Glyph="&#xE76C;" FontSize="12"/>
+                </Button>
             </StackPanel>
-        </ContentControl>
+        </Grid>
 
         <!-- 意外错误（刷新缓存失败等）；数据源失败显示在内容区 -->
         <InfoBar x:Name="ErrorInfoBar"
@@ -114,80 +171,18 @@
                  Severity="Error"
                  IsClosable="True"
                  IsOpen="False"
+                 Visibility="{x:Bind ErrorInfoBar.IsOpen, Mode=OneWay}"
                  Margin="0,0,0,12"/>
 
-        <!-- 工具栏：宽时一行；窄时季度与形态一行，其余一行（由 code-behind 按宽度切换） -->
+        <!-- 窄窗口时搜索独占一行。 -->
         <Border x:Name="Toolbar"
                 Grid.Row="2"
                 Background="Transparent" BorderThickness="0" Padding="0">
-            <Grid x:Name="ToolbarGrid" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="16">
-                <Border Grid.ColumnSpan="2" BorderBrush="{ThemeResource DesktopLineBrush}"
-                        BorderThickness="0,0,0,1" Padding="0,0,0,16">
-                <Grid x:Name="PrimaryTools" ColumnDefinitions="Auto,*" ColumnSpacing="16">
-                    <!-- 季度切换器：左右逐季翻，点中间选年份与季度 -->
-                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                        <Button x:Name="PrevSeasonButton"
-                                Click="OnPrevSeasonClick"
-                                Padding="8,7"
-                                AutomationProperties.Name="上一季">
-                            <FontIcon Glyph="&#xE76B;" FontSize="12"/>
-                        </Button>
-                        <Button x:Name="SeasonPickerButton" MinWidth="140" AutomationProperties.Name="选择季度">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock x:Name="SeasonLabel" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="SeasonMonthsLabel"
-                                           Visibility="Collapsed"
-                                           FontSize="12"
-                                           VerticalAlignment="Center"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                <controls:DesktopDisclosureChevron FontSize="10" VerticalAlignment="Center" PaperOnly="True"
-                                    Flyout="{Binding Flyout, ElementName=SeasonPickerButton}"/>
-                            </StackPanel>
-                            <Button.Flyout>
-                                <Flyout x:Name="SeasonFlyout" Placement="BottomEdgeAlignedLeft" Opening="OnSeasonFlyoutOpening">
-                                    <StackPanel Width="272" Spacing="12">
-                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                            <Button x:Name="FlyoutPrevYearButton"
-                                                    Click="OnFlyoutPrevYearClick"
-                                                    Padding="8,7"
-                                                    AutomationProperties.Name="上一年">
-                                                <FontIcon Glyph="&#xE76B;" FontSize="12"/>
-                                            </Button>
-                                            <NumberBox x:Name="FlyoutYearBox"
-                                                       Grid.Column="1"
-                                                       SpinButtonPlacementMode="Hidden"
-                                                       ValidationMode="InvalidInputOverwritten"
-                                                       ValueChanged="OnFlyoutYearChanged"
-                                                       AutomationProperties.Name="年份"/>
-                                            <Button x:Name="FlyoutNextYearButton"
-                                                    Grid.Column="2"
-                                                    Click="OnFlyoutNextYearClick"
-                                                    Padding="8,7"
-                                                    AutomationProperties.Name="下一年">
-                                                <FontIcon Glyph="&#xE76C;" FontSize="12"/>
-                                            </Button>
-                                        </Grid>
-                                        <Grid x:Name="FlyoutSeasonGrid" ColumnDefinitions="*,*,*,*" ColumnSpacing="6"/>
-                                        <Grid ColumnDefinitions="*,Auto">
-
-                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                                                <Button Content="最新一季" Click="OnLatestSeasonClick"/>
-                                            </StackPanel>
-                                        </Grid>
-                                    </StackPanel>
-                                </Flyout>
-                            </Button.Flyout>
-                        </Button>
-                        <Button x:Name="NextSeasonButton"
-                                Click="OnNextSeasonClick"
-                                Padding="8,7"
-                                AutomationProperties.Name="下一季">
-                            <FontIcon Glyph="&#xE76C;" FontSize="12"/>
-                        </Button>
-                    </StackPanel>
-
-                    <!-- 形态标签；放不下时横向滚动 -->
-                    <controls:DesktopWheelShelf Grid.Column="1"
+            <Grid x:Name="ToolbarGrid" RowDefinitions="Auto,Auto" RowSpacing="12">
+                <Border BorderBrush="{ThemeResource DesktopLineBrush}"
+                        BorderThickness="0,0,0,1" Padding="0,0,0,8">
+                    <!-- 形态标签占满工具栏。更窄的窗口仍可横向滚动。 -->
+                    <controls:DesktopWheelShelf
                                   HorizontalScrollMode="Auto"
                                   HorizontalScrollBarVisibility="Hidden"
                                   VerticalScrollMode="Disabled"
@@ -202,40 +197,33 @@
                             </ItemsControl.ItemsPanel>
                         </ItemsControl>
                     </controls:DesktopWheelShelf>
-                </Grid>
                 </Border>
 
-                <Grid x:Name="SecondaryTools" Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16">
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <ComboBox x:Name="SortComboBox" MinWidth="112" AutomationProperties.Name="排序方式"/>
-                        <Button x:Name="SortDirectionButton" Click="OnSortDirectionClick" Padding="8,7">
-                            <FontIcon x:Name="SortDirectionIcon" FontSize="14"/>
-                        </Button>
-                    </StackPanel>
-                    <ToggleSwitch x:Name="HideCompletedSwitch"
-                                  Grid.Column="1"
-                                  Header="隐藏看过"
-                                  MinWidth="0"
-                                  VerticalAlignment="Center"
-                                  Toggled="OnHideCompletedToggled">
-                        <ToggleSwitch.Resources>
-                            <x:Double x:Key="ToggleSwitchThemeMinWidth">0</x:Double>
-                        </ToggleSwitch.Resources>
-                    </ToggleSwitch>
+                <Grid x:Name="SecondaryTools" Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16"
+                      RowDefinitions="Auto,Auto" SizeChanged="OnSecondaryToolsSizeChanged">
                     <AutoSuggestBox x:Name="FilterBox"
-                                    Grid.Column="0"
-                                    MinWidth="180" MaxWidth="360" HorizontalAlignment="Stretch"
+                                    HorizontalAlignment="Left" Width="180"
                                     QueryIcon="Find"
                                     PlaceholderText="在本季中搜索"
                                     VerticalAlignment="Center"
                                     TextChanged="OnFilterTextChanged"
                                     AutomationProperties.Name="在本季中搜索"/>
-
+                    <StackPanel x:Name="CompletedFilter" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock Text="隐藏看过" VerticalAlignment="Center" Style="{StaticResource DesktopControlTextStyle}"/>
+                        <ToggleSwitch x:Name="HideCompletedSwitch" AutomationProperties.Name="隐藏看过"
+                                      VerticalAlignment="Center" Toggled="OnHideCompletedToggled"/>
+                    </StackPanel>
+                    <StackPanel x:Name="SortTools" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <ComboBox x:Name="SortComboBox" MinWidth="112" AutomationProperties.Name="排序方式"/>
+                        <Button x:Name="SortDirectionButton" Click="OnSortDirectionClick" Padding="8,7">
+                            <FontIcon x:Name="SortDirectionIcon" FontSize="14"/>
+                        </Button>
+                    </StackPanel>
                 </Grid>
             </Grid>
         </Border>
 
-        <Grid x:Name="SeasonBody" Grid.Row="3" Margin="0,20,0,0">
+        <Grid x:Name="SeasonBody" Grid.Row="3" Margin="0,16,0,0">
             <ScrollViewer x:Name="CatalogScroller" Padding="0,0,0,24"
                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           HorizontalScrollMode="Disabled" SizeChanged="OnCatalogSizeChanged"
@@ -249,6 +237,7 @@
             <ItemsRepeater x:Name="SkeletonRepeater" Visibility="Collapsed" IsHitTestVisible="False">
                 <ItemsRepeater.Layout>
                     <UniformGridLayout x:Name="SkeletonLayout"
+                                       ItemsStretch="Fill"
                                        MinItemWidth="166"
                                        MinItemHeight="290"
                                        MinColumnSpacing="0"
@@ -256,7 +245,7 @@
                 </ItemsRepeater.Layout>
                 <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="x:Int32">
-                        <Grid Margin="6,6,10,14" RowDefinitions="*,Auto" RowSpacing="10">
+                        <Grid Margin="0,0,0,20" RowDefinitions="*,Auto" RowSpacing="10">
                             <Border CornerRadius="{ThemeResource ControlCornerRadius}" Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}"/>
                             <StackPanel Grid.Row="1" Spacing="6" Padding="4,0">
                                 <Border Height="12" CornerRadius="4" Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}"/>

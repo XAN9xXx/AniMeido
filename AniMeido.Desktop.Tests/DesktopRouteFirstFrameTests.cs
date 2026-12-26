@@ -29,6 +29,68 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10, false, false)]
+    [InlineData(DesktopVisualStyle.Fluent11, false, true)]
+    [InlineData(DesktopVisualStyle.Paper, true, false)]
+    [InlineData(DesktopVisualStyle.Paper, true, true)]
+    public Task PosterHoverReversesAndRecycledCardsDoNotInheritIt(DesktopVisualStyle visual, bool dark, bool detailed)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            var resources = Application.Current.Resources;
+            var motion = resources["DesktopMotionEnabled"];
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 4, 4);
+            root.Background = (Brush)resources["DesktopPageBrush"];
+            var card = new AnimeCard
+            {
+                Width = detailed ? 520 : 172, VerticalAlignment = VerticalAlignment.Center,
+                DisplayMode = detailed ? AnimeCardDisplayMode.Detailed : AnimeCardDisplayMode.Poster,
+                Anime = new Anime(1, "春", null, [], null, null, "", 2026, 4)
+            };
+            try
+            {
+                resources["DesktopMotionEnabled"] = true;
+                root.Children.Add(card);
+                await WaitAsync(() => card.IsLoaded && card.ActualWidth > 0);
+                var surface = Find<Border>(card, "CardSurface");
+                Assert.Null(surface.BackgroundTransition);
+                var normal = await BlueAsync();
+                var hover = ((SolidColorBrush)resources["DesktopCardHoverBrush"]).Color.B;
+                mouse.MoveTo(card, 50, 50);
+                await Task.Delay(50);
+                var middle = await BlueAsync();
+                Assert.InRange((int)middle, Math.Min(normal, hover) + 1, Math.Max(normal, hover) - 1);
+                mouse.MoveTo(root, 4, 4);
+                Assert.InRange(Math.Abs(await BlueAsync() - middle), 0, 2);
+                card.Anime = card.Anime with { ID = 2, Title = "夏" };
+                Assert.Null(surface.BackgroundTransition);
+                Assert.Equal(normal, await BlueAsync());
+                await Task.Delay(30);
+                mouse.MoveTo(card, 40, 60);
+                await Task.Delay(55);
+                var again = await BlueAsync();
+                mouse.MoveTo(root, 4, 4);
+                Assert.InRange(Math.Abs(await BlueAsync() - again), 0, 2);
+                await Task.Delay(150);
+                Assert.Equal(normal, await BlueAsync());
+                resources["DesktopMotionEnabled"] = false;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+                await Task.Delay(24);
+                mouse.MoveTo(card, 50, 50);
+                Assert.Equal(hover, await BlueAsync());
+                mouse.MoveTo(root, 4, 4);
+                Assert.Equal(normal, await BlueAsync());
+            }
+            finally
+            {
+                root.Children.Remove(card);
+                resources["DesktopMotionEnabled"] = motion;
+            }
+
+            async Task<byte> BlueAsync() => (await ReadCardPixelsAsync(root, card, detailed)).Surface.B;
+        });
+
     [Fact]
     public Task PaperSidebarCalendarDoesNotFlashASecondBackgroundWhileLoading()
         => RunRouteAsync(typeof(CurrentSeasonPage), true, async (host, source) =>

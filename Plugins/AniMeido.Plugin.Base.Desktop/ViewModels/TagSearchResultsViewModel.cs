@@ -89,6 +89,7 @@ public sealed partial class TagSearchResultsViewModel : ObservableObject
 
     public Task InitializeAsync(string tag, int fromYear, int toYear)
     {
+        ClearPage();
         _tag = tag;
         IncludeLowVotes = false;
         _sort = "rank";
@@ -143,6 +144,7 @@ public sealed partial class TagSearchResultsViewModel : ObservableObject
         var cancellation = _searchCancellation;
         _searchCancellation = null;
         _inflight = null;
+        if (IsLoading) ClearPage();
         IsLoading = false;
         // 请求自己在 finally 中释放 CTS；离页只作废所有权并发出取消。
         cancellation?.Cancel();
@@ -179,12 +181,15 @@ public sealed partial class TagSearchResultsViewModel : ObservableObject
         if (_tag is null)
             return;
 
+        // Cancel 可能同步跑完旧请求的 finally；先作废它，不能让它清掉仍在展示的一页。
+        var version = ++_searchVersion;
         _searchCancellation?.Cancel();
         var cancellation = new CancellationTokenSource();
         _searchCancellation = cancellation;
         var token = cancellation.Token;
-        var version = ++_searchVersion;
-        ClearResults();
+        // 页内重查先作废旧查询，避免排序和屏蔽状态刷新重新发布旧数据。
+        // 正在显示的一页留到 ShowPage 一次替换，等待期间不参与交互。
+        ResetQuery();
         IsLoading = true;
 
         try
@@ -225,11 +230,7 @@ public sealed partial class TagSearchResultsViewModel : ObservableObject
         {
             PublishFailure(version, $"搜索结果解析失败：{ex.Message}", ex);
         }
-        catch (OperationCanceledException)
-        {
-            if (version == _searchVersion)
-                HasPages = false;
-        }
+        catch (OperationCanceledException) { }
         finally
         {
             if (ReferenceEquals(_searchCancellation, cancellation))
@@ -238,6 +239,7 @@ public sealed partial class TagSearchResultsViewModel : ObservableObject
             if (version == _searchVersion)
             {
                 _inflight = null;
+                if (_rawData is null) ClearPage();
                 IsLoading = false;
             }
         }
@@ -311,16 +313,20 @@ public sealed partial class TagSearchResultsViewModel : ObservableObject
         if (exception is not MetadataServiceException { IsRateLimited: true })
             _logger.LogError(exception, "Tag result query failed for years {FromYear} to {ToYear}.", _fromYear, _toYear);
         _resumeNeedsReload = true;
-        ClearResults();
+        ResetQuery();
         ResultText = message;
     }
 
-    private void ClearResults()
+    private void ResetQuery()
     {
         _rawData = null;
         _allData = null;
         OnPropertyChanged(nameof(TotalCount));
         OnPropertyChanged(nameof(CanGoNext));
+    }
+
+    private void ClearPage()
+    {
         Items.Clear();
         HasPages = false;
     }

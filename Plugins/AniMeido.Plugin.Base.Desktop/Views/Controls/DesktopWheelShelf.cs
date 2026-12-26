@@ -1,4 +1,6 @@
-﻿using System.Runtime.CompilerServices;
+﻿using AniMeido.Plugin.Base.Services;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -14,7 +16,12 @@ public sealed class DesktopWheelShelf : ScrollViewer
     private static readonly ConditionalWeakTable<Page, WheelSequence> Sequences = new();
     private Page? _page;
     private WheelSequence? _sequence;
-    private double? _wheelTarget;
+    private long _scrollSample;
+    private double _scrollFrom;
+    private double _scrollTarget;
+    private double _scrollElapsed;
+    private bool _fromWheel;
+    private bool _applyingFrame;
 
     public DesktopWheelShelf()
     {
@@ -22,8 +29,10 @@ public sealed class DesktopWheelShelf : ScrollViewer
         Unloaded += OnUnloaded;
         // Uno 的 presenter 在套用模板时注册滚轮处理。先注册这一层，让改向的刻度只被处理一次。
         PointerWheelChanged += OnWheel;
-        PointerPressed += (_, _) => _wheelTarget = null;
-        ViewChanged += (_, args) => { if (!args.IsIntermediate) _wheelTarget = null; };
+        AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => StopScroll()), true);
+        AddHandler(KeyDownEvent, new KeyEventHandler(OnKeyInput), true);
+        SizeChanged += (_, args) => { if (args.NewSize.Width != args.PreviousSize.Width) StopScroll(); };
+        ViewChanged += (_, _) => { if (!_applyingFrame) StopScroll(); };
     }
 
     private void OnLoaded(object sender, RoutedEventArgs args)
@@ -42,7 +51,7 @@ public sealed class DesktopWheelShelf : ScrollViewer
 
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
-        _wheelTarget = null;
+        StopScroll();
         if (_page is not { } page || _sequence is not { } sequence) return;
         _page = null;
         _sequence = null;
@@ -55,28 +64,89 @@ public sealed class DesktopWheelShelf : ScrollViewer
     private void OnWheel(object sender, PointerRoutedEventArgs args)
     {
         var point = ReadPlainVerticalWheel(args);
-        if (point is null)
-        {
-            _wheelTarget = null;
-            return;
-        }
+        if (!_fromWheel || point is null) StopScroll();
+        if (point is null) return;
         if (_sequence is not { } sequence || HorizontalScrollMode == ScrollMode.Disabled
             || HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled || ScrollableWidth <= 0
             || !IsShelfInput(args.OriginalSource as DependencyObject)
             || !sequence.ContinuesOn(this, point.Timestamp))
             return;
 
-        // 公众偏移量是已经滚到的位置。连续刻度和边缘判断用尚未完成的目标。
-        var from = Math.Clamp(_wheelTarget ?? HorizontalOffset, 0, ScrollableWidth);
+        // 连续刻度和边缘判断用滚轮尚未完成的目标；接管翻页时从已显示的位置开始。
+        var from = Math.Clamp(_fromWheel ? _scrollTarget : HorizontalOffset, 0, ScrollableWidth);
         var target = Math.Clamp(from - point.Properties.MouseWheelDelta, 0, ScrollableWidth);
         if (target == from) return;
 
-        _wheelTarget = target;
-        var animate = Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var motion) && motion is true;
-        if (ChangeView(target, null, null, disableAnimation: !animate))
-            args.Handled = true;
-        else
-            _wheelTarget = null;
+        if (StartScroll(target, fromWheel: true)) args.Handled = true;
+    }
+
+    internal void ScrollTo(double offset) => StartScroll(Math.Clamp(offset, 0, ScrollableWidth), fromWheel: false);
+
+    private bool StartScroll(double target, bool fromWheel)
+    {
+        var from = HorizontalOffset;
+        if (target == from)
+        {
+            // 首帧前正反两次刻度相抵，第二次也属于横排，不能冒泡给外层页面。
+            StopScroll();
+            return true;
+        }
+        if (Math.Abs(target - from) < 1 || !IsLoaded
+            || !Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) || enabled is not true)
+        {
+            StopScroll();
+            return ChangeView(target, null, null, disableAnimation: true);
+        }
+
+        // Uno 会忽略与在途动画终点相同的即时 ChangeView。逐帧提交实际位置，才能随时停下或收束。
+        _fromWheel = fromWheel;
+        _scrollFrom = from;
+        _scrollTarget = target;
+        _scrollElapsed = 0;
+        if (_scrollSample == 0)
+        {
+            _scrollSample = Stopwatch.GetTimestamp();
+            CompositionTarget.Rendering += OnScrollFrame;
+            DesktopPresentationPreferences.AppearanceChanged += OnAppearanceChanged;
+        }
+        return true;
+    }
+
+    private void OnScrollFrame(object? sender, object args)
+    {
+        if (_scrollSample == 0) return;
+        var now = Stopwatch.GetTimestamp();
+        _scrollElapsed += Math.Min(32, Stopwatch.GetElapsedTime(_scrollSample, now).TotalMilliseconds);
+        _scrollSample = now;
+        // 滚轮贴近原有缓出速度，翻页与预览入场同步。
+        var duration = _fromWheel ? 250 : 210;
+        var t = 1 - Math.Min(1, _scrollElapsed / duration);
+        if (t == 0) StopScroll();
+        _applyingFrame = true;
+        try { ChangeView(_scrollTarget + (_scrollFrom - _scrollTarget) * t * t * t, null, null, disableAnimation: true); }
+        finally { _applyingFrame = false; }
+    }
+
+    internal void StopScroll()
+    {
+        if (_scrollSample == 0) return;
+        _scrollSample = 0;
+        _fromWheel = false;
+        CompositionTarget.Rendering -= OnScrollFrame;
+        DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
+    }
+
+    private void OnAppearanceChanged(object? sender, EventArgs args)
+    {
+        if (_scrollSample == 0 || Application.Current.Resources["DesktopMotionEnabled"] is true) return;
+        StopScroll();
+        ChangeView(_scrollTarget, null, null, disableAnimation: true);
+    }
+
+    private void OnKeyInput(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown)
+            StopScroll();
     }
 
     private bool IsShelfInput(DependencyObject? source)

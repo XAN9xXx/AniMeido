@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using System.Diagnostics;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.System;
@@ -42,11 +43,14 @@ public sealed partial class AnimeCard : UserControl
     private bool _dragStarted;
     private Point _pressPoint;
     private Anime? _pressedAnime;
+    private double _pressProgress;
+    private long _pressSample;
 
     public event EventHandler<AnimeCardClickedEventArgs>? CardClicked;
     public event EventHandler<AnimeCardTrackingActionEventArgs>? TrackingActionRequested;
 
     internal ImageSource? DisplayedCover => CoverImage.Source;
+    internal const double ReleaseMilliseconds = 110;
 
     internal PaperCardPose? MeasurePaperCard(UIElement relativeTo)
     {
@@ -55,7 +59,10 @@ public sealed partial class AnimeCard : UserControl
             || CoverHost.ActualWidth <= 0 || CoverHost.ActualHeight <= 0 || title.ActualWidth <= 0 || title.ActualHeight <= 0)
             return null;
         return new(PaperCardPose.Bounds(CardSurface, relativeTo), PaperCardPose.Bounds(CoverHost, relativeTo),
-            PaperCardPose.Bounds(title, relativeTo), title.FontSize);
+            PaperCardPose.Bounds(title, relativeTo), title.FontSize)
+        {
+            PressScale = (CardSurface.RenderTransform as ScaleTransform)?.ScaleX ?? 1,
+        };
     }
 
     public static readonly DependencyProperty AnimeProperty = DependencyProperty.Register(
@@ -126,12 +133,16 @@ public sealed partial class AnimeCard : UserControl
     private static void OnAnimeChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
         var card = (AnimeCard)sender;
-        if (!ReferenceEquals(args.OldValue, args.NewValue))
+        var recycled = !ReferenceEquals(args.OldValue, args.NewValue);
+        if (recycled)
         {
             card._pointerOver = card._keyboardFocus = false;
+            card.FinishQuickActions(false);
             card.ResetPress();
+            card.StopPressMotion();
         }
         card.UpdateContent();
+        if (recycled) DesktopSurfaceMotion.Stop(card.CardSurface);
         card.ConfigureCover();
     }
 
@@ -154,6 +165,36 @@ public sealed partial class AnimeCard : UserControl
         card.ConfigureCover();
     }
 
+    private double? _posterColumnWidth;
+    private double CoverWidth => DisplayMode == AnimeCardDisplayMode.Detailed ? DetailedCoverWidth
+        : _posterColumnWidth ?? (CardWidth > 0 ? CardWidth : PosterWidth);
+
+    // 取最靠近常规宽度的列数。仅在列间留空，并向下取整到物理像素，避免右边缘被裁。
+    internal static (int Columns, double Width) PosterColumns(double available, double gap, double scale, int shelfCount = 0)
+    {
+        var columns = Math.Max(1, (int)Math.Round((available + gap) / (PosterWidth + gap)));
+        var space = available - (columns - 1) * gap;
+        // 横排仍有内容时露出下一张的开头，不能只切掉末张的几个字。
+        if (shelfCount > columns) space -= Math.Clamp(space - columns * 144, 0, gap + 36);
+        return (columns, Math.Max(1, Math.Floor(space * scale / columns) / scale));
+    }
+
+    // 拖动窗口时只更新几何。图片加载器会按实际像素变化决定是否需要更大的位图。
+    internal void FitPosterToColumn(double width)
+    {
+        if (_posterColumnWidth == width) return;
+        _posterColumnWidth = width;
+        ApplyCoverSize();
+    }
+
+    private void ApplyCoverSize()
+    {
+        var width = CoverWidth;
+        CardSurface.Width = DisplayMode == AnimeCardDisplayMode.Detailed ? double.NaN : width;
+        CoverHost.Width = width;
+        CoverHost.Height = DesktopAnimeCardPresentation.CompactCoverHeightFor(width);
+    }
+
     private static void OnPresentationChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
         => ((AnimeCard)sender).UpdateContent();
 
@@ -173,11 +214,18 @@ public sealed partial class AnimeCard : UserControl
     {
         DesktopPresentationPreferences.AppearanceChanged -= OnThemeChanged;
         _pointerOver = _keyboardFocus = false;
+        FinishQuickActions(false);
         ResetPress();
+        StopPressMotion();
         if (_hasRetryOverlay) RetryRing.IsActive = false;
     }
 
-    private void OnThemeChanged(object? sender, EventArgs args) => RefreshAppearance();
+    private void OnThemeChanged(object? sender, EventArgs args)
+    {
+        FinishQuickActions(_showActions);
+        StopPressMotion();
+        RefreshAppearance();
+    }
 
     public void RefreshAppearance()
     {
@@ -193,7 +241,6 @@ public sealed partial class AnimeCard : UserControl
         var detailed = DisplayMode == AnimeCardDisplayMode.Detailed;
         var dataSize = (double)resources["DesktopDataTextSize"];
         var radius = (CornerRadius)resources["DesktopCoverRadius"];
-        var coverWidth = CardWidth > 0 ? CardWidth : PosterWidth;
         var paper = (bool)resources["DesktopUseSegmentedChoices"];
         FontFamily = font;
         Foreground = (Brush)resources["DesktopTextBrush"];
@@ -201,13 +248,12 @@ public sealed partial class AnimeCard : UserControl
             StatusText.FontFamily = WeekdayTextBlock.FontFamily = MediaFormatText.FontFamily = font;
         CardSurface.CornerRadius = detailed ? (CornerRadius)resources["DesktopControlRadius"] : radius;
         CardSurface.BorderThickness = detailed ? (Thickness)resources["DesktopCardBorderThickness"] : new Thickness(0);
-        CardSurface.Width = detailed ? double.NaN : coverWidth;
+        ApplyCoverSize();
         CardSurface.MinHeight = detailed ? 196 : 0;
         ContentLayout.ColumnDefinitions[0].Width = new GridLength(detailed ? DetailedCoverWidth : 0);
         Grid.SetColumnSpan(CoverHost, detailed ? 1 : 2);
-        CoverHost.Width = detailed ? DetailedCoverWidth : coverWidth;
-        CoverHost.Height = DesktopAnimeCardPresentation.CompactCoverHeightFor(CoverHost.Width);
-        CoverFrame.CornerRadius = CoverEdge.CornerRadius = radius;
+        // 评分、已看遮罩和快捷操作都要裁在同一张海报内；选中底块和焦点框仍在外面。
+        CoverHost.CornerRadius = CoverFrame.CornerRadius = CoverEdge.CornerRadius = radius;
         CoverSelection.CornerRadius = new CornerRadius(radius.TopLeft + 4);
         CoverSelection.Margin = paper ? new Thickness(-4) : new Thickness(0);
         CoverSelection.Background = paper ? (Brush)resources["DesktopSelectedBrush"] : null;
@@ -298,16 +344,13 @@ public sealed partial class AnimeCard : UserControl
             : TrackingStatus == AnimeTrackingStatus.Following ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 29, 0))
             : new SolidColorBrush(Colors.White);
         if (_hasQuickActions) WatchActionButton.Style = (Style)resources[TrackingStatus == AnimeTrackingStatus.Watching
-            ? "DefaultButtonStyle" : "AccentButtonStyle"];
+            ? "DesktopButtonStyle" : "DesktopAccentButtonStyle"];
     }
 
     private void RefreshInteraction()
     {
         if (TitleText is null) return;
-        var show = ShowQuickActions && (_pointerOver || _keyboardFocus) && Anime is not null;
-        if (_hasQuickActions) QuickActions.Visibility = Visible(show);
-        NotYetAiredBadge.Visibility = Visible(ShowNotYetAiredBadge && !show);
-        ScoreBadge.Visibility = Visible(!show && DisplayMode == AnimeCardDisplayMode.Poster && Anime?.Score is > 0);
+        UpdateQuickActions();
         if (!IsLoaded) return;
         var resources = Application.Current.Resources;
         var paper = (bool)resources["DesktopUseSegmentedChoices"];
@@ -318,7 +361,39 @@ public sealed partial class AnimeCard : UserControl
         var key = _pressed ? "DesktopCardPressedBrush" : _pointerOver ? "DesktopCardHoverBrush" : "DesktopCardBrush";
         // 使用既有主题色；焦点、标签等更新时保持当前底色，不重新播放整卡背景过渡。
         var background = detailed || _pressed || _pointerOver ? (Brush)resources[key] : null;
-        if (!ReferenceEquals(CardSurface.Background, background)) CardSurface.Background = background;
+        DesktopSurfaceMotion.Apply(CardSurface, background, _pointerOver, _pressed);
+    }
+
+    // 只缩放内容，不改变可点击区域，也不让同一行的邻卡参与布局。
+    private void AnimatePress()
+    {
+        if (_pressSample != 0 || !_pressed && _pressProgress == 0) return;
+        if (!IsLoaded || !Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) || enabled is not true) return;
+        _pressSample = Stopwatch.GetTimestamp();
+        CardSurface.RenderTransform ??= new ScaleTransform();
+        CompositionTarget.Rendering += OnPressRendering;
+    }
+
+    private void OnPressRendering(object? sender, object args)
+    {
+        if (_pressSample == 0) return;
+        var now = Stopwatch.GetTimestamp();
+        var ms = Math.Min(32, Stopwatch.GetElapsedTime(_pressSample, now).TotalMilliseconds);
+        _pressSample = now;
+        _pressProgress = Math.Clamp(_pressProgress + (_pressed ? ms / 70 : -ms / ReleaseMilliseconds), 0, 1);
+        var t = _pressProgress;
+        var scale = (ScaleTransform)CardSurface.RenderTransform;
+        scale.ScaleX = scale.ScaleY = 1 - Math.Min(.023, 6 / CardSurface.ActualWidth) * t * t * (3 - 2 * t);
+        if (t is 0 or 1) StopPressMotion(hold: t == 1);
+    }
+
+    private void StopPressMotion(bool hold = false)
+    {
+        if (_pressSample != 0) CompositionTarget.Rendering -= OnPressRendering;
+        _pressSample = 0;
+        if (hold) return;
+        _pressProgress = 0;
+        if (CardSurface.RenderTransform != null) CardSurface.ClearValue(RenderTransformProperty);
     }
 
     private static Visibility Visible(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
@@ -326,8 +401,7 @@ public sealed partial class AnimeCard : UserControl
     private void ConfigureCover()
     {
         if (Anime is { } anime)
-            ManagedImageLoader.ConfigureCover(CoverImage, anime.ID, anime.CoverURL,
-                DisplayMode == AnimeCardDisplayMode.Detailed ? DetailedCoverWidth : CardWidth, OnCoverStateChanged);
+            ManagedImageLoader.ConfigureCover(CoverImage, anime.ID, anime.CoverURL, CoverWidth, OnCoverStateChanged);
         else
         {
             ManagedImageLoader.Cancel(CoverImage);
@@ -404,6 +478,7 @@ public sealed partial class AnimeCard : UserControl
         _dragStarted = false;
         _pressedAnime = Anime;
         _pressPoint = point.Position;
+        AnimatePress();
         RefreshInteraction();
     }
 
@@ -428,6 +503,7 @@ public sealed partial class AnimeCard : UserControl
     {
         _pressed = _clickCandidate = _dragStarted = false;
         _pressedAnime = null;
+        AnimatePress();
     }
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs args)
@@ -442,6 +518,7 @@ public sealed partial class AnimeCard : UserControl
     {
         _dragStarted = true;
         _clickCandidate = false;
+        StopPressMotion();
         if (Anime is not { } anime) { args.Cancel = true; return; }
         var payload = new AnimeCardDragPayload
         {
@@ -451,6 +528,7 @@ public sealed partial class AnimeCard : UserControl
         };
         args.Data.SetText(AnimeCardDragPayloadSerializer.Serialize(payload));
         args.Data.RequestedOperation = args.AllowedOperations = DataPackageOperation.Copy;
+        DragDropService.TrackCardDrag(this, args);
         AnimeCardDragTokenVisualFactory.TryApplyDragToken(args, anime);
     }
 

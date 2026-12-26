@@ -9,6 +9,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Shape = Microsoft.UI.Xaml.Shapes.Shape;
 using System.Reflection;
 using System.Xml.Linq;
@@ -21,6 +23,48 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output)
 {
+    [Theory]
+    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    public Task PosterLayersStopAtTheSameOuterCorner(DesktopVisualStyle style, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(style, dark, async root =>
+        {
+            var card = new AnimeCard { Anime = Item(1) with { Score = 9.2 }, TrackingStatus = AnimeTrackingStatus.Completed,
+                ShowQuickActions = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 8, 8);
+            root.Children.Add(card);
+            await UnoVisualEvidence.WaitForAsync(() => card.IsLoaded);
+            root.UpdateLayout();
+            var cover = (Grid)card.FindName("CoverHost");
+            // 用底色区分真正露出的背景和被遮罩、评分覆盖的像素。
+            var content = (Grid)card.FindName("ContentLayout");
+            content.Background = new SolidColorBrush(Microsoft.UI.Colors.Magenta);
+            foreach (bool hover in new[] { false, true })
+            {
+                if (hover)
+                {
+                    mouse.MoveTo(card, 80, 28);
+                    var actions = (Grid)card.FindName("QuickActions");
+                    await UnoVisualEvidence.WaitForAsync(() => actions.Visibility == Visibility.Visible && actions.Opacity == 1);
+                    root.UpdateLayout();
+                }
+                var image = new RenderTargetBitmap();
+                await image.RenderAsync(content);
+                var pixels = (await image.GetPixelsAsync()).ToArray();
+                bool BackgroundAt(int x, int y)
+                {
+                    var i = 4 * (y * image.PixelWidth + x);
+                    return pixels[i] > 190 && pixels[i + 1] < 65 && pixels[i + 2] > 190;
+                }
+                var right = image.PixelWidth - 1;
+                var bottom = (int)Math.Round(cover.ActualHeight * image.PixelHeight / content.ActualHeight) - 1;
+                Assert.False(BackgroundAt(right - 10, bottom - 10));
+                foreach (var (x, y) in new[] { (0, 0), (right, 0), (right, bottom), (0, bottom) })
+                    Assert.True(BackgroundAt(x, y) == (style != DesktopVisualStyle.Fluent10),
+                        $"{style}, hover={hover}, corner ({x},{y})={BitConverter.ToString(pixels, (y * image.PixelWidth + x) * 4, 4)}");
+            }
+        });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

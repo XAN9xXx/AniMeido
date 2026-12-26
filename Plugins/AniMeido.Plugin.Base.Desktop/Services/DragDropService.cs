@@ -1,4 +1,4 @@
-using AniMeido.Contracts.DragDrop;
+﻿using AniMeido.Contracts.DragDrop;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using Microsoft.Extensions.Logging;
@@ -6,6 +6,9 @@ using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.UI;
@@ -46,7 +49,13 @@ namespace AniMeido.Plugin.Base.Services
         private DragAction[] _standardExcludeActions = Array.Empty<DragAction>();
         private string? _standardCurrentZoneId;
 
-
+        private static readonly DependencyProperty DragHostProperty = DependencyProperty.RegisterAttached(
+            "DragHost", typeof(DragDropService), typeof(DragDropService), new PropertyMetadata(null));
+        private FrameworkElement? _source;
+        private UIElement? _inputRoot;
+        private DragStartingEventArgs? _starting;
+        private DataPackageView? _currentData;
+        private WeakReference<DataPackageView>? _endedData;
 
         public DragDropService(
             TrackingService tracking,
@@ -243,6 +252,7 @@ namespace AniMeido.Plugin.Base.Services
         /// </summary>
         public void SetActiveDropContext(UIElement pageRoot, Panel overlay, params DragAction[] excludeActions)
         {
+            if (_standardOverlay != null) CancelStandardDrag();
             _standardPageRoot = pageRoot;
             _standardOverlay = overlay;
             _standardExcludeActions = excludeActions ?? Array.Empty<DragAction>();
@@ -265,6 +275,69 @@ namespace AniMeido.Plugin.Base.Services
             System.Diagnostics.Debug.WriteLine("[DragDropService] ActiveDropContext cleared");
         }
 
+        // DragStarting 和 DropCompleted 不冒泡，只接管当前页内发起的卡片拖动。
+        internal static void TrackCardDrag(FrameworkElement source, DragStartingEventArgs args)
+        {
+            for (DependencyObject? node = source; node != null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node.GetValue(DragHostProperty) is not DragDropService service) continue;
+                if (ReferenceEquals(node, service._standardPageRoot)) service.WatchSource(source, args);
+                return;
+            }
+        }
+
+        private void WatchSource(FrameworkElement source, DragStartingEventArgs args)
+        {
+            if (source.XamlRoot?.Content is not { } root) return;
+            if (_source != null) CancelStandardDrag();
+            _starting = args;
+            _source = source;
+            _inputRoot = root;
+            source.DropCompleted += OnSourceCompleted;
+            source.Unloaded += OnSourceUnloaded;
+            root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnSourceReleased), true);
+            root.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(OnSourceReleased), true);
+            root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnDragKeyDown), true);
+        }
+
+        private void OnSourceReleased(object sender, PointerRoutedEventArgs args)
+        {
+            // 制作拖拽图的 deferral 尚未完成时松手，Uno 不再派发 Drop；不能等迟到的 DragOver 建遮罩。
+            if (_starting != null) CancelStandardDrag();
+        }
+
+        private void OnDragKeyDown(object sender, KeyRoutedEventArgs args)
+        {
+            if (args.Key != VirtualKey.Escape) return;
+            args.Handled = true;
+            CancelStandardDrag();
+        }
+
+        private void OnSourceUnloaded(object sender, RoutedEventArgs args) => CancelStandardDrag();
+
+        private void OnSourceCompleted(UIElement sender, DropCompletedEventArgs args) => CancelStandardDrag();
+
+        private void StopWatchingSource()
+        {
+            if (_starting != null) _starting.Cancel = true;
+            if (_currentData != null) _endedData = new(_currentData);
+            _starting = null;
+            _currentData = null;
+            if (_source != null && _inputRoot != null)
+            {
+                _source.DropCompleted -= OnSourceCompleted;
+                _source.Unloaded -= OnSourceUnloaded;
+                _inputRoot.RemoveHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnSourceReleased));
+                _inputRoot.RemoveHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(OnSourceReleased));
+                _inputRoot.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnDragKeyDown));
+                _source = null;
+                _inputRoot = null;
+            }
+        }
+
+        private bool HasEnded(DragEventArgs args)
+            => _endedData?.TryGetTarget(out var data) == true && ReferenceEquals(data, args.DataView);
+
         /// <summary>
         /// 处理标准拖拽的 DragOver。由 AnimeCardDropHost 或页面调用。
         /// 根据坐标构建/显示 DropZone、管理高亮、更新 DragVisual 位置和 Zone 提示文字。
@@ -272,6 +345,9 @@ namespace AniMeido.Plugin.Base.Services
         /// <param name="e">DragEventArgs，用于 GetPosition 获取 overlay 坐标。</param>
         public void HandleStandardDragOver(DragEventArgs e, UIElement? _)
         {
+            if (HasEnded(e)) return;
+            _starting = null;
+            if (_source != null) _currentData = e.DataView;
             if (_standardOverlay != null && _overlayZones.Count == 0)
             {
                 _standardOverlay.Visibility = Visibility.Visible;
@@ -337,6 +413,9 @@ namespace AniMeido.Plugin.Base.Services
 
         public Task<bool> HandleStandardDropAsync(DragEventArgs e, UIElement? fallbackOwner)
         {
+            if (HasEnded(e)) return Task.FromResult(false);
+            // 本页的 Drop 可能还在异步保存；仅未交给本页处理的操作由源端完成事件收尾。
+            if (ReferenceEquals(_currentData, e.DataView)) StopWatchingSource();
             var owner = _standardPageRoot ?? fallbackOwner;
             return HandleDropAsync(
                 () => HandleStandardDropCoreAsync(e),
@@ -467,7 +546,6 @@ namespace AniMeido.Plugin.Base.Services
                 Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(76, 0, 18, 0),
                 IsHitTestVisible = false,
                 Opacity = 0,
             };
@@ -475,6 +553,7 @@ namespace AniMeido.Plugin.Base.Services
             _dragTokenTailPill = new Border
             {
                 Child = _dragTokenTailHintLabel,
+                Padding = new Thickness(76, 0, 18, 0),
                 Width = TailExpandedWidth,
                 Height = TailHeight,
                 CornerRadius = new CornerRadius(TailHeight / 2),
@@ -498,6 +577,7 @@ namespace AniMeido.Plugin.Base.Services
             Canvas.SetZIndex(root, 9999);
             canvas.Children.Add(root);
             _dragTokenTailPreview = root;
+            DesktopPresentationPreferences.AppearanceChanged += OnTailAppearanceChanged;
 
             _dragTokenTailRootVisual = ElementCompositionPreview.GetElementVisual(root);
             _dragTokenTailRootVisual.Offset = Vector3.Zero;
@@ -516,13 +596,42 @@ namespace AniMeido.Plugin.Base.Services
         /// <summary>使用 Composition Visual.Offset 立即更新尾条位置。</summary>
         private void UpdateTailPreviewPosition(Point overlayPointerPos)
         {
-            if (_dragTokenTailRootVisual == null)
-                return;
+            if (_dragTokenTailRootVisual == null || _dragTokenTailPillVisual == null || _dragTokenTailPill == null
+                || _dragTokenTailHintLabel == null
+                || _standardOverlay is not { ActualWidth: > 0, ActualHeight: > 0 } overlay) return;
 
+            // 在右半边朝左展开，文字留在圆形拖拽图之外，不能只把整条平移回窗口内。
+            var leftward = overlayPointerPos.X > overlay.ActualWidth / 2;
+            if (leftward != (_dragTokenTailHintLabel.HorizontalAlignment == HorizontalAlignment.Right))
+            {
+                _dragTokenTailHintLabel.HorizontalAlignment = leftward ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+                _dragTokenTailPill.Padding = leftward ? new Thickness(18, 0, 76, 0) : new Thickness(76, 0, 18, 0);
+                _dragTokenTailPillVisual.CenterPoint = new Vector3(leftward ? (float)TailExpandedWidth : 0, (float)TailHeight / 2, 0);
+            }
+            const double overlap = DragTokenRadius - TailStartOverlap;
+            var x = overlayPointerPos.X - (leftward ? TailExpandedWidth - overlap : overlap);
             _dragTokenTailRootVisual.Offset = new Vector3(
-                (float)(overlayPointerPos.X - DragTokenRadius + TailStartOverlap),
-                (float)(overlayPointerPos.Y - TailVerticalOffset),
-                0f);
+                (float)Math.Clamp(x, 0, Math.Max(0, overlay.ActualWidth - TailExpandedWidth)),
+                (float)Math.Clamp(overlayPointerPos.Y - TailVerticalOffset, 0, Math.Max(0, overlay.ActualHeight - TailHeight)),
+                0);
+        }
+
+        private static bool MotionEnabled => Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled)
+            && enabled is true;
+
+        private void OnTailAppearanceChanged(object? sender, EventArgs args)
+        {
+            if (_dragTokenTailExpanded && !MotionEnabled) SetTailState(expanded: true);
+        }
+
+        private void SetTailState(bool expanded)
+        {
+            if (_dragTokenTailPillVisual == null || _dragTokenTailHintVisual == null) return;
+            _dragTokenTailPillVisual.StopAnimation("Scale.X");
+            _dragTokenTailPillVisual.StopAnimation("Opacity");
+            _dragTokenTailHintVisual.StopAnimation("Opacity");
+            _dragTokenTailPillVisual.Scale = expanded ? Vector3.One : new Vector3(0, 1, 1);
+            _dragTokenTailPillVisual.Opacity = _dragTokenTailHintVisual.Opacity = expanded ? 1 : 0;
         }
 
         private void ExpandTailPreview()
@@ -530,19 +639,10 @@ namespace AniMeido.Plugin.Base.Services
             if (_dragTokenTailPillVisual == null || _dragTokenTailHintVisual == null)
                 return;
 
-            if (!Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var motion) || motion is not true)
-            {
-                _dragTokenTailPillVisual.Scale = Vector3.One;
-                _dragTokenTailPillVisual.Opacity = 1f;
-                _dragTokenTailHintVisual.Opacity = 1f;
-                return;
-            }
-
+            var animate = MotionEnabled;
+            SetTailState(expanded: !animate);
+            if (!animate) return;
             var compositor = _dragTokenTailPillVisual.Compositor;
-
-            _dragTokenTailPillVisual.Scale = new Vector3(0f, 1f, 1f);
-            _dragTokenTailPillVisual.Opacity = 0f;
-            _dragTokenTailHintVisual.Opacity = 0f;
 
             var easing = compositor.CreateCubicBezierEasingFunction(
                 new Vector2(0.2f, 0.0f),
@@ -585,20 +685,6 @@ namespace AniMeido.Plugin.Base.Services
                 if (_dragTokenTailHintLabel != null)
                     _dragTokenTailHintLabel.Text = hintText;
 
-                if (_dragTokenTailPillVisual != null)
-                {
-                    _dragTokenTailPillVisual.StopAnimation("Scale.X");
-                    _dragTokenTailPillVisual.StopAnimation("Opacity");
-                    _dragTokenTailPillVisual.Scale = new Vector3(0f, 1f, 1f);
-                    _dragTokenTailPillVisual.Opacity = 0f;
-                }
-
-                if (_dragTokenTailHintVisual != null)
-                {
-                    _dragTokenTailHintVisual.StopAnimation("Opacity");
-                    _dragTokenTailHintVisual.Opacity = 0f;
-                }
-
                 _dragTokenTailExpanded = false;
             }
 
@@ -621,32 +707,17 @@ namespace AniMeido.Plugin.Base.Services
             if (_dragTokenTailPreview != null)
                 _dragTokenTailPreview.Visibility = Visibility.Collapsed;
 
-            if (_dragTokenTailPillVisual != null)
-            {
-                _dragTokenTailPillVisual.StopAnimation("Scale.X");
-                _dragTokenTailPillVisual.StopAnimation("Opacity");
-                _dragTokenTailPillVisual.Scale = new Vector3(0f, 1f, 1f);
-                _dragTokenTailPillVisual.Opacity = 0f;
-            }
-
-            if (_dragTokenTailHintVisual != null)
-            {
-                _dragTokenTailHintVisual.StopAnimation("Opacity");
-                _dragTokenTailHintVisual.Opacity = 0f;
-            }
-
-            if (_dragTokenTailPill != null)
-                _dragTokenTailPill.Opacity = 0;
-            if (_dragTokenTailHintLabel != null)
-                _dragTokenTailHintLabel.Opacity = 0;
-
+            SetTailState(expanded: false);
             _dragTokenTailZoneId = null;
             _dragTokenTailExpanded = false;
         }
 
         private void RemoveTailPreview()
         {
-            if (_dragTokenTailPreview != null && _standardOverlay is Panel panel)
+            if (_dragTokenTailPreview == null) return;
+            DesktopPresentationPreferences.AppearanceChanged -= OnTailAppearanceChanged;
+            HideTailPreview();
+            if (_standardOverlay is Panel panel)
                 panel.Children.Remove(_dragTokenTailPreview);
 
             _dragTokenTailPreview = null;
@@ -664,6 +735,7 @@ namespace AniMeido.Plugin.Base.Services
         /// </summary>
         public void CancelStandardDrag()
         {
+            StopWatchingSource();
             HideAllZoneHints();
             RemoveTailPreview();
 
@@ -685,15 +757,10 @@ namespace AniMeido.Plugin.Base.Services
         {
             CancelStandardDrag();
 
-            foreach (var host in _pageDragHosts.ToList())
-            {
-                UnregisterStandardDragHost(host);
-            }
-
             _standardPageRoot = null;
             _standardOverlay = null;
             _standardExcludeActions = Array.Empty<DragAction>();
-            _standardCurrentZoneId = null;
+            foreach (var entry in _pageDragHosts.ToList()) RemoveHost(entry);
         }
 
         /// <summary>
@@ -707,7 +774,9 @@ namespace AniMeido.Plugin.Base.Services
             }
         }
 
-        private readonly List<UIElement> _pageDragHosts = new();
+        // 两个页面在转场中可能同时挂载。按最近挂载的顺序保留各自的覆盖层与排除项。
+        private sealed record DragHost(UIElement Root, Panel? Overlay, DragAction[] Excluded, StandardDragHostLease? Lease);
+        private readonly List<DragHost> _pageDragHosts = new();
 
         /// <summary>
         /// 一次性附加页面拖放上下文和标准拖放事件。
@@ -718,9 +787,10 @@ namespace AniMeido.Plugin.Base.Services
             Panel overlay,
             params DragAction[] excludeActions)
         {
+            var lease = new StandardDragHostLease(this);
+            RegisterHost(new(host, overlay, excludeActions, lease));
             SetActiveDropContext(host, overlay, excludeActions);
-            RegisterStandardDragHost(host);
-            return new StandardDragHostLease(this, host);
+            return lease;
         }
 
         /// <summary>
@@ -730,51 +800,63 @@ namespace AniMeido.Plugin.Base.Services
         /// </summary>
         public void RegisterStandardDragHost(UIElement host)
         {
-            if (host == null || _pageDragHosts.Contains(host))
-                return;
+            if (host != null) RegisterHost(new(host, null, [], null));
+        }
 
-            host.AllowDrop = true;
-
-            host.AddHandler(UIElement.DragOverEvent,
-                new DragEventHandler(OnPageDragOver), true);
-            host.AddHandler(UIElement.DropEvent,
-                new DragEventHandler(OnPageDrop), true);
-
-            _pageDragHosts.Add(host);
+        private void RegisterHost(DragHost entry)
+        {
+            var host = entry.Root;
+            var previous = _pageDragHosts.Find(item => ReferenceEquals(item.Root, host));
+            if (previous != null)
+            {
+                // 同根换租约不重复订阅；旧租约稍后释放也不能摘掉新宿主。
+                if (entry.Lease == null) return;
+                _pageDragHosts.Remove(previous);
+            }
+            else
+            {
+                host.SetValue(DragHostProperty, this);
+                host.AllowDrop = true;
+                host.AddHandler(UIElement.DragOverEvent, new DragEventHandler(OnPageDragOver), true);
+                host.AddHandler(UIElement.DropEvent, new DragEventHandler(OnPageDrop), true);
+            }
+            _pageDragHosts.Add(entry);
         }
 
         /// <summary>
         /// 注销页面级标准拖拽宿主。页面在 Unloaded 时调用。
         /// </summary>
         public void UnregisterStandardDragHost(UIElement host)
+            => RemoveHost(_pageDragHosts.Find(item => ReferenceEquals(item.Root, host)));
+
+        private void RemoveHost(DragHost? entry)
         {
-            if (host == null || !_pageDragHosts.Contains(host))
-                return;
+            if (entry == null) return;
+            var host = entry.Root;
+            host.ClearValue(DragHostProperty);
+            host.RemoveHandler(UIElement.DragOverEvent, new DragEventHandler(OnPageDragOver));
+            host.RemoveHandler(UIElement.DropEvent, new DragEventHandler(OnPageDrop));
+            _pageDragHosts.Remove(entry);
+            if (!ReferenceEquals(_standardPageRoot, host)) return;
 
-            host.RemoveHandler(UIElement.DragOverEvent,
-                new DragEventHandler(OnPageDragOver));
-            host.RemoveHandler(UIElement.DropEvent,
-                new DragEventHandler(OnPageDrop));
-
-            _pageDragHosts.Remove(host);
+            ClearActiveDropContext(host);
+            // 反向收回上层时，原页没有卸载，不会再触发 Loaded。
+            var retained = _pageDragHosts.FindLast(item => item.Overlay is { IsLoaded: true }
+                && item.Root is FrameworkElement { IsLoaded: true, IsHitTestVisible: true, Visibility: Visibility.Visible }
+                && item.Root is not Control { IsEnabled: false });
+            if (retained?.Overlay is { } overlay)
+                SetActiveDropContext(retained.Root, overlay, retained.Excluded);
         }
 
-        private sealed class StandardDragHostLease(
-            DragDropService owner,
-            UIElement host) : IDisposable
+        private sealed class StandardDragHostLease(DragDropService owner) : IDisposable
         {
             private DragDropService? _owner = owner;
 
             public void Dispose()
             {
                 var current = Interlocked.Exchange(ref _owner, null);
-                if (current is null)
-                {
-                    return;
-                }
-
-                current.ClearActiveDropContext(host);
-                current.UnregisterStandardDragHost(host);
+                if (current != null)
+                    current.RemoveHost(current._pageDragHosts.Find(item => ReferenceEquals(item.Lease, this)));
             }
         }
 

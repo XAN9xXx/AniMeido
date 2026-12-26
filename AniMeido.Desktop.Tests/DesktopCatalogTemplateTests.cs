@@ -1,6 +1,7 @@
 using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
+using AniMeido.App.Services;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views;
@@ -16,8 +17,10 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SkiaSharp;
 using System.Reflection;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Diagnostics;
 using Windows.Foundation;
+using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
 
@@ -26,6 +29,100 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
 {
+    [Theory]
+    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    public Task SeasonFiltersFitTheToolbarAndSelectedCountUsesTheLabelColor(DesktopVisualStyle visual, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var source = new SeasonSource((year, _, _) => Task.FromResult(Enumerable.Range(1, 12)
+                .Select(i => Item(i, $"作品 {i}") with { AirDate = new DateOnly(year, 4, i), MediaFormat = AnimeMediaFormat.Ova }).ToList()));
+            var tracking = new TrackingService(fixture.Factory);
+            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
+                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
+                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 800, Height = 680 };
+            try
+            {
+                await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
+                await AttachAsync(root, page);
+                await WaitAsync(root, () => page.ViewModel.Entries.Count == 12);
+                var all = Find<ToggleButton>(page, c => c.Tag is PastSeasonFormatChip { Format: null });
+                Assert.True(all.IsChecked);
+                var label = Find<TextBlock>(all, text => text.Text == "全部");
+                var count = Find<TextBlock>(all, text => text.Text == "12");
+                Assert.Equal(((SolidColorBrush)label.Foreground).Color, ((SolidColorBrush)count.Foreground).Color);
+                var gap = count.TransformToVisual(label).TransformPoint(default).X - label.ActualWidth;
+                Assert.InRange(gap, 4, 13);
+                var shelf = Find<DesktopWheelShelf>(page, s => DesktopAcceptanceInputTests.Descendants(s).Contains(all));
+                Assert.InRange(shelf.ScrollableWidth, 0, 1);
+                var heading = (ContentControl)page.FindName("PageHeading");
+                var picker = (Button)page.FindName("SeasonPickerButton");
+                Assert.InRange(picker.TransformToVisual(heading).TransformPoint(new Point(0, picker.ActualHeight / 2)).Y, 0, heading.ActualHeight);
+                Assert.True(picker.TransformToVisual(heading).TransformPoint(default).X > heading.ActualWidth);
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
+    [Theory]
+    [InlineData(960, 5)]
+    [InlineData(900, 5)]
+    [InlineData(660, 3)]
+    [InlineData(440, 2)]
+    public Task CatalogSearchAndPosterRowsShareTheContentEdges(int width, int columns)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var source = new SeasonSource((year, _, _) => Task.FromResult(Enumerable.Range(1, 10)
+                .Select(i => Item(i, $"第 {i} 部") with { AirDate = new DateOnly(year, 4, i) }).ToList()));
+            var tracking = new TrackingService(fixture.Factory);
+            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
+                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
+                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = width, Height = 780 };
+            var previous = DesktopPresentationPreferences.UseDetailedCatalogCards;
+            DesktopPresentationPreferences.Apply(false, DesktopPresentationPreferences.ShowPlanReminders);
+            try
+            {
+                await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
+                await AttachAsync(root, page);
+                var rows = (ItemsRepeater)page.FindName("CatalogRows");
+                var viewer = (ScrollViewer)page.FindName("CatalogScroller");
+                await WaitAsync(root, () => VisibleCards(rows).Length >= columns);
+                var cards = VisibleCards(rows).OrderBy(Top).ThenBy(Left).ToArray();
+                var first = cards.Where(card => Math.Abs(Top(card) - Top(cards[0])) < 1).ToArray();
+                Assert.Equal(columns, first.Length);
+                Assert.InRange(Math.Abs(Left(first[0])), 0, 1);
+                Assert.InRange(viewer.ViewportWidth - Right(first[^1]), -1, columns);
+                for (var i = 1; i < columns; i++)
+                    Assert.InRange(Left(first[i]) - Right(first[i - 1]), 15, 17);
+                var search = (AutoSuggestBox)page.FindName("FilterBox");
+                var toggle = (ToggleSwitch)page.FindName("HideCompletedSwitch");
+                var sort = (Button)page.FindName("SortDirectionButton");
+                var summary = (TextBlock)page.FindName("SeasonSummary");
+                var prev = (Button)page.FindName("PrevSeasonButton");
+                Assert.True(Right(summary) < Left(prev));
+                Assert.True(Right((Button)page.FindName("NextSeasonButton")) <= viewer.ViewportWidth + 1);
+                Assert.InRange(Math.Abs(Left(search)), 0, 1);
+                Assert.InRange(search.ActualWidth, 180, 360);
+                Assert.InRange(Math.Abs(Right(sort) - viewer.ViewportWidth), 0, 1);
+                Assert.True(Right(search) < Left(toggle) || Top(search) + search.ActualHeight < Top(toggle));
+                Assert.InRange(Math.Abs(Top(sort) + sort.ActualHeight / 2 - Top(toggle) - toggle.ActualHeight / 2), 0, 1);
+                Assert.True(toggle.ActualHeight <= 36);
+                var label = Find<TextBlock>(page, text => text.Text == "隐藏看过");
+                var track = Find<Grid>(toggle, element => element.Name == "SwitchAreaGrid");
+                Assert.True(label.ActualWidth > 0 && Right(label) < Left(track));
+                Assert.InRange(Math.Abs(Top(track) + track.ActualHeight / 2 - Top(label) - label.ActualHeight / 2), 0, 1);
+
+                double Top(FrameworkElement item) => item.TransformToVisual(viewer).TransformPoint(default).Y;
+                double Left(FrameworkElement item) => item.TransformToVisual(viewer).TransformPoint(default).X;
+                double Right(FrameworkElement item) => Left(item) + item.ActualWidth;
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                DesktopPresentationPreferences.Apply(previous, DesktopPresentationPreferences.ShowPlanReminders);
+            }
+        });
+
     [Theory]
     [InlineData(960, false)]
     [InlineData(660, true)]
@@ -152,6 +249,213 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             }
             finally { await DetachAsync(root, page); }
         });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper)]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    public Task ChangingSeasonFromDeepInTheCatalogPaintsTheNewFirstRowImmediately(DesktopVisualStyle visual)
+        => WithDeepCatalogAsync(visual, async (root, page) =>
+        {
+            var body = (Grid)page.FindName("SeasonBody");
+            var rows = (ItemsRepeater)page.FindName("CatalogRows");
+            var viewer = (ScrollViewer)page.FindName("CatalogScroller");
+            var mouse = new DesktopTestMouse(root);
+            await WaitAsync(root, () => viewer.ScrollableHeight > 1980 && VisibleCards(rows).Length >= 5);
+            var samples = new List<int>();
+            await SwitchAsync("PrevSeasonButton", 1);
+            await SwitchAsync("NextSeasonButton", 4);
+            Assert.True(samples.All(n => n > 100), $"季度切换正文轮廓：{string.Join(", ", samples)}");
+
+            async Task SwitchAsync(string button, int month)
+            {
+                viewer.ChangeView(null, 1980, null, disableAnimation: true);
+                await WaitAsync(root, () => Math.Abs(viewer.VerticalOffset - 1980) < .5 && VisibleCards(rows).Any(card =>
+                    card.TransformToVisual(viewer).TransformPoint(default).Y is > 0 and < 400));
+                var before = await CountSeasonEdgesAsync(body);
+                Assert.True(before > 100);
+                Task<int>? first = null;
+                var offset = -1d;
+                var token = body.RegisterPropertyChangedCallback(UIElement.RenderTransformProperty, (_, _) =>
+                {
+                    if (body.RenderTransform is null || first != null) return;
+                    // 在入场的起点直接读正文，不替页面调用 UpdateLayout。
+                    offset = viewer.VerticalOffset;
+                    first = CountSeasonEdgesAsync(body);
+                });
+                try
+                {
+                    mouse.Click((Button)page.FindName(button));
+                    await UnoVisualEvidence.WaitForAsync(() => first != null);
+                    samples.Add(await first!);
+                    for (var i = 0; i < 4; ++i)
+                    {
+                        await Task.Delay(16);
+                        samples.Add(await CountSeasonEdgesAsync(body));
+                    }
+                    await UnoVisualEvidence.WaitForAsync(() => body.RenderTransform is null);
+                    samples.Add(await CountSeasonEdgesAsync(body));
+                    output.WriteLine($"{button}: {before} → {string.Join(", ", samples.TakeLast(6))}，首帧偏移 {offset}");
+                    Assert.Equal(0, offset, 1);
+                    Assert.Equal(0, viewer.VerticalOffset, 1);
+                    Assert.NotEmpty(VisibleCards(rows));
+                    Assert.All(VisibleCards(rows), card => Assert.Equal(month, card.Anime!.AirDate!.Value.Month));
+                }
+                finally { body.UnregisterPropertyChangedCallback(UIElement.RenderTransformProperty, token); }
+            }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper)]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    public Task HomeAndEndLeaveNoEmptyCatalogFrame(DesktopVisualStyle visual)
+        => WithDeepCatalogAsync(visual, async (root, page) =>
+        {
+            var body = (Grid)page.FindName("SeasonBody");
+            var rows = (ItemsRepeater)page.FindName("CatalogRows");
+            var viewer = (ScrollViewer)page.FindName("CatalogScroller");
+            var mouse = new DesktopTestMouse(root);
+            await WaitAsync(root, () => viewer.ScrollableHeight > 1980 && VisibleCards(rows).Length >= 5);
+            Assert.True(await CountSeasonEdgesAsync(body) > 100);
+            var samples = new List<int>();
+            await JumpAsync(VirtualKey.End);
+            await Task.Delay(700);
+            Assert.True(viewer.VerticalOffset > 1980);
+            await JumpAsync(VirtualKey.Home);
+            Assert.Equal(0, viewer.VerticalOffset, 1);
+            Assert.True(samples.All(n => n > 100), $"End/Home 目录轮廓：{string.Join(", ", samples)}");
+
+            async Task JumpAsync(VirtualKey key)
+            {
+                // End 后首行会被回收，按 Home 前要让当前屏的真实卡片获得焦点。
+                var card = VisibleCards(rows).First(item => item.TransformToVisual(viewer).TransformPoint(default).Y is >= 0 and < 400);
+                Assert.True(card.Focus(FocusState.Keyboard));
+                mouse.Key(key);
+                samples.Add(await CountSeasonEdgesAsync(body));
+                await Task.Delay(32);
+                samples.Add(await CountSeasonEdgesAsync(body));
+            }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    [InlineData(DesktopVisualStyle.Paper)]
+    public Task ReversingTheCatalogKeepsCachedCoversOnTheFirstPaint(DesktopVisualStyle visual)
+        => WithDeepCatalogAsync(visual, async (root, page) =>
+        {
+            var body = (Grid)page.FindName("SeasonBody");
+            var rows = (ItemsRepeater)page.FindName("CatalogRows");
+            var mouse = new DesktopTestMouse(root);
+            var order = (Button)page.FindName("SortDirectionButton");
+            await WaitAsync(root, () => VisibleCards(rows).Length >= 5);
+            ((ComboBox)page.FindName("SortComboBox")).SelectedIndex = 2;
+            await WaitAsync(root, () => VisibleCards(rows).All(card => ((Image)card.FindName("CoverImage")).Source is BitmapSource { PixelWidth: > 0 }));
+            await Task.Delay(300);
+            var baseline = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(body);
+            Assert.True(baseline > 100_000);
+            var first = page.ViewModel.Entries[0];
+            var steadyLayers = body.Children.Count;
+            var samples = new List<int>();
+            mouse.Click(order);
+            Assert.NotSame(first, page.ViewModel.Entries[0]);
+            for (var i = 0; i < 9; i++)
+            {
+                root.UpdateLayout();
+                samples.Add(await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(body));
+                await Task.Delay(10);
+            }
+            Assert.True(samples.Min() > baseline / 2, $"原封面面积 {baseline}；排序后逐帧：{string.Join(", ", samples)}");
+            await WaitAsync(root, () => body.Children.Count == steadyLayers);
+            Assert.DoesNotContain(UnoVisualEvidence.Descendants(body).OfType<Image>(), image => image.Source is RenderTargetBitmap);
+        });
+
+    [Fact]
+    public Task FirstWheelDuringCatalogReorderMovesTheViewportWithoutClickingANewCard()
+        => WithDeepCatalogAsync(DesktopVisualStyle.Paper, async (root, page) =>
+        {
+            var body = (Grid)page.FindName("SeasonBody");
+            var viewer = (ScrollViewer)page.FindName("CatalogScroller");
+            var rows = (ItemsRepeater)page.FindName("CatalogRows");
+            await WaitAsync(root, () => viewer.ScrollableHeight > 500 && VisibleCards(rows).Length >= 5
+                && VisibleCards(rows).All(c => ((Image)c.FindName("CoverImage")).Source is BitmapSource { PixelWidth: > 0 }));
+            var layers = body.Children.Count;
+            ((ComboBox)page.FindName("SortComboBox")).SelectedIndex = 2;
+            await Task.Yield();
+            await WaitAsync(root, () => body.Children.Count == layers);
+            var first = page.ViewModel.Entries[0];
+            var mouse = new DesktopTestMouse(root);
+            mouse.Click((Button)page.FindName("SortDirectionButton"));
+            Assert.NotSame(first, page.ViewModel.Entries[0]);
+            await WaitAsync(root, () => body.Children.Count > layers && body.Children[^1] is FrameworkElement { IsLoaded: true, ActualHeight: > 0 });
+            var card = VisibleCards(rows).First(c => c.TransformToVisual(viewer).TransformPoint(default).Y is >= 0 and < 250);
+            var clicks = 0;
+            card.CardClicked += (_, _) => ++clicks;
+            mouse.Click(card);
+            Assert.Equal(0, clicks);
+            Assert.Equal(layers + 1, body.Children.Count);
+            Assert.False(rows.IsHitTestVisible);
+            var point = viewer.TransformToVisual(root).TransformPoint(new Point(106, 80));
+            var input = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
+            input.InjectMouseInput([
+                new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y },
+                new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120, TimeOffsetInMilliseconds = 10 },
+            ]);
+            Assert.Equal(layers, body.Children.Count);
+            Assert.True(rows.IsHitTestVisible);
+            await WaitAsync(root, () => viewer.VerticalOffset > 10);
+        });
+
+    private static Task WithDeepCatalogAsync(DesktopVisualStyle visual, Func<Grid, PastSeasonPage, Task> run)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            await store.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), CatalogCardStyle = "Cover" });
+            await using var theme = new ThemeService(store, null, () => true);
+            await theme.InitializeThemeAsync(root);
+            var covers = Enumerable.Range(0, 130).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252)).ToArray();
+            var source = new SeasonSource((year, season, _) =>
+            {
+                var month = season == Season.Spring ? 4 : 1;
+                return Task.FromResult(covers.Skip(month == 4 ? 65 : 0).Take(65)
+                    .Select((cover, i) => Item(cover.Id, $"{month} 月合成作品 {i:D2}") with
+                    {
+                        CoverURL = cover.Url, SeasonYear = year, SeasonMonth = month, AirDate = new DateOnly(year, month, 1)
+                    }).ToList());
+            });
+            var tracking = new TrackingService(fixture.Factory);
+            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
+                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
+                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            try
+            {
+                await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
+                await AttachAsync(root, page);
+                await run(root, page);
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                foreach (var cover in covers) cover.Dispose();
+            }
+        });
+
+    private static async Task<int> CountSeasonEdgesAsync(Grid body)
+    {
+        var image = new RenderTargetBitmap();
+        await image.RenderAsync(body);
+        var pixels = (await image.GetPixelsAsync()).ToArray();
+        var edges = 0;
+        for (var y = 12; y < image.PixelHeight - 12; ++y)
+        for (var x = 24; x < image.PixelWidth - 24; ++x)
+        {
+            var i = (y * image.PixelWidth + x) * 4;
+            if (Math.Abs(pixels[i] - pixels[i - 4]) > 32 || Math.Abs(pixels[i + 3] - pixels[i - 1]) > 32) ++edges;
+        }
+        return edges;
+    }
 
     [Fact]
     public Task CatalogFiltersKeepScrollUntilResultsChange()
@@ -359,6 +663,65 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         });
 
     [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10, false)]
+    [InlineData(DesktopVisualStyle.Fluent10, true)]
+    [InlineData(DesktopVisualStyle.Fluent11, false)]
+    [InlineData(DesktopVisualStyle.Fluent11, true)]
+    [InlineData(DesktopVisualStyle.Paper, false)]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    public Task ReducingMotionCancelsPendingAndRunningCatalogSlides(DesktopVisualStyle visual, bool beforeLayout)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var enabled = true;
+            var store = new DesktopSettingsStore(fixture);
+            await store.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), CatalogCardStyle = "Cover" });
+            await using var theme = new ThemeService(store, null, () => enabled);
+            await theme.InitializeThemeAsync(root);
+            var source = new SeasonSource((year, _, _) => Task.FromResult(Enumerable.Range(1, 12)
+                .Select(i => Item(i, $"作品 {i:D2}") with
+                {
+                    AirDate = new DateOnly(year, 4, i),
+                    MediaFormat = i == 2 ? AnimeMediaFormat.Movie : AnimeMediaFormat.Television,
+                }).ToList()));
+            var tracking = new TrackingService(fixture.Factory);
+            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
+                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
+                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 740, Height = 690 };
+            try
+            {
+                await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
+                await AttachAsync(root, page);
+                var rows = (ItemsRepeater)page.FindName("CatalogRows");
+                bool Moving() => VisibleCards(rows).Any(card => card.RenderTransform is TranslateTransform);
+                await WaitAsync(root, () => VisibleCards(rows).Any(card => card.Anime?.ID == 2));
+                var tv = Find<ToggleButton>(page, button => button.Tag is PastSeasonFormatChip { Format: AnimeMediaFormat.Television });
+                var all = Find<ToggleButton>(page, button => button.Tag is PastSeasonFormatChip { Format: null });
+                var mouse = new DesktopTestMouse(root);
+                mouse.Click(tv);
+                Assert.True(tv.IsChecked);
+                if (beforeLayout) Assert.False(Moving());
+                else await WaitAsync(root, Moving);
+
+                enabled = false;
+                theme.RefreshSystemMotionPreference();
+                Assert.False(Moving());
+                await WaitAsync(root, () => VisibleCards(rows) is { Length: > 2 } cards
+                    && cards.All(card => card.Anime?.ID != 2));
+                Assert.False(Moving());
+
+                enabled = true;
+                theme.RefreshSystemMotionPreference();
+                mouse.Click(all);
+                await WaitAsync(root, Moving);
+                var moving = VisibleCards(rows).Where(card => card.RenderTransform is TranslateTransform).ToArray();
+                await DetachAsync(root, page);
+                Assert.All(moving, card => Assert.Null(card.RenderTransform));
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
+    [Theory]
     [InlineData(false, true)]
     [InlineData(true, true)]
     [InlineData(true, false)]
@@ -393,7 +756,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             var tracking = new TrackingService(fixture.Factory);
             var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
                 new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 780, Height = 1010 };
+                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 640, Height = 1010 };
             var previous = DesktopPresentationPreferences.UseDetailedCatalogCards;
             var resources = Application.Current.Resources;
             EventHandler<object>? observeLayout = null;
@@ -409,18 +772,34 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                     && VisibleCards(rows).All(card => Cover(card) is BitmapSource { PixelWidth: > 0 }));
                 Assert.Equal(2, ((System.Collections.ICollection)rows.ItemsSource).Count);
                 var cards = VisibleCards(rows).ToDictionary(card => card.Anime!.ID, card => (Card: card, Source: Cover(card)));
+                // 小幅拖动窗口时只改几何，不要让同一张图退回占位或再次解码。
+                var initialWidth = cards.First().Value.Card.ActualWidth;
+                page.Width += 12;
+                await WaitAsync(root, () => cards.First().Value.Card.ActualWidth > initialWidth + 1);
+                Assert.All(VisibleCards(rows), card => Assert.Same(cards[card.Anime!.ID].Source, Cover(card)));
                 var destination = order[crossRow ? 3 : 4].Id;
                 var before = cards[destination].Card.TransformToVisual(rows).TransformPoint(default);
                 var chip = Find<ToggleButton>(page, button => button.Tag is PastSeasonFormatChip { Format: AnimeMediaFormat.Television });
                 var sequence = !motion ? "catalog-reduced" : crossRow ? "catalog-cross-row" : "catalog-format";
                 var sampled = new List<double>();
                 var layoutAndFrames = new List<double>();
+                var body = (Grid)page.FindName("SeasonBody");
+                var color = SKColor.Parse(colors[crossRow ? 3 : 4]);
+                var originalArea = await CountPosterPixelsAsync(body, color);
+                Assert.True(originalArea > 20_000);
+                int[]? firstLayout = null;
+                Task<int>? firstPaint = null;
                 await UnoVisualEvidence.CaptureAsync(page, "C-motion", $"{sequence}-00-six-before");
-                // 记录每次新布局的位置，避免只采到动画中段，漏掉先到终点再往回跳的一帧。
+                // 跨行卡在第一次排版后才触发 Loaded。即时检查布局和实际合成图，不能等卡片加载后才取首帧。
                 observeLayout = (_, _) =>
                 {
-                    var visible = VisibleCards(rows);
-                    if (visible.Length == 5 && visible.SingleOrDefault(c => c.Anime?.ID == destination) is { } card)
+                    var arranged = ArrangedCards(rows).ToArray();
+                    if (firstLayout is null && arranged.Length != 6)
+                    {
+                        firstLayout = arranged.Select(card => card.Anime!.ID).Order().ToArray();
+                        firstPaint = CountPosterPixelsAsync(body, color);
+                    }
+                    if (arranged.Length == 5 && arranged.SingleOrDefault(c => c.Anime?.ID == destination) is { } card)
                     {
                         var point = card.TransformToVisual(rows).TransformPoint(default);
                         layoutAndFrames.Add(crossRow ? point.Y : point.X);
@@ -429,10 +808,28 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 page.LayoutUpdated += observeLayout;
                 typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(chip, null);
                 Assert.True(chip.IsChecked);
-                for (var i = 0; i < 4; i++)
+
+                var frames = new List<Task>();
+                void Record(object? sender, object args) => frames.Add(CheckFrameAsync());
+                CompositionTarget.Rendering += Record;
+                try
                 {
-                    if (i > 0) await Task.Delay(i == 3 ? 90 : 16);
-                    root.UpdateLayout();
+                    for (var i = 0; i < 4; i++)
+                    {
+                        if (i > 0) await Task.Delay(i == 3 ? 90 : 16);
+                        await UnoVisualEvidence.CaptureAsync(page, "C-motion", $"{sequence}-{i + 1:00}-reflow");
+                    }
+                }
+                finally { CompositionTarget.Rendering -= Record; }
+                Assert.NotEmpty(frames);
+                await Task.WhenAll(frames);
+                Assert.Equal(order.Where((_, index) => index != removedIndex).Select(c => c.Id).Order(), firstLayout);
+                Assert.NotNull(firstPaint);
+                Assert.True(await firstPaint > originalArea / 2, "重新排版时跨行的封面不能消失。");
+
+                // 在真正渲染时检查加载状态；定时器回调里强制排版会卡在新卡的 Loading 和 Loaded 之间。
+                async Task CheckFrameAsync()
+                {
                     var visible = VisibleCards(rows);
                     if (visible.SingleOrDefault(c => c.Anime?.ID == destination) is { } moving)
                     {
@@ -456,8 +853,9 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                         else Assert.Same(original, Cover(card));
                         Assert.Equal(card.Anime.Title, ((TextBlock)card.FindName("TitleText")).Text);
                     }
-                    await UnoVisualEvidence.CaptureAsync(page, "C-motion", $"{sequence}-{i + 1:00}-reflow");
+                    if (!motion) Assert.True(await CountPosterPixelsAsync(body, color) > originalArea / 2);
                 }
+
                 var final = VisibleCards(rows);
                 Assert.Equal(5, final.Length);
                 Assert.DoesNotContain(final, card => card.Anime!.ID == order[removedIndex].Id);
@@ -485,6 +883,18 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             static ImageSource? Cover(AnimeCard card) => ((Image)card.FindName("CoverImage")).Source;
         });
 
+    private static async Task<int> CountPosterPixelsAsync(Grid body, SKColor color)
+    {
+        using var bitmap = new RenderTargetBitmap();
+        await bitmap.RenderAsync(body);
+        var pixels = (await bitmap.GetPixelsAsync()).ToArray();
+        var count = 0;
+        for (var i = 0; i < pixels.Length; i += 4)
+            if (Math.Abs(pixels[i] - color.Blue) < 5 && Math.Abs(pixels[i + 1] - color.Green) < 5
+                && Math.Abs(pixels[i + 2] - color.Red) < 5) ++count;
+        return count;
+    }
+
     [Fact]
     public Task FilteringOutAMiddlePosterRowKeepsRealizedCardsOnBothSides()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -496,7 +906,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             var tracking = new TrackingService(fixture.Factory);
             var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
                 new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 780, Height = 1010 };
+                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 640, Height = 1010 };
             var previous = DesktopPresentationPreferences.UseDetailedCatalogCards;
             DesktopPresentationPreferences.Apply(false, DesktopPresentationPreferences.ShowPlanReminders);
             try
@@ -734,12 +1144,15 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
     };
 
     private static AnimeCard[] VisibleCards(ItemsRepeater rows)
+        => ArrangedCards(rows).Where(card => card.IsLoaded).ToArray();
+
+    private static IEnumerable<AnimeCard> ArrangedCards(ItemsRepeater rows)
         // 回收池中的旧模板仍在视觉树里，虽有尺寸却排在约 -10000 的位置。
         => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(rows))
             .Select(i => VisualTreeHelper.GetChild(rows, i)).OfType<UIElement>()
             .Where(row => rows.GetElementIndex(row) >= 0)
             .SelectMany(Children<AnimeCard>)
-            .Where(card => card.IsLoaded && card.ActualWidth > 0 && card.ActualHeight > 0 && IsVisible(card, rows)).ToArray();
+            .Where(card => card.ActualWidth > 0 && card.ActualHeight > 0 && IsVisible(card, rows));
 
     private static bool IsVisible(DependencyObject element, ItemsRepeater rows)
     {

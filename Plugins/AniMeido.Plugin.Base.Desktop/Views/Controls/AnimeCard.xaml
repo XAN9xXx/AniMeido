@@ -7,7 +7,7 @@
     Foreground="{ThemeResource DesktopTextBrush}">
     <Grid x:Name="CardRoot" Background="Transparent">
         <Border x:Name="CoverSelection" IsHitTestVisible="False" Visibility="Collapsed"/>
-        <Border x:Name="CardSurface" BorderBrush="{ThemeResource DesktopLineBrush}">
+        <Border x:Name="CardSurface" BorderBrush="{ThemeResource DesktopLineBrush}" RenderTransformOrigin="0.5,0.5">
             <Grid x:Name="ContentLayout" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*">
                 <Grid x:Name="CoverHost" Grid.ColumnSpan="2" Height="258" VerticalAlignment="Top">
                     <Border x:Name="CoverFrame" Background="{ThemeResource DesktopPlaceholderBrush}">
@@ -59,18 +59,20 @@
                             </LinearGradientBrush>
                         </Grid.Background>
                         <Button x:Name="WatchActionButton" Content="追番" Padding="0,3" FontSize="12"
-                                HorizontalAlignment="Stretch" Click="OnWatchClick"/>
+                                MinWidth="0" MinHeight="32" HorizontalAlignment="Stretch" Click="OnWatchClick"/>
                         <Button x:Name="FollowActionButton" Grid.Column="1" Content="关注" Padding="0,3" FontSize="12"
+                                Style="{StaticResource DesktopButtonStyle}" MinWidth="0" MinHeight="32"
                                 HorizontalAlignment="Stretch" Click="OnFollowClick"/>
                     </Grid>
                     <Border x:Name="CoverEdge" BorderThickness="1" BorderBrush="{ThemeResource DesktopLineBrush}"
                             IsHitTestVisible="False"/>
                 </Grid>
 
-                <StackPanel x:Name="CaptionHost" Grid.Row="1" Grid.ColumnSpan="2" Padding="10,8">
+                <StackPanel x:Name="CaptionHost" Grid.Row="1" Grid.ColumnSpan="2" Padding="2,8,2,0">
                     <TextBlock x:Name="TitleText" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                               MaxLines="2" Foreground="{ThemeResource DesktopTextBrush}"/>
-                    <TextBlock x:Name="AirDateText" Foreground="{ThemeResource DesktopMutedBrush}" Margin="0,2,0,0"/>
+                               FontSize="14" LineHeight="20" MaxLines="2" Foreground="{ThemeResource DesktopTextBrush}"/>
+                    <TextBlock x:Name="AirDateText" FontSize="{ThemeResource DesktopDataTextSize}"
+                               Foreground="{ThemeResource DesktopMutedBrush}" Margin="0,2,0,0"/>
                 </StackPanel>
 
                 <Grid x:Name="DetailedHost" x:Load="False" Grid.Column="1" Visibility="Collapsed" Padding="14,10"

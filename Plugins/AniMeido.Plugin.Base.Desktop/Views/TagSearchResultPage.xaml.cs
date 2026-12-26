@@ -16,6 +16,8 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
     private readonly SavedTagService _savedTags;
     private readonly IPluginNavigator _navigator;
     private readonly ILogger<TagSearchResultPage> _logger;
+    private readonly DesktopSectionMotion _resultMotion = new();
+    private readonly DesktopImageHandoff _resultsFrame = new();
     private IDisposable? _dropHost;
     private string? _tag;
     private int _visit;
@@ -51,6 +53,10 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
         InitializeComponent();
         LoadSurface = new(ResultGrid, LoadingOverlay, LoadingRing);
         ResultGrid.ItemsSource = ViewModel.Items;
+        ResultGrid.GettingFocus += (_, args) =>
+        {
+            if (ViewModel.IsLoading) args.TryCancel();
+        };
         var year = DateTime.Now.Year;
         for (var value = year; value >= 1960; --value)
         {
@@ -68,6 +74,7 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
         if (string.Equals(_tag, tag, StringComparison.Ordinal)) return PendingActivation;
         ++_visit;
         ViewModel.Suspend();
+        _resultsFrame.Stop();
         LoadSurface.Reset();
         _tag = tag;
         TagTitle.Text = tag;
@@ -118,6 +125,7 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
     {
         var visit = _visit;
         var request = ++_request;
+        if (applySort) _resultMotion.Stop();
         try { await operation(); }
         catch (OperationCanceledException) { }
 #pragma warning disable CA1031 // 页面接线层处理业务加载之外的异常，并保留筛选控件。
@@ -241,20 +249,58 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
         var descending = SortOrderToggle.IsChecked == true;
         SortOrderToggle.Content = descending ? "↓" : "↑";
         IncludeLowVotesCheckBox.IsEnabled = sort == "rank";
+        if (LoadSurface.ReadyTarget != null && ViewModel.Items.Count > 0) _resultsFrame.Hold(ResultGrid);
         ViewModel.SetSort(sort, descending);
+        // 首次查询由页面转场接手；只有已展示结果后的重排或重查需要局部衔接。
+        if (LoadSurface.ReadyTarget != null) ShowFirstResult();
     }
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args) => UpdatePresentation();
     private void UpdatePresentation()
     {
-        ResultCount.Text = ViewModel.ResultText;
+        // 有旧结果时让页头提示进度，保留原来的卡片和滚动位置，不闪出整块加载层。
+        var refreshing = ViewModel.IsLoading && ViewModel.Items.Count > 0;
+        ResultCount.Text = refreshing ? LoadingText.Text : ViewModel.ResultText;
+        ResultGrid.IsHitTestVisible = !ViewModel.IsLoading;
         PageInfo.Text = ViewModel.PageText;
         PaginationBar.Visibility = ViewModel.HasPages ? Visibility.Visible : Visibility.Collapsed;
-        if (_active) LoadSurface.SetPlaceholder(ViewModel.IsLoading);
+        if (_active) LoadSurface.SetPlaceholder(ViewModel.IsLoading && !refreshing);
         PrevButton.IsEnabled = ViewModel.CanGoPrevious;
         NextButton.IsEnabled = ViewModel.CanGoNext;
     }
-    private void OnPrevPage(object sender, RoutedEventArgs args) => ViewModel.PreviousPage();
-    private void OnNextPage(object sender, RoutedEventArgs args) => ViewModel.NextPage();
+
+    private void OnPrevPage(object sender, RoutedEventArgs args) => TurnPage(backward: true);
+    private void OnNextPage(object sender, RoutedEventArgs args) => TurnPage(backward: false);
+
+    private void TurnPage(bool backward)
+    {
+        var previous = ViewModel.CurrentOffset;
+        _resultsFrame.Hold(ResultGrid);
+        if (backward) ViewModel.PreviousPage();
+        else ViewModel.NextPage();
+        if (ViewModel.CurrentOffset != previous) ShowFirstResult(backward);
+    }
+
+    private void ShowFirstResult(bool backward = false)
+    {
+        if (!_active || ViewModel.IsLoading || ViewModel.Items.Count == 0)
+        {
+            _resultsFrame.Stop();
+            _resultMotion.Stop();
+            return;
+        }
+
+        // 换页或重排会立即移走旧容器。先按首项锚点排好新卡，避免入场首帧只有底色。
+        ResultGrid.ScrollIntoView(ViewModel.Items[0], ScrollIntoViewAlignment.Leading);
+        ResultGrid.UpdateLayout();
+        _resultMotion.Play(ResultGrid, backward);
+    }
+
+    // 让虚拟网格首次测量就按海报宽度换行，不先按标题或日期的自然宽度分列。
+    private void OnPosterLoading(FrameworkElement sender, object args)
+        => ((AnimeCard)sender).FitPosterToColumn(AnimeCard.PosterWidth);
+
     private void OnAnimeCardClicked(object? sender, AnimeCardClickedEventArgs args)
-        => _navigator.Navigate(typeof(AnimeDetailPage), args.Anime.ID);
+    {
+        if (!ViewModel.IsLoading) _navigator.Navigate(typeof(AnimeDetailPage), args.Anime.ID);
+    }
 }

@@ -20,11 +20,15 @@ public sealed partial class GlobalSearchPage : Page
     private int _action;
     private bool _active;
     private readonly DesktopSectionMotion _sectionMotion = new();
+    private readonly DesktopPosterCells _posters = new();
+    private readonly DesktopImageHandoff _posterFrame = new();
+    private int? _pendingReorder;
     private bool _syncing = true;
 
     public GlobalSearchViewModel ViewModel { get; }
     public ParticipantSearchViewModel Participants { get; }
     private readonly System.Collections.ObjectModel.ObservableCollection<DesktopCatalogPosterRow> _participantRows = [];
+    private string _participantQuery = "";
     private int _participantColumns = 1;
     private bool _participantLayoutQueued;
     private bool InParticipantMode => SearchKind.SelectedIndex == 1;
@@ -39,6 +43,8 @@ public sealed partial class GlobalSearchPage : Page
         _logger = logger;
         ViewModel = new(dataSource, trackingService, featureState, localSearchService, savedTagService, logger);
         Participants = new(dataSource, logger);
+        // 排序可能要异步取回完整结果。在 GridView 接收第一条变更前才取旧帧，不在等待请求时冻结画面。
+        ViewModel.Results.CollectionChanged += (_, _) => HoldPostersBeforeReorder();
         InitializeComponent();
         ParticipantResults.ItemsSource = _participantRows;
         Participants.Items.CollectionChanged += (_, _) => QueueParticipantRows();
@@ -52,7 +58,20 @@ public sealed partial class GlobalSearchPage : Page
     }
 
     public static Visibility NoLandingVisibility(bool hasContent) => hasContent ? Visibility.Collapsed : Visibility.Visible;
+    public static Visibility MatchedNameVisibility(string? name) => string.IsNullOrWhiteSpace(name) ? Visibility.Collapsed : Visibility.Visible;
     public static bool NotLoadingMore(bool loading) => !loading;
+    public static bool LoadingResults(bool searching, int count, bool error) => searching && count == 0 && !error;
+    public static bool UpdatingResults(bool searching, int count) => searching && count > 0;
+
+    // 只有窄屏把本地匹配放在首行。限制这一行的高度，让小窗里的作品列表仍能独立滚动。
+    private void OnResultsSizeChanged(object sender, SizeChangedEventArgs args)
+        => PersonalMatchesPanel.MaxHeight = Grid.GetRow(PersonalMatchesPanel) == 0
+            ? args.NewSize.Height * 0.55 : double.PositiveInfinity;
+
+    private void OnPosterGridSizeChanged(object sender, SizeChangedEventArgs args)
+        => _posters.FitGrid(args.NewSize.Width, XamlRoot?.RasterizationScale ?? 1);
+
+    private void OnPosterLoading(FrameworkElement sender, object args) => _posters.Track((AnimeCard)sender);
 
     private void OnPageLoaded(object sender, RoutedEventArgs args)
     {
@@ -86,14 +105,29 @@ public sealed partial class GlobalSearchPage : Page
 
     private bool Current(int visit) => _active && visit == _visit;
 
-    private async Task ObserveAsync(Func<Task> action, string name)
+    private void HoldPostersBeforeReorder()
+    {
+        if (_pendingReorder != _action) return;
+        _pendingReorder = null;
+        // 页头也在 GridView 内，排序、筛选和预留的滚动条区域都要保持可用。
+        var header = (FrameworkElement)ResultGrid.Header;
+        _posterFrame.Hold(ResultGrid, inset: new Thickness(0, header.ActualHeight + header.Margin.Bottom,
+            -ResultGrid.Margin.Right, 0));
+    }
+
+    private async Task ObserveAsync(Func<Task> action, string name, bool reorder = false)
     {
         var visit = _visit;
         var request = ++_action;
+        _pendingReorder = reorder && ViewModel.Results.Count != 0 ? request : null;
         try
         {
             await action();
-            if (Current(visit) && request == _action) SyncControls();
+            if (Current(visit) && request == _action)
+            {
+                SyncControls();
+                if (reorder && _pendingReorder == null) ResultGrid.UpdateLayout();
+            }
         }
         catch (OperationCanceledException) { }
 #pragma warning disable CA1031 // 页面接纳的操作统一报告；旧访问的结果由各自的代次作废。
@@ -105,21 +139,45 @@ public sealed partial class GlobalSearchPage : Page
             ViewModel.IsError = true;
         }
 #pragma warning restore CA1031
+        finally
+        {
+            if (request == _action)
+            {
+                _pendingReorder = null;
+                if (ViewModel.IsError || ViewModel.Results.Count == 0) _posterFrame.Stop();
+            }
+        }
     }
 
     internal Task SearchAsync(string? text)
     {
         var query = text?.Trim() ?? string.Empty;
         if (!_active || query.Length == 0) return Task.CompletedTask;
-        if (InParticipantMode) return ObserveAsync(() => Participants.SearchAsync(query), "搜索人物和制作方");
+        if (InParticipantMode) return SearchParticipantsAsync(query);
+        _posterFrame.Stop();
         var wasLanding = ViewModel.IsLanding;
+        if (wasLanding || query != ViewModel.Query)
+        {
+            DesktopListViewport.ScrollToStart(LocalMatchesList);
+            DesktopListViewport.ScrollToStart(ResultGrid);
+        }
         var search = ObserveAsync(() => ViewModel.SearchAsync(query), "搜索作品");
+        // 清空结果会立即移走两栏卡片，先让空列表的加载提示也进入这一帧。
+        if (ViewModel.IsSearching && ViewModel.Results.Count == 0) ResultGrid.UpdateLayout();
         if (wasLanding && !ViewModel.IsLanding) _sectionMotion.Play(SearchResultsLayout);
         return search;
     }
 
+    private Task SearchParticipantsAsync(string query)
+    {
+        if (query != _participantQuery) ParticipantScroll.ChangeView(null, 0, null, disableAnimation: true);
+        _participantQuery = query;
+        return ObserveAsync(() => Participants.SearchAsync(query), "搜索人物和制作方");
+    }
+
     private async void OnSearchKindChanged(object sender, SelectionChangedEventArgs args)
     {
+        _posterFrame.Stop();
         var people = InParticipantMode;
         WorkHost.Visibility = people ? Visibility.Collapsed : Visibility.Visible;
         ParticipantHost.Visibility = people ? Visibility.Visible : Visibility.Collapsed;
@@ -132,7 +190,7 @@ public sealed partial class GlobalSearchPage : Page
         if (people)
         {
             ViewModel.CancelPendingSearch();
-            await ObserveAsync(() => Participants.SearchAsync(query), "搜索人物和制作方");
+            await SearchParticipantsAsync(query);
         }
         else
         {
@@ -181,7 +239,8 @@ public sealed partial class GlobalSearchPage : Page
     {
         if (_syncing || !string.IsNullOrWhiteSpace(sender.Text)) return;
         ++_action;
-        if (InParticipantMode) { Participants.Clear(); return; }
+        if (InParticipantMode) { _participantQuery = ""; Participants.Clear(); return; }
+        _posterFrame.Stop();
         var wasLanding = ViewModel.IsLanding;
         ViewModel.ShowLanding();
         if (!wasLanding) _sectionMotion.Play(LandingScroll, backward: true);
@@ -200,18 +259,18 @@ public sealed partial class GlobalSearchPage : Page
     private async void OnSortChanged(object sender, SelectionChangedEventArgs args)
     {
         if (!_syncing && SortComboBox.SelectedItem is ComboBoxItem { Tag: SearchSortKey key })
-            await ObserveAsync(() => ViewModel.SetSortAsync(key), "更改排序");
+            await ObserveAsync(() => ViewModel.SetSortAsync(key), "更改排序", reorder: true);
     }
     private async void OnFormatChipClick(object sender, RoutedEventArgs args)
     {
         if (sender is not ToggleButton { Tag: PastSeasonFormatChip chip } button) return;
         button.IsChecked = true;
-        if (!chip.IsSelected) await ObserveAsync(() => ViewModel.SelectFormatAsync(chip.Format), "筛选作品");
+        if (!chip.IsSelected) await ObserveAsync(() => ViewModel.SelectFormatAsync(chip.Format), "筛选作品", reorder: true);
     }
     private async void OnIncludeLowVotesChanged(object sender, RoutedEventArgs args)
     {
         if (!_syncing)
-            await ObserveAsync(() => ViewModel.SetIncludeLowVotesAsync(IncludeLowVotes.IsChecked == true), "更改评分范围");
+            await ObserveAsync(() => ViewModel.SetIncludeLowVotesAsync(IncludeLowVotes.IsChecked == true), "更改评分范围", reorder: true);
     }
     private void SyncControls()
     {
@@ -219,7 +278,7 @@ public sealed partial class GlobalSearchPage : Page
         SortComboBox.SelectedItem = SortComboBox.Items.OfType<ComboBoxItem>()
             .First(item => (SearchSortKey)item.Tag == ViewModel.SortKey);
         IncludeLowVotes.IsChecked = ViewModel.IncludeLowVotes;
-        IncludeLowVotes.IsEnabled = ViewModel.SortKey == SearchSortKey.Score;
+        IncludeLowVotes.Visibility = ViewModel.SortKey == SearchSortKey.Score ? Visibility.Visible : Visibility.Collapsed;
         _syncing = false;
     }
     private void OnOpenMineClick(object sender, RoutedEventArgs args)

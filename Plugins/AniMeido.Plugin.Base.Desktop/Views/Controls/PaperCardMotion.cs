@@ -10,6 +10,17 @@ namespace AniMeido.Plugin.Base.Views.Controls;
 // 两端都在页面坐标系中测量。行被回收后，只保留作品标识、矩形和一张已显示的封面。
 internal sealed record PaperCardPose(Rect Sheet, Rect Cover, Rect Title, double FontSize, bool CoverVisible = true, bool TitleVisible = true)
 {
+    internal double PressScale { get; init; } = 1;
+
+    // Uno 换算正在缩放的坐标时会产生亚像素误差。把它再次写回 Canvas 会触发下一轮布局。
+    internal bool MatchesLayout(PaperCardPose other) =>
+        CoverVisible == other.CoverVisible && TitleVisible == other.TitleVisible && FontSize == other.FontSize
+        && Close(Sheet, other.Sheet) && Close(Cover, other.Cover) && Close(Title, other.Title);
+
+    private static bool Close(Rect a, Rect b) =>
+        Math.Abs(a.X - b.X) < .1 && Math.Abs(a.Y - b.Y) < .1
+        && Math.Abs(a.Width - b.Width) < .1 && Math.Abs(a.Height - b.Height) < .1;
+
     internal static Rect Bounds(FrameworkElement element, UIElement relativeTo)
         => element.TransformToVisual(relativeTo).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
 }

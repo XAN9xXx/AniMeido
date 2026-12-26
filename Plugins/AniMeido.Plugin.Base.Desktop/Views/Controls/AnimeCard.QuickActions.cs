@@ -1,0 +1,99 @@
+﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using System.Diagnostics;
+
+namespace AniMeido.Plugin.Base.Views.Controls;
+
+public sealed partial class AnimeCard
+{
+    private bool _showActions;
+    private double _actionsProgress;
+    private long _actionsSample;
+    private int _framesUntilActionHitTest;
+
+    private void UpdateQuickActions()
+    {
+        var show = ShowQuickActions && IsLoaded && Anime is not null && (_pointerOver || _keyboardFocus);
+        if (_hasQuickActions && (show != _showActions || _actionsSample != 0))
+        {
+            _showActions = show;
+            if (!ShowQuickActions || _keyboardFocus || !IsLoaded ||
+                !Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) || enabled is not true)
+            {
+                FinishQuickActions(show);
+                return;
+            }
+            if (_actionsSample == 0)
+            {
+                _actionsSample = Stopwatch.GetTimestamp();
+                CompositionTarget.Rendering += OnActionsRendering;
+            }
+        }
+        ApplyActionVisibility();
+    }
+
+    private void OnActionsRendering(object? sender, object args)
+    {
+        if (_actionsSample == 0) return;
+        var now = Stopwatch.GetTimestamp();
+        var step = Math.Min(32, Stopwatch.GetElapsedTime(_actionsSample, now).TotalMilliseconds) / 132;
+        _actionsSample = now;
+        _actionsProgress = Math.Clamp(_actionsProgress + (_showActions ? step : -step), 0, 1);
+        if (_actionsProgress == (_showActions ? 1 : 0)) FinishQuickActions(_showActions);
+        else ApplyActionOpacity();
+    }
+
+    private void FinishQuickActions(bool show)
+    {
+        if (!_hasQuickActions) return;
+        if (_actionsSample != 0) CompositionTarget.Rendering -= OnActionsRendering;
+        _actionsSample = 0;
+        if (!show && _framesUntilActionHitTest != 0)
+        {
+            _framesUntilActionHitTest = 0;
+            CompositionTarget.Rendering -= OnActionsPresented;
+        }
+        else if (show && _pointerOver && _actionsProgress == 0)
+        {
+            // 禁动效时按钮立即显示，但重新进入的同一轮输入看到的还是评分。
+            // Rendering 在绘制前触发，到第二次才有一帧完整的按钮画面。
+            _framesUntilActionHitTest = 2;
+            CompositionTarget.Rendering += OnActionsPresented;
+        }
+        _showActions = show;
+        _actionsProgress = show ? 1 : 0;
+        ApplyActionVisibility();
+    }
+
+    private void OnActionsPresented(object? sender, object args)
+    {
+        if (_framesUntilActionHitTest == 0 || --_framesUntilActionHitTest != 0) return;
+        CompositionTarget.Rendering -= OnActionsPresented;
+        ApplyActionVisibility();
+    }
+
+    private void ApplyActionVisibility()
+    {
+        var ready = _showActions && _actionsProgress == 1;
+        if (_hasQuickActions)
+        {
+            // 评分让位后按钮才可操作。已在海报上按下的手势仍由卡片接收松开事件。
+            WatchActionButton.IsTabStop = FollowActionButton.IsTabStop = ready && !_pressed;
+            QuickActions.IsHitTestVisible = ready && !_pressed && _framesUntilActionHitTest == 0;
+            QuickActions.Visibility = Visible(_showActions || _actionsProgress > 0);
+            ApplyActionOpacity();
+        }
+        NotYetAiredBadge.Visibility = Visible(ShowNotYetAiredBadge && !ready);
+        ScoreBadge.Visibility = Visible(!ready && DisplayMode == AnimeCardDisplayMode.Poster && Anime?.Score is > 0);
+    }
+
+    private void ApplyActionOpacity()
+    {
+        // 评分与渐变操作条共用同一相位，快速反向时沿原曲线返回。
+        var t = _actionsProgress;
+        var alpha = t * t * (3 - 2 * t);
+        QuickActions.Opacity = alpha;
+        // 先让底部文字退下，避免和操作名称叠成两行重影。
+        ScoreBadge.Opacity = NotYetAiredBadge.Opacity = (1 - alpha) * (1 - alpha);
+    }
+}

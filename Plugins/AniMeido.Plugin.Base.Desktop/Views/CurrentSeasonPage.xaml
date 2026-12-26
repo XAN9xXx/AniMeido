@@ -30,8 +30,8 @@
                 <Setter Property="VerticalContentAlignment" Value="Center"/>
             </Style>
 
-            <Style x:Key="CalendarScopeButtonStyle" TargetType="ToggleButton" BasedOn="{StaticResource DesktopToggleButtonStyle}">
-                <Setter Property="Padding" Value="12,4"/>
+            <Style x:Key="CalendarScopeButtonStyle" TargetType="ToggleButton" BasedOn="{StaticResource DesktopUnderlinedSectionTabStyle}">
+                <Setter Property="Padding" Value="12,4,8,4"/>
                 <Setter Property="MinWidth" Value="0"/>
             </Style>
 
@@ -47,7 +47,7 @@
                             Click="OnDayClick"
                             Style="{StaticResource CalendarDayButtonStyle}"
                             Background="{ThemeResource DesktopSubtleButtonBackgroundBrush}"
-                            Padding="12,8"
+                            Padding="10,8"
                             AutomationProperties.Name="{x:Bind Label}">
                         <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="1">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
@@ -56,31 +56,29 @@
                                            Text="今天"
                                            Visibility="{x:Bind IsToday}"
                                            VerticalAlignment="Center"
-                                           Foreground="{ThemeResource DesktopAccentBrush}"/>
+                                           Foreground="{ThemeResource DesktopAccentTextBrush}"/>
                             </Grid>
                             <TextBlock Style="{StaticResource DesktopDataTextStyle}" Grid.Row="1"
                                        Text="{x:Bind CountText, Mode=OneWay}"
                                        TextTrimming="CharacterEllipsis"
                                        Foreground="{ThemeResource DesktopMutedBrush}"/>
-                            <ItemsControl Grid.Row="2"
-                                          Height="6"
-                                          Margin="0,3,0,0"
-                                          IsTabStop="False"
-                                          ItemsSource="{x:Bind Dots, Mode=OneWay}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <StackPanel Orientation="Horizontal" Spacing="4"/>
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:CalendarDot">
-                                        <Grid Width="6" Height="6">
-                                            <Ellipse Fill="{ThemeResource DesktopAccentBrush}" Visibility="{x:Bind IsWatching}"/>
-                                            <Ellipse Fill="{ThemeResource DesktopFollowingBrush}" Visibility="{x:Bind IsFollowing}"/>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                            <Viewbox Grid.Row="2" Height="6" Margin="0,3,0,0" HorizontalAlignment="Left">
+                                <ItemsControl Height="6" IsTabStop="False" ItemsSource="{x:Bind Dots, Mode=OneWay}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" Spacing="4"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:CalendarDot">
+                                            <Grid Width="6" Height="6">
+                                                <Ellipse Fill="{ThemeResource DesktopAccentBrush}" Visibility="{x:Bind IsWatching}"/>
+                                                <Ellipse Fill="{ThemeResource DesktopFollowingBrush}" Visibility="{x:Bind IsFollowing}"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Viewbox>
                         </Grid>
                     </Button>
                     <!-- “其他”不是星期中的某一天：未选中时用虚线框区分 -->
@@ -100,7 +98,8 @@
             <DataTemplate x:Key="ShelfCardTemplate" x:DataType="vm:CalendarEntry">
                 <Grid>
                     <controls:AnimeCard Anime="{x:Bind Anime, Mode=OneWay}"
-                                        DisplayMode="Poster" Margin="0,0,14,0"
+                                        DisplayMode="Poster" VerticalAlignment="Top"
+                                        Loading="OnPosterLoading"
                                         TrackingStatus="{x:Bind Status, Mode=OneWay}"
                                         IsTrackingActionPending="{x:Bind IsSavingStatus, Mode=OneWay}"
                                         ShowWatchAction="{x:Bind ShowWatchAction, Mode=OneWay}"
@@ -115,7 +114,7 @@
             <DataTemplate x:Key="ResultCardTemplate" x:DataType="vm:CalendarEntry">
                 <Grid>
                     <controls:AnimeCard Anime="{x:Bind Anime, Mode=OneWay}"
-                                        DisplayMode="Poster" Margin="0,0,14,14"
+                                        DisplayMode="Poster" Loading="OnPosterLoading"
                                         VerticalAlignment="Top"
                                         TrackingStatus="{x:Bind Status, Mode=OneWay}"
                                         IsTrackingActionPending="{x:Bind IsSavingStatus, Mode=OneWay}"
@@ -163,7 +162,7 @@
                                                Foreground="{ThemeResource DesktopMutedBrush}"/>
                                     <TextBlock Style="{StaticResource DesktopEmphasisDataTextStyle}" Text="{x:Bind StatusText, Mode=OneWay}"
                                                Visibility="{x:Bind HasStatus, Mode=OneWay}"
-                                               Foreground="{ThemeResource DesktopAccentBrush}"/>
+                                               Foreground="{ThemeResource DesktopAccentTextBrush}"/>
                                 </StackPanel>
                             </StackPanel>
                             <TextBlock Style="{StaticResource DesktopEmphasisDataTextStyle}" x:Name="PickScore"
@@ -247,11 +246,11 @@
                                   Click="OnAllScopeClick">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Text="全部"/>
-                            <Grid>
-                                <TextBlock Text="888" Opacity="0" IsHitTestVisible="False"
+                            <Grid VerticalAlignment="Center">
+                                <TextBlock Text="888" FontSize="{ThemeResource DesktopDataTextSize}" Opacity="0" IsHitTestVisible="False"
                                            AutomationProperties.AccessibilityView="Raw"/>
                                 <TextBlock Text="{x:Bind ViewModel.TotalCountText, Mode=OneWay}"
-                                           HorizontalAlignment="Right" Opacity="0.7"/>
+                                           FontSize="{ThemeResource DesktopDataTextSize}"/>
                             </Grid>
                         </StackPanel>
                     </ToggleButton>
@@ -260,11 +259,11 @@
                                   Click="OnMineScopeClick">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Text="我的"/>
-                            <Grid>
-                                <TextBlock Text="888" Opacity="0" IsHitTestVisible="False"
+                            <Grid VerticalAlignment="Center">
+                                <TextBlock Text="888" FontSize="{ThemeResource DesktopDataTextSize}" Opacity="0" IsHitTestVisible="False"
                                            AutomationProperties.AccessibilityView="Raw"/>
                                 <TextBlock Text="{x:Bind ViewModel.MineCountText, Mode=OneWay}"
-                                           HorizontalAlignment="Right" Opacity="0.7"/>
+                                           FontSize="{ThemeResource DesktopDataTextSize}"/>
                             </Grid>
                         </StackPanel>
                     </ToggleButton>
@@ -310,13 +309,14 @@
                         Padding="16,14,16,12"
                         Margin="0,14,0,0">
                     <Grid RowDefinitions="Auto,Auto,*" RowSpacing="12">
-                        <!-- 周一至周日加“其他”，八格等分，任何宽度都完整放下 -->
-                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.Days}"
+                        <!-- 周一至周日加“其他”。窄窗分两排，让今天标记、星期、数量都能完整显示。 -->
+                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.Days}" SizeChanged="OnWeekSizeChanged"
                                        ItemTemplate="{StaticResource DayTemplate}">
                             <ItemsRepeater.Layout>
                                 <UniformGridLayout MaximumRowsOrColumns="8"
-                                                   MinItemWidth="48"
-                                                   MinItemHeight="80"
+                                                   MinItemWidth="79"
+                                                   MinItemHeight="72"
+                                                   MinRowSpacing="8"
                                                    MinColumnSpacing="8"
                                                    ItemsStretch="Fill"/>
                             </ItemsRepeater.Layout>
@@ -327,7 +327,7 @@
                                        Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
                         </StackPanel>
 
-                        <Grid x:Name="DayResults" Grid.Row="2">
+                        <Grid x:Name="DayResults" Grid.Row="2" SizeChanged="OnResultsSizeChanged">
                             <!-- 按天：横向一行。 -->
                             <Grid x:Name="ShelfHost">
                                 <controls:DesktopWheelShelf x:Name="ShelfScroller"
@@ -336,10 +336,10 @@
                                               VerticalScrollMode="Disabled"
                                               VerticalScrollBarVisibility="Disabled">
                                     <ItemsRepeater x:Name="ShelfRepeater"
-                                                   ItemsSource="{x:Bind ViewModel.VisibleEntries, Mode=OneWay}"
+                                                   ItemsSource="{x:Bind PresentedEntries}"
                                                    ItemTemplate="{StaticResource ShelfCardTemplate}">
                                         <ItemsRepeater.Layout>
-                                            <StackLayout Orientation="Horizontal"/>
+                                            <StackLayout Orientation="Horizontal" Spacing="14"/>
                                         </ItemsRepeater.Layout>
                                     </ItemsRepeater>
                                 </controls:DesktopWheelShelf>
@@ -351,11 +351,11 @@
                                           HorizontalScrollMode="Disabled"
                                           HorizontalScrollBarVisibility="Disabled"
                                           VerticalScrollBarVisibility="Hidden">
-                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.VisibleEntries, Mode=OneWay}"
+                                <ItemsRepeater x:Name="ResultsRepeater" ItemsSource="{x:Bind PresentedEntries}"
                                                ItemTemplate="{StaticResource ResultCardTemplate}">
                                     <ItemsRepeater.Layout>
-                                        <UniformGridLayout MinItemWidth="162"
-                                                           MinItemHeight="286"
+                                        <UniformGridLayout x:Name="ResultsLayout" MinItemWidth="172"
+                                                           MinItemHeight="330" MinColumnSpacing="14" MinRowSpacing="14"
                                                            ItemsJustification="Start"/>
                                     </ItemsRepeater.Layout>
                                 </ItemsRepeater>
@@ -656,7 +656,7 @@
                 <VisualState x:Name="CompactWidth"/>
                 <VisualState x:Name="MediumWidth">
                     <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="980"/>
+                        <AdaptiveTrigger MinWindowWidth="880"/>
                     </VisualState.StateTriggers>
                     <VisualState.Setters>
                         <Setter Target="FilterBox.Width" Value="300"/>

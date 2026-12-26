@@ -27,6 +27,8 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
     private int _visit;
     private int _columns = 1;
     private double _scrollOffset;
+    private DesktopRowAnchor? _rowAnchor;
+    private double _alignedHeight;
     private bool _active;
     private bool _rowsQueued;
     private bool _readCompleted;
@@ -44,6 +46,8 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
         _logger = logger;
         ViewModel = new(dataSource, tracking, logger);
         InitializeComponent();
+        // 页面自行恢复阅读位置；重挂时虚拟列表会修正预估行高，Uno 再锚定会把作品推离原位。
+        ResultScroller.VerticalAnchorRatio = double.NaN;
         LoadSurface = new(ResultScroller, LoadingOverlay, LoadingRing);
         ResultRows.ItemsSource = _rows;
     }
@@ -66,6 +70,7 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
         LoadSurface.Reset();
         _readCompleted = false;
         _personId = personId;
+        _rowAnchor = null;
         _scrollOffset = 0;
         _restoreScroll = true;
         _rows.Clear();
@@ -139,6 +144,7 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
         var columns = Math.Max(1, (int)Math.Floor((args.NewSize.Width + 16) / 186));
         if (_columns == columns) return;
         _columns = columns;
+        _rowAnchor = null;
         _restoreScroll = true;
         QueueRows();
     }
@@ -171,16 +177,33 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
     }
     private void OnResultViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
-        if (_active && IsLoaded && !_restoreScroll) _scrollOffset = ResultScroller.VerticalOffset;
+        if (!_active || !IsLoaded || _restoreScroll) return;
+        if (Math.Abs(_scrollOffset - ResultScroller.VerticalOffset) > .5) _rowAnchor = null;
+        _scrollOffset = ResultScroller.VerticalOffset;
     }
     private void OnResultLayoutUpdated(object? sender, object args)
     {
-        if (!_active || !_restoreScroll || ViewModel.IsLoading || _rowsQueued) return;
-        _restoreScroll = false;
-        ResultScroller.ChangeView(null, _scrollOffset, null, disableAnimation: true);
+        if (!_active || ViewModel.IsLoading || _rowsQueued) return;
+        if (_restoreScroll)
+        {
+            _restoreScroll = false;
+            _alignedHeight = 0;
+            ResultScroller.ChangeView(null, _scrollOffset, null, disableAnimation: true);
+        }
+        // 屏外缓存会分几次补齐，年份标题可能最后才参与测量。只在行高变化时重新对齐；
+        // 读者一旦自己滚动，就不再跟随原作品。
+        if (_rowAnchor is null || ResultRows.ActualHeight == _alignedHeight) return;
+        _alignedHeight = ResultRows.ActualHeight;
+        if (_rowAnchor.CorrectedOffset(ResultRows, ResultScroller) is not { } target) return;
+        _scrollOffset = target;
+        ResultScroller.ChangeView(null, target, null, disableAnimation: true);
     }
     private void OnAnimeCardClicked(object? sender, AnimeCardClickedEventArgs args)
-        => _navigator.Navigate(typeof(AnimeDetailPage), args.Anime.ID);
+    {
+        _alignedHeight = ResultRows.ActualHeight;
+        _rowAnchor = sender is AnimeCard card ? DesktopRowAnchor.Capture(ResultRows, ResultScroller, card) : null;
+        _navigator.Navigate(typeof(AnimeDetailPage), args.Anime.ID);
+    }
 }
 
 public sealed record DesktopPersonWork(Anime Anime, string Role);

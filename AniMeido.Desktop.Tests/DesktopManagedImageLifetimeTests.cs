@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using SkiaSharp;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -17,6 +18,225 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
 {
     private static int _nextId = 1_000_000;
+
+    [Fact]
+    public Task PlaceholderAloneDoesNotHoldThePreviousResultsOrBlockInput()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            var image = NewImage();
+            image.Source = new BitmapImage(ImageCacheHelper.PlaceholderUri);
+            var host = new Grid { Children = { image } };
+            root.Children.Add(host);
+            try
+            {
+                await UntilAsync(() => image.Source is BitmapImage { PixelWidth: > 0 });
+                root.UpdateLayout();
+                new DesktopImageHandoff().Hold(image);
+                Assert.Single(host.Children);
+            }
+            finally { root.Children.Remove(host); }
+        });
+
+    [Fact]
+    public Task AStandalonePreviewCanHandOffItsLoadedIllustrationToACachedPoster()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            var image = NewImage();
+            image.Source = new BitmapImage(ImageCacheHelper.PlaceholderUri);
+            var poster = new Border { Child = image, Width = image.Width, Height = image.Height, VerticalAlignment = VerticalAlignment.Top };
+            var host = new Grid { Width = 100, Height = 210, Children = { poster } };
+            root.Children.Add(host);
+            try
+            {
+                await UntilAsync(() => image.Source is BitmapImage { PixelWidth: > 0 });
+                root.UpdateLayout();
+                var handoff = new DesktopImageHandoff();
+                handoff.Hold(poster);
+                image.Source = null;
+                root.UpdateLayout();
+                Assert.Equal(2, host.Children.Count);
+                Assert.Equal(poster.ActualHeight, ((FrameworkElement)host.Children[1]).ActualHeight);
+                await UntilAsync(() => host.Children.Count == 1);
+            }
+            finally { root.Children.Remove(host); }
+        });
+
+    [Fact]
+    public Task AResultHandoffLeavesItsToolbarClickableAndCropsWithoutMovingThePicture()
+        => WithHandoffAsync(async (root, host, results, handoff) =>
+        {
+            var toolbar = new Button { Content = "再排序", Height = 36, VerticalAlignment = VerticalAlignment.Top };
+            var clicks = 0;
+            toolbar.Click += (_, _) => ++clicks;
+            results.Children.Add(toolbar);
+            root.UpdateLayout();
+            await UntilAsync(() => toolbar.IsLoaded && toolbar.ActualWidth > 0);
+            var mouse = new DesktopTestMouse(root);
+            mouse.Click(toolbar);
+            Assert.Equal(1, clicks);
+            mouse.MoveTo(results, 150, 90);
+            handoff.Hold(results, inset: new Thickness(0, 50, 12, 0));
+            results.Children[0].Visibility = Visibility.Collapsed;
+            root.UpdateLayout();
+            var blue = await CachedImage.BluePixelsAsync(host);
+            mouse.Click(toolbar);
+            Assert.Equal(2, clicks);
+            // 原图在 x=80..180、y=10..160，工具栏和滚动条之外只保留 100×110。
+            Assert.InRange(blue, 10_650, 11_150);
+        });
+
+    [Fact]
+    public Task NewKeyboardFocusRevealsTheActualTargetBeforeItCanBeInvoked()
+        => WithHandoffAsync(async (root, host, results, handoff) =>
+        {
+            var target = new Button { Content = "操作新项" };
+            var clicks = 0;
+            target.Click += (_, _) => ++clicks;
+            results.Children.Add(target);
+            root.UpdateLayout();
+            await UntilAsync(() => target.IsLoaded && target.ActualWidth > 0);
+            handoff.Hold(results);
+            root.UpdateLayout();
+            var mouse = new DesktopTestMouse(root);
+            // 新内容已经挂载但交接层还没触发 Loaded 的第一轮也不能点穿。
+            mouse.Click(target);
+            Assert.Equal(0, clicks);
+            await Task.Yield();
+            Assert.True(((FrameworkElement)host.Children[1]).IsLoaded);
+            mouse.MoveTo(host, 4, 6);
+            mouse.Click(target);
+            Assert.Equal(0, clicks);
+            Assert.True(target.Focus(FocusState.Keyboard));
+            Assert.Single(host.Children);
+            Assert.True(results.IsHitTestVisible);
+            mouse.Key(Windows.System.VirtualKey.Enter);
+            Assert.Equal(1, clicks);
+            await Task.Yield();
+            root.UpdateLayout();
+            mouse.Click(target);
+            Assert.Equal(2, clicks);
+        });
+
+    [Fact]
+    public Task RepeatedTurnoversCannotExtendOneSnapshotsLifetimeIndefinitely()
+        => WithHandoffAsync(async (root, host, results, handoff) =>
+        {
+            var calls = 0;
+            void Repeat(object? sender, object args)
+            {
+                if (host.Children.Count > 1)
+                {
+                    ++calls;
+                    handoff.Hold(results);
+                }
+            }
+
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Repeat;
+            try
+            {
+                handoff.Hold(results);
+                Assert.Equal(2, host.Children.Count);
+                results.Children.Clear();
+                root.UpdateLayout();
+                await Task.Delay(460);
+                Assert.True(calls > 1);
+                Assert.Single(host.Children);
+            }
+            finally { Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Repeat; }
+        });
+
+    [Fact]
+    public Task CrossingAResponsiveBreakpointRemovesTheOldHitArea()
+        => WithHandoffAsync(async (root, host, results, handoff) =>
+        {
+            host.ColumnDefinitions.Add(new ColumnDefinition());
+            host.ColumnDefinitions.Add(new ColumnDefinition());
+            root.UpdateLayout();
+            handoff.Hold(results);
+            Assert.Equal(2, host.Children.Count);
+            Grid.SetColumn(results, 1);
+            root.UpdateLayout();
+            await Task.Delay(45);
+            Assert.Single(host.Children);
+        });
+
+    private static Task WithHandoffAsync(Func<Grid, Grid, Grid, DesktopImageHandoff, Task> run)
+        => DesktopInteractionRenderTests.WithThemeAsync(AniMeido.App.Services.DesktopVisualStyle.Fluent11, false, async root =>
+        {
+            using var cached = new CachedImage(false, 96, 144);
+            var image = NewImage();
+            var results = new Grid { Children = { image } };
+            var host = new Grid { Width = 260, Height = 170, Children = { results } };
+            root.Children.Add(host);
+            try
+            {
+                cached.Configure(image);
+                await ReadyAsync(image);
+                root.UpdateLayout();
+                await run(root, host, results, new DesktopImageHandoff());
+            }
+            finally
+            {
+                root.Children.Remove(host);
+                ManagedImageLoader.Cancel(image);
+            }
+        });
+
+    [Theory]
+    [InlineData(140)]
+    [InlineData(220)]
+    public Task AResultHandoffDissolvesPicturesAndTextTogetherAndLeavesNoLayer(int nextHeight)
+        => DesktopInteractionRenderTests.WithThemeAsync(AniMeido.App.Services.DesktopVisualStyle.Fluent11, false, async root =>
+        {
+            using var cached = new CachedImage(false, 92, 140);
+            var image = new Image { Width = 92, Height = 140, HorizontalAlignment = HorizontalAlignment.Left };
+            var results = new Grid { Children = { image } };
+            var host = new Grid { Width = 200, Height = 140, Children = { results } };
+            var handoff = new DesktopImageHandoff();
+            root.Children.Add(host);
+            try
+            {
+                cached.Configure(image);
+                await ReadyAsync(image);
+                root.UpdateLayout();
+                var white = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White);
+                var area = await CachedImage.BluePixelsAsync(host);
+                handoff.Hold(results, white);
+                // 日历从横排改成网格时，新视口会变高；旧封面必须保持原始比例。
+                host.Height = nextHeight;
+                image.Visibility = Visibility.Collapsed;
+                results.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Red);
+                root.UpdateLayout();
+                var firstPaint = await CachedImage.BluePixelsAsync(host);
+                Assert.True(area > 5_000 && Math.Abs(area - firstPaint) < area * .03, $"原面积 {area} → {firstPaint}");
+                var samples = new List<(int RedAtPoster, int GreenAtText)>();
+                for (var i = 0; i < 48; i++)
+                {
+                    using var frame = new RenderTargetBitmap();
+                    await frame.RenderAsync(host);
+                    var data = (await frame.GetPixelsAsync()).ToArray();
+                    var middle = frame.PixelHeight / 2 * frame.PixelWidth * 4;
+                    samples.Add((data[middle + frame.PixelWidth + 2], data[middle + frame.PixelWidth * 3 + 1]));
+                    if (host.Children.Count == 1) break;
+                    await Task.Delay(8);
+                }
+                var trace = string.Join(", ", samples);
+                Assert.True(samples[0] is (< 8, > 245) && samples[^1] is (> 245, < 8), trace);
+                Assert.True(samples.Any(p => p.RedAtPoster is > 15 and < 240 && p.GreenAtText is > 15 and < 240), trace);
+                Assert.Single(host.Children);
+                image.Visibility = Visibility.Visible;
+                root.UpdateLayout();
+                await ReadyAsync(image);
+                handoff.Hold(results, white);
+                host.Children.Remove(results);
+                await UnoVisualEvidence.WaitForAsync(() => host.Children.Count == 0);
+            }
+            finally
+            {
+                root.Children.Remove(host);
+                ManagedImageLoader.Cancel(image);
+            }
+        });
 
     [Theory]
     [InlineData(false)]
@@ -630,6 +850,18 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             Path = avatar ? ImageCacheHelper.GetAvatarLocalPath(_url) : ImageCacheHelper.GetLocalPath(_id);
             WriteImage();
         }
+        // 用缓存夹具实际绘出的深蓝色面积检查中间帧。Source 和解码宽度都有值时，画面仍可能是空的。
+        internal static async Task<int> BluePixelsAsync(FrameworkElement target)
+        {
+            var snapshot = new RenderTargetBitmap();
+            await snapshot.RenderAsync(target);
+            var pixels = (await snapshot.GetPixelsAsync()).ToArray();
+            var count = 0;
+            for (var i = 0; i < pixels.Length; i += 4)
+                if (pixels[i] - pixels[i + 2] > 70 && pixels[i + 3] > 128) ++count;
+            return count;
+        }
+
         internal void WriteImage()
         {
             using var pixels = new SKBitmap(_pixelWidth, _pixelHeight);

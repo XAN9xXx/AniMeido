@@ -22,6 +22,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         private readonly LocalSearchService _localSearch;
         private readonly SavedTagService _savedTags;
         private readonly ILogger _logger;
+        private readonly ExplicitSortCollection<PastSeasonEntry> _results = [];
         private IReadOnlyList<Anime> _loaded = [];
         private IReadOnlyDictionary<int, AnimeTrackingStatus> _statuses = new Dictionary<int, AnimeTrackingStatus>();
         private MetadataSearchPage? _searchPage;
@@ -37,7 +38,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         private bool _remoteSearchPending;
 
         /// <summary>搜索结果：已去掉屏蔽，已按形态筛选和排序。</summary>
-        public ObservableCollection<PastSeasonEntry> Results { get; } = [];
+        public ObservableCollection<PastSeasonEntry> Results => _results;
 
         /// <summary>“我的番剧”里匹配的作品。</summary>
         public ObservableCollection<PastSeasonEntry> LocalMatches { get; } = [];
@@ -324,7 +325,7 @@ namespace AniMeido.Plugin.Base.ViewModels
                 return;
 
             SortKey = key;
-            ApplyResults();
+            ApplyResults(explicitSort: true);
         }
 
         public async Task ClearRecentSearchesAsync()
@@ -347,7 +348,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             ApplyResults();
         }
 
-        private void ApplyResults()
+        private void ApplyResults(bool explicitSort = false)
         {
             var visible = PastSeasonBrowse.Visible(_loaded, _statuses, null, hideCompleted: false);
             FormatChips = PastSeasonBrowse.FormatChips(visible, SelectedFormat);
@@ -357,7 +358,10 @@ namespace AniMeido.Plugin.Base.ViewModels
             var ordered = SearchBrowse.Sort(candidates, SortKey);
             var shown = (_searchPage?.Complete == true ? ordered.Take(_visibleLimit) : ordered)
                 .Select(e => e with { MatchedName = _matchedNames.GetValueOrDefault(e.Anime.ID) }).ToList();
-            if (!CollectionSync.SyncInPlace(Results, shown, entry => entry.Anime.ID))
+            // 只在用户切换排序时整批发布最终顺序；追加、筛选和返回仍按 ID 增量同步。
+            if (explicitSort)
+                _results.ApplyOrder(shown);
+            else if (!CollectionSync.SyncInPlace(Results, shown, entry => entry.Anime.ID))
                 Replace(Results, shown);
 
             SummaryText = HasSearched && !_remoteSearchPending && !IsSearching
@@ -451,6 +455,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             bool preservePosition = false, bool? includeLowVotes = null)
         {
             if (_dataSource is not MetadataDataSource metadata) return;
+            var previousSort = SortKey;
             var requestedLowVotes = includeLowVotes ?? IncludeLowVotes;
             var visibleLimit = _visibleLimit;
             var version = BeginSearch(out var token);
@@ -474,7 +479,12 @@ namespace AniMeido.Plugin.Base.ViewModels
             finally
             {
                 await local;
-                if (IsCurrent(version, token)) { IsSearching = false; _remoteSearchPending = false; ApplyResults(); }
+                if (IsCurrent(version, token))
+                {
+                    IsSearching = false;
+                    _remoteSearchPending = false;
+                    ApplyResults(explicitSort: !IsError && SortKey != previousSort);
+                }
             }
         }
 

@@ -182,7 +182,10 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
                 UpdateLoading();
                 break;
             case nameof(CurrentSeasonViewModel.IsFiltering):
+                if (ViewModel.IsFiltering != (ResultsScroller.Visibility == Visibility.Visible))
+                    HoldDayResults();
                 UpdateResultSurface();
+                BodyScroller.ChangeView(null, 0, null, disableAnimation: true);
                 break;
             case nameof(CurrentSeasonViewModel.SearchText):
                 if (FilterBox.Text != ViewModel.SearchText) FilterBox.Text = ViewModel.SearchText;
@@ -191,8 +194,13 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
                 UpdateScope();
                 break;
             case nameof(CurrentSeasonViewModel.VisibleEntries):
+                var switchingSurface = ViewModel.IsFiltering != (_gridQuery is not null);
+                UpdateEntries();
+                SizePosters();
                 ShelfScroller.ChangeView(0, null, null, disableAnimation: true);
                 ResultsScroller.ChangeView(null, 0, null, disableAnimation: true);
+                // 横排和网格切换时旧容器已隐藏，交接层和新正文必须在首帧一起排好。
+                if (switchingSurface) DayResults.UpdateLayout();
                 break;
             case nameof(CurrentSeasonViewModel.TimeMachineYearsAgo):
                 UpdateTimeMachineYears();
@@ -215,6 +223,7 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         UpdateTimeMachineYears();
         UpdateLoading();
         UpdateResultSurface();
+        UpdateEntries();
         UpdateDailyPickCover();
         UpdateDailyPickAction();
     }
@@ -276,7 +285,6 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         ResultsScroller.Visibility = filtering ? Visibility.Visible : Visibility.Collapsed;
         BodyScroller.VerticalScrollMode = filtering ? ScrollMode.Disabled : ScrollMode.Enabled;
         BodyScroller.VerticalScrollBarVisibility = filtering ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-        BodyScroller.ChangeView(null, 0, null, disableAnimation: true);
         UpdateBodyHeight();
         if (filtering) ViewModel.SetDiscoverCapacity(0);
         else
@@ -287,6 +295,35 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
     }
 
     private void OnLayoutSizeChanged(object sender, SizeChangedEventArgs args) => UpdateBodyHeight();
+
+    private void OnWeekSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var layout = (UniformGridLayout)((ItemsRepeater)sender).Layout;
+        var width = args.NewSize.Width;
+        if (width <= 0) return;
+        layout.MaximumRowsOrColumns = width >= 8 * 80 + 7 * layout.MinColumnSpacing ? 8 : 4;
+    }
+
+    private readonly DesktopPosterCells _posters = new();
+
+    private void OnPosterLoading(FrameworkElement sender, object args) => _posters.Track((AnimeCard)sender);
+
+    private void OnResultsSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (args.NewSize.Width != args.PreviousSize.Width) SizePosters();
+    }
+
+    private void SizePosters()
+    {
+        var width = DayResults.ActualWidth;
+        if (width <= 0) return;
+        var (columns, posterWidth) = AnimeCard.PosterColumns(width, ResultsLayout.MinColumnSpacing,
+            XamlRoot?.RasterizationScale ?? 1, ViewModel.IsFiltering ? 0 : ViewModel.VisibleEntries.Count);
+        ResultsLayout.MaximumRowsOrColumns = columns;
+        ResultsLayout.MinItemWidth = posterWidth;
+        ResultsLayout.MinItemHeight = DesktopPosterCells.HeightFor(posterWidth);
+        _posters.Resize(posterWidth);
+    }
 
     private void UpdateBodyHeight()
         => CalendarBodyGrid.Height = ViewModel.IsFiltering ? BodyScroller.ActualHeight : double.NaN;
@@ -337,14 +374,53 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         => DailyPickWatchButton.Style = (Style)Application.Current.Resources[
             ViewModel.IsDailyPickWatching ? "DesktopButtonStyle" : "DesktopAccentButtonStyle"];
 
+    private ExplicitSortCollection<CalendarEntry> PresentedEntries { get; } = [];
+    private CalendarSort _presentedSort;
+    private string? _gridQuery;
+
+    private void UpdateEntries()
+    {
+        // 搜索和重复点击某天都可能得到一份内容相同的新集合。不要为此拆掉已解码的卡片。
+        var entries = ViewModel.VisibleEntries;
+        var query = ViewModel.IsFiltering ? ViewModel.SearchText : null;
+        var editing = query != null && _gridQuery != null && query != _gridQuery;
+        var sorting = _presentedSort != ViewModel.Sort;
+        _gridQuery = query;
+        _presentedSort = ViewModel.Sort;
+
+        if (entries.Count == 0) _resultsFrame.Stop();
+        if (PresentedEntries.SequenceEqual(entries)) return;
+        // 优先沿用相交的卡片。纯缩小范围无需截图；首屏有新增的本地封面时才等它解码。
+        if (editing && entries.Take(ResultsLayout.MaximumRowsOrColumns).Any(HasGridCard))
+        {
+            var rowHeight = ResultsLayout.MinItemHeight + ResultsLayout.MinRowSpacing;
+            var rows = Math.Max(1, (int)Math.Ceiling(ResultsScroller.ViewportHeight / rowHeight));
+            if (entries.Take(rows * ResultsLayout.MaximumRowsOrColumns).Any(entry =>
+                !PresentedEntries.Contains(entry) && ImageCacheHelper.HasLocalCache(entry.Anime.ID)))
+                HoldDayResults();
+            if (CollectionSync.SyncInPlace(PresentedEntries, entries, static entry => entry)) return;
+        }
+        if ((sorting || editing) && entries.Count > 0) HoldDayResults();
+        PresentedEntries.ApplyOrder(entries);
+    }
+
+    private bool HasGridCard(CalendarEntry entry)
+    {
+        var index = PresentedEntries.IndexOf(entry);
+        return index >= 0 && ResultsRepeater.TryGetElement(index) is FrameworkElement { IsLoaded: true };
+    }
+
     private void OnFilterTextChanged(object sender, TextChangedEventArgs args)
         => ViewModel.SearchText = ((TextBox)sender).Text;
     private readonly DesktopSectionMotion _sectionMotion = new();
+    private readonly DesktopImageHandoff _resultsFrame = new();
+    private void HoldDayResults() => _resultsFrame.Hold(DayResults, MainPanel.Background, default, ShelfRepeater, ResultsRepeater);
     private void OnAllScopeClick(object sender, RoutedEventArgs args) => SelectScope(false);
     private void OnMineScopeClick(object sender, RoutedEventArgs args) => SelectScope(true);
     private void SelectScope(bool mine)
     {
         var changed = ViewModel.ShowMineOnly != mine;
+        if (changed) HoldDayResults();
         ViewModel.ShowMineOnly = mine;
         UpdateScope();
         if (changed) _sectionMotion.Play(DayResults, backward: !mine);
@@ -361,6 +437,7 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         if (sender is not FrameworkElement { Tag: CalendarDay day }) return;
         var previous = ViewModel.SelectedWeekday;
         var changed = day.Weekday != previous || ViewModel.IsFiltering;
+        if (changed) HoldDayResults();
         ViewModel.SelectDay(day.Weekday);
         if (changed) _sectionMotion.Play(DayResults, day.Weekday < previous);
     }

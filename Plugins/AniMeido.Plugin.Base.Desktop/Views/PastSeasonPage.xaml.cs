@@ -37,9 +37,9 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     private int _visit;
     private int _loadVersion;
     private int _flyoutYear;
-    private int _posterColumns = 1;
     private double _posterWidth = AnimeCard.PosterWidth;
     private double _scrollOffset;
+    private DesktopRowAnchor? _rowAnchor;
     private bool _active;
     private bool _syncingControls;
     private bool _layoutQueued;
@@ -50,10 +50,13 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     private bool _seasonPending;
     private bool _holdingSeason;
     private readonly DesktopSectionMotion _sectionMotion = new();
+    private readonly DesktopImageHandoff _resultsFrame = new();
+    private bool _holdFilterFrame;
     private bool? _pendingSeasonBackward;
     private bool? _detailed;
     private PaperCardTrip? _paperTrip;
     private readonly PaperCardMotion _paperMotion;
+    private bool _awaitingPaperHandoff;
     private readonly DispatcherQueueTimer _paperReturnTimeout;
 
     public DesktopPageLoadSurface LoadSurface { get; }
@@ -148,6 +151,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, DragAction.PlanToWatch);
         ViewModel.PropertyChanged += OnViewModelChanged;
         DesktopPresentationPreferences.Changed += OnPreferencesChanged;
+        DesktopPresentationPreferences.AppearanceChanged += OnFilterAppearanceChanged;
         ObserveEntries();
         UpdateFormatChips();
         _restoreScroll = true;
@@ -174,6 +178,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         StopPaperReturn();
         ++_visit;
         _scrollRestoreQueued = false;
+        _holdFilterFrame = false;
         _settleScrollTimer.Stop();
         _settlingScrollOffset = null;
         CancelLoad();
@@ -189,6 +194,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         _dropHost = null;
         ViewModel.PropertyChanged -= OnViewModelChanged;
         DesktopPresentationPreferences.Changed -= OnPreferencesChanged;
+        DesktopPresentationPreferences.AppearanceChanged -= OnFilterAppearanceChanged;
         if (_observedEntries is { } entries) entries.CollectionChanged -= OnEntriesChanged;
         _observedEntries = null;
         StopFilterMotion();
@@ -273,11 +279,15 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
                 if (_holdingSeason)
                 {
                     _holdingSeason = false;
+                    if (ViewModel.Entries.Count != 0) _resultsFrame.Hold(CatalogScroller);
+                    else _resultsFrame.Stop();
                     // 不让上一季的虚拟行参与下一季的逐条替换，避免回收中的卡片继续显示旧绑定。
                     CatalogRows.ItemsSource = null;
+                    // 先将虚拟视口放回顶部，避免先实现上一季深处的行，再挪回新季首行。
                     _scrollOffset = 0;
-                    _restoreScroll = true;
+                    RestoreCatalogScroll();
                     UpdateRows();
+                    CatalogScroller.UpdateLayout();
                 }
                 UpdateSeasonHeading();
                 UpdateLoading();
@@ -311,7 +321,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         StopFilterMotion();
         // 短暂等待期间沿用已呈现的标题和卡片。下一季数据到齐后，同一轮更新两者。
         _holdingSeason |= CatalogRows.ItemsSource is System.Collections.ICollection { Count: > 0 } && CatalogRows.Opacity > 0;
-        if (_holdingSeason) CatalogRows.IsHitTestVisible = false;
+        if (_holdingSeason) CatalogScroller.IsHitTestVisible = false;
     }
 
     private void StepSeason(int step)
@@ -320,11 +330,23 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
             SelectSeason(target, delay: true);
     }
 
+    private void OnHeadingSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        // 季度选择器固定靠右。空间不足时把计数移到标题下方，筛选前后不挤动按钮。
+        var width = args.NewSize.Width;
+        if (width <= 0) return;
+        var narrow = width < 340;
+        HeadingText.Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal;
+        HeadingText.Spacing = narrow ? 2 : 14;
+        SeasonSummary.MaxWidth = narrow ? width : width - 120;
+    }
+
     private void UpdateSeasonHeading()
     {
         var latest = LatestSeason();
-        SeasonLabel.Text = $"{_selected.Year} {PastSeasonBrowse.SeasonName(_selected.Season)}";
-        SeasonMonthsLabel.Text = PastSeasonBrowse.SeasonMonths(_selected.Season);
+        SeasonLabel.Text = _holdingSeason
+            ? $"{_selected.Year} {PastSeasonBrowse.SeasonName(_selected.Season)}"
+            : "选择季度";
         SeasonSwitchHint.Visibility = _holdingSeason ? Visibility.Visible : Visibility.Collapsed;
         if (!_holdingSeason)
             SeasonSummary.Text = !_seasonPending && ViewModel.Season == _selected
@@ -395,11 +417,26 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     }
 
     private void OnEntriesChanged(object? sender, NotifyCollectionChangedEventArgs args) => QueueLayout();
+    private void OnFilterAppearanceChanged(object? sender, EventArgs args) => StopFilterMotion();
+
     private void OnPreferencesChanged(object? sender, EventArgs args)
     {
         StopFilterMotion();
         QueueLayout();
     }
+    private void OnSecondaryToolsSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var width = args.NewSize.Width;
+        if (width <= 0) return;
+        var controlsWidth = CompletedFilter.ActualWidth + SortTools.ActualWidth + 2 * SecondaryTools.ColumnSpacing;
+        var wrap = width < controlsWidth + 180;
+        FilterBox.Width = Math.Min(360, wrap ? width : width - controlsWidth);
+        Grid.SetColumnSpan(FilterBox, wrap ? 3 : 1);
+        Grid.SetRow(CompletedFilter, wrap ? 1 : 0);
+        Grid.SetRow(SortTools, wrap ? 1 : 0);
+        SecondaryTools.RowSpacing = wrap ? 10 : 0;
+    }
+
     private void OnCatalogSizeChanged(object sender, SizeChangedEventArgs args) => QueueLayout();
 
     private void QueueLayout()
@@ -420,8 +457,11 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         if (width <= 0) return;
         // 空结果只隐藏画面，保留已测量的有效视口；折叠后首次重新显示可能一次实现整个季度。
         var hasRows = ViewModel.Entries.Count > 0;
+        if (!hasRows) _resultsFrame.Stop();
+        else if (_holdFilterFrame) _resultsFrame.Hold(CatalogScroller);
+        _holdFilterFrame = false;
         CatalogRows.Opacity = hasRows ? 1 : 0;
-        CatalogRows.IsHitTestVisible = hasRows;
+        CatalogScroller.IsHitTestVisible = hasRows;
         var detailed = DesktopPresentationPreferences.UseDetailedCatalogCards;
         if (_detailed != detailed)
         {
@@ -430,6 +470,9 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
             // 让这次滚动提前结束。海报模式由页面单独恢复导航位置。
             if (detailed) CatalogScroller.ClearValue(ScrollViewer.VerticalAnchorRatioProperty);
             else CatalogScroller.VerticalAnchorRatio = double.NaN;
+            // 海报每行同时实现多张封面，视口上下合计少于一屏的额外预取。
+            if (detailed) CatalogRows.ClearValue(ItemsRepeater.VerticalCacheLengthProperty);
+            else CatalogRows.VerticalCacheLength = .75;
             CatalogRows.ItemsSource = null;
             if (detailed) _posterRows.Clear();
             else _detailedRows.Clear();
@@ -441,20 +484,25 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
             var twoColumns = width >= 640;
             DesktopCatalogRow.SyncRows(_detailedRows, ViewModel.Entries, twoColumns);
             CatalogRows.ItemsSource = _detailedRows;
+            SkeletonLayout.MinColumnSpacing = 0;
+            SkeletonLayout.MaximumRowsOrColumns = twoColumns ? 2 : 1;
             SkeletonLayout.MinItemWidth = twoColumns ? width / 2 : width;
             SkeletonLayout.MinItemHeight = 216;
         }
         else
         {
-            _posterColumns = Math.Max(1, (int)Math.Floor((width + 16) / (AnimeCard.PosterWidth + 16)));
-            _posterWidth = Math.Min(AnimeCard.PosterWidth, Math.Max(92, width - 16));
+            const double gap = 16;
+            var (columns, posterWidth) = AnimeCard.PosterColumns(width, gap, XamlRoot?.RasterizationScale ?? 1);
+            _posterWidth = posterWidth;
             // 异步模板尚无子控件时也给外层虚拟布局一个行高下限，避免从零开始不断实现离屏行。
-            DesktopCatalogPosterRow.SyncRows(_posterRows, ViewModel.Entries, _posterColumns,
+            DesktopCatalogPosterRow.SyncRows(_posterRows, ViewModel.Entries, columns,
                 Math.Round(_posterWidth * 1.5) + 20);
             CatalogRows.ItemsSource = _posterRows;
             foreach (var card in _realizedCards)
-                if (card.DisplayMode != AnimeCardDisplayMode.Detailed) card.CardWidth = _posterWidth;
-            SkeletonLayout.MinItemWidth = Math.Floor(width / _posterColumns);
+                if (card.DisplayMode != AnimeCardDisplayMode.Detailed) card.FitPosterToColumn(_posterWidth);
+            SkeletonLayout.MinColumnSpacing = gap;
+            SkeletonLayout.MaximumRowsOrColumns = columns;
+            SkeletonLayout.MinItemWidth = _posterWidth;
             SkeletonLayout.MinItemHeight = Math.Round(_posterWidth * 1.5) + 90;
         }
     }
@@ -463,7 +511,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     {
         var card = (AnimeCard)sender;
         _realizedCards.Add(card);
-        if (card.DisplayMode != AnimeCardDisplayMode.Detailed) card.CardWidth = _posterWidth;
+        if (card.DisplayMode != AnimeCardDisplayMode.Detailed) card.FitPosterToColumn(_posterWidth);
     }
     private void OnCatalogCardUnloaded(object sender, RoutedEventArgs args) => _realizedCards.Remove((AnimeCard)sender);
 
@@ -505,8 +553,18 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
             _settlingScrollOffset = _scrollOffset;
             _settleScrollTimer.Start();
         }
-        CatalogScroller.ChangeView(null, _scrollOffset, null, disableAnimation: true);
         _restoreScroll = false;
+        CatalogScroller.ChangeView(null, _scrollOffset, null, disableAnimation: true);
+        if (_scrollOffset > 0 && _rowAnchor is { } anchor)
+        {
+            CatalogScroller.UpdateLayout();
+            if (anchor.CorrectedOffset(CatalogRows, CatalogScroller) is { } target)
+            {
+                _settlingScrollOffset = _scrollOffset = target;
+                CatalogScroller.ChangeView(null, target, null, disableAnimation: true);
+            }
+        }
+        _rowAnchor = null;
     }
 
     private void FinishScrollRestore()
@@ -526,6 +584,9 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         if (args.Key is VirtualKey.Up or VirtualKey.Down or VirtualKey.PageUp or VirtualKey.PageDown
             or VirtualKey.Home or VirtualKey.End)
             YieldScrollRestore();
+        // Home / End 会一次跳过所有已实现的行。沿用 ScrollViewer 的目标，在按键返回前排好新视口。
+        if (args.Key is VirtualKey.Home or VirtualKey.End)
+            CatalogScroller.UpdateLayout();
     }
 
     private void YieldScrollRestore()
@@ -536,6 +597,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         _restoreScroll = false;
         _settleScrollTimer.Stop();
         _settlingScrollOffset = null;
+        _rowAnchor = null;
         _scrollOffset = CatalogScroller.VerticalOffset;
     }
 
@@ -550,7 +612,9 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         // 筛选和排序在作品及顺序不变时会复用原集合。
         if (ReferenceEquals(previous, ViewModel.Entries)) return;
 
+        _holdFilterFrame = true;
         CaptureFilterOrigins();
+        _rowAnchor = null;
         _settleScrollTimer.Stop();
         _settlingScrollOffset = null;
         _scrollOffset = 0;
@@ -657,6 +721,8 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     private void OnAnimeCardClicked(object? sender, AnimeCardClickedEventArgs args)
     {
         CancelPaperReturn();
+        _rowAnchor = sender is AnimeCard poster && _detailed == false
+            ? DesktopRowAnchor.Capture(CatalogRows, CatalogScroller, poster) : null;
         if (PaperCardTrip.Enabled && sender is AnimeCard card && card.MeasurePaperCard(PaperMotionLayer) is { } origin)
             _paperTrip = new(args.Anime.ID, args.Anime.Title, card.DisplayedCover, origin);
         _navigator.Navigate(typeof(AnimeDetailPage), (object?)_paperTrip ?? args.Anime.ID);
@@ -664,9 +730,21 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
 
     private void OnPaperAppearanceChanged(object? sender, EventArgs args) => CancelPaperReturn();
 
+    // 详情正文离场时，留在原位的纸面、封面和标题不能先向列表缩小。
+    public void DeferPaperReturn(bool defer)
+    {
+        if (defer)
+            _awaitingPaperHandoff = _paperTrip?.Detail != null && PaperCardTrip.Enabled;
+        else if (_awaitingPaperHandoff)
+        {
+            _awaitingPaperHandoff = false;
+            TryStartPaperReturn();
+        }
+    }
+
     private void TryStartPaperReturn()
     {
-        if (!_active || _paperTrip is not { Detail: { } from } trip || !_paperMotion.Waiting
+        if (!_active || _awaitingPaperHandoff || _paperTrip is not { Detail: { } from } trip || !_paperMotion.Waiting
             || _layoutQueued || _restoreScroll || _settlingScrollOffset is not null) return;
         var card = _realizedCards.FirstOrDefault(c => c.Anime?.ID == trip.Id && ViewportPosition(c) is not null);
         if (card?.MeasurePaperCard(PaperMotionLayer) is not { } to) return;
@@ -683,6 +761,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
 
     private void StopPaperReturn()
     {
+        _awaitingPaperHandoff = false;
         _paperReturnTimeout.Stop();
         _paperMotion.Stop();
         DesktopPresentationPreferences.AppearanceChanged -= OnPaperAppearanceChanged;

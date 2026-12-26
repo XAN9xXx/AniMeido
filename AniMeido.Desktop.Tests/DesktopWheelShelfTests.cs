@@ -1,4 +1,5 @@
-﻿using Microsoft.UI;
+﻿using AniMeido.App.Services;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -30,6 +31,62 @@ public sealed class DesktopWheelShelfTests
             Assert.Equal(120, shelf.HorizontalOffset);
             mouse.Tick(-120);
             Assert.Equal(240, shelf.HorizontalOffset);
+            Assert.Equal(0, scene.Body.VerticalOffset);
+        });
+
+    [Theory]
+    [InlineData("Fluent10")]
+    [InlineData("Fluent11")]
+    [InlineData("Paper")]
+    public Task DisablingMotionDuringWheelScrollCompletesTheAccumulatedTargetAndReleasesTheOldAnimation(string style)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await DesktopTodayRecommendationPageTests.Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            await store.SaveAsync(new DesktopSettings { VisualStyle = style });
+            var enabled = true;
+            await using var theme = new ThemeService(store, null, () => enabled);
+            await theme.InitializeThemeAsync(root);
+            var shelf = Shelf(900);
+            var scene = new Scene(shelf);
+            await scene.AttachAsync(root);
+            var mouse = new Mouse(root);
+            mouse.MoveTo(shelf);
+            mouse.Tick(-120);
+            mouse.Tick(-120);
+            await UntilAsync(() => shelf.HorizontalOffset > 0);
+            Assert.True(shelf.HorizontalOffset < 240);
+            enabled = false;
+            theme.RefreshSystemMotionPreference();
+            Assert.Equal(240, shelf.HorizontalOffset);
+
+            mouse.Tick(120);
+            Assert.Equal(120, shelf.HorizontalOffset);
+            var later = new List<double>();
+            shelf.ViewChanged += (_, _) => later.Add(shelf.HorizontalOffset);
+            await Task.Delay(300);
+            Assert.All(later, offset => Assert.Equal(120, offset));
+            Assert.Equal(120, shelf.HorizontalOffset);
+            Assert.Equal(0, scene.Body.VerticalOffset);
+        });
+
+    [Fact]
+    public Task OppositeTicksBeforeTheFirstFrameCancelWithoutHandingOffToThePage()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            var shelf = Shelf(900);
+            var scene = new Scene(shelf);
+            await scene.AttachAsync(root);
+            Application.Current.Resources["DesktopMotionEnabled"] = true;
+            var mouse = new Mouse(root);
+            mouse.MoveTo(shelf);
+            var handled = new List<bool>();
+            shelf.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, args) => handled.Add(args.Handled)), true);
+            mouse.Tick(-120);
+            mouse.Tick(120);
+            Assert.Equal([true, true], handled);
+            await Task.Delay(300);
+            Assert.Equal(0, shelf.HorizontalOffset);
             Assert.Equal(0, scene.Body.VerticalOffset);
         });
 

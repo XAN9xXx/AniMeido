@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Page
     x:Class="AniMeido.Plugin.Base.Views.GlobalSearchPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -47,6 +47,7 @@
         <!-- 形态筛选标签：带已加载结果中的数量 -->
         <DataTemplate x:Key="FormatChipTemplate" x:DataType="vm:PastSeasonFormatChip">
             <ToggleButton Tag="{x:Bind}"
+                          Style="{StaticResource DesktopUnderlinedSectionTabStyle}"
                           IsChecked="{x:Bind IsSelected}"
                           Click="OnFormatChipClick"
                           CornerRadius="{ThemeResource ControlCornerRadius}"
@@ -54,7 +55,7 @@
                           AutomationProperties.Name="{x:Bind Label}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <TextBlock Text="{x:Bind Label}"/>
-                    <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind Count}" Opacity="0.7" VerticalAlignment="Center"/>
+                    <TextBlock FontSize="{ThemeResource DesktopDataTextSize}" Text="{x:Bind Count}" VerticalAlignment="Center"/>
                 </StackPanel>
             </ToggleButton>
         </DataTemplate>
@@ -88,15 +89,15 @@
         </DataTemplate>
 
         <DataTemplate x:Key="ResultCardTemplate" x:DataType="vm:PastSeasonEntry">
-            <StackPanel Margin="0,0,14,14">
-            <controls:AnimeCard Anime="{x:Bind Anime}"
-                                DisplayMode="Poster"
-                                ShowQuickActions="False"
-                                TrackingStatus="{x:Bind Status}"
-                                ShowMediaFormatBadge="True"
-                                CardClicked="OnAnimeCardClicked"/>
-            <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind MatchedName}" MaxLines="1"
-                       MinHeight="18" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+            <StackPanel VerticalAlignment="Top">
+                <controls:AnimeCard x:Name="ResultPoster" Anime="{x:Bind Anime}"
+                                    DisplayMode="Poster" Loading="OnPosterLoading"
+                                    TrackingStatus="{x:Bind Status}"
+                                    ShowMediaFormatBadge="True"
+                                    CardClicked="OnAnimeCardClicked"/>
+                <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind MatchedName}"
+                           Width="{Binding Width, ElementName=ResultPoster}" MaxLines="1" TextTrimming="CharacterEllipsis"
+                           Visibility="{x:Bind local:GlobalSearchPage.MatchedNameVisibility(MatchedName)}"/>
             </StackPanel>
         </DataTemplate>
 
@@ -138,7 +139,7 @@
 
         <Border x:Name="SearchFormHost" Grid.Row="1" BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,18">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" MaxWidth="800" HorizontalAlignment="Stretch">
-                <ComboBox x:Name="SearchKind" SelectedIndex="0" VerticalAlignment="Center" AutomationProperties.Name="搜索范围">
+                <ComboBox x:Name="SearchKind" SelectedIndex="0" MinHeight="34" VerticalAlignment="Center" AutomationProperties.Name="搜索范围">
                     <ComboBoxItem Content="作品"/>
                     <ComboBoxItem Content="人物与制作方"/>
                 </ComboBox>
@@ -151,8 +152,8 @@
                                 TextChanged="OnSearchTextChanged"
                                 AutomationProperties.Name="搜索作品"/>
                 <Button Grid.Column="2"
-                        Content="搜索"
-                        Style="{StaticResource AccentButtonStyle}"
+                        Content="搜索" MinHeight="34"
+                        Style="{StaticResource DesktopAccentButtonStyle}"
                         VerticalAlignment="Center"
                         Click="OnSearchClick"/>
             </Grid>
@@ -222,18 +223,17 @@
 
         <!-- 搜索后：我的番剧中的匹配、搜索结果；页头随结果一起滚动 -->
         <Grid x:Name="SearchResultsLayout" ColumnDefinitions="Auto,*" RowDefinitions="Auto,*"
-              Margin="0,24,0,0" Visibility="{x:Bind ViewModel.HasSearched, Mode=OneWay}">
+              Margin="0,24,0,0" SizeChanged="OnResultsSizeChanged" Visibility="{x:Bind ViewModel.HasSearched, Mode=OneWay}">
             <VisualStateManager.VisualStateGroups>
                 <VisualStateGroup>
                     <VisualState x:Name="SearchNarrow">
                         <VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers>
                         <VisualState.Setters>
                             <Setter Target="PersonalMatchesPanel.Width" Value="NaN"/>
+                            <Setter Target="PersonalMatchesPanel.(Grid.Row)" Value="0"/>
                             <Setter Target="PersonalMatchesPanel.(Grid.ColumnSpan)" Value="2"/>
                             <Setter Target="PersonalMatchesPanel.Margin" Value="0,0,0,16"/>
                             <Setter Target="LocalMatchesList.MaxHeight" Value="180"/>
-                            <Setter Target="ResultGrid.(Grid.Row)" Value="1"/>
-                            <Setter Target="ResultGrid.(Grid.RowSpan)" Value="1"/>
                             <Setter Target="ResultGrid.(Grid.Column)" Value="0"/>
                             <Setter Target="ResultGrid.(Grid.ColumnSpan)" Value="2"/>
                         </VisualState.Setters>
@@ -243,7 +243,8 @@
                     </VisualState>
                 </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
-                    <StackPanel x:Name="PersonalMatchesPanel" Width="258" Margin="0,0,24,0" Spacing="12" Visibility="{x:Bind ViewModel.HasLocalMatches, Mode=OneWay}">
+                    <Grid x:Name="PersonalMatchesPanel" Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="12"
+                          Width="258" Margin="0,0,24,0" Visibility="{x:Bind ViewModel.HasLocalMatches, Mode=OneWay}">
                         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10">
                             <TextBlock Text="在我的番剧中" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
                             <TextBlock Grid.Column="1"
@@ -257,8 +258,8 @@
                                     VerticalAlignment="Center"
                                     Click="OnOpenMineClick"/>
                         </Grid>
-                        <ListView x:Name="LocalMatchesList"
-                                  MaxHeight="520"
+                        <ListView x:Name="LocalMatchesList" Grid.Row="1"
+                                  MaxHeight="520" VerticalAlignment="Top"
                                   ItemsSource="{x:Bind ViewModel.LocalMatches}"
                                   ItemTemplate="{StaticResource LocalMatchTemplate}"
                                   SelectionMode="None"
@@ -288,11 +289,11 @@
                                 </ItemsPanelTemplate>
                             </ListView.ItemsPanel>
                         </ListView>
-                    </StackPanel>
+                    </Grid>
         <GridView x:Name="ResultGrid"
-                  Grid.RowSpan="2"
+                  Grid.Row="1"
                   Grid.Column="1"
-                  Padding="0,0,0,24"
+                  SizeChanged="OnPosterGridSizeChanged" Margin="0,0,-16,0"
                   ItemsSource="{x:Bind ViewModel.Results}"
                   ItemTemplate="{StaticResource ResultCardTemplate}"
                   SelectionMode="None"
@@ -312,29 +313,26 @@
                     </Setter>
                     <Setter Property="UseSystemFocusVisuals" Value="False"/>
                     <Setter Property="IsTabStop" Value="False"/>
-                    <Setter Property="Margin" Value="0"/>
+                    <Setter Property="VerticalContentAlignment" Value="Top"/>
+                    <Setter Property="Margin" Value="0,0,16,16"/>
                     <Setter Property="Padding" Value="0"/>
                     <Setter Property="MinWidth" Value="0"/>
                     <Setter Property="MinHeight" Value="0"/>
                 </Style>
             </GridView.ItemContainerStyle>
             <GridView.Header>
-                <StackPanel Spacing="12" Margin="0,0,0,8">
-
-
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <TextBlock Text="搜索结果" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                        <TextBlock VerticalAlignment="Bottom"
-                                   Margin="0,0,0,2"
+                <StackPanel Spacing="8" Margin="0,0,16,12">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10" MinHeight="32">
+                        <TextBlock Text="全部作品" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}"/>
-                        <ProgressRing Width="16" Height="16"
+                        <ProgressRing Grid.Column="2" Width="16" Height="16"
                                       VerticalAlignment="Center"
-                                      IsActive="{x:Bind ViewModel.IsSearching, Mode=OneWay}"/>
-                    </StackPanel>
-
-                    <CheckBox x:Name="IncludeLowVotes" Content="包含评分人数较少的作品"
-                              Checked="OnIncludeLowVotesChanged" Unchecked="OnIncludeLowVotesChanged"/>
+                                      IsActive="{x:Bind local:GlobalSearchPage.UpdatingResults(ViewModel.IsSearching, ViewModel.Results.Count), Mode=OneWay}"/>
+                        <CheckBox x:Name="IncludeLowVotes" Grid.Column="3" Content="包含评分人数较少的作品"
+                                  Checked="OnIncludeLowVotesChanged" Unchecked="OnIncludeLowVotesChanged"/>
+                    </Grid>
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <controls:DesktopWheelShelf HorizontalScrollMode="Auto"
                                       HorizontalScrollBarVisibility="Hidden"
@@ -352,6 +350,13 @@
                             <ComboBox x:Name="SortComboBox" MinWidth="110" AutomationProperties.Name="排序方式"/>
                         </StackPanel>
                     </Grid>
+
+                    <StackPanel Spacing="12" HorizontalAlignment="Center" Margin="0,24,0,0"
+                                Visibility="{x:Bind local:GlobalSearchPage.LoadingResults(ViewModel.IsSearching, ViewModel.Results.Count, ViewModel.IsError), Mode=OneWay}">
+                        <ProgressRing Width="32" Height="32" HorizontalAlignment="Center"
+                                      IsActive="{x:Bind local:GlobalSearchPage.LoadingResults(ViewModel.IsSearching, ViewModel.Results.Count, ViewModel.IsError), Mode=OneWay}"/>
+                        <TextBlock Text="正在搜索…" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
 
                     <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.IsError, Mode=OneWay}" HorizontalAlignment="Center" Margin="0,24,0,0">
                         <TextBlock Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
@@ -372,7 +377,7 @@
                 <StackPanel Orientation="Horizontal"
                             HorizontalAlignment="Center"
                             Spacing="10"
-                            Margin="0,12,0,0">
+                            Padding="0,12,16,24">
                     <Button Content="加载更多"
                             Click="OnLoadMoreClick"
                             Visibility="{x:Bind ViewModel.CanLoadMore, Mode=OneWay}"
@@ -392,7 +397,7 @@
                 <TextBlock Text="{x:Bind Participants.Status, Mode=OneWay}" VerticalAlignment="Center" Foreground="{ThemeResource AniMeidoMutedTextBrush}"/>
                 <ProgressRing Width="18" Height="18" IsActive="{x:Bind Participants.IsBusy, Mode=OneWay}" Visibility="{x:Bind Participants.IsBusy, Mode=OneWay}"/>
             </StackPanel>
-            <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer x:Name="ParticipantScroll" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="12" Padding="0,0,0,16">
                     <ItemsRepeater x:Name="ParticipantResults" ItemTemplate="{StaticResource ParticipantRowTemplate}" SizeChanged="OnParticipantGridSizeChanged">
                         <ItemsRepeater.Layout><StackLayout Spacing="12"/></ItemsRepeater.Layout>
