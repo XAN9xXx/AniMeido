@@ -6,7 +6,7 @@
         <StackPanel Padding="0,0,4,28" Spacing="0" MaxWidth="940" HorizontalAlignment="Stretch">
             <TextBlock Text="数据管理" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
             <InfoBar x:Name="DataStatus" IsClosable="True"/>
-            <ProgressRing x:Name="DataProgress" IsActive="True" Visibility="Collapsed" Height="28"/>
+            <ProgressRing x:Name="DataProgress" IsActive="False" Visibility="Collapsed" Height="28"/>
             <TextBlock Text="设备同步" Style="{StaticResource DesktopSettingHeadingStyle}"/>
             <Border Style="{StaticResource DesktopSettingRowStyle}">
                 <Button Content="配对与同步" Click="OpenDeviceSync"/>

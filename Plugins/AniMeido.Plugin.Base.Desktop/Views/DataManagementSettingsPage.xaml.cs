@@ -48,6 +48,7 @@ public sealed partial class DataManagementSettingsPage : Page
         using var sync = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _database, _catalog, root, "Windows", destination,
             bytes => AniMeido.Shared.WindowsUserProtection.Transform(bytes, true),
             bytes => AniMeido.Shared.WindowsUserProtection.Transform(bytes, false));
+        sync.Style = (Style)Application.Current.Resources[typeof(ContentDialog)];
         _dialog = sync;
         try { await sync.ShowAsync(); }
         finally { _dialog = null; }
@@ -94,6 +95,7 @@ public sealed partial class DataManagementSettingsPage : Page
     {
         foreach (var button in new[] { ClearCacheButton, BackupNowButton, ImportButton, ExportButton, ImportBundleButton, ExportBundleButton })
             button.IsEnabled = !busy;
+        DataProgress.IsActive = busy;
         DataProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
     }
     private void Feedback(string text, bool error = false)

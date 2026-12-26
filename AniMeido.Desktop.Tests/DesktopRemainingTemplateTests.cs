@@ -1,5 +1,6 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.Contracts;
+using AniMeido.Plugin.Base.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -67,6 +68,70 @@ public sealed class DesktopRemainingTemplateTests
             Assert.Equal(0.4, Find<Grid>(combo, p => p.Name == "DesktopComboRoot").Opacity);
             combo.IsEnabled = true;
             Assert.Equal(1, Find<Grid>(combo, p => p.Name == "DesktopComboRoot").Opacity);
+        });
+
+    [Fact]
+    public Task SwitchReversesFromItsCurrentPositionAndStopsOnPreferenceChange()
+        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, false, async root =>
+        {
+            var resources = Application.Current.Resources;
+            var previous = resources["DesktopMotionEnabled"];
+            var toggle = new ToggleSwitch();
+            try
+            {
+                resources["DesktopMotionEnabled"] = true;
+                root.Children.Add(toggle);
+                root.UpdateLayout();
+                var track = Assert.IsType<TranslateTransform>(Find<Grid>(toggle, p => p.Name == "SwitchKnob").RenderTransform);
+                var fill = Find<Microsoft.UI.Xaml.Shapes.Rectangle>(toggle, p => p.Name == "SwitchKnobBounds");
+                toggle.IsOn = true;
+                await UnoVisualEvidence.WaitForAsync(() => track.X is > 1 and < 20);
+                var position = track.X;
+                toggle.IsOn = false;
+                Assert.InRange(Math.Abs(position - track.X), 0, 1);
+                toggle.IsOn = true;
+                resources["DesktopMotionEnabled"] = false;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+                Assert.Equal(20, track.X);
+                Assert.Equal(1, fill.Opacity);
+                await Task.Delay(200);
+                Assert.Equal(20, track.X);
+                resources["DesktopMotionEnabled"] = true;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+                toggle.IsOn = false;
+                await UnoVisualEvidence.WaitForAsync(() => track.X is > 0 and < 20);
+                await UnoVisualEvidence.WaitForAsync(() => track.X == 0);
+            }
+            finally
+            {
+                resources["DesktopMotionEnabled"] = previous;
+                DesktopPresentationPreferences.NotifyAppearanceChanged();
+            }
+        });
+
+    [Fact]
+    public Task SwitchUsesTheFinalKnobPositionImmediatelyWithMotionDisabled()
+        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, false, async root =>
+        {
+            var resources = Application.Current.Resources;
+            var previous = resources["DesktopMotionEnabled"];
+            var toggle = new ToggleSwitch();
+            try
+            {
+                resources["DesktopMotionEnabled"] = false;
+                root.Children.Add(toggle);
+                root.UpdateLayout();
+                var transform = Assert.IsType<TranslateTransform>(Find<Grid>(toggle, p => p.Name == "SwitchKnob").RenderTransform);
+                toggle.IsOn = true;
+                root.UpdateLayout();
+                Assert.Equal(20, transform.X);
+                await Task.Delay(40);
+                Assert.Equal(20, transform.X);
+                toggle.IsOn = false;
+                root.UpdateLayout();
+                Assert.Equal(0, transform.X);
+            }
+            finally { resources["DesktopMotionEnabled"] = previous; }
         });
 
     [Theory]

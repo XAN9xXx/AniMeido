@@ -1,7 +1,7 @@
 ﻿using AniMeido.Plugin.Base.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
+using System.Diagnostics;
 using Windows.Foundation;
 
 namespace AniMeido.Plugin.Base.Views.Controls;
@@ -10,64 +10,85 @@ namespace AniMeido.Plugin.Base.Views.Controls;
 public sealed class DesktopSectionMotion
 {
     private FrameworkElement? _host;
-    private Storyboard? _slide;
+    private CompositeTransform? _transform;
+    private long _sample;
+    private double _elapsed;
+    private double _x;
+    private double _y;
+    private double _shrink;
 
     public void Play(FrameworkElement host, bool backward = false)
     {
-        Stop();
         var resources = Application.Current.Resources;
         if (!host.IsLoaded || !resources.TryGetValue("DesktopMotionEnabled", out var enabled) || enabled is not true
-            || !resources.TryGetValue("DesktopSectionMotionStyle", out var style)) return;
-
-        var transform = new CompositeTransform();
-        switch (style)
+            || !resources.TryGetValue("DesktopSectionMotionStyle", out var style))
         {
-            case "Fluent10": transform.ScaleX = transform.ScaleY = .975; break;
-            case "Fluent11": transform.TranslateY = 14; break;
-            case "Paper": transform.TranslateX = backward ? -18 : 18; break;
-            default: return;
+            Stop();
+            return;
+        }
+        if (host == _host) return;
+        if (_host != null)
+        {
+            // 搜索范围切换会换掉正文容器。交给新容器同一个变换和相位，不从另一侧再次入场。
+            Detach(_host);
+        }
+        else
+        {
+            _x = style is "Paper" ? (backward ? -18 : 18) : 0;
+            _y = style is "Fluent11" ? 14 : 0;
+            _shrink = style is "Fluent10" ? .025 : 0;
+            if (_x == 0 && _y == 0 && _shrink == 0) return;
+            _transform = new CompositeTransform();
+            _elapsed = 0;
+            _sample = Stopwatch.GetTimestamp();
+            CompositionTarget.Rendering += OnRendering;
+            DesktopPresentationPreferences.AppearanceChanged += OnAppearanceChanged;
         }
         _host = host;
-        var slide = _slide = new Storyboard();
         host.RenderTransformOrigin = new Point(.5, .5);
-        host.RenderTransform = transform;
-        // 替换的是同一块正文，新内容首帧就可读，底色不会先闪成空白。
-        host.Opacity = style is "Paper" ? 1 : .78;
-        Track(transform, nameof(transform.ScaleX), transform.ScaleX, 1);
-        Track(transform, nameof(transform.ScaleY), transform.ScaleY, 1);
-        Track(transform, nameof(transform.TranslateX), transform.TranslateX, 0);
-        Track(transform, nameof(transform.TranslateY), transform.TranslateY, 0);
-        Track(host, nameof(host.Opacity), host.Opacity, 1);
+        host.RenderTransform = _transform;
         host.Unloaded += OnUnloaded;
-        DesktopPresentationPreferences.AppearanceChanged += OnAppearanceChanged;
-        slide.Completed += (_, _) => { if (ReferenceEquals(_slide, slide)) Stop(); };
-        slide.Begin();
+        Apply();
+    }
 
-        void Track(DependencyObject element, string property, double from, double to)
-        {
-            if (from == to) return;
-            var animation = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(210),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-            Storyboard.SetTarget(animation, element);
-            Storyboard.SetTargetProperty(animation, property);
-            slide.Children.Add(animation);
-        }
+    private void OnRendering(object? sender, object args)
+    {
+        if (_host == null) return;
+        var now = Stopwatch.GetTimestamp();
+        _elapsed += Math.Min(32, Stopwatch.GetElapsedTime(_sample, now).TotalMilliseconds);
+        _sample = now;
+        if (_elapsed >= 210) Stop();
+        else Apply();
+    }
+
+    private void Apply()
+    {
+        var t = 1 - _elapsed / 210;
+        var remaining = t * t * t;
+        _transform!.TranslateX = _x * remaining;
+        _transform.TranslateY = _y * remaining;
+        _transform.ScaleX = _transform.ScaleY = 1 - _shrink * remaining;
+        _host!.Opacity = _x != 0 ? 1 : 1 - .22 * remaining;
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs args) => Stop();
     private void OnAppearanceChanged(object? sender, EventArgs args) => Stop();
 
-    internal void Stop()
+    private void Detach(FrameworkElement host)
     {
-        if (_host is not { } host) return;
-        _host = null;
         host.Unloaded -= OnUnloaded;
-        DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
-        var slide = _slide;
-        _slide = null;
-        slide?.Stop();
         host.ClearValue(UIElement.RenderTransformProperty);
         host.ClearValue(UIElement.RenderTransformOriginProperty);
         host.ClearValue(UIElement.OpacityProperty);
+    }
+
+    internal void Stop()
+    {
+        if (_host == null) return;
+        CompositionTarget.Rendering -= OnRendering;
+        DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
+        Detach(_host);
+        _transform = null;
+        _host = null;
     }
 }

@@ -30,6 +30,10 @@ internal sealed class DesktopTestMouse(Grid root)
         ]);
     }
 
+    internal void Press() => _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftDown }]);
+
+    internal void Release() => _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftUp }]);
+
     internal void DragAcross(FrameworkElement target, double fromX, double toX)
     {
         MoveTo(target, fromX);

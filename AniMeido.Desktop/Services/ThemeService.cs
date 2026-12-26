@@ -467,7 +467,9 @@ public sealed class ThemeService : IAsyncDisposable
             SetBrush("DesktopFailedOverlayBrush", colors.Surface);
             ((Brush)_resources["DesktopFailedOverlayBrush"]).Opacity = 0.92;
             SetBrush("DesktopFollowingBrush", "#F6B925");
-            SetBrush("DesktopFieldHoverBrush", colors.Card);
+            // 浅色 10 的卡片和输入底色都为白色；悬停不能借用卡片色。
+            SetBrush("DesktopFieldHoverBrush", paper ? dark ? "#40403D" : colors.Card
+                : dark ? classic ? "#3B3B3B" : "#444444" : "#EDEDED");
             SetBrush("DesktopFieldFocusBackgroundBrush", colors.Overlay);
             SetBrush("DesktopOverlayBrush", colors.Overlay);
             SetBrush("DesktopLineBrush", colors.Line);
@@ -486,6 +488,9 @@ public sealed class ThemeService : IAsyncDisposable
             _resources["DesktopDialogSeparatorThickness"] = new Thickness(0, 0, 0, modern ? 1 : 0);
             _resources["ContentDialogSeparatorThickness"] = _resources["DesktopDialogSeparatorThickness"];
             SetBrush("DesktopAccentBrush", colors.Accent);
+            // 强调色作小字号文字时，还要能读清日历的选中底色。保留指示条、按钮和状态点的原色。
+            SetBrush("DesktopAccentTextBrush", classic ? dark ? "#76B9ED" : "#005A9E"
+                : paper ? dark ? "#F3A58A" : "#A04124" : colors.Accent);
             SetBrush("DesktopNavigationIndicatorBrush", colors.Accent);
             ((Brush)_resources["DesktopNavigationIndicatorBrush"]).Opacity = paper ? 0 : 1;
             SetBrush("DesktopSelectedBrush", colors.Selected);
@@ -559,15 +564,9 @@ public sealed class ThemeService : IAsyncDisposable
             _resources["DesktopSymbolFontFamily"] = new FontFamily(classic
                 ? "Segoe MDL2 Assets" : "Segoe Fluent Icons, Segoe MDL2 Assets");
             _resources["SymbolThemeFontFamily"] = _resources["DesktopSymbolFontFamily"];
-            SetBrush("DesktopBroadcastBrush", (appearance.VisualStyle, dark) switch
-            {
-                (DesktopVisualStyle.Fluent10, false) => "#EDF5FC",
-                (DesktopVisualStyle.Fluent10, true) => "#102130",
-                (DesktopVisualStyle.Paper, false) => "#F2F0E8",
-                (DesktopVisualStyle.Paper, true) => "#262624",
-                (_, true) => "#27384A",
-                _ => "#EAF2F9",
-            });
+            // 放送列表不是选中态：10 直接铺在页面上，11 使用分组底，暖纸浅色保留米色衬底。
+            SetBrush("DesktopBroadcastBrush", classic ? colors.Page : paper && !dark ? colors.Navigation : colors.Surface);
+            _resources["DesktopBroadcastPadding"] = classic ? new Thickness(0) : new Thickness(18, 17, 18, 17);
             ApplySegmentPalette(appearance.VisualStyle, dark, colors.Text);
             SetBrush("DesktopOnAccentBrush", buttonColors.OnPrimary);
             var radius = appearance.VisualStyle switch { DesktopVisualStyle.Fluent10 => 0, DesktopVisualStyle.Paper => 6, _ => 4 };

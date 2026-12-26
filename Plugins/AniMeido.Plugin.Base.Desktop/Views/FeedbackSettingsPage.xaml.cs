@@ -9,6 +9,7 @@ namespace AniMeido.Plugin.Base.Views;
 public sealed partial class FeedbackSettingsPage : Page
 {
     private readonly HttpClient _http;
+    private readonly Controls.DesktopSectionMotion _stepMotion = new();
     private FeedbackAttachment? _image, _log;
     private FeedbackSubmission? _draft;
     private bool _busy;
@@ -86,15 +87,22 @@ public sealed partial class FeedbackSettingsPage : Page
         ReviewFiles.Text = files.Length == 0 ? "附件：无" : "附件：" + string.Join("、", files.Select(f => f.Name));
         LogPreview.Text = _log?.ReadLog() ?? "";
         LogPreview.Visibility = _log is null ? Visibility.Collapsed : Visibility.Visible;
-        Editor.Visibility = Visibility.Collapsed;
-        ReviewPanel.Visibility = Visibility.Visible;
-        Status.IsOpen = false;
+        ShowStep(ReviewPanel);
     }
-    private void OnEdit(object sender, RoutedEventArgs e)
+    private void OnEdit(object sender, RoutedEventArgs e) => ShowStep(Editor);
+
+    private void ShowStep(StackPanel step)
     {
-        ReviewPanel.Visibility = Visibility.Collapsed;
-        Editor.Visibility = Visibility.Visible;
+        if (step.Visibility == Visibility.Visible) return;
+        Editor.Visibility = step == Editor ? Visibility.Visible : Visibility.Collapsed;
+        ReviewPanel.Visibility = step == ReviewPanel ? Visibility.Visible : Visibility.Collapsed;
+        SuccessPanel.Visibility = step == SuccessPanel ? Visibility.Visible : Visibility.Collapsed;
         Status.IsOpen = false;
+        if (!IsLoaded) return;
+        FeedbackScroll.ChangeView(null, 0, null, disableAnimation: true);
+        _stepMotion.Play(step, backward: step == Editor);
+        // 长预览若围绕整段正文的中心缩放，首帧会把确认标题推到视口下方。
+        if (step.RenderTransform != null) step.RenderTransformOrigin = new(.5, 0);
     }
 
     private void OnSend(object sender, RoutedEventArgs e)
@@ -110,8 +118,7 @@ public sealed partial class FeedbackSettingsPage : Page
         try
         {
             ReceiptBox.Text = await draft.SendAsync(_http);
-            ReviewPanel.Visibility = Visibility.Collapsed;
-            SuccessPanel.Visibility = Visibility.Visible;
+            ShowStep(SuccessPanel);
             Message("已收到反馈。", InfoBarSeverity.Success);
         }
         catch (InvalidDataException error) { Message(error.Message); }
@@ -126,8 +133,7 @@ public sealed partial class FeedbackSettingsPage : Page
         UpdateFiles();
         CategoryBox.SelectedIndex = 0;
         DescriptionBox.Text = ReviewDescription.Text = ReviewFiles.Text = LogPreview.Text = ReceiptBox.Text = "";
-        SuccessPanel.Visibility = Visibility.Collapsed;
-        OnEdit(sender, e);
+        ShowStep(Editor);
     }
     private void Message(string text, InfoBarSeverity severity = InfoBarSeverity.Warning)
     {

@@ -86,12 +86,14 @@
     <Thickness x:Key="DesktopDialogBorderThickness">1</Thickness>
     <Thickness x:Key="DesktopDialogSeparatorThickness">0,0,0,1</Thickness>
     <SolidColorBrush x:Key="DesktopAccentBrush" Color="#005FB8"/>
+    <SolidColorBrush x:Key="DesktopAccentTextBrush" Color="#005FB8"/>
     <SolidColorBrush x:Key="DesktopOnAccentBrush" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="DesktopSelectedBrush" Color="#E5E5E5"/>
     <SolidColorBrush x:Key="DesktopNavigationSelectedPointerOverBrush" Color="#DEDEDE"/>
     <SolidColorBrush x:Key="DesktopNavigationSelectedPressedBrush" Color="#D8D8D8"/>
     <SolidColorBrush x:Key="DesktopSectionSelectedBrush" Color="#E7F0FB"/>
-    <SolidColorBrush x:Key="DesktopBroadcastBrush" Color="#EAF2F9"/>
+    <SolidColorBrush x:Key="DesktopBroadcastBrush" Color="#FFFFFF"/>
+    <Thickness x:Key="DesktopBroadcastPadding">18,17</Thickness>
     <SolidColorBrush x:Key="DesktopCalendarSelectedBrush" Color="#005FB8" Opacity="0.14"/>
     <SolidColorBrush x:Key="DesktopCalendarSelectedEdgeBrush" Color="#005FB8"/>
     <SolidColorBrush x:Key="DesktopButtonBrush" Color="#FFFFFF"/>
@@ -209,6 +211,11 @@
         <Setter Property="CornerRadius" Value="{ThemeResource DesktopSectionRadius}"/>
         <Setter Property="Padding" Value="16"/>
     </Style>
+    <Style x:Key="DesktopBroadcastGroupStyle" TargetType="Border" BasedOn="{StaticResource AniMeidoCardStyle}">
+        <Setter Property="services:DesktopElementAppearance.Role" Value="BroadcastSurface"/>
+        <Setter Property="Background" Value="{ThemeResource DesktopBroadcastBrush}"/>
+        <Setter Property="Padding" Value="{ThemeResource DesktopBroadcastPadding}"/>
+    </Style>
     <Style x:Key="AniMeidoToolbarStyle" TargetType="Border" BasedOn="{StaticResource AniMeidoCardStyle}">
         <Setter Property="Padding" Value="12"/>
     </Style>
@@ -220,7 +227,7 @@
     <SolidColorBrush x:Key="DesktopSwitchOnBrush" Color="#237CE6"/>
     <SolidColorBrush x:Key="DesktopSwitchOnHoverBrush" Color="#206DCC"/>
     <ControlTemplate x:Key="DesktopSwitchTemplate" TargetType="ToggleSwitch">
-                    <Grid x:Name="DesktopSwitchRoot" RowDefinitions="Auto,Auto">
+                    <controls:DesktopSwitchSurface x:Name="DesktopSwitchRoot" RowDefinitions="Auto,Auto" VerticalAlignment="Center">
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal"/>
@@ -238,28 +245,9 @@
                                 </VisualState>
                             </VisualStateGroup>
                             <VisualStateGroup x:Name="ToggleStates">
-                                <VisualStateGroup.Transitions>
-                                    <VisualTransition To="On">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="KnobTranslateTransform" Storyboard.TargetProperty="X" To="20" Duration="0:0:0.15" EnableDependentAnimation="True"/>
-                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobBounds" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15"/>
-                                        </Storyboard>
-                                    </VisualTransition>
-                                    <VisualTransition To="Off">
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="KnobTranslateTransform" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.15" EnableDependentAnimation="True"/>
-                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobBounds" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.15"/>
-                                        </Storyboard>
-                                    </VisualTransition>
-                                </VisualStateGroup.Transitions>
                                 <VisualState x:Name="Off"/>
                                 <VisualState x:Name="Dragging"/>
-                                <VisualState x:Name="On">
-                                    <VisualState.Setters>
-                                        <Setter Target="KnobTranslateTransform.X" Value="20"/>
-                                        <Setter Target="SwitchKnobBounds.Opacity" Value="1"/>
-                                    </VisualState.Setters>
-                                </VisualState>
+                                <VisualState x:Name="On"/>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
                         <ContentPresenter x:Name="HeaderContentPresenter" Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}" Foreground="{TemplateBinding Foreground}" Margin="0,0,0,6"/>
@@ -280,8 +268,8 @@
                             </Thumb.Template>
                         </Thumb>
                     </Grid>
-                    </Grid>
-                </ControlTemplate>
+                    </controls:DesktopSwitchSurface>
+    </ControlTemplate>
     <Style x:Key="DesktopToggleSwitchStyle" TargetType="ToggleSwitch">
         <Setter Property="services:DesktopElementAppearance.Role" Value="Control"/>
         <Setter Property="MinWidth" Value="44"/><Setter Property="MinHeight" Value="32"/>
@@ -337,16 +325,15 @@
                 </VisualStateGroup>
                 <VisualStateGroup x:Name="ExpansionStates">
                     <VisualState x:Name="CollapseDown"/><VisualState x:Name="CollapseUp"/>
-                    <VisualState x:Name="ExpandDown"><VisualState.Setters><Setter Target="ExpanderContentClip.Visibility" Value="Visible"/></VisualState.Setters></VisualState>
-                    <VisualState x:Name="ExpandUp"><VisualState.Setters><Setter Target="ExpanderContentClip.Visibility" Value="Visible"/></VisualState.Setters></VisualState>
+                    <VisualState x:Name="ExpandDown"/><VisualState x:Name="ExpandUp"/>
                 </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
             <ToggleButton x:Name="ExpanderHeader" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}" Template="{StaticResource DesktopExpanderHeaderTemplate}" Background="{ThemeResource DesktopFieldBrush}" BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="{ThemeResource DesktopFieldBorderThickness}" Padding="16,12" HorizontalContentAlignment="Stretch" HorizontalAlignment="Stretch"/>
-            <Border x:Name="ExpanderContentClip" Grid.Row="1" Visibility="Collapsed">
+            <controls:DesktopExpanderSurface x:Name="ExpanderContentClip" Grid.Row="1" IsOpen="{TemplateBinding IsExpanded}">
                 <Border x:Name="ExpanderContent" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
                     <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}" Foreground="{TemplateBinding Foreground}" HorizontalContentAlignment="Stretch"/>
                 </Border>
-            </Border>
+            </controls:DesktopExpanderSurface>
         </Grid>
     </ControlTemplate>
     <Style TargetType="Expander">
@@ -394,7 +381,11 @@
             </Popup>
         </Grid>
     </ControlTemplate>
+    <Style TargetType="AutoSuggestBox">
+        <Setter Property="controls:DesktopChoicePopupMotion.Enable" Value="True"/>
+    </Style>
     <Style TargetType="ComboBox">
+        <Setter Property="controls:DesktopChoicePopupMotion.Enable" Value="True"/>
         <Setter Property="Background" Value="{ThemeResource DesktopFieldBrush}"/>
         <Setter Property="Foreground" Value="{ThemeResource DesktopTextBrush}"/>
         <Setter Property="BorderBrush" Value="{ThemeResource DesktopLineBrush}"/>
@@ -407,15 +398,15 @@
         <Setter Property="BorderThickness" Value="{ThemeResource DesktopFieldBorderThickness}"/>
     </Style>
     <ControlTemplate x:Key="DesktopPaperDropDownButtonTemplate" TargetType="DropDownButton">
-        <Border x:Name="Surface" Background="{ThemeResource DesktopFieldBrush}"
+        <Border x:Name="Surface" controls:DesktopButtonSurfaceMotion.Fill="{ThemeResource DesktopFieldBrush}"
                 BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="{ThemeResource DesktopFieldBorderThickness}"
                 CornerRadius="{ThemeResource DesktopControlRadius}" Padding="{TemplateBinding Padding}"
                 controls:DesktopButtonSurfaceMotion.Enable="True" Control.IsTemplateFocusTarget="True">
             <VisualStateManager.VisualStateGroups>
                 <VisualStateGroup x:Name="CommonStates">
                     <VisualState x:Name="Normal"/>
-                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource DesktopFieldHoverBrush}"/></VisualState.Setters></VisualState>
-                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource DesktopButtonPressedBrush}"/></VisualState.Setters></VisualState>
+                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopFieldHoverBrush}"/></VisualState.Setters></VisualState>
+                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopButtonPressedBrush}"/></VisualState.Setters></VisualState>
                     <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Surface.Opacity" Value="0.45"/></VisualState.Setters></VisualState>
                 </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
@@ -597,6 +588,12 @@
         <Setter Property="BorderThickness" Value="{ThemeResource DesktopFieldBorderThickness}"/>
         <Setter Property="Template" Value="{ThemeResource DesktopTextBoxTemplate}"/>
     </Style>
+    <Style TargetType="FlyoutPresenter">
+        <Setter Property="controls:DesktopFlyoutMotion.Enable" Value="True"/>
+    </Style>
+    <Style TargetType="MenuFlyoutPresenter">
+        <Setter Property="controls:DesktopFlyoutMotion.Enable" Value="True"/>
+    </Style>
     <ControlTemplate x:Key="DesktopContentDialogTemplate" TargetType="ContentDialog">
         <Grid x:Name="LayoutRoot">
             <VisualStateManager.VisualStateGroups>
@@ -621,7 +618,7 @@
                 <VisualStateGroup x:Name="DialogBorderStates"><VisualState x:Name="NoBorder"/></VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
             <Grid x:Name="DialogSpace" Margin="32">
-                <Border x:Name="Container" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <controls:DesktopDialogSurface x:Name="Container" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
                     <Border x:Name="BackgroundElement" Background="{ThemeResource DesktopDialogBodyBrush}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" MinWidth="300" MaxWidth="{ThemeResource ContentDialogMaxWidth}">
                         <Border.RenderTransform><ScaleTransform x:Name="ScaleTransform"/></Border.RenderTransform>
                         <Grid x:Name="ContentPanel" RowDefinitions="Auto,*,Auto">
@@ -636,7 +633,7 @@
                             </Grid>
                         </Grid>
                     </Border>
-                </Border>
+                </controls:DesktopDialogSurface>
             </Grid>
         </Grid>
     </ControlTemplate>
@@ -986,13 +983,16 @@
         <Setter Property="services:DesktopElementAppearance.Role" Value="EmphasisData"/>
         <Setter Property="FontWeight" Value="{ThemeResource DesktopEmphasisWeight}"/>
     </Style>
-    <Style x:Key="DesktopReadingTextStyle" TargetType="TextBlock">
+    <!-- 可选中行内的正文继承容器前景，保留阅读字体和行距。 -->
+    <Style x:Key="DesktopListReadingTextStyle" TargetType="TextBlock">
         <Setter Property="services:DesktopElementAppearance.Role" Value="Reading"/>
         <Setter Property="FontFamily" Value="{ThemeResource DesktopReadingFontFamily}"/>
         <Setter Property="FontSize" Value="{ThemeResource DesktopBodySize}"/>
         <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="LineHeight" Value="{ThemeResource DesktopBodyLineHeight}"/>
         <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="DesktopReadingTextStyle" TargetType="TextBlock" BasedOn="{StaticResource DesktopListReadingTextStyle}">
         <Setter Property="Foreground" Value="{ThemeResource DesktopTextBrush}"/>
     </Style>
 </ResourceDictionary>

@@ -99,8 +99,9 @@ public sealed class DesktopSettingsAdmissionTests
                 notifications.Scheduling = Task.CompletedTask;
                 Invoke(toast.Children.OfType<Button>().Single(button => button.Content as string == "重试"));
                 await DesktopUiWork.DrainAsync();
-                Assert.False(message!.IsLoaded);
                 Assert.NotNull(Assert.Single(await action.GetRemindersAsync()).CatchUpSentAt);
+                // 补发任务已结束，提示要到退场动画完成时才卸载。
+                await UnoVisualEvidence.WaitForAsync(() => !message!.IsLoaded);
                 Assert.IsType<DesktopBackNavigationTests.SearchStatePage>(((Frame)shell.FindName("ContentFrame")).Content);
             }
             finally { window.BeginShutdown(); await window.WaitForStartupAsync(); root.Children.Remove(shell); window.Close(); await DesktopUiWork.DrainAsync(); }

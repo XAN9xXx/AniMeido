@@ -77,6 +77,9 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
                         return UnoVisualEvidence.Descendants(singers).OfType<TextBlock>().Any(t => t.Text == "演唱：甲、乙" && t.IsTextSelectionEnabled);
                     });
                     var credit = UnoVisualEvidence.Descendants(singers).OfType<TextBlock>().Single(t => t.Text == "演唱：甲、乙");
+                    var clip = Find<Border>(singers, border => border.Name == "ExpanderContentClip");
+                    await UnoVisualEvidence.WaitForAsync(() => clip.IsHitTestVisible && credit.ActualHeight > 0
+                        && credit.TransformToVisual(clip).TransformPoint(default).Y + credit.ActualHeight <= clip.ActualHeight + 1);
                     mouse.DragAcross(credit, 1, 32);
                     Assert.False(string.IsNullOrEmpty(credit.SelectedText));
                     singers.IsExpanded = false;

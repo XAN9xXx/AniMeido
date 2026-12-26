@@ -18,14 +18,16 @@ public sealed class DesktopSkiaControlTests
     }
 
     [Fact]
-    public void PaperSwitchUsesExplicitSupportedTransitionsInBothDirections()
+    public void ToggleStatesHaveOneOwnerAndDoNotRestartTheDragUsingVisualTransitions()
     {
         var document = XDocument.Load(Find("Themes/DesktopThemeResources.xaml"));
-        foreach (var state in new[] { "On", "Off" })
-            Assert.True(document.Descendants().Any(element => element.Name.LocalName == "VisualTransition"
-                && (string?)element.Attribute("To") == state
-                && element.Descendants().Any(animation => animation.Name.LocalName == "DoubleAnimation"
-                    && (string?)animation.Attribute("Duration") == "0:0:0.15")), $"Missing switch transition: {state}");
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var template = document.Descendants().Single(e => (string?)e.Attribute(x + "Key") == "DesktopSwitchTemplate");
+        var surface = Assert.Single(template.Elements());
+        Assert.Equal("DesktopSwitchSurface", surface.Name.LocalName);
+        var states = Assert.Single(surface.Descendants(), e => (string?)e.Attribute(x + "Name") == "ToggleStates");
+        Assert.Equal(new[] { "Off", "Dragging", "On" }, states.Elements().Select(e => (string?)e.Attribute(x + "Name")));
+        Assert.DoesNotContain(states.Descendants(), e => e.Name.LocalName == "VisualTransition");
         Assert.DoesNotContain(document.Descendants().Attributes(), attribute => attribute.Name.LocalName == "GeneratedDuration");
     }
 

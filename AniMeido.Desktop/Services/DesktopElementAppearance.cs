@@ -13,6 +13,7 @@ public enum DesktopElementRole
     None, Control, SubtleControl, CardControl, Title, Section, Emphasis, Data, EmphasisData, Reading,
     Symbol, SectionSurface, SettingRow, UnderlinedSection, FilledSection, Segments, SegmentItem,
     StatusSelection, StatusSelectionMarker, ScoreBadge, DailyPickScoreBadge, ArchiveListIndicator, DropDownControl,
+    BroadcastSurface,
 }
 
 public sealed class DesktopElementAppearance : DependencyObject
@@ -184,11 +185,13 @@ public sealed class DesktopElementAppearance : DependencyObject
                     control.CornerRadius = (CornerRadius)resources[role == DesktopElementRole.Segments
                         ? "DesktopSegmentTrackRadius" : "DesktopSegmentItemRadius"];
             }
-            if (element is Border border && role is (DesktopElementRole.SectionSurface or DesktopElementRole.SettingRow))
+            if (element is Border border && role is (DesktopElementRole.SectionSurface or DesktopElementRole.BroadcastSurface or DesktopElementRole.SettingRow))
             {
                 border.CornerRadius = (CornerRadius)resources["DesktopSectionRadius"];
                 border.BorderThickness = (Thickness)resources[role == DesktopElementRole.SettingRow
                     ? "DesktopSettingRowBorderThickness" : "DesktopCardBorderThickness"];
+                if (role == DesktopElementRole.BroadcastSurface)
+                    border.Padding = (Thickness)resources["DesktopBroadcastPadding"];
                 if (role == DesktopElementRole.SettingRow)
                 {
                     border.Padding = (Thickness)resources["DesktopSettingRowPadding"];

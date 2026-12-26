@@ -1,7 +1,8 @@
 ﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using AniMeido.Plugin.Base.Views.Controls;
 
 namespace AniMeido.App.Controls;
 
@@ -9,43 +10,29 @@ public sealed class DesktopButtonSurfaceMotion : DependencyObject
 {
     public static readonly DependencyProperty EnableProperty = DependencyProperty.RegisterAttached(
         "Enable", typeof(bool), typeof(DesktopButtonSurfaceMotion), new PropertyMetadata(false, OnEnableChanged));
+    public static readonly DependencyProperty FillProperty = DependencyProperty.RegisterAttached(
+        "Fill", typeof(Brush), typeof(DesktopButtonSurfaceMotion), new PropertyMetadata(null, OnFillChanged));
 
     public static bool GetEnable(DependencyObject element) => (bool)element.GetValue(EnableProperty);
     public static void SetEnable(DependencyObject element, bool value) => element.SetValue(EnableProperty, value);
+    public static Brush? GetFill(DependencyObject element) => (Brush?)element.GetValue(FillProperty);
+    public static void SetFill(DependencyObject element, Brush? value) => element.SetValue(FillProperty, value);
 
     private static void OnEnableChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
-        if (sender is not FrameworkElement surface || surface is not ContentPresenter and not Border) return;
-        if (args.NewValue is true)
-        {
-            surface.PointerEntered += OnPointerEntered;
-            surface.Unloaded += OnUnloaded;
-        }
-        else
-        {
-            surface.PointerEntered -= OnPointerEntered;
-            surface.Unloaded -= OnUnloaded;
-            SetTransition(surface, false);
-        }
+        if (args.NewValue is false && sender is FrameworkElement surface)
+            DesktopSurfaceMotion.Stop(surface);
     }
 
-    private static void OnPointerEntered(object sender, PointerRoutedEventArgs args)
+    // Uno 的状态 Setter 直接写 Background 会跳过插值。由 Fill 接收状态刷，再交给普通背景过渡。
+    private static void OnFillChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
-        // 先画当前底色（包括选中态），避免切页时从模板默认刷子过渡出假悬停。
-        SetTransition((FrameworkElement)sender,
-            Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) && enabled is true);
-    }
-
-    private static void OnUnloaded(object sender, RoutedEventArgs args)
-        => SetTransition((FrameworkElement)sender, false);
-
-    private static void SetTransition(FrameworkElement surface, bool enabled)
-    {
-        if (surface is ContentPresenter content)
-            content.BackgroundTransition = enabled ? content.BackgroundTransition ?? NewTransition() : null;
-        else if (surface is Border border)
-            border.BackgroundTransition = enabled ? border.BackgroundTransition ?? NewTransition() : null;
-
-        static BrushTransition NewTransition() => new() { Duration = TimeSpan.FromMilliseconds(120) };
+        if (sender is not FrameworkElement surface) return;
+        // 侧栏的底色和活动标记一起放在 Grid 内，普通按钮直接使用模板根。
+        var parent = VisualTreeHelper.GetParent(surface);
+        if (parent is Grid) parent = VisualTreeHelper.GetParent(parent);
+        var button = parent as ButtonBase;
+        DesktopSurfaceMotion.Apply(surface, (Brush?)args.NewValue,
+            button?.IsPointerOver == true && GetEnable(surface), button?.IsPressed == true);
     }
 }

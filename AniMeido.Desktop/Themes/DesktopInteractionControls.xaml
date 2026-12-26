@@ -6,7 +6,7 @@
     <ControlTemplate x:Key="DesktopButtonTemplate" TargetType="Button">
         <ContentPresenter x:Name="Surface"
                           controls:DesktopButtonSurfaceMotion.Enable="True"
-                          Background="{TemplateBinding Background}"
+                          controls:DesktopButtonSurfaceMotion.Fill="{TemplateBinding Background}"
                           Foreground="{TemplateBinding Foreground}"
                           BorderBrush="{TemplateBinding BorderBrush}"
                           BorderThickness="{TemplateBinding BorderThickness}"
@@ -28,13 +28,13 @@
                     <VisualState x:Name="Normal"/>
                     <VisualState x:Name="PointerOver">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopButtonHoverBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopButtonHoverBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopButtonHoverEdgeBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="Pressed">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopButtonPressedBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopButtonPressedBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopButtonPressedEdgeBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
@@ -52,7 +52,7 @@
     <ControlTemplate x:Key="DesktopAccentButtonTemplate" TargetType="Button">
         <ContentPresenter x:Name="Surface"
                           controls:DesktopButtonSurfaceMotion.Enable="True"
-                          Background="{TemplateBinding Background}"
+                          controls:DesktopButtonSurfaceMotion.Fill="{TemplateBinding Background}"
                           Foreground="{TemplateBinding Foreground}"
                           BorderBrush="{TemplateBinding BorderBrush}"
                           BorderThickness="{TemplateBinding BorderThickness}"
@@ -74,13 +74,13 @@
                     <VisualState x:Name="Normal"/>
                     <VisualState x:Name="PointerOver">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopPrimaryButtonHoverBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopPrimaryButtonHoverBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopPrimaryButtonHoverEdgeBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="Pressed">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopPrimaryButtonPressedBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopPrimaryButtonPressedBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopPrimaryButtonPressedEdgeBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
@@ -98,7 +98,7 @@
     <ControlTemplate x:Key="DesktopSubtleButtonTemplate" TargetType="Button">
         <ContentPresenter x:Name="Surface"
                           controls:DesktopButtonSurfaceMotion.Enable="True"
-                          Background="{TemplateBinding Background}"
+                          controls:DesktopButtonSurfaceMotion.Fill="{TemplateBinding Background}"
                           Foreground="{TemplateBinding Foreground}"
                           BorderBrush="{TemplateBinding BorderBrush}"
                           BorderThickness="{TemplateBinding BorderThickness}"
@@ -120,13 +120,13 @@
                     <VisualState x:Name="Normal"/>
                     <VisualState x:Name="PointerOver">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopButtonHoverBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopButtonHoverBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopSubtleButtonBackgroundBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="Pressed">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopButtonPressedBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopButtonPressedBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopSubtleButtonBackgroundBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
@@ -144,7 +144,7 @@
     <ControlTemplate x:Key="DesktopCardButtonTemplate" TargetType="Button">
         <ContentPresenter x:Name="Surface"
                           controls:DesktopButtonSurfaceMotion.Enable="True"
-                          Background="{TemplateBinding Background}"
+                          controls:DesktopButtonSurfaceMotion.Fill="{TemplateBinding Background}"
                           Foreground="{TemplateBinding Foreground}"
                           BorderBrush="{TemplateBinding BorderBrush}"
                           BorderThickness="{TemplateBinding BorderThickness}"
@@ -166,13 +166,13 @@
                     <VisualState x:Name="Normal"/>
                     <VisualState x:Name="PointerOver">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCardHoverBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCardHoverBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopLineBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="Pressed">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCardPressedBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCardPressedBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopLineBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
@@ -190,7 +190,7 @@
     <ControlTemplate x:Key="DesktopToggleButtonTemplate" TargetType="ToggleButton">
         <ContentPresenter x:Name="Surface"
                           controls:DesktopButtonSurfaceMotion.Enable="True"
-                          Background="{TemplateBinding Background}"
+                          controls:DesktopButtonSurfaceMotion.Fill="{TemplateBinding Background}"
                           Foreground="{TemplateBinding Foreground}"
                           BorderBrush="{TemplateBinding BorderBrush}"
                           BorderThickness="{TemplateBinding BorderThickness}"
@@ -212,13 +212,13 @@
                     <VisualState x:Name="Normal"/>
                     <VisualState x:Name="PointerOver">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopButtonHoverBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopButtonHoverBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopButtonHoverEdgeBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="Pressed">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopButtonPressedBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopButtonPressedBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopButtonPressedEdgeBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
@@ -229,28 +229,28 @@
                     </VisualState>
                     <VisualState x:Name="Checked">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCheckedButtonBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCheckedButtonBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopCheckedButtonEdgeBrush}"/>
                             <Setter Target="Surface.Foreground" Value="{ThemeResource DesktopCheckedButtonTextBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="CheckedPointerOver">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCheckedButtonHoverBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCheckedButtonHoverBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopCheckedButtonEdgeBrush}"/>
                             <Setter Target="Surface.Foreground" Value="{ThemeResource DesktopCheckedButtonTextBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="CheckedPressed">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCheckedButtonPressedBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCheckedButtonPressedBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopCheckedButtonEdgeBrush}"/>
                             <Setter Target="Surface.Foreground" Value="{ThemeResource DesktopCheckedButtonTextBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="CheckedDisabled">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCheckedButtonDisabledBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCheckedButtonDisabledBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopCheckedButtonEdgeBrush}"/>
                             <Setter Target="Surface.Foreground" Value="{ThemeResource DesktopCheckedButtonTextBrush}"/>
                             <Setter Target="Surface.Opacity" Value="{ThemeResource DesktopDisabledOpacity}"/>
@@ -258,28 +258,28 @@
                     </VisualState>
                     <VisualState x:Name="Indeterminate">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCheckedButtonBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCheckedButtonBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopCheckedButtonEdgeBrush}"/>
                             <Setter Target="Surface.Foreground" Value="{ThemeResource DesktopCheckedButtonTextBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="IndeterminatePointerOver">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCheckedButtonHoverBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCheckedButtonHoverBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopCheckedButtonEdgeBrush}"/>
                             <Setter Target="Surface.Foreground" Value="{ThemeResource DesktopCheckedButtonTextBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="IndeterminatePressed">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCheckedButtonPressedBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCheckedButtonPressedBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopCheckedButtonEdgeBrush}"/>
                             <Setter Target="Surface.Foreground" Value="{ThemeResource DesktopCheckedButtonTextBrush}"/>
                         </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="IndeterminateDisabled">
                         <VisualState.Setters>
-                            <Setter Target="Surface.Background" Value="{ThemeResource DesktopCheckedButtonDisabledBrush}"/>
+                            <Setter Target="Surface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCheckedButtonDisabledBrush}"/>
                             <Setter Target="Surface.BorderBrush" Value="{ThemeResource DesktopCheckedButtonEdgeBrush}"/>
                             <Setter Target="Surface.Foreground" Value="{ThemeResource DesktopCheckedButtonTextBrush}"/>
                             <Setter Target="Surface.Opacity" Value="{ThemeResource DesktopDisabledOpacity}"/>

@@ -1,7 +1,7 @@
 <Page x:Class="AniMeido.Plugin.Base.Views.FeedbackSettingsPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer x:Name="FeedbackScroll" HorizontalScrollBarVisibility="Disabled">
         <StackPanel MaxWidth="940" Padding="0,0,4,28" Spacing="12">
             <TextBlock Text="问题与建议" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
             <InfoBar x:Name="Status" IsClosable="True"/>

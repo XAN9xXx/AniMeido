@@ -53,7 +53,7 @@ public sealed class DesktopWindowsSectionNavigationTests
     public void PointerFeedbackUsesSharedNeutralSurfaceResources(string state, string brush)
     {
         Assert.Contains(State(ReadTemplate(), state).Descendants(), element => element.Name.LocalName == "Setter"
-            && ((string?)element.Attribute("Target"))?.EndsWith(".Background", StringComparison.Ordinal) == true
+            && ((string?)element.Attribute("Target"))?.EndsWith(".(controls:DesktopButtonSurfaceMotion.Fill)", StringComparison.Ordinal) == true
             && (string?)element.Attribute("Value") == $"{{ThemeResource {brush}}}");
     }
 

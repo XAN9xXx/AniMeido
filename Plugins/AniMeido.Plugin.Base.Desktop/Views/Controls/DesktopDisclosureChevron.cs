@@ -99,7 +99,7 @@ public sealed class DesktopDisclosureChevron : UserControl
         var current = _rotation.Angle;
         _animation?.Stop();
         _animation = null;
-        if (!animate || !IsLoaded || !paper || Math.Abs(current - target) < 0.1
+        if (!animate || !IsLoaded || Math.Abs(current - target) < 0.1
             || !resources.TryGetValue("DesktopMotionEnabled", out var motion) || motion is not true)
         {
             _rotation.Angle = target;
@@ -108,9 +108,14 @@ public sealed class DesktopDisclosureChevron : UserControl
 
         // 计时器首帧尚未来时仍画起点，避免先闪到终点再开始旋转。
         _rotation.Angle = current;
+        resources.TryGetValue("DesktopSectionMotionStyle", out var motionStyle);
         var flip = new DoubleAnimation
         {
-            From = current, To = target, Duration = TimeSpan.FromMilliseconds(160),
+            From = current, To = target,
+            Duration = TimeSpan.FromMilliseconds(motionStyle switch
+            {
+                "Fluent10" => 120, "Fluent11" => 140, _ => 160,
+            }),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
             EnableDependentAnimation = true,
         };

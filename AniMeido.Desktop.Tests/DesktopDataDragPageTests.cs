@@ -198,11 +198,18 @@ public sealed class DesktopDataDragPageTests
             {
                 await AttachAsync(root, page); await page.PendingActivation;
                 var export = (Button)page.FindName("ExportButton");
+                var progress = (ProgressRing)page.FindName("DataProgress");
+                Assert.False(progress.IsActive);
+                Assert.Equal(Visibility.Collapsed, progress.Visibility);
                 Invoke(export);
+                Assert.True(progress.IsActive);
+                Assert.Equal(Visibility.Visible, progress.Visibility);
                 Assert.Throws<Microsoft.UI.Xaml.Automation.ElementNotEnabledException>(() => Invoke(export));
                 typeof(DataManagementSettingsPage).GetMethod("OnExportClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [export, new RoutedEventArgs()]);
                 Assert.False(export.IsEnabled); Assert.Equal(1, calls);
                 choice.SetResult(null); await page.PendingOperation;
+                Assert.False(progress.IsActive);
+                Assert.Equal(Visibility.Collapsed, progress.Visibility);
                 Assert.True(export.IsEnabled); Assert.Empty(Directory.GetFiles(fixture.BackupDirectory));
             }
             finally { choice.TrySetResult(null); await DetachAsync(root, page); await page.PendingOperation; }

@@ -57,7 +57,7 @@ public sealed class DesktopFinalFeedbackVisualTests
                 var popup = Assert.IsAssignableFrom<FrameworkElement>(
                     VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot!).Last().Child);
                 await UnoVisualEvidence.WaitForAsync(() => menu.Items[0] is { IsLoaded: true, ActualHeight: > 0 }
-                    && popup.ActualHeight > 100);
+                    && popup.ActualHeight > 100 && popup.Opacity == 1);
                 await UnoVisualEvidence.CaptureAsync(popup, "H-acceptance", $"old-work-{style}-{dark}-marked-{marked}");
                 var bitmap = new RenderTargetBitmap();
                 await bitmap.RenderAsync(popup);

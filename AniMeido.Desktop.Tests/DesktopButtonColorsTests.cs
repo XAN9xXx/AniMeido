@@ -52,7 +52,7 @@ public sealed class DesktopButtonColorsTests
             Assert.True(Contrast(colors.OnPrimary, background) >= 4.5, background);
     }
 
-    private static double Contrast(string first, string second)
+    internal static double Contrast(string first, string second)
     {
         static double Luminance(string hex)
         {

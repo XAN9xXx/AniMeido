@@ -23,35 +23,35 @@
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal"/>
                                 <VisualState x:Name="PointerOver">
-                                    <VisualState.Setters><Setter Target="NavigationSurface.Background" Value="{ThemeResource DesktopCardHoverBrush}"/></VisualState.Setters>
+                                    <VisualState.Setters><Setter Target="NavigationSurface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCardHoverBrush}"/></VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
-                                    <VisualState.Setters><Setter Target="NavigationSurface.Background" Value="{ThemeResource DesktopCardPressedBrush}"/></VisualState.Setters>
+                                    <VisualState.Setters><Setter Target="NavigationSurface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopCardPressedBrush}"/></VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
                                     <VisualState.Setters><Setter Target="NavigationSurface.Opacity" Value="0.4"/></VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Checked">
                                     <VisualState.Setters>
-                                        <Setter Target="NavigationSurface.Background" Value="{ThemeResource DesktopSelectedBrush}"/>
+                                        <Setter Target="NavigationSurface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopSelectedBrush}"/>
                                         <Setter Target="SelectionIndicator.Opacity" Value="1"/>
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedPointerOver">
                                     <VisualState.Setters>
-                                        <Setter Target="NavigationSurface.Background" Value="{ThemeResource DesktopNavigationSelectedPointerOverBrush}"/>
+                                        <Setter Target="NavigationSurface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopNavigationSelectedPointerOverBrush}"/>
                                         <Setter Target="SelectionIndicator.Opacity" Value="1"/>
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedPressed">
                                     <VisualState.Setters>
-                                        <Setter Target="NavigationSurface.Background" Value="{ThemeResource DesktopNavigationSelectedPressedBrush}"/>
+                                        <Setter Target="NavigationSurface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopNavigationSelectedPressedBrush}"/>
                                         <Setter Target="SelectionIndicator.Opacity" Value="1"/>
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedDisabled">
                                     <VisualState.Setters>
-                                        <Setter Target="NavigationSurface.Background" Value="{ThemeResource DesktopSelectedBrush}"/>
+                                        <Setter Target="NavigationSurface.(controls:DesktopButtonSurfaceMotion.Fill)" Value="{ThemeResource DesktopSelectedBrush}"/>
                                         <Setter Target="NavigationSurface.Opacity" Value="0.4"/>
                                         <Setter Target="SelectionIndicator.Opacity" Value="0.4"/>
                                     </VisualState.Setters>
@@ -59,7 +59,7 @@
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
                         <Border x:Name="NavigationSurface" controls:DesktopButtonSurfaceMotion.Enable="True"
-                                Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                                controls:DesktopButtonSurfaceMotion.Fill="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
                             <ContentPresenter Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
                                               Foreground="{TemplateBinding Foreground}"
                                               HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"

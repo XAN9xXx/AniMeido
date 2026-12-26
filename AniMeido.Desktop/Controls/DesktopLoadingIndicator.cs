@@ -41,6 +41,7 @@ public sealed class DesktopLoadingIndicator : FrameworkElement
     private long _colorCallback;
     private long _opacityCallback;
     private bool _rendering;
+    private List<(UIElement Element, long Token)>? _visibilityCallbacks;
 
     public DesktopLoadingIndicator() : this(DesktopLoadingSelection.RandomAnimation) { }
 
@@ -98,6 +99,7 @@ public sealed class DesktopLoadingIndicator : FrameworkElement
     {
         DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
         StopFrames();
+        StopObservingVisibility();
         StopObservingForeground();
         ElementCompositionPreview.SetElementChildVisual(this, null);
         foreach (var shape in _shapes) shape?.Dispose();
@@ -129,9 +131,34 @@ public sealed class DesktopLoadingIndicator : FrameworkElement
             MotionEnabled = value;
     }
 
+    private bool IsVisibleInTree()
+    {
+        // 模板里的指示器可能仍为 Visible，实际已随外层 ProgressRing 或面板折叠。
+        if (_visibilityCallbacks is null)
+        {
+            _visibilityCallbacks = [];
+            DependencyPropertyChangedCallback changed = (_, _) => Synchronize();
+            for (DependencyObject? node = this; node is UIElement element; node = VisualTreeHelper.GetParent(node))
+                _visibilityCallbacks.Add((element, element.RegisterPropertyChangedCallback(VisibilityProperty, changed)));
+        }
+        foreach (var (element, _) in _visibilityCallbacks)
+            if (element.Visibility != Visibility.Visible) return false;
+        return true;
+    }
+
+    private void StopObservingVisibility()
+    {
+        if (_visibilityCallbacks is null) return;
+        foreach (var (element, token) in _visibilityCallbacks)
+            element.UnregisterPropertyChangedCallback(VisibilityProperty, token);
+        _visibilityCallbacks = null;
+    }
+
     private void Synchronize()
     {
-        if (!IsLoaded || !IsActive)
+        var active = IsLoaded && IsActive;
+        if (!active) StopObservingVisibility();
+        if (!active || !IsVisibleInTree())
         {
             StopFrames();
             if (_container is not null) _container.IsVisible = false;
@@ -174,7 +201,14 @@ public sealed class DesktopLoadingIndicator : FrameworkElement
         if (_motion is null || _container is null) return;
         DesktopLoadingArcFrame arc;
         if (still) _motion.SampleStill(_dots, out arc);
-        else _motion.Sample(elapsed, _dots, _lines, out arc);
+        else
+        {
+            _motion.Sample(elapsed, _dots, _lines, out arc);
+            if (_selection.Animation == DesktopLoadingAnimation.FiveDots)
+                BridgeLastDot(elapsed % _motion.Period);
+            else if (_selection.Animation == DesktopLoadingAnimation.ClaudeQuiet)
+                BridgeQuietDots();
+        }
         for (var index = 0; index < _dotVisuals.Length; index++)
         {
             var visual = _dotVisuals[index]!;
@@ -199,6 +233,29 @@ public sealed class DesktopLoadingIndicator : FrameworkElement
             _arcGeometry.TrimEnd = arc.TrimEnd;
             _arcVisual.RotationAngleInDegrees = arc.Rotation;
         }
+    }
+
+    private void BridgeLastDot(double cycle)
+    {
+        // 末点在 3.22s + 4 × .167s 隐去。只在余下的空档沿短弧送到下一轮首点，不画回卷的点。
+        const double tail = 3.888;
+        if (cycle < tail) return;
+        var last = _dots[^1].Center;
+        _motion!.Sample(0, _dots, _lines, out _);
+        var origin = new Vector2(_motion.CanvasSize / 2);
+        var progress = (float)((cycle - tail) / (_motion.Period - tail));
+        var direction = Vector2.Normalize(Vector2.Lerp(last, _dots[0].Center, progress) - origin);
+        _dots[0] = _dots[0] with { Center = origin + direction * Vector2.Distance(origin, last) };
+    }
+
+    private void BridgeQuietDots()
+    {
+        // 仅在整组即将淡尽时提前显出下一轮的首点，上一轮透明复位的位置不参与绘制。
+        var first = _dots[0];
+        var opacity = .2f - Math.Max(_dots[1].Opacity, _dots[2].Opacity);
+        if (first.Opacity >= opacity) return;
+        var center = first.Opacity > 0 ? first.Center : new Vector2(first.Center.X, 18);
+        _dots[0] = first with { Center = center, Opacity = opacity };
     }
 
     private void CreateVisuals()

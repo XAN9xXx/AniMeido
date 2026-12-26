@@ -7,6 +7,13 @@ internal static class DesktopToastLayout
 
     internal static double StackMaximumHeight(double windowHeight)
         => Math.Max(0, (windowHeight - OuterMargin * 2 - StackGap) / 2);
+
+    internal static double FunctionalMaximumHeight(double windowHeight, int count)
+    {
+        var available = StackMaximumHeight(windowHeight);
+        // 单行约 36，间距 10。下缘落在第二、三条之间的空隙，给不同缩放的取整留余量。
+        return count > 2 ? Math.Min(available, 86) : available;
+    }
 }
 
 internal sealed class DesktopToastLifetime(TimeSpan duration, TimeProvider clock)

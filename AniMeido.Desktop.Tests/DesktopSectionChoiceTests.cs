@@ -17,7 +17,7 @@ public sealed class DesktopSectionChoiceTests
         foreach (var property in new[] { "Content", "ContentTemplate", "ContentTemplateSelector", "ContentTransitions",
                      "Padding", "HorizontalContentAlignment", "VerticalContentAlignment" })
             Assert.Equal($"{{TemplateBinding {property}}}", (string?)presenter.Attribute(property));
-        Assert.Equal("{ThemeResource DesktopSubtleButtonBackgroundBrush}", (string?)presenter.Attribute("Background"));
+        Assert.Equal("{ThemeResource DesktopSubtleButtonBackgroundBrush}", (string?)presenter.Attribute(XName.Get("DesktopButtonSurfaceMotion.Fill", "using:AniMeido.App.Controls")));
         Assert.Equal("{ThemeResource DesktopTextBrush}", (string?)presenter.Attribute("Foreground"));
         Assert.Null(presenter.Attribute("Width"));
         Assert.Null(presenter.Attribute("Height"));
@@ -41,7 +41,7 @@ public sealed class DesktopSectionChoiceTests
         var presenter = Assert.Single(template.Descendants(), element => element.Name.LocalName == "ContentPresenter");
         var presenterName = Assert.IsType<string>((string?)presenter.Attribute(Xaml + "Name"));
         Assert.Contains(State(template, state).Descendants(), element => element.Name.LocalName == "Setter"
-            && (string?)element.Attribute("Target") == presenterName + ".Background"
+            && (string?)element.Attribute("Target") == presenterName + ".(controls:DesktopButtonSurfaceMotion.Fill)"
             && (string?)element.Attribute("Value") == "{ThemeResource DesktopSectionSelectedBrush}");
         Assert.DoesNotContain(State(template, state).Descendants(), element => element.Name.LocalName == "Setter"
             && ((string?)element.Attribute("Target"))?.EndsWith(".Foreground", StringComparison.Ordinal) == true
@@ -55,7 +55,7 @@ public sealed class DesktopSectionChoiceTests
     public void UnselectedPointerFeedbackUsesNeutralResources(string state, string brush)
     {
         Assert.Contains(State(ReadTemplate(), state).Descendants(), element => element.Name.LocalName == "Setter"
-            && ((string?)element.Attribute("Target"))?.EndsWith(".Background", StringComparison.Ordinal) == true
+            && ((string?)element.Attribute("Target"))?.EndsWith(".(controls:DesktopButtonSurfaceMotion.Fill)", StringComparison.Ordinal) == true
             && (string?)element.Attribute("Value") == $"{{ThemeResource {brush}}}");
     }
 
