@@ -239,7 +239,7 @@ manifest 的输出文件也拒绝覆盖。退出码：0 成功、1 校验/签名
 先安装 Native AOT 所需的 C++ 工具链，在本机 NuGet 缓存中备好 App 和 win-x64 Native AOT 发布依赖。脚本只从缓存还原，缺少依赖时会停止并保留原有的 `state.json`。
 若启动器发布报 `'vswhere.exe' 不是内部或外部命令`（部分 Visual Studio 环境脚本按 PATH 查找 vswhere），先执行 `$env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;" + $env:PATH` 再运行脚本。
 
-**请用独立的 Windows 测试账号或虚拟机验收启动器、安装和更新。** 通知身份和安装登记仍由同一 Windows 用户共享。主程序向启动器报告健康后，可能改写该用户已有的正式版卸载项 `DisplayVersion`。开始前，退出使用同一开发安装的 AniMeido 和 PluginHost。
+**请用独立的 Windows 测试账号或虚拟机验收启动器、安装和更新。** 当前开发版设置 `ANIMEIDO_DATA_ROOT` 后跳过 Windows 通知身份设置和通知注册，不能用该实例验收系统提醒投递。安装登记仍由同一 Windows 用户共享：主程序向启动器报告健康后，可能改写该用户已有的正式版卸载项 `DisplayVersion`。开始前，退出使用同一开发安装的 AniMeido 和 PluginHost。
 
 - `-Root`：为新安装选择空目录，避开 Program Files、`%LOCALAPPDATA%\Programs\AniMeido` 和真实用户数据目录。为已有安装添加版本时必须加 `-AsPending`，由启动器切换。脚本拒绝覆盖已有版本目录。发布失败会保留暂存目录，供维护者检查后清理。
 - `-DataRoot`（必填）：指定普通目录的绝对路径，避开真实的 Roaming、Local 数据目录和 `%LOCALAPPDATA%\Programs\AniMeido`。路径中不能含目录联接或符号链接。无效路径会让程序报错退出。

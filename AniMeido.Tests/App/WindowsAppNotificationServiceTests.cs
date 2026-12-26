@@ -312,6 +312,55 @@ public sealed class WindowsAppNotificationServiceTests
     private static TaskCompletionSource NewSignal()
         => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    [Fact]
+    public async Task IsolatedStartupDoesNotRegisterWithWindows()
+    {
+        var logger = new CapturedNotificationLogger();
+        await using var service = new WindowsAppNotificationService(logger, _ => false);
+        var attempts = 0;
+        await service.InitializeAsync(isolated: true, () => attempts++);
+        Assert.Equal(0, attempts);
+        Assert.False(service.IsSupported);
+        Assert.False(service.NotificationsEnabled);
+        Assert.Empty(logger.Events);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RegistrationFailureLeavesNotificationsUnavailableWithoutStoppingStartup(bool accessDenied)
+    {
+        var logger = new CapturedNotificationLogger();
+        await using var service = new WindowsAppNotificationService(logger, _ => false);
+        Exception error = accessDenied
+            ? new UnauthorizedAccessException("AppNotificationManager.Register")
+            : new SEHException("AppNotificationManager.Register");
+        await service.InitializeAsync(isolated: false, () => throw error);
+        Assert.False(service.IsSupported);
+        Assert.False(service.NotificationsEnabled);
+        await service.CancelGroupAsync("fixture");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ScheduleAsync(
+            new("fixture", "test", "one", DateTimeOffset.UtcNow, "", "", new Dictionary<string, string>(), [])));
+        var warning = Assert.Single(logger.Events);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Same(error, warning.Error);
+
+        var attempts = 0;
+        await service.InitializeAsync(isolated: false, () => attempts++);
+        await service.InitializeAsync(isolated: false, () => attempts++);
+        Assert.True(service.IsSupported);
+        Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public async Task UnexpectedRegistrationErrorsAreNotSwallowed()
+    {
+        await using var service = new WindowsAppNotificationService(
+            NullLogger<WindowsAppNotificationService>.Instance, _ => false);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.InitializeAsync(isolated: false, () => throw new ArgumentException("fixture")));
+    }
+
     private sealed class CapturedNotificationLogger : ILogger<WindowsAppNotificationService>
     {
         internal List<(LogLevel Level, Exception? Error)> Events { get; } = [];
@@ -337,6 +386,12 @@ public sealed class WindowsAppNotificationServiceTests
         Assert.True(
             WindowsAppNotificationService.IsNotificationInfrastructureError(
                 new InvalidOperationException()));
+        Assert.True(
+            WindowsAppNotificationService.IsNotificationInfrastructureError(
+                new SEHException("AppNotificationManager.Register")));
+        Assert.False(
+            WindowsAppNotificationService.IsNotificationInfrastructureError(
+                new AccessViolationException()));
         Assert.False(
             WindowsAppNotificationService.IsNotificationInfrastructureError(
                 new OperationCanceledException()));

@@ -41,7 +41,7 @@ namespace AniMeido.App
                 Environment.Exit(1);
             }
             _installedApp = new InstalledAppContext();
-            var identityResult = _installedApp.SetNotificationIdentity();
+            var identityResult = AppDataRoots.IsIsolated ? 0 : _installedApp.SetNotificationIdentity();
             if (identityResult < 0)
             {
                 Log.Warning("设置 AniMeido.Desktop AppUserModelID 失败：{HResult}", identityResult);
@@ -90,7 +90,7 @@ namespace AniMeido.App
             Services = provider;
             var notificationInitialization = provider
                 .GetRequiredService<WindowsAppNotificationService>()
-                .InitializeAsync();
+                .InitializeAsync(isolated: AppDataRoots.IsIsolated);
             var databaseInitialization = DatabaseStartup.InitializeAsync(provider);
             var desktopSettingsLoad = LoadDesktopSettingsAsync(provider);
             await Task.WhenAll(

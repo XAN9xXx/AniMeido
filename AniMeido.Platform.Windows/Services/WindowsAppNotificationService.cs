@@ -42,31 +42,26 @@ public sealed class WindowsAppNotificationService :
         && AppNotificationManager.Default.Setting
             == AppNotificationSetting.Enabled;
 
-    public Task InitializeAsync()
+    public Task InitializeAsync(bool isolated)
+        => InitializeAsync(isolated, RegisterWithWindows);
+
+    internal Task InitializeAsync(bool isolated, Action register)
     {
         ObjectDisposedException.ThrowIf(_disposed || _stopActivationsTask is not null, this);
-        if (_registered)
+        // 独立数据目录不会隔离 Windows 的通知身份和排期，不能接管日常实例的提醒。
+        if (isolated || _registered)
         {
             return Task.CompletedTask;
         }
         try
         {
-            WindowsNotificationRuntime.Initialize();
-            _manager = AppNotificationManager.Default;
-            _manager.NotificationInvoked += OnNotificationInvoked;
-            _manager.Register();
+            register();
             _registered = true;
             IsSupported = true;
         }
-        catch (Exception ex) when (
-            ex is InvalidOperationException
-            or System.Runtime.InteropServices.COMException)
+        catch (Exception ex) when (IsNotificationInfrastructureError(ex)
+            || ex is DllNotFoundException or EntryPointNotFoundException or PlatformNotSupportedException)
         {
-            if (_manager is not null)
-            {
-                _manager.NotificationInvoked -= OnNotificationInvoked;
-                _manager = null;
-            }
             IsSupported = false;
             _logger.LogWarning(
                 ex,
@@ -74,6 +69,35 @@ public sealed class WindowsAppNotificationService :
         }
 
         return Task.CompletedTask;
+    }
+
+    private void RegisterWithWindows()
+    {
+        WindowsNotificationRuntime.Initialize();
+        var manager = AppNotificationManager.Default;
+        manager.NotificationInvoked += OnNotificationInvoked;
+        try
+        {
+            manager.Register();
+            _manager = manager;
+        }
+        finally
+        {
+            if (_manager is null)
+                DetachHandler(manager);
+        }
+    }
+
+    private void DetachHandler(AppNotificationManager manager)
+    {
+        try
+        {
+            manager.NotificationInvoked -= OnNotificationInvoked;
+        }
+        catch (Exception ex) when (IsNotificationInfrastructureError(ex))
+        {
+            _logger.LogWarning(ex, "Unable to detach the Windows notification handler.");
+        }
     }
 
     public Task ScheduleAsync(
@@ -183,7 +207,7 @@ public sealed class WindowsAppNotificationService :
     }
 
     internal static bool IsNotificationInfrastructureError(Exception exception)
-        => exception is COMException or InvalidOperationException;
+        => exception is COMException or SEHException or UnauthorizedAccessException or InvalidOperationException;
 
     private static void RemoveScheduledNotifications(
         string group,
@@ -517,7 +541,7 @@ public sealed class WindowsAppNotificationService :
             {
                 if (_manager is not null)
                 {
-                    _manager.NotificationInvoked -= OnNotificationInvoked;
+                    DetachHandler(_manager);
                     if (_registered)
                     {
                         try
