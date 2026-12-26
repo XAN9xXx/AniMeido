@@ -40,6 +40,8 @@ FROM feedback ORDER BY created DESC;
 
 在 `AniMeido.Mobile/AniMeido.Mobile.csproj` 中同时递增 `ApplicationDisplayVersion`（如 `0.1.1`）和 `ApplicationVersion`（如 `2`）。等 `main` 上对应提交的 push CI 通过，再在 GitHub Actions 手动运行 [Release Android to R2](../.github/workflows/release-android-to-r2.yml)，分支选 `main`。普通推送不发包。两端发布共用队列，避免同时写官网。
 
+只有当前提交相对父提交**仅修改这份 Android 发布工作流**，且当前提交没有成功的 push CI 记录时，工作流才会检查父提交在 `main` 上的 push CI 是否通过。修改应用、依赖或其他文件时不能复用。
+
 1. **构建**：用 .NET 10、JDK 21、Android SDK Build Tools 36.0.0 生成正式包名的 Release APK，先对齐。工具从 APK 读取实际版本和版本号，对照官网 `android.json`，两项都必须比上一版大。首次发布时官网版本和链接为空。
 2. **签名**：独立任务只下载本次构建的对齐包。`android-signing` 环境只允许 `main`，配置 `ANDROID_KEYSTORE_BASE64`（PKCS#12 文件的 Base64）和 `ANDROID_KEYSTORE_PASSWORD`。别名为 `animeido-android`，密钥和密钥库使用同一密码。仅签名步骤接触这两项凭据，后续检查 APK 签名与 16 KB 对齐。
 3. **上传**：沿用 Windows 的 R2 配置，在桶根目录创建 `AniMeido-<版本>-android.apk`。同名对象不会被覆盖。
