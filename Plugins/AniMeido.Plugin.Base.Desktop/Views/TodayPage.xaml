@@ -33,15 +33,19 @@
         <!-- 今天的个人相关放送：封面、标题、个人状态与放送星期；日历接口不提供简介 -->
         <DataTemplate x:Key="BroadcastEntryTemplate" x:DataType="vm:TodayAnimeEntry">
             <Button Tag="{x:Bind Anime}" Click="OnAnimeButtonClick" Style="{StaticResource TodayTileButtonStyle}"
+                    BorderThickness="1" BorderBrush="Transparent" Padding="6"
                     AutomationProperties.Name="{x:Bind Anime.Title}">
                 <Grid ColumnDefinitions="56,*" ColumnSpacing="11">
                     <Border Width="56" Height="84" CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}">
                         <Image Tag="{x:Bind Anime}" Stretch="UniformToFill" Loaded="OnCoverLoaded" DataContextChanged="OnCoverDataContextChanged" Unloaded="OnCoverUnloaded"/>
                     </Border>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
                         <TextBlock Text="{x:Bind Anime.Title}" Style="{StaticResource DesktopEmphasisTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{x:Bind Badge}" Visibility="{x:Bind HasBadge}" Style="{StaticResource DesktopDataTextStyle}"/>
-                        <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource DesktopDataTextStyle}" TextWrapping="Wrap"/>
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <TextBlock Text="{x:Bind Badge}" Visibility="{x:Bind HasBadge}" Style="{StaticResource DesktopDataTextStyle}"/>
+                            <Rectangle Width="1" Height="11" VerticalAlignment="Center" Fill="{ThemeResource DesktopLineBrush}" Visibility="{x:Bind HasBadge}"/>
+                            <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource DesktopDataTextStyle}"/>
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
             </Button>
@@ -49,27 +53,26 @@
 
         <!-- 同一标记在暖纸使用暖灰，在 Fluent 使用主题蓝色。 -->
         <DataTemplate x:Key="BroadcastDayTemplate" x:DataType="vm:TodayBroadcastDay">
-            <Grid MinHeight="68" AutomationProperties.Name="{x:Bind views:TodayPage.DesktopWeekDayName(IsToday, Label, Items)}">
-                <Border Style="{StaticResource TodayTileStyle}"/>
+            <Grid MinHeight="68" AutomationProperties.Name="{x:Bind Description}">
+                <Border Style="{StaticResource TodayTileStyle}" Visibility="{x:Bind HasBroadcasts}"/>
                 <Border x:Name="TodayHighlight" CornerRadius="{ThemeResource DesktopControlRadius}" BorderThickness="1"
                         Background="{ThemeResource DesktopCalendarSelectedBrush}" BorderBrush="{ThemeResource DesktopCalendarSelectedEdgeBrush}"
                         Visibility="{x:Bind IsToday}" IsHitTestVisible="False"/>
-                    <StackPanel Spacing="2" Margin="5">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="3">
-                            <TextBlock Text="{x:Bind views:TodayPage.DesktopWeekDayLabel(IsToday, Label)}" Style="{StaticResource DesktopEmphasisDataTextStyle}"/>
-                            <TextBlock Grid.Column="1" Text="{x:Bind views:TodayPage.DesktopWeekDayCount(Items.Count)}"
-                                       Style="{StaticResource DesktopDataTextStyle}"/>
-                        </Grid>
-                        <ItemsControl ItemsSource="{x:Bind PreviewTitles}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="x:String">
-                                    <TextBlock Text="{x:Bind}" AutomationProperties.Name="{x:Bind}" Style="{StaticResource DesktopDataTextStyle}"
-                                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock Text="{x:Bind MoreText}" Visibility="{x:Bind HasMore}" Style="{StaticResource DesktopDataTextStyle}"/>
-                    </StackPanel>
+                <StackPanel Spacing="3" Margin="7,5">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="3">
+                        <TextBlock Text="{x:Bind DisplayLabel}" Style="{StaticResource DesktopEmphasisDataTextStyle}"
+                                   Foreground="{ThemeResource DesktopTextBrush}"/>
+                        <TextBlock Grid.Column="1" Text="{x:Bind CountText}" Style="{StaticResource DesktopDataTextStyle}"/>
+                    </Grid>
+                    <TextBlock Text="{x:Bind ShortDate}" Style="{StaticResource DesktopDataTextStyle}" Visibility="{x:Bind IsEmpty}"/>
+                    <ItemsControl ItemsSource="{x:Bind PreviewTitles}" Visibility="{x:Bind HasBroadcasts}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <TextBlock Text="{x:Bind}" Style="{StaticResource DesktopDataTextStyle}" TextTrimming="CharacterEllipsis"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
             </Grid>
         </DataTemplate>
 
@@ -127,14 +130,15 @@
 
         <!-- 小封面复用番剧卡片；低频标记保留在右键菜单中，不遮盖封面。 -->
         <DataTemplate x:Key="ThemeRowTemplate" x:DataType="vm:TodayThemeItem">
-            <Grid HorizontalAlignment="Left">
+            <Grid VerticalAlignment="Top">
                 <Grid.ContextFlyout>
                     <MenuFlyout>
                         <MenuFlyoutItem Text="{x:Bind PrimaryLabel, Mode=OneWay}" Tag="{x:Bind}" Visibility="{x:Bind HasPrimary, Mode=OneWay}" Opacity="{x:Bind ActionOpacity, Mode=OneWay}" Click="OnThemePrimaryClick"/>
                         <MenuFlyoutItem Text="{x:Bind SecondaryLabel, Mode=OneWay}" Tag="{x:Bind}" Visibility="{x:Bind HasSecondary, Mode=OneWay}" Opacity="{x:Bind ActionOpacity, Mode=OneWay}" Click="OnThemeSecondaryClick"/>
                     </MenuFlyout>
                 </Grid.ContextFlyout>
-                <controls:AnimeCard CardWidth="92" DisplayMode="Compact" Anime="{x:Bind Anime}" CardClicked="OnDesktopThemeCardClicked"/>
+                <controls:AnimeCard CardWidth="92" DisplayMode="Compact" Anime="{x:Bind Anime}"
+                                    SizeChanged="OnThemeCardSizeChanged" CardClicked="OnDesktopThemeCardClicked"/>
             </Grid>
         </DataTemplate>
 
@@ -184,11 +188,17 @@
                 </StackPanel>
 
                 <Grid x:Name="ActivityGrid" Tag="DesktopDefault" ColumnDefinitions="1.8*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="22">
-                <Border x:Name="BroadcastCard" Style="{StaticResource AniMeidoCardStyle}" Background="{ThemeResource DesktopBroadcastBrush}" Padding="18,17">
+                <Border x:Name="BroadcastCard" Style="{StaticResource DesktopBroadcastGroupStyle}">
                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="24">
                         <Grid Grid.ColumnSpan="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,0,0,14">
-                            <TextBlock Text="今日放送" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                            <Button Grid.Column="2" Content="放送日历" Style="{StaticResource AniMeidoNavigateButtonStyle}" FontSize="12" Padding="0,2" VerticalAlignment="Center" Click="OnCalendarClick"/>
+                            <TextBlock Text="今日放送" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
+                            <Button Grid.Column="2" Style="{StaticResource DesktopSubtleButtonStyle}" Padding="10,4" VerticalAlignment="Center"
+                                    Click="OnCalendarClick" AutomationProperties.Name="放送日历">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="放送日历" Style="{StaticResource DesktopDataTextStyle}"/>
+                                    <FontIcon Glyph="&#xE76C;" FontSize="10" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </Grid>
 
                         <Grid x:Name="TodayContent" Grid.Row="1" Grid.ColumnSpan="2" VerticalAlignment="Center" SizeChanged="OnBroadcastSizeChanged">
@@ -234,7 +244,7 @@
                     <Border x:Name="ThemeCard" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource TodaySectionCardStyle}" BorderThickness="0,1,0,0" Padding="0,14,0,0" VerticalAlignment="Stretch">
                         <StackPanel Spacing="12">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                <TextBlock Text="今日主题" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
+                                <TextBlock Text="今日主题" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
                                 <Button Grid.Column="1" Content="换一批" Command="{x:Bind ViewModel.Theme.NextBatchCommand}" Visibility="{x:Bind ViewModel.Theme.CanShowNextBatch, Mode=OneWay}" Style="{StaticResource DesktopSmallActionButtonStyle}" HorizontalAlignment="Right" FontSize="12"/>
                             </Grid>
                             <Grid x:Name="DesktopThemeLayout" ColumnDefinitions="0.65*,2.2*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="16">
@@ -257,10 +267,12 @@
                             <Border x:Name="PlanBackdrop" Style="{StaticResource TodaySectionCardStyle}"
                                     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" IsHitTestVisible="False"/>
                             <Border x:Name="PlanSurface" Style="{StaticResource TodaySectionCardStyle}" BorderThickness="1,0,0,0" Padding="16,17,0,0" TabFocusNavigation="Cycle">
-                                <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
+                                <Grid x:Name="PlanRows" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                                         <TextBlock Text="补番计划" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Grid.Column="1" Text="暂无" Visibility="{x:Bind ViewModel.HasNoPlans, Mode=OneWay}"
+                                                   Style="{StaticResource DesktopDataTextStyle}" VerticalAlignment="Center"/>
+                                        <StackPanel x:Name="PlanCount" Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
                                             <TextBlock Text="{x:Bind ViewModel.Plans.Count, Mode=OneWay}" Style="{StaticResource DesktopDataTextStyle}"/>
                                             <TextBlock Text="部" Style="{StaticResource DesktopDataTextStyle}"/>
                                         </StackPanel>
@@ -269,7 +281,6 @@
                                                   HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                                   VerticalScrollMode="Disabled" ZoomMode="Disabled">
                                         <StackPanel>
-                                            <TextBlock Text="暂无补番计划。" Visibility="{x:Bind ViewModel.HasNoPlans, Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                             <ItemsControl x:Name="VisiblePlanList" ItemsSource="{x:Bind ViewModel.Plans, Mode=OneWay}"
                                                           ItemTemplate="{StaticResource PlanRowCompactTemplate}">
                                                 <ItemsControl.ItemsPanel>
@@ -278,7 +289,7 @@
                                             </ItemsControl>
                                         </StackPanel>
                                     </ScrollViewer>
-                                    <Button x:Name="DesktopPlanMoreButton" Grid.Row="2" Content="{x:Bind ViewModel.PlanStackHint, Mode=OneWay}"
+                                    <Button x:Name="DesktopPlanMoreButton" Grid.Row="2" Content="{x:Bind PlanAction(ViewModel.PlanStackHint), Mode=OneWay}"
                                             Visibility="{x:Bind ViewModel.HasOverflowPlans, Mode=OneWay}" HorizontalAlignment="Left"
                                             Style="{StaticResource AniMeidoNavigateButtonStyle}" Click="OnDesktopPlanMoreClick"/>
                                     <StackPanel x:Name="PlanFooter" Grid.Row="3" Spacing="8">

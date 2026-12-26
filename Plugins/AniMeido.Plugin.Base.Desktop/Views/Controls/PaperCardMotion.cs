@@ -1,5 +1,6 @@
 ﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Foundation;
@@ -37,13 +38,26 @@ internal sealed class PaperCardTrip(int id, string title, ImageSource? image, Pa
 
 internal sealed class PaperCardMotion(Canvas layer, FrameworkElement body)
 {
-    private Storyboard? _animation;
     private Storyboard? _reveal;
-    private PaperCardPose? _destination;
-    private long _started;
+    private PaperCardPose? _card;
+    private PaperCardPose? _page;
+    private PaperCardPose? _basis;
+    private Action? _completed;
+    private long _sample;
+    private PaperTravel _travel;
+    private double _release;
+    private Rect _coverTarget;
+    private Point _titleTarget;
+    private double _anchorEdge;
+    private double _reflowMs;
+    private bool _closing;
     private bool _bodyAcceptedInput;
+    private Border? _backdrop;
+    private UIElement? _heading;
+    private UIElement? _poster;
+    private double _preview;
     internal bool Active => layer.Children.Count != 0;
-    internal bool Waiting => Active && _destination is null;
+    internal bool Waiting => Active && _page is null;
 
     internal void Hold(PaperCardTrip trip, PaperCardPose from, bool suspendInput = false)
     {
@@ -53,9 +67,8 @@ internal sealed class PaperCardMotion(Canvas layer, FrameworkElement body)
             BorderThickness = new Thickness(1), CornerRadius = (CornerRadius)resources["DesktopControlRadius"] };
         var cover = new Border { Opacity = from.CoverVisible ? 1 : 0, Background = (Brush)resources["DesktopPlaceholderBrush"], CornerRadius = (CornerRadius)resources["DesktopCoverRadius"],
             Child = new Image { Source = trip.Image, Stretch = Stretch.UniformToFill } };
-        var title = new TextBlock { Text = trip.Title, Opacity = from.TitleVisible ? 1 : 0, FontFamily = (FontFamily)resources["DesktopUiFontFamily"],
-            FontSize = from.FontSize, Foreground = (Brush)resources["DesktopTextBrush"], TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
+        var title = new TextBlock { Text = trip.Title, Opacity = from.TitleVisible && !suspendInput ? 1 : 0,
+            Style = (Style)resources["AniMeidoPageTitleStyle"], FontSize = from.FontSize, TextWrapping = TextWrapping.Wrap };
         layer.Children.Add(sheet);
         layer.Children.Add(cover);
         layer.Children.Add(title);
@@ -63,95 +76,196 @@ internal sealed class PaperCardMotion(Canvas layer, FrameworkElement body)
         Place(cover, from.Cover);
         Place(title, from.Title);
         _bodyAcceptedInput = body.IsHitTestVisible;
-        if (suspendInput) body.IsHitTestVisible = false;
-        // 展开时正文待命；收回时列表在纸面后排好，不先让整片列表变透明。
-        body.Opacity = suspendInput ? 0 : 1;
+        if (suspendInput)
+        {
+            body.IsHitTestVisible = false;
+            body.Opacity = 0;
+        }
     }
 
     internal void Play(PaperCardPose from, PaperCardPose to, Action? expanded = null)
     {
         if (!Waiting) return;
-        _started = Stopwatch.GetTimestamp();
-        Animate(from, to, 410, expanded);
+        _closing = expanded is null;
+        _completed = expanded;
+        _card = _closing ? to : from;
+        _page = _closing ? from : to;
+        _travel = PaperTravel.Card(_closing);
+        _release = 0;
+        _reflowMs = 0;
+        foreach (var child in layer.Children) child.RenderTransform = new CompositeTransform();
+        ArrangeTravel();
+        _sample = Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += OnRendering;
     }
 
-    internal void FollowDetail(PaperCardPose to, Action expanded)
+    internal bool Reverse(Action returned)
     {
-        if (!Active || _destination is null || _destination == to) return;
-        if (_animation is null)
-        {
-            SettleAt(to);
-            _destination = to;
-            return;
-        }
-        // 重新排版时从正在显示的位置续走。沿用原来的结束时刻，不重新播放或延长开场。
-        var title = (TextBlock)layer.Children[2];
-        Rect Current(int i) => PaperCardPose.Bounds((FrameworkElement)layer.Children[i], layer);
-        var from = new PaperCardPose(Current(0), Current(1), Current(2),
-            title.FontSize * ((CompositeTransform)title.RenderTransform).ScaleX);
-        var old = _animation;
-        _animation = null;
-        old.Stop();
-        Animate(from, to, Math.Max(1, 410 - Stopwatch.GetElapsedTime(_started).TotalMilliseconds), expanded);
+        if (_sample == 0 || _closing) return false;
+        _closing = true;
+        _completed = returned;
+        _sample = Stopwatch.GetTimestamp();
+        return true;
     }
 
-    private void Animate(PaperCardPose from, PaperCardPose to, double milliseconds, Action? expanded)
+    internal void FollowDetail(PaperCardPose to)
     {
-        _destination = to;
-        var slide = new Storyboard();
-        _animation = slide;
-        Move((FrameworkElement)layer.Children[0], from.Sheet, to.Sheet);
-        // 详情向下滚动后，已离屏的内容由列表淡入，只有仍可见的元素参与位移。
-        if (from.CoverVisible) Move((FrameworkElement)layer.Children[1], from.Cover, to.Cover);
-        ((TextBlock)layer.Children[2]).FontSize = to.FontSize;
-        if (from.TitleVisible) Move((FrameworkElement)layer.Children[2], from.Title, to.Title, from.FontSize / to.FontSize);
-        slide.Duration = TimeSpan.FromMilliseconds(milliseconds);
-        slide.Completed += (_, _) =>
-        {
-            if (!ReferenceEquals(_animation, slide)) return;
-            if (expanded is null) { Stop(); return; }
-            _animation = null;
-            SettleAt(to);
-            slide.Stop();
-            expanded();
-        };
-        slide.Begin();
-
-        void Move(FrameworkElement element, Rect start, Rect end, double? uniform = null)
-        {
-            Place(element, end);
-            var t = new CompositeTransform { TranslateX = start.X - end.X, TranslateY = start.Y - end.Y,
-                ScaleX = uniform ?? start.Width / end.Width, ScaleY = uniform ?? start.Height / end.Height };
-            element.RenderTransform = t;
-            Track(t, nameof(t.TranslateX), t.TranslateX, 0);
-            Track(t, nameof(t.TranslateY), t.TranslateY, 0);
-            Track(t, nameof(t.ScaleX), t.ScaleX, 1);
-            Track(t, nameof(t.ScaleY), t.ScaleY, 1);
-        }
-
-        void Track(DependencyObject target, string property, double start, double end)
-        {
-            if (start == end) return;
-            var track = new DoubleAnimationUsingKeyFrames();
-            track.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = start });
-            track.KeyFrames.Add(new SplineDoubleKeyFrame { KeyTime = TimeSpan.FromMilliseconds(milliseconds), Value = end,
-                KeySpline = new KeySpline { ControlPoint1 = new Point(.25, .06), ControlPoint2 = new Point(.15, 1) } });
-            Storyboard.SetTarget(track, target);
-            Storyboard.SetTargetProperty(track, property);
-            slide.Children.Add(track);
-        }
+        if (_page == null || _closing || _page.MatchesLayout(to)) return;
+        if (_travel.Coverage < 1 && _reflowMs == 0 && (_page.Cover != to.Cover || _page.Title != to.Title))
+            _reflowMs = 120;
+        _page = to;
+        // 图片解码或换行只改变排版终点，不重启计时，也不读回已经缩放的标题。
+        if (_sample != 0) ArrangeTravel();
+        else PlacePage(to);
     }
 
-    private void SettleAt(PaperCardPose to)
+    private void ArrangeTravel()
     {
+        // 反向时仍以同一套排版尺寸为基准，不重新测量或交换两层。
+        _basis = _closing ? _card! : _page!;
+        Place((FrameworkElement)layer.Children[0], _basis.Sheet);
+        Place((FrameworkElement)layer.Children[1], _basis.Cover);
+        PlaceTitle(_page!);
+        Draw(0);
+    }
+
+    private void OnRendering(object? sender, object args)
+    {
+        if (_sample == 0) return;
+        var now = Stopwatch.GetTimestamp();
+        // 新建详情页可能占用数帧。首帧从原卡起步，不用这段耗时追赶动画。
+        var ms = Math.Min(24, Stopwatch.GetElapsedTime(_sample, now).TotalMilliseconds);
+        _sample = now;
+        _travel = _travel.AdvanceCard(ms, _closing);
+        Draw(ms);
+        if (_closing ? _travel.Coverage > 0 : _travel.Coverage < 1 || _reflowMs > 0) return;
+        CompositionTarget.Rendering -= OnRendering;
+        _sample = 0;
+        var completed = _completed;
+        _completed = null;
+        if (_closing) Stop();
+        else
+        {
+            RestoreBody();
+            foreach (var child in layer.Children) child.ClearValue(UIElement.RenderTransformProperty);
+            PlacePage(_page!);
+        }
+        completed?.Invoke();
+    }
+
+    // 封面晚到时，窄版标题会被向下推。把排版差值逐步消掉，不能让一次布局替动画走完这段路。
+    private void FollowLayout(PaperCardPose page, double ms)
+    {
+        var remaining = _reflowMs > ms ? 1 - ms / _reflowMs : 0;
+        _reflowMs = Math.Max(0, _reflowMs - ms);
+        double Approach(double current, double target) => target + (current - target) * remaining * remaining;
+        var cover = page.Cover;
+        _coverTarget = new Rect(Approach(_coverTarget.X, cover.X), Approach(_coverTarget.Y, cover.Y),
+            Approach(_coverTarget.Width, cover.Width), Approach(_coverTarget.Height, cover.Height));
+        _titleTarget = new Point(Approach(_titleTarget.X, page.Title.X), Approach(_titleTarget.Y, page.Title.Y));
+        _anchorEdge = Approach(_anchorEdge, page.Title.Top >= cover.Bottom ? 1 : 0);
+    }
+
+    private void Draw(double ms)
+    {
+        var card = _card!;
+        var page = _page!;
+        var p = _travel.Coverage;
+        FollowLayout(page, ms);
+        var origin = card.Sheet;
+        var image = card.Cover;
+        if (card.PressScale < 1)
+        {
+            // 鼠标松开后底下的真卡已经回弹。展开途中的折返只反转行程，不能再把封面按小一次。
+            _release = Math.Min(1, _release + ms / AnimeCard.ReleaseMilliseconds);
+            var scale = 1 + (1 / card.PressScale - 1) * Smooth(_release);
+            var cx = origin.X + origin.Width / 2;
+            var cy = origin.Y + origin.Height / 2;
+            Rect Release(Rect r) => new(cx + (r.X - cx) * scale, cy + (r.Y - cy) * scale, r.Width * scale, r.Height * scale);
+            origin = Release(origin);
+            image = Release(image);
+        }
         var sheet = (FrameworkElement)layer.Children[0];
-        var cover = (FrameworkElement)layer.Children[1];
+        var poster = (FrameworkElement)layer.Children[1];
+        var title = (FrameworkElement)layer.Children[2];
+        Interpolate(sheet, origin, page.Sheet, _basis!.Sheet);
+        Interpolate(poster, image, _coverTarget, _basis.Cover);
+        sheet.Opacity = Math.Min(1, p * 15);
+        // 封面本身始终不透明。两层图片的长宽比可能不同，交叉淡入会短暂叠出两个轮廓。
+        poster.Opacity = page.CoverVisible ? 1 : 0;
+
+        // 从封面的左上角（窄屏为左下角）展开详情排版。标题和封面相邻边沿同一比例分开，
+        // 不将海报下方两行小字拉成一行，再斜穿整张海报。
+        var anchor = new Point(image.Left, image.Top + image.Height * _anchorEdge);
+        Align((CompositeTransform)title.RenderTransform, page.Title);
+        title.Opacity = page.TitleVisible ? Ramp(.52, .94) : 0;
+        if (_backdrop != null && (_backdrop.RenderTransform != null || p > .64))
+        {
+            if (_backdrop.RenderTransform == null)
+            {
+                // 真实正文随底纸运动。代理标题和封面继续在最上层，直至排版完全重合。
+                _backdrop.RenderTransform = new CompositeTransform();
+                ((Border)sheet).Background = null;
+                body.RenderTransform = new CompositeTransform();
+                _poster!.Opacity = _heading!.Opacity = 0;
+            }
+            _backdrop.Opacity = sheet.Opacity;
+            Interpolate(_backdrop, origin, page.Sheet, page.Sheet);
+            Align((CompositeTransform)body.RenderTransform, LayoutInformation.GetLayoutSlot(body));
+            _preview = Math.Min(_preview + ms / 125, .84 * Ramp(.64, 1));
+            body.Opacity = _preview;
+        }
+
+        static double Smooth(double x) => x * x * (3 - 2 * x);
+        double Ramp(double start, double end) => Smooth(Math.Clamp((p - start) / (end - start), 0, 1));
+
+        void Align(CompositeTransform transform, Rect bounds)
+        {
+            transform.TranslateX = (anchor.X - bounds.X) * (1 - p) + (_titleTarget.X - page.Title.X) * p;
+            transform.TranslateY = (anchor.Y - bounds.Y) * (1 - p) + (_titleTarget.Y - page.Title.Y) * p;
+            transform.ScaleX = transform.ScaleY = p;
+        }
+
+        void Interpolate(FrameworkElement element, Rect start, Rect end, Rect basis)
+        {
+            var transform = (CompositeTransform)element.RenderTransform;
+            transform.TranslateX = start.X + (end.X - start.X) * p - basis.X;
+            transform.TranslateY = start.Y + (end.Y - start.Y) * p - basis.Y;
+            transform.ScaleX = (start.Width + (end.Width - start.Width) * p) / basis.Width;
+            transform.ScaleY = (start.Height + (end.Height - start.Height) * p) / basis.Height;
+        }
+    }
+
+    private void PlacePage(PaperCardPose page)
+    {
+        Place((FrameworkElement)layer.Children[0], page.Sheet);
+        Place((FrameworkElement)layer.Children[1], page.Cover);
+        PlaceTitle(page);
+    }
+
+    private void PlaceTitle(PaperCardPose page)
+    {
         var title = (TextBlock)layer.Children[2];
-        sheet.RenderTransform = cover.RenderTransform = title.RenderTransform = null;
-        Place(sheet, to.Sheet);
-        Place(cover, to.Cover);
-        Place(title, to.Title);
-        title.FontSize = to.FontSize;
+        title.FontSize = page.FontSize;
+        Place(title, page.Title);
+    }
+
+    internal void PreviewBody(Border backdrop, UIElement heading, UIElement poster)
+    {
+        if (!Active || _closing) return;
+        _backdrop = backdrop;
+        _heading = heading;
+        _poster = poster;
+    }
+
+    private void RestoreBody()
+    {
+        if (_backdrop == null) return;
+        _heading!.Opacity = _poster!.Opacity = 1;
+        _heading = _poster = null;
+        _backdrop.ClearValue(UIElement.RenderTransformProperty);
+        _backdrop = null;
+        body.ClearValue(UIElement.RenderTransformProperty);
     }
 
     internal void RevealBody(IEnumerable<UIElement>? newContent = null)
@@ -166,13 +280,13 @@ internal sealed class PaperCardMotion(Canvas layer, FrameworkElement body)
         body.Opacity = 1;
         Fade(layer, 1, 0);
         if (newContent is not null)
-            foreach (var element in newContent) Fade(element, 0, element.Opacity);
+            foreach (var element in newContent) Fade(element, _preview * element.Opacity, element.Opacity);
         fade.Completed += (_, _) => { if (ReferenceEquals(_reveal, fade)) Stop(); };
         fade.Begin();
 
         void Fade(UIElement element, double from, double to)
         {
-            var track = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(190),
+            var track = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(_preview > 0 ? 110 : 190),
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } };
             Storyboard.SetTarget(track, element);
             Storyboard.SetTargetProperty(track, nameof(UIElement.Opacity));
@@ -191,15 +305,18 @@ internal sealed class PaperCardMotion(Canvas layer, FrameworkElement body)
     internal void Stop()
     {
         if (layer.Children.Count == 0) return;
-        var animation = _animation;
+        if (_sample != 0) CompositionTarget.Rendering -= OnRendering;
+        _sample = 0;
+        _completed = null;
+        _card = _page = _basis = null;
+        _preview = 0;
+        _closing = false;
+        RestoreBody();
         var reveal = _reveal;
-        _animation = null;
         _reveal = null;
-        _destination = null;
         body.Opacity = 1;
         layer.Children.Clear();
         reveal?.Stop();
-        animation?.Stop();
         body.IsHitTestVisible = _bodyAcceptedInput;
         layer.Opacity = 1;
     }

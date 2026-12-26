@@ -18,6 +18,7 @@ namespace AniMeido.App.Services
         private readonly NavigationStack _backStack = new();
         private Frame? _frame;
         private Func<Frame, Page, DesktopNavigationKind, Frame>? _mount;
+        private Func<Page?>? _retainedTopLevel;
         internal Frame? ActiveFrame => _frame;
         private object? _lastParameter;
         private bool _isStopped;
@@ -44,11 +45,13 @@ namespace AniMeido.App.Services
         public void Initialize(Frame frame)
             => Initialize(frame, null);
 
-        internal void Initialize(Frame frame, Func<Frame, Page, DesktopNavigationKind, Frame>? mount)
+        internal void Initialize(Frame frame, Func<Frame, Page, DesktopNavigationKind, Frame>? mount,
+            Func<Page?>? retainedTopLevel = null)
         {
             ObjectDisposedException.ThrowIf(_isStopped, this);
             _frame = frame;
             _mount = mount;
+            _retainedTopLevel = retainedTopLevel;
         }
 
         private void Mount(Page page, DesktopNavigationKind kind)
@@ -63,6 +66,7 @@ namespace AniMeido.App.Services
             _isStopped = true;
             _frame = null;
             _mount = null;
+            _retainedTopLevel = null;
             _backStack.Clear();
             _lastParameter = null;
             CurrentPageType = null;
@@ -128,10 +132,13 @@ namespace AniMeido.App.Services
             }
 
             var previousPage = _frame.Content;
+            // 只向外壳借回这次切页尚未卸载的顶层页。普通导航和详情返回不查找、不缓存。
+            var retained = kind == DesktopNavigationKind.TopLevel ? _retainedTopLevel?.Invoke() : null;
+            if (retained?.GetType() != pageType) retained = null;
             Page page;
             try
             {
-                page = _pageFactory.CreatePage(pageType);
+                page = retained ?? _pageFactory.CreatePage(pageType);
                 Mount(page, kind);
             }
             catch (Exception ex)
@@ -156,7 +163,7 @@ namespace AniMeido.App.Services
             Navigated?.Invoke(pageType);
 
             // 页面挂载到 Frame 后再触发异步通知；fire-and-forget，不阻塞导航
-            if (page is INavigationAware aware)
+            if (retained is null && page is INavigationAware aware)
                 InvokeNavigationAwareAsync(aware, parameter).Forget(_logger, "InvokeNavigationAware");
 
             if (!IsFirstNavigationCompleted)

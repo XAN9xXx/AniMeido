@@ -268,6 +268,87 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });
 
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    [InlineData(DesktopVisualStyle.Paper)]
+    public Task ReturningFromASequelPreservesTheSeriesLayoutOnlyForTheSameWork(DesktopVisualStyle visual)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            using var client = new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") };
+            var source = new Source();
+            var page = fixture.Details(source, client);
+            page.Width = 920;
+            await page.OnNavigatedToAsync(900);
+            try
+            {
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                var tree = (Grid)page.FindName("RelationTree");
+                var layer = (Canvas)page.FindName("SeriesTravelLayer");
+                var toggle = (Button)page.FindName("SeriesToggle");
+                await AttachAsync(root, page);
+                await ReadyAsync();
+                Assert.Equal(7, Cards().Length);
+                scroll.ChangeView(null, tree.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y - 80, null, true);
+                root.UpdateLayout();
+                await ToggleAsync();
+                var collapsed = Positions();
+                Assert.Equal([900, 901, 904, 905], collapsed.Select(p => p.Id).ToArray());
+                Assert.True(Cards().Single(c => c.Anime?.ID == 901).Focus(FocusState.Keyboard));
+                new DesktopTestMouse(root).Key(Windows.System.VirtualKey.Enter);
+                Assert.Equal(typeof(AnimeDetailPage), fixture.Navigation.Page);
+                Assert.Equal(901, fixture.Navigation.Parameter);
+
+                await ReturnAsync();
+                Assert.Equal("展开系列关系", toggle.Content);
+                Assert.Equal(collapsed, Positions());
+                await page.OnNavigatedToAsync(900);
+                await ReadyAsync();
+                Assert.Equal(collapsed, Positions());
+
+                await ToggleAsync();
+                await ReturnAsync();
+                Assert.Equal("收起系列关系", toggle.Content);
+                Assert.Equal(7, Cards().Length);
+                await ToggleAsync();
+                await page.OnNavigatedToAsync(800);
+                await ReadyAsync();
+                Assert.Equal("收起系列关系", toggle.Content);
+                Assert.Contains(Cards(), card => card.Anime?.ID == 803);
+
+                AnimeCard[] Cards() => UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().ToArray();
+                (int Id, double X)[] Positions() => Cards().OrderBy(c => c.Anime!.ID)
+                    .Select(c => (c.Anime!.ID, c.TransformToVisual(tree).TransformPoint(default).X)).ToArray();
+
+                async Task ToggleAsync()
+                {
+                    Invoke(toggle);
+                    await UnoVisualEvidence.WaitForAsync(() => layer.Children.Count == 0);
+                    root.UpdateLayout();
+                }
+
+                async Task ReturnAsync()
+                {
+                    var reads = source.DetailCalls;
+                    await DetachAsync(root, page);
+                    await AttachAsync(root, page);
+                    await ReadyAsync();
+                    Assert.Equal(reads + 1, source.DetailCalls);
+                }
+
+                async Task ReadyAsync()
+                {
+                    await page.PendingActivation;
+                    await page.PendingSeries;
+                    root.UpdateLayout();
+                    Assert.Empty(layer.Children);
+                    Assert.Equal(Visibility.Visible, toggle.Visibility);
+                }
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
     [Fact]
     public Task SeriesShowsDistantSequelByDefaultAndRestoresOneHopWhenCollapsed()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -614,7 +695,9 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
                 Invoke((Button)page.FindName("TagsNavButton")); await page.PendingRead;
                 Assert.Same(t, host.RenderTransform);
                 var status = Find<Button>(page, b => b.Tag is TrackingStatusSection);
+                await UnoVisualEvidence.WaitForAsync(() => host.RenderTransform is null);
                 Invoke(status); await page.PendingRead;
+                Assert.False(page.ViewModel.IsTagsView);
                 Assert.True(((Microsoft.UI.Xaml.Media.CompositeTransform)host.RenderTransform).TranslateX < 0);
             }
             finally { await DetachAsync(root, page); }
@@ -824,6 +907,62 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
                 Assert.Equal(target, page.ViewModel.SelectedTag);
             }
             finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
+    public Task MineFitsPostersAndToolsWhenTheSidebarAndTheWindowChangeWidth()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var tracking = new TrackingService(fixture.Factory);
+            for (int id = 1; id <= 16; id++) await tracking.SetStatusAsync(id, AnimeTrackingStatus.Watching);
+            var source = new Source { Detail = (id, _) => Task.FromResult<Anime?>(
+                Item(id) with { Title = $"一部跨两行显示的作品第{id}季" }) };
+            var page = fixture.Mine(source);
+            page.Width = 900;
+            page.Height = 850;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var grid = (GridView)page.FindName("MineGrid");
+                var tools = (Grid)page.FindName("DesktopMineToolbar");
+                var search = (AutoSuggestBox)page.FindName("SearchBox");
+                var actions = (FrameworkElement)page.FindName("ViewTools");
+                var reads = source.DetailCalls;
+                foreach (var (width, columns) in new[] { (900, 5), (1140, 6), (640, 3), (804, 4) })
+                {
+                    page.Width = width;
+                    root.UpdateLayout();
+                    await UnoVisualEvidence.WaitForAsync(() => grid.ContainerFromIndex(columns) is GridViewItem);
+                    root.UpdateLayout();
+                    var boxes = Enumerable.Range(0, columns + 1).Select(index =>
+                    {
+                        var item = (GridViewItem)grid.ContainerFromIndex(index);
+                        var card = Assert.Single(UnoVisualEvidence.Descendants(item).OfType<AnimeCard>());
+                        var cover = (FrameworkElement)card.FindName("CoverHost");
+                        var date = (TextBlock)card.FindName("AirDateText");
+                        var p = cover.TransformToVisual(tools).TransformPoint(default);
+                        return (p.X, p.Y, Right: p.X + cover.ActualWidth,
+                            Bottom: date.TransformToVisual(tools).TransformPoint(default).Y + date.ActualHeight);
+                    }).ToArray();
+                    Assert.InRange(boxes[0].X, -1, 1);
+                    Assert.InRange(boxes[0].Y - tools.ActualHeight, 8, 20);
+                    var tail = tools.ActualWidth - boxes[columns - 1].Right;
+                    Assert.True(tail is >= -1 and <= 6, $"page {width}, toolbar {tools.ActualWidth}, grid {grid.ActualWidth}, gap {tail}, {grid.ItemsPanelRoot.GetType().Name}: {string.Join(" ", boxes)}");
+                    Assert.All(boxes.Take(columns), b =>
+                    {
+                        Assert.InRange(Math.Abs(b.Y - boxes[0].Y), 0, 1);
+                        Assert.True(boxes[columns].Y - b.Bottom >= 10);
+                    });
+                    var p = actions.TransformToVisual(tools).TransformPoint(default);
+                    if (width >= 804) Assert.True(p.X - search.ActualWidth >= 10);
+                    else Assert.True(p.Y >= search.ActualHeight);
+                    Assert.True(p.X + actions.ActualWidth <= tools.ActualWidth + 1);
+                }
+                Assert.Equal(reads, source.DetailCalls);
+            }
+            finally { await DetachAsync(root, page); }
         });
 
     [Fact]

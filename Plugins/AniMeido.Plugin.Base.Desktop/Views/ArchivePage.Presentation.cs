@@ -7,7 +7,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 
@@ -110,6 +113,9 @@ public sealed partial class ArchivePage
         ConfigureScreenshotImage(sender as Image);
     }
 
+    private readonly Controls.DesktopImageHandoff _thumbnailFrame = new();
+    private readonly Controls.DesktopImageHandoff _previewFrame = new();
+
     private void ApplyScreenshotFilter()
     {
         if (_pageLifetime is null || _screenshotGroups is null || ScreenshotList is null)
@@ -147,6 +153,9 @@ public sealed partial class ArchivePage
             if (_screenshotGroups.Source is not ScreenshotDayGroup[] existing
                 || !existing.SelectMany(group => group).SequenceEqual(_gallery.VisibleScreenshots))
             {
+                if (_displayedPanel == ArchivePanelKind.Screenshots && _gallery.VisibleScreenshots.Any(item => item.FileExists))
+                    _thumbnailFrame.Hold(ScreenshotList, DesktopScreenshotGridPane.Background);
+                else _thumbnailFrame.Stop();
                 _screenshotGroups.Source = _gallery.VisibleScreenshots
                     .GroupBy(item => item.CapturedAt.ToLocalTime().Date)
                     .Select(group => new ScreenshotDayGroup(group.Key, group))
@@ -219,6 +228,9 @@ public sealed partial class ArchivePage
     private AnimeScreenshot? GetDetailScreenshot()
         => _gallery.DetailScreenshot;
 
+    public static string ScreenshotLocalTime(DateTimeOffset capturedAt)
+        => capturedAt.ToLocalTime().ToString("yyyy/MM/dd HH:mm", CultureInfo.CurrentCulture);
+
     private void UpdateScreenshotDetails()
     {
         var item = GetDetailScreenshot();
@@ -230,14 +242,20 @@ public sealed partial class ArchivePage
         ScreenshotBatchTagButton.IsEnabled = ScreenshotList.SelectedItems.Count > 0;
         ScreenshotBatchExportButton.IsEnabled = ScreenshotList.SelectedItems
             .OfType<AnimeScreenshot>().Any(selected => selected.FileExists);
+        if (item?.FileExists != true) _previewFrame.Stop();
         if (!ReferenceEquals(ScreenshotDetailImage.DataContext, item))
+        {
+            if (_displayedPanel == ArchivePanelKind.Screenshots && item?.FileExists == true
+                && ScreenshotDetailImage.DataContext is AnimeScreenshot old && old.ScreenshotId != item.ScreenshotId)
+                _previewFrame.Hold(ScreenshotDetailsPanel, DesktopScreenshotDetailPane.Background, default,
+                    DesktopScreenshotDetailContent, DesktopScreenshotDetailActions);
             ScreenshotDetailImage.DataContext = item;
+        }
         if (item is null)
             return;
 
         ScreenshotDetailAnime.Text = item.ReviewTitle;
-        ScreenshotDetailTime.Text = item.CapturedAt.ToLocalTime()
-            .ToString("yyyy/MM/dd HH:mm", CultureInfo.CurrentCulture);
+        ScreenshotDetailTime.Text = ScreenshotLocalTime(item.CapturedAt);
         ScreenshotDetailEpisode.Text = item.EpisodeNumber is { } episode
             ? $"第 {episode} 集" : "未设置";
         ScreenshotDetailPosition.Text = item.PlaybackPositionSeconds is { } seconds
@@ -277,20 +295,25 @@ public sealed partial class ArchivePage
             ? string.Empty : item.ContextNote;
     }
 
-    private void OnScreenshotFilterChanged(
-        object sender,
-        TextChangedEventArgs e)
+    private void OnScreenshotFilterChanged(object sender, TextChangedEventArgs e) => RestartScreenshotFilter();
+
+    private void OnScreenshotYearFilterChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+        => RestartScreenshotFilter();
+
+    private void RestartScreenshotFilter()
     {
+        if (_pageLifetime is null) return;
+        _screenshotPagingMotion.Stop();
         _desktopScreenshotPage = 0;
         ApplyScreenshotFilter();
+        ScrollToFirstScreenshotGroup();
     }
 
-    private void OnScreenshotYearFilterChanged(
-        NumberBox sender,
-        NumberBoxValueChangedEventArgs args)
+    private void ScrollToFirstScreenshotGroup()
     {
-        _desktopScreenshotPage = 0;
-        ApplyScreenshotFilter();
+        FindArchiveScrollViewer(ScreenshotList)?.ChangeView(null, 0, null, disableAnimation: true);
+        // 筛选和翻页都会先移除旧容器。首屏卡片和交接层要在本次排版中一起就位。
+        if (_displayedPanel == ArchivePanelKind.Screenshots) ScreenshotList.UpdateLayout();
     }
 
     private void RenderStatistics(ArchiveStatistics statistics)
@@ -553,31 +576,139 @@ public sealed partial class ArchivePage
     }
 
     private readonly Controls.DesktopSectionMotion _sectionMotion = new();
+    private ArchivePanelKind? _displayedPanel;
+    private FrameworkElement? _preparingPanel;
+    private Stopwatch? _galleryWait;
+    private bool _animateWhenReady;
 
     private void ShowPanel(string tag, bool animate = false)
     {
-        var nextPanel = tag switch
+        var (nextPanel, button) = tag switch
         {
-            "statistics" => ArchivePanelKind.Statistics,
-            "review" => ArchivePanelKind.Review,
-            "screenshots" => ArchivePanelKind.Screenshots,
-            _ => ArchivePanelKind.Archives,
+            "statistics" => (ArchivePanelKind.Statistics, StatisticsSectionButton),
+            "review" => (ArchivePanelKind.Review, ReviewSectionButton),
+            "screenshots" => (ArchivePanelKind.Screenshots, ScreenshotsSectionButton),
+            _ => (ArchivePanelKind.Archives, ArchivesSectionButton),
         };
-        var previous = _panels.ActivePanel;
+        if (nextPanel != ArchivePanelKind.Screenshots)
+        {
+            _thumbnailFrame.Stop();
+            _previewFrame.Stop();
+        }
+        if (_panels.ActivePanel != nextPanel) EndPanelPreparation(show: false);
         _panels.SelectPanel(nextPanel);
-        ArchivesPanel.Visibility =
-            tag == "archives" ? Visibility.Visible : Visibility.Collapsed;
-        StatisticsPanel.Visibility =
-            tag == "statistics" ? Visibility.Visible : Visibility.Collapsed;
-        ReviewPanel.Visibility =
-            tag == "review" ? Visibility.Visible : Visibility.Collapsed;
-        ScreenshotsPanel.Visibility =
-            tag == "screenshots" ? Visibility.Visible : Visibility.Collapsed;
-        ArchivesSectionButton.IsChecked = tag == "archives";
-        StatisticsSectionButton.IsChecked = tag == "statistics";
-        ReviewSectionButton.IsChecked = tag == "review";
-        ScreenshotsSectionButton.IsChecked = tag == "screenshots";
-        if (animate && previous != nextPanel) _sectionMotion.Play(SectionBody, nextPanel < previous);
+        ArchivesSectionButton.IsChecked = nextPanel == ArchivePanelKind.Archives;
+        StatisticsSectionButton.IsChecked = nextPanel == ArchivePanelKind.Statistics;
+        ReviewSectionButton.IsChecked = nextPanel == ArchivePanelKind.Review;
+        ScreenshotsSectionButton.IsChecked = nextPanel == ArchivePanelKind.Screenshots;
+
+        _animateWhenReady = animate && _displayedPanel != nextPanel;
+        if (_animateWhenReady) MoveFocusOffSection(button);
+        else PresentPanel(nextPanel);
+    }
+
+    private void MoveFocusOffSection(Control tab)
+    {
+        // 从年度回顾的“查看更多截图”进入图库时，焦点仍可能在旧正文中。
+        if (XamlRoot is not { } root) return;
+        for (var node = FocusManager.GetFocusedElement(root) as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node != SectionBody) continue;
+            tab.Focus(FocusState.Programmatic);
+            return;
+        }
+    }
+
+    private void OnSectionGettingFocus(UIElement sender, GettingFocusEventArgs args)
+    {
+        // 只挡住旧正文的输入。禁用控件会让列表和按钮在等待时一起变灰。
+        if (!sender.IsHitTestVisible) args.TryCancel();
+    }
+
+    private void PreparePanel(ArchivePanelKind panel)
+    {
+        _preparingPanel = panel switch
+        {
+            ArchivePanelKind.Statistics => StatisticsPanel,
+            ArchivePanelKind.Review => ReviewPanel,
+            ArchivePanelKind.Screenshots => ScreenshotsPanel,
+            _ => ArchivesPanel,
+        };
+        // 折叠过的面板即使数据已缓存，重新显示时也需要先布局，否则旧正文收起后会空一帧。
+        SectionBody.IsHitTestVisible = false;
+        _preparingPanel.Opacity = 0;
+        _preparingPanel.Visibility = Visibility.Visible;
+        _preparingPanel.UpdateLayout();
+    }
+
+    private void EndPanelPreparation(bool show)
+    {
+        if (_preparingPanel is not { } incoming) return;
+        if (_galleryWait != null)
+        {
+            CompositionTarget.Rendering -= OnGalleryFrame;
+            _galleryWait = null;
+        }
+        _preparingPanel = null;
+        if (!show) incoming.Visibility = Visibility.Collapsed;
+        incoming.ClearValue(OpacityProperty);
+    }
+
+    private void PresentPanel(ArchivePanelKind? panel)
+    {
+        if (_animateWhenReady && panel is { } target && _preparingPanel is null) PreparePanel(target);
+        // 本地截图在预排后才开始解码。暂留原来的正文，首屏和预览一起就绪后再交接。
+        if (panel == ArchivePanelKind.Screenshots && _preparingPanel == ScreenshotsPanel && !GalleryReady())
+        {
+            if (_galleryWait == null)
+            {
+                _galleryWait = Stopwatch.StartNew();
+                CompositionTarget.Rendering += OnGalleryFrame;
+            }
+            return;
+        }
+        RevealPanel(panel);
+    }
+
+    private bool GalleryReady()
+    {
+        static bool Decoded(Image image)
+            => image.Source is BitmapImage { UriSource: { IsFile: true } uri, PixelWidth: > 0, PixelHeight: > 0 }
+                && uri != ImageCacheHelper.PlaceholderUri;
+        if (ScreenshotDetailImage.DataContext is AnimeScreenshot { FileExists: true } && !Decoded(ScreenshotDetailImage))
+            return false;
+        if (ScreenshotList.ItemsPanelRoot is not { } panel) return !_gallery.VisibleScreenshots.Any(item => item.FileExists);
+        foreach (var child in panel.Children)
+        {
+            if (child is not GridViewItem { Content: AnimeScreenshot { FileExists: true }, ContentTemplateRoot: FrameworkElement card }
+                || card.FindName("ScreenshotThumbnail") is not Image image || Decoded(image)) continue;
+            var top = image.TransformToVisual(ScreenshotList).TransformPoint(default).Y;
+            // 分数缩放下，紧贴视口外沿的图片可能有不足半像素的坐标误差。
+            if (top < ScreenshotList.ActualHeight - .5 && top + image.ActualHeight > .5) return false;
+        }
+        return true;
+    }
+
+    private void OnGalleryFrame(object? sender, object args)
+    {
+        // 慢盘和损坏的文件不能一直挡住操作，重复点击也不延长这段等待。
+        if (_galleryWait != null && (_galleryWait.ElapsedMilliseconds >= 150 || GalleryReady()))
+            RevealPanel(ArchivePanelKind.Screenshots);
+    }
+
+    private void RevealPanel(ArchivePanelKind? panel)
+    {
+        var previous = _displayedPanel;
+        EndPanelPreparation(show: panel != null);
+        _displayedPanel = panel;
+        ArchivesPanel.Visibility = panel == ArchivePanelKind.Archives ? Visibility.Visible : Visibility.Collapsed;
+        StatisticsPanel.Visibility = panel == ArchivePanelKind.Statistics ? Visibility.Visible : Visibility.Collapsed;
+        ReviewPanel.Visibility = panel == ArchivePanelKind.Review ? Visibility.Visible : Visibility.Collapsed;
+        ScreenshotsPanel.Visibility = panel == ArchivePanelKind.Screenshots ? Visibility.Visible : Visibility.Collapsed;
+        SectionBody.IsHitTestVisible = true;
+        if (_animateWhenReady && previous is { } from && panel is { } to)
+            _sectionMotion.Play(SectionBody, to < from);
+        _animateWhenReady = false;
     }
 
     private void OnShowScreenshotMoreActionsClick(

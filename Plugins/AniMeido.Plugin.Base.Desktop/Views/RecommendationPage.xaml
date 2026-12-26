@@ -52,8 +52,7 @@
                 </ToggleButton>
             </StackPanel>
             <StackPanel x:Name="DesktopRecommendationSnapshot" Grid.Column="1" Orientation="Horizontal" Spacing="10">
-                <ProgressRing Width="18" Height="18"
-                              IsActive="{x:Bind ViewModel.IsRefreshing, Mode=OneWay}"/>
+                <ProgressRing x:Name="RecommendationBusyRing" Width="18" Height="18" IsActive="False"/>
                 <TextBlock Text="{x:Bind ViewModel.SnapshotText, Mode=OneWay}"
                            VerticalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -123,7 +122,10 @@
                             <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="12"/></ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="models:RecommendationItem">
-                                    <controls:AnimeCard Anime="{x:Bind Anime, Mode=OneWay}" CardWidth="124" DisplayMode="Compact"
+                                    <!-- 首轮测量早于 AnimeCard.Loaded。预留实际卡宽，避免横排实现后滚动锚点偏移。 -->
+                                    <controls:AnimeCard Anime="{x:Bind Anime, Mode=OneWay}" DisplayMode="Compact"
+                                                        Width="{x:Bind controls:AnimeCard.RecommendationCoverWidth}"
+                                                        CardWidth="{x:Bind controls:AnimeCard.RecommendationCoverWidth}"
                                                         VerticalAlignment="Top" CardClicked="OnCandidateClick"
                                                         Loaded="OnCandidateLoaded" Unloaded="OnCandidateUnloaded"
                                                         DataContextChanged="OnCandidateDataContextChanged"/>
@@ -142,12 +144,13 @@
                         <TextBlock x:Name="MoreStatusText" HorizontalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <Button x:Name="LoadMoreButton" Content="加载更多" HorizontalAlignment="Center" Visibility="Collapsed" Click="OnLoadMoreClick"/>
                     </StackPanel>
-                    <StackPanel x:Name="DesktopRecommendationPager" Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="25">
+                    <StackPanel x:Name="DesktopRecommendationPager" Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="25" Visibility="Collapsed">
                         <Button x:Name="DesktopPreviousRecommendationButton" Content="上一部" Click="OnDesktopPreviousRecommendationClick"/>
                         <TextBlock x:Name="DesktopRecommendationPageText" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         <Button x:Name="DesktopNextRecommendationButton" Content="下一部" Click="OnDesktopNextRecommendationClick"/>
                     </StackPanel>
                     <Border x:Name="PreviewPanel" Grid.Row="0" Grid.ColumnSpan="2" Canvas.ZIndex="2" Style="{StaticResource AniMeidoCardStyle}"
+                            Visibility="Collapsed"
                             Background="{ThemeResource DesktopSurfaceBrush}"
                             BorderBrush="{ThemeResource ControlStrokeColorDefault}"
                             Padding="28">

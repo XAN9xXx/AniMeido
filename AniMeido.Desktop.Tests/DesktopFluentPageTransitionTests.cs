@@ -26,7 +26,7 @@ using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
 namespace AniMeido.Desktop.Tests;
 
 [Collection(UnoHeadlessTestHost.CollectionName)]
-public sealed class DesktopFluentPageTransitionTests(ITestOutputHelper output)
+public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper output)
 {
     [Theory]
     [InlineData("Light", false)]
@@ -91,20 +91,28 @@ public sealed class DesktopFluentPageTransitionTests(ITestOutputHelper output)
         => InShellAsync(DesktopVisualStyle.Fluent11, true, async scene =>
         {
             var host = (Grid)scene.Shell.FindName("PageHost");
+            var veil = (Border)scene.Shell.FindName("PageVeil");
+            var paper = ((SolidColorBrush)veil.Background).Color;
             Paint(Microsoft.UI.Colors.Red);
             foreach (int index in new[] { 1, 0 })
             {
                 scene.ClickSidebar(index);
                 Paint(index == 1 ? Microsoft.UI.Colors.Blue : Microsoft.UI.Colors.Red);
                 await UnoVisualEvidence.WaitForAsync(() => scene.Frame.Opacity is > .2 and < .7);
+                Assert.False(veil.IsHitTestVisible);
+                var next = scene.Frame.Opacity;
+                var neutral = (1 - next) * veil.Opacity;
+                var previous = 1 - next - neutral;
                 var image = new RenderTargetBitmap();
                 await image.RenderAsync(host);
                 var pixels = (await image.GetPixelsAsync()).ToArray();
                 var i = (image.PixelWidth * (image.PixelHeight / 2) + image.PixelWidth / 2) * 4;
-                Assert.InRange((int)pixels[i], 8, 247);
-                Assert.InRange((int)pixels[i+2], 8, 247);
-                Assert.InRange((int)pixels[i+1], 0, 2);
+                // 两页之间现在有一层主题底色。验证三层实际合成结果，交换 Frame 后顺序也不变。
+                Assert.InRange(Math.Abs(pixels[i] - (paper.B * neutral + 255 * (index == 1 ? next : previous))), 0, 4);
+                Assert.InRange(Math.Abs(pixels[i+1] - paper.G * neutral), 0, 4);
+                Assert.InRange(Math.Abs(pixels[i+2] - (paper.R * neutral + 255 * (index == 1 ? previous : next))), 0, 4);
                 await scene.UntilRestAsync();
+                Assert.Equal(Visibility.Collapsed, veil.Visibility);
             }
             void Paint(Windows.UI.Color color) => ((Page)scene.Frame.Content).Content = new Border { Background = new SolidColorBrush(color) };
         }, appearance: appearance);
@@ -138,6 +146,470 @@ public sealed class DesktopFluentPageTransitionTests(ITestOutputHelper output)
             }
             void Paint(Windows.UI.Color color) => ((Page)scene.Frame.Content).Content = new Border { Background = new SolidColorBrush(color) };
         }, appearance: appearance);
+
+    [Fact]
+    public void PaperEdgeBrakesAtTheSamePlaceRegardlessOfFrameRate()
+    {
+        var half = PaperTravel.Start.Advance(160, opening: true);
+        Assert.Equal(.5, half.Coverage, 6);
+        var still = half.Advance(12, opening: false);
+        Assert.Equal(0, still.Speed, 6);
+        Assert.InRange(still.Coverage, .50, .53);
+        Assert.Equal(.5, still.Advance(12, opening: false).Coverage, 6);
+        Assert.Equal(half.Advance(40, false).Coverage, half.Advance(8, false).Advance(8, false).Advance(24, false).Coverage, 6);
+        var stopped = half.Advance(12, false).Advance(6, true).Advance(6, false);
+        Assert.Equal(0, stopped.Speed, 6);
+        Assert.Equal(0, stopped.Advance(500, false).Coverage);
+        Assert.Equal(1, stopped.Advance(500, true).Coverage);
+    }
+
+    [Theory]
+    [InlineData("Light")]
+    [InlineData("Dark")]
+    public Task PaperShadowFollowsTheEdgeAndDisappearsWhenMotionIsDisabled(string appearance)
+        => InShellAsync(DesktopVisualStyle.Paper, true, async scene =>
+        {
+            var host = (Grid)scene.Shell.FindName("PageHost");
+            var shadow = Assert.IsType<Border>(scene.Shell.FindName("PaperEdge"));
+            Assert.False(shadow.IsHitTestVisible);
+            Assert.Equal(Visibility.Collapsed, shadow.Visibility);
+            PaintWhite();
+            scene.ClickSidebar(1);
+            PaintWhite();
+            await scene.UntilPaperRevealAsync();
+            var sheet = scene.Frame;
+            var offset = Assert.IsType<TranslateTransform>(shadow.RenderTransform);
+            Assert.Equal(sheet.Clip.Rect.Width, offset.X, 2);
+            var image = new RenderTargetBitmap();
+            await image.RenderAsync(host);
+            var pixels = (await image.GetPixelsAsync()).ToArray();
+            int row = image.PixelWidth * (image.PixelHeight / 2) * 4;
+            var stripe = Enumerable.Range(0, image.PixelWidth).Where(x => pixels[row + x * 4] < 252).ToArray();
+            Assert.InRange(stripe.Length, 1, 24);
+            Assert.True(stripe[0] > 0 && stripe[^1] < image.PixelWidth - 1);
+            scene.ClickSidebar(0);
+            Assert.Equal(sheet.Clip.Rect.Width, offset.X, 2);
+            scene.SystemMotion = false;
+            scene.Theme.RefreshSystemMotionPreference();
+            Assert.Equal(Visibility.Collapsed, shadow.Visibility);
+            Assert.Null(sheet.Content);
+            Assert.True(scene.AtRest && scene.Frame.IsHitTestVisible);
+            void PaintWhite() => ((Page)scene.Frame.Content).Content = new Border { Background = new SolidColorBrush(Microsoft.UI.Colors.White) };
+        }, appearance: appearance);
+
+    [Fact]
+    public Task PaperReturnPreservesScrollWithoutSendingANewArrival()
+        => InShellAsync(DesktopVisualStyle.Paper, true, async scene =>
+        {
+            scene.Navigation.NavigateTopLevel(typeof(VisitPage));
+            await scene.UntilRestAsync();
+            var first = Assert.IsType<VisitPage>(scene.Frame.Content);
+            first.View.ChangeView(null, 145, null, true);
+            await UnoVisualEvidence.WaitForAsync(() => first.View.VerticalOffset > 0);
+            var scroll = first.View.VerticalOffset;
+            scene.ClickSidebar(1);
+            await scene.UntilPaperRevealAsync();
+            scene.Navigation.NavigateTopLevel(typeof(VisitPage));
+            await scene.UntilRestAsync();
+            Assert.Same(first, scene.Frame.Content);
+            Assert.Equal(1, first.Visits);
+            Assert.Equal(scroll, first.View.VerticalOffset);
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    [InlineData(DesktopVisualStyle.Paper)]
+    public Task SidebarResumesAfterAnExpensiveFrameWithoutSkippingTheReveal(DesktopVisualStyle style)
+        => InShellAsync(style, true, async scene =>
+        {
+            scene.ClickSidebar(1);
+            var layer = scene.Frame;
+            await UnoVisualEvidence.WaitForAsync(() => layer.Clip != null || layer.RenderTransform != null);
+            double Visible() => layer.Clip == null ? layer.Opacity : layer.Clip.Rect.Width / layer.ActualWidth;
+            var before = Visible();
+            var first = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Observe(object? sender, object args) => first.TrySetResult(Visible());
+            CompositionTarget.Rendering += Observe;
+            try
+            {
+                // 一批本地封面解码占用一帧时，恢复后不能一帧就把旧页面换完。
+                Thread.Sleep(140);
+                var after = await first.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.InRange(after - before, 0, style == DesktopVisualStyle.Paper ? .16 : .38);
+            }
+            finally { CompositionTarget.Rendering -= Observe; }
+            await scene.UntilRestAsync();
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper)]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    public Task FirstCatalogLayoutDoesNotSpendThePendingContentGracePeriod(DesktopVisualStyle style)
+    {
+        var data = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return InShellAsync(style, true, async scene =>
+        {
+            try
+            {
+                scene.ClickSidebar(2);
+                var catalog = Assert.IsType<PastSeasonPage>(scene.Frame.Content);
+                // 模拟首次创建模板时 UI 线程被占用。调度器恢复后，资料尚未就绪，不应先展开空工具栏。
+                Thread.Sleep(220);
+                await UnoVisualEvidence.WaitForAsync(() => catalog.IsLoaded && catalog.ActualWidth > 0);
+                await Task.Delay(50);
+                Assert.Null(catalog.LoadSurface.ReadyTarget);
+                Assert.Equal(0, scene.Frame.Opacity);
+                data.SetResult([Item(42)]);
+                await UnoVisualEvidence.WaitForAsync(() => catalog.LoadSurface.ReadyTarget != null);
+                await scene.UntilRestAsync();
+                Assert.Same(catalog, scene.Frame.Content);
+            }
+            finally { data.TrySetResult([]); }
+        }, new Source { Seasonal = _ => data.Task });
+    }
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper)]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    public Task SidebarReturnKeepsTheRealCatalogFilterAndScrollPosition(DesktopVisualStyle style)
+    {
+        var calls = 0;
+        var source = new Source { Seasonal = _ =>
+        {
+            calls++;
+            return Task.FromResult(Enumerable.Range(1, 64).Select(i => Item(i) with
+                { Title = i % 2 == 0 ? $"群星 {i}" : $"远行 {i}" }).ToList());
+        } };
+        return InShellAsync(style, true, async scene =>
+        {
+            scene.ClickSidebar(2);
+            var page = Assert.IsType<PastSeasonPage>(scene.Frame.Content);
+            await scene.UntilRestAsync();
+            var search = (AutoSuggestBox)page.FindName("FilterBox");
+            var scroll = (ScrollViewer)page.FindName("CatalogScroller");
+            var toggle = (ToggleSwitch)page.FindName("HideCompletedSwitch");
+            search.Text = "群星";
+            toggle.IsOn = true;
+            await UnoVisualEvidence.WaitForAsync(() => page.ViewModel.Query == "群星"
+                && page.ViewModel.Entries.Count == 32 && scroll.ScrollableHeight > 500);
+            scroll.ChangeView(null, 480, null, true);
+            await UnoVisualEvidence.WaitForAsync(() => scroll.VerticalOffset > 400);
+            var before = scroll.VerticalOffset;
+            var requests = calls;
+            scene.ClickSidebar(1);
+            if (style == DesktopVisualStyle.Paper) await scene.UntilPaperRevealAsync();
+            else await scene.UntilMovingAsync(_ => true);
+            scene.ClickSidebar(2);
+            await scene.UntilRestAsync();
+            Assert.Same(page, scene.Frame.Content);
+            Assert.Equal("群星", search.Text);
+            Assert.True(toggle.IsOn && page.ViewModel.HideCompleted);
+            Assert.Equal(32, page.ViewModel.Entries.Count);
+            Assert.InRange(Math.Abs(scroll.VerticalOffset - before), 0, .5);
+            Assert.Equal(requests, calls);
+        }, source);
+    }
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, true)]
+    [InlineData(DesktopVisualStyle.Fluent11, true)]
+    [InlineData(DesktopVisualStyle.Paper, false)]
+    public Task OnlyAnActualTopLevelCanReverseAfterComingBackFromDetails(DesktopVisualStyle style, bool topLevel)
+        => InShellAsync(style, true, async scene =>
+        {
+            if (topLevel) scene.ClickSidebar(1);
+            else
+            {
+                scene.Navigation.Navigate(typeof(SearchStatePage), 32);
+                scene.Navigation.ClearBackStack(); // 清空历史也不能把同类型的详情变成顶层。
+            }
+            await scene.UntilRestAsync();
+            var first = Assert.IsType<SearchStatePage>(scene.Frame.Content);
+            first.Query.Text = "回到原页";
+            scene.Navigation.Navigate(typeof(VisitPage), 99);
+            await scene.UntilRestAsync();
+            await scene.BackToAsync(first);
+            await scene.UntilRestAsync();
+            Assert.False(scene.Navigation.CanGoBack);
+
+            scene.ClickSidebar(0);
+            if (style == DesktopVisualStyle.Paper) await scene.UntilPaperRevealAsync();
+            else await scene.UntilMovingAsync(_ => true);
+            scene.ClickSidebar(1);
+            await scene.UntilRestAsync();
+            var result = Assert.IsType<SearchStatePage>(scene.Frame.Content);
+            Assert.Equal(topLevel, ReferenceEquals(first, result));
+            Assert.Equal(topLevel ? "回到原页" : "", result.Query.Text);
+            Assert.False(scene.Navigation.CanGoBack);
+        });
+
+    [Fact]
+    public Task PaperRapidThirdDestinationCannotResumeAParameterizedDetailAsATopLevel()
+        => InShellAsync(DesktopVisualStyle.Paper, true, async scene =>
+        {
+            scene.Navigation.Navigate(typeof(VisitPage), 32);
+            await scene.UntilRestAsync();
+            var detail = scene.Frame.Content;
+            scene.ClickSidebar(1);
+            scene.ClickSidebar(0);
+            scene.Navigation.NavigateTopLevel(typeof(VisitPage));
+            await scene.UntilRestAsync();
+            Assert.NotSame(detail, scene.Frame.Content);
+            Assert.Equal(1, Assert.IsType<VisitPage>(scene.Frame.Content).Visits);
+            Assert.False(scene.Navigation.CanGoBack);
+        });
+
+    public sealed class VisitPage : Page, INavigationAware
+    {
+        public int Visits { get; private set; }
+        public ScrollViewer View { get; } = new() { Height = 300, Content = new Border { Height = 2000 } };
+        public VisitPage() => Content = View;
+        public Task OnNavigatedToAsync(object? parameter)
+        {
+            Visits++;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Theory]
+    [InlineData("Light", .15)]
+    [InlineData("Dark", .65)]
+    public Task PaperReturnKeepsBothPagesAndTheExactEdgeUntilItCloses(string appearance, double after)
+        => InShellAsync(DesktopVisualStyle.Paper, true, async scene =>
+        {
+            var home = scene.Frame;
+            var original = Assert.IsType<DetailStatePage>(home.Content);
+            var action = new Button { Content = "原页" };
+            original.Content = action;
+            scene.Shell.UpdateLayout();
+            scene.ClickSidebar(1);
+            var sheet = scene.Frame;
+            var list = Assert.IsType<SearchStatePage>(sheet.Content);
+            await UnoVisualEvidence.WaitForAsync(() => sheet.Clip is { } c && c.Rect.Width > sheet.ActualWidth * after);
+            var clip = sheet.Clip;
+            var edge = clip.Rect;
+
+            scene.ClickSidebar(0);
+            Assert.Same(home, scene.Frame);
+            Assert.Same(original, home.Content);
+            Assert.Same(list, sheet.Content);
+            Assert.Same(clip, sheet.Clip);
+            Assert.Equal(edge, sheet.Clip.Rect);
+            Assert.True(Canvas.GetZIndex(sheet) > Canvas.GetZIndex(home));
+            Assert.False(sheet.IsHitTestVisible);
+            Assert.True(list.Query.IsEnabled && action.IsEnabled);
+            Assert.False(scene.Navigation.CanGoBack);
+            await UnoVisualEvidence.WaitForAsync(() => sheet.Content == null);
+            Assert.True(scene.AtRest && home.IsHitTestVisible);
+            Assert.Null(sheet.Clip);
+            Assert.Same(original, home.Content);
+
+            scene.ClickSidebar(1);
+            Assert.NotSame(list, scene.Frame.Content);
+            await scene.UntilRestAsync();
+        }, appearance: appearance);
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10, "Light")]
+    [InlineData(DesktopVisualStyle.Fluent11, "Dark")]
+    public Task FluentIndicatorGlidesFromItsVisiblePositionAndStopsWhenMotionIsDisabled(DesktopVisualStyle style, string appearance)
+        => InShellAsync(style, true, async scene =>
+        {
+            var pane = (Grid)scene.Shell.FindName("NavigationPane");
+            var items = (StackPanel)scene.Shell.FindName("NavigationItems");
+            var first = Find<Border>(items.Children[0], b => b.Name == "SelectionIndicator");
+            var next = Find<Border>(items.Children[1], b => b.Name == "SelectionIndicator");
+            double Center(Border b) => b.TransformToVisual(pane).TransformPoint(new Point(0, b.ActualHeight / 2)).Y;
+            var start = Center(first);
+            var end = Center(next);
+            Assert.True(end > start + 24);
+            scene.ClickSidebar(1);
+            Assert.InRange(Math.Abs(Center(next) - start), 0, 1);
+            await UnoVisualEvidence.WaitForAsync(() => Center(next) > start + 5 && Center(next) < end - 5);
+            await CheckPaintedMarkerAsync();
+            await UnoVisualEvidence.WaitForAsync(() => Center(next) > end - 5);
+            var turning = Center(next);
+            scene.ClickSidebar(0);
+            Assert.InRange(Math.Abs(Center(first) - turning), 0, 1);
+            // 向上返回时，下方按键的悬停底色还在淡出，不能把正经过它的标记盖掉。
+            Find<Border>(items.Children[1], b => b.Name == "NavigationSurface").Background =
+                new SolidColorBrush(Microsoft.UI.Colors.Gray);
+            await CheckPaintedMarkerAsync();
+            scene.SystemMotion = false;
+            scene.Theme.RefreshSystemMotionPreference();
+            Assert.Equal(start, Center(first), 1);
+            Assert.Null(first.RenderTransform);
+            Assert.Null(next.RenderTransform);
+            scene.ClickSidebar(1);
+            Assert.Equal(end, Center(next), 1);
+            Assert.Null(next.RenderTransform);
+
+            async Task CheckPaintedMarkerAsync()
+            {
+                var image = new RenderTargetBitmap();
+                await image.RenderAsync(pane);
+                var pixels = (await image.GetPixelsAsync()).ToArray();
+                var accent = ((SolidColorBrush)Application.Current.Resources["DesktopAccentBrush"]).Color;
+                var count = 0;
+                for (var y = 0; y < image.PixelHeight; y++)
+                    for (var x = 0; x < 16; x++)
+                    {
+                        var i = (y * image.PixelWidth + x) * 4;
+                        if (pixels[i] == accent.B && pixels[i + 1] == accent.G && pixels[i + 2] == accent.R) count++;
+                    }
+                Assert.True(count >= 12, $"标记跨过两行的间隙时不能被裁掉，实际仅 {count} 个强调色像素。");
+            }
+        }, appearance: appearance);
+
+    [Fact]
+    public void FluentMotionPreservesVelocityAcrossReversalsAndSkippedFrames()
+    {
+        var opening = default(FluentTravel).Advance(80, true);
+        Assert.InRange(opening.Movement, .55, .85);
+        Assert.True(opening.Opacity > .9);
+        Assert.Equal(opening, opening.Advance(0, false));
+        var turning = opening.Advance(.01, false);
+        Assert.True(turning.Movement > opening.Movement);
+        var continuous = opening.Advance(44, false);
+        var sampled = opening;
+        foreach (var ms in new[] { 7, 9, 16, 12 }) sampled = sampled.Advance(ms, false);
+        Assert.Equal(continuous.Movement, sampled.Movement, 10);
+        Assert.Equal(continuous.Opacity, sampled.Opacity, 10);
+        Assert.True(continuous.Movement < opening.Movement);
+        Assert.True(continuous.Opacity < .5);
+        Assert.True(continuous.Advance(150, false).Opacity < .002);
+    }
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    public Task FluentReversalKeepsThePhysicalLayersAndResumesTheirMotion(DesktopVisualStyle style)
+        => InShellAsync(style, true, async scene =>
+        {
+            var home = scene.Frame;
+            var original = home.Content;
+            scene.ClickSidebar(1);
+            var layer = scene.Frame;
+            var page = Assert.IsType<SearchStatePage>(layer.Content);
+            page.Query.Text = "留在这里";
+            await scene.UntilMovingAsync(_ => layer.Opacity > .5);
+            var transform = Assert.IsType<CompositeTransform>(layer.RenderTransform);
+            var before = Read();
+            scene.ClickSidebar(0);
+            Assert.Same(home, scene.Frame);
+            Assert.Same(original, home.Content);
+            Assert.Same(page, layer.Content);
+            Assert.Equal(before, Read());
+            Assert.Same(transform, layer.RenderTransform);
+            Assert.False(layer.IsHitTestVisible);
+            Assert.True(Canvas.GetZIndex(layer) > Canvas.GetZIndex(home));
+            await UnoVisualEvidence.WaitForAsync(() => layer.Opacity < before.Opacity * .8);
+            var turning = Read();
+            scene.ClickSidebar(1);
+            Assert.Same(layer, scene.Frame);
+            Assert.Equal(turning, Read());
+            Assert.Equal("留在这里", page.Query.Text);
+            await scene.UntilRestAsync();
+            Assert.Null(home.Content);
+            Assert.Null(layer.RenderTransform);
+            Assert.True(layer.IsHitTestVisible && layer.IsEnabled);
+            Assert.False(scene.Navigation.CanGoBack);
+
+            (double Opacity, double Scale, double Y) Read() => (layer.Opacity, transform.ScaleX, transform.TranslateY);
+        }, appearance: "Dark");
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    public Task FluentMidReturnReleasesTheTopLayerWhenMotionStops(DesktopVisualStyle style)
+        => InShellAsync(style, true, async scene =>
+        {
+            var home = scene.Frame;
+            scene.ClickSidebar(1);
+            var layer = scene.Frame;
+            await scene.UntilMovingAsync(_ => layer.Opacity > .7);
+            scene.ClickSidebar(0);
+            scene.SystemMotion = false;
+            scene.Theme.RefreshSystemMotionPreference();
+            Assert.Same(home, scene.Frame);
+            Assert.Null(layer.Content);
+            Assert.Null(layer.RenderTransform);
+            Assert.True(scene.AtRest && home.IsHitTestVisible);
+            await Task.Delay(310);
+            Assert.True(scene.AtRest);
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper)]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    public Task SidebarEarlyReturnCancelsPendingEntryWithoutRecreatingThePage(DesktopVisualStyle style)
+        => InShellAsync(style, true, async scene =>
+        {
+            var original = scene.Frame.Content;
+            scene.ClickSidebar(1);
+            var pending = scene.Frame;
+            scene.ClickSidebar(0);
+            Assert.Same(original, scene.Frame.Content);
+            Assert.Null(pending.Content);
+            Assert.True(scene.AtRest && scene.Frame.IsHitTestVisible);
+            await Task.Delay(220);
+            Assert.Same(original, scene.Frame.Content);
+            Assert.True(scene.AtRest);
+        });
+
+    [Fact]
+    public Task PaperReopeningWhileClosingPreservesTheFieldAndHonorsReducedMotion()
+        => InShellAsync(DesktopVisualStyle.Paper, true, async scene =>
+        {
+            var home = scene.Frame;
+            scene.ClickSidebar(1);
+            var sheet = scene.Frame;
+            var list = Assert.IsType<SearchStatePage>(sheet.Content);
+            list.Query.Text = "星空";
+            await UnoVisualEvidence.WaitForAsync(() => sheet.Clip is { } clip && clip.Rect.Width > sheet.ActualWidth * .55);
+            var edge = sheet.Clip.Rect.Width;
+            scene.ClickSidebar(0);
+            await UnoVisualEvidence.WaitForAsync(() => sheet.Clip is { } clip && clip.Rect.Width < edge * .8);
+            var closing = sheet.Clip.Rect;
+            scene.ClickSidebar(1);
+            Assert.Same(sheet, scene.Frame);
+            Assert.Equal(closing, sheet.Clip.Rect);
+            Assert.Same(list, sheet.Content);
+            Assert.Equal("星空", list.Query.Text);
+            scene.SystemMotion = false;
+            scene.Theme.RefreshSystemMotionPreference();
+            Assert.True(scene.AtRest && sheet.IsHitTestVisible && sheet.IsEnabled);
+            Assert.Null(home.Content);
+            Assert.Same(list, sheet.Content);
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper)]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    public Task SidebarUnderlayRemainsFullColorButRejectsFocusAndPointerInput(DesktopVisualStyle style)
+        => InShellAsync(style, true, async scene =>
+        {
+            scene.ClickSidebar(1);
+            var sheet = scene.Frame;
+            var query = Assert.IsType<SearchStatePage>(sheet.Content).Query;
+            if (style == DesktopVisualStyle.Paper) await scene.UntilPaperRevealAsync();
+            else await scene.UntilMovingAsync(_ => true);
+            await scene.UntilRestAsync();
+            Assert.True(query.Focus(FocusState.Keyboard));
+            scene.ClickSidebar(0);
+            Assert.True(query.IsEnabled);
+            Assert.False(sheet.IsHitTestVisible);
+            Assert.NotSame(query, Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(scene.Shell.XamlRoot!));
+            query.Focus(FocusState.Keyboard);
+            Assert.NotSame(query, Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(scene.Shell.XamlRoot!));
+            await scene.UntilRestAsync();
+        });
 
     [Theory]
     [InlineData(DesktopVisualStyle.Paper, false)]
@@ -550,6 +1022,11 @@ public sealed class DesktopFluentPageTransitionTests(ITestOutputHelper output)
             NavigationService? navigation = null;
             if (details is not null)
             {
+                await new AniMeido.Plugin.Base.BasePlugin().InitializeAsync(services);
+                services.AddSingleton(fixture.Factory);
+                services.AddSingleton<AniMeido.Contracts.Desktop.IWindowHandleProvider, HeadlessWindow>();
+                services.AddSingleton<AniMeido.Contracts.Desktop.IAppWindowActivationService, HeadlessWindow>();
+                services.AddSingleton(sp => new ScreenshotArchiveService(sp.GetRequiredService<ArchiveService>(), null!, null!, null!));
                 services.AddSingleton<IAnimeDataSource>(details);
                 services.AddSingleton(new TrackingService(fixture.Factory));
                 services.AddSingleton(new SavedTagService(fixture.Factory));
@@ -564,7 +1041,7 @@ public sealed class DesktopFluentPageTransitionTests(ITestOutputHelper output)
                 services.AddSingleton(new PersonalFeatureStateStore(fixture.Factory));
                 services.AddSingleton<ILogger<CurrentSeasonPage>>(NullLogger<CurrentSeasonPage>.Instance);
             }
-            using var provider = services.BuildServiceProvider();
+            await using var provider = services.BuildServiceProvider();
             navigation = new NavigationService(new PageFactory(provider), NullLogger<NavigationService>.Instance);
             var items = new PluginContributionRegistry();
             items.SetBuiltInItems([
@@ -603,7 +1080,7 @@ public sealed class DesktopFluentPageTransitionTests(ITestOutputHelper output)
         internal NavigationService Navigation { get; set; } = null!;
         internal ThemeService Theme { get; set; } = null!;
         internal Frame Frame => Navigation.ActiveFrame!;
-        internal bool AtRest => Frame.Clip is null && IsAtRest(Frame);
+        internal bool AtRest => Frame.Clip is null && Frame.IsHitTestVisible && IsAtRest(Frame);
 
         internal void ClickSidebar(int index)
         {

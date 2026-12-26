@@ -1,5 +1,6 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.Contracts.Models;
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views;
@@ -19,6 +20,64 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopFinalMotionVisualTests
 {
+    [Theory]
+    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    public Task TodayUsesAvailableSpaceWhenPlansAreEmptyAndAlignsWeekDays(DesktopVisualStyle visual, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var tracking = new TrackingService(fixture.Factory);
+            foreach (int id in Enumerable.Range(1, 6)) await tracking.SetStatusAsync(id, AnimeTrackingStatus.Watching);
+            var page = fixture.Today(new Source { Schedule = (_, _) =>
+                Task.FromResult(Enumerable.Range(1, 6).Select(Item).ToList()) });
+            page.Width = 1280;
+            page.Height = 880;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.ViewModel.Theme.PendingLoad;
+                page.ViewModel.Theme.Items = new(Enumerable.Range(10, 6).Select(id =>
+                    new TodayThemeItem(Item(id), "", "", TodayThemeRowKind.Mark)));
+                root.UpdateLayout();
+                var resources = Application.Current.Resources;
+                var group = (Border)page.FindName("BroadcastCard");
+                var plans = (Grid)page.FindName("PlanCard");
+                var broadcasts = (ItemsRepeater)page.FindName("PersonalBroadcastList");
+                var week = (ItemsRepeater)page.FindName("WeekStrip");
+                Assert.Equal(2, Grid.GetColumnSpan(group));
+                Assert.Equal(1, Grid.GetRow(plans));
+                Assert.InRange(plans.ActualHeight, 16, 44);
+                var first = Assert.IsType<Button>(broadcasts.TryGetElement(0));
+                var third = Assert.IsType<Button>(broadcasts.TryGetElement(2));
+                Assert.InRange(Math.Abs(third.TransformToVisual(first).TransformPoint(default).Y), 0, 1);
+                Assert.True(first.ActualWidth > 260);
+                if (visual != DesktopVisualStyle.Paper)
+                {
+                    var expected = (SolidColorBrush)resources[visual == DesktopVisualStyle.Fluent10 ? "DesktopPageBrush" : "DesktopSurfaceBrush"];
+                    Assert.Equal(expected.Color, ((SolidColorBrush)group.Background).Color);
+                    Assert.Equal(visual == DesktopVisualStyle.Fluent10, group.Padding.Left == 0);
+                }
+                var tops = Enumerable.Range(0, 7).Select(i =>
+                {
+                    var day = Assert.IsType<Grid>(week.TryGetElement(i));
+                    var label = i == 0 ? "今天" : page.ViewModel.BroadcastDays[i].Label;
+                    return Find<TextBlock>(day, text => text.Text == label && text.ActualWidth > 0)
+                        .TransformToVisual(week).TransformPoint(default).Y;
+                }).ToArray();
+                Assert.InRange(tops.Max() - tops.Min(), 0, 1);
+                var themeRow = (ItemsRepeater)page.FindName("ThemeRows");
+                Assert.Equal(1, Grid.GetColumn(themeRow));
+                var last = Assert.IsType<Grid>(themeRow.TryGetElement(5));
+                var cover = Find<Grid>(last, element => element.Name == "CoverHost");
+                Assert.InRange(cover.ActualWidth, 106, 150);
+                Assert.InRange(Math.Abs(cover.ActualHeight - cover.ActualWidth * 1.5), 0, 1);
+                var right = cover.TransformToVisual(themeRow).TransformPoint(new Point(cover.ActualWidth, 0)).X;
+                Assert.InRange(themeRow.ActualWidth - right, -1, 7);
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
     [Theory]
     [InlineData("Paper")]
     [InlineData("Fluent10")]
@@ -216,6 +275,42 @@ public sealed class DesktopFinalMotionVisualTests
         });
 
     [Fact]
+    public Task TodayBroadcastFitsStatusAndWeekdayOnOneLineAndDatesTheEmptyDays()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            await using var theme = await PaperThemeAsync(root, fixture);
+            await new TrackingService(fixture.Factory).SetStatusAsync(1, AnimeTrackingStatus.Watching);
+            var page = fixture.Today(new Source { Schedule = (_, _) => Task.FromResult(new List<Anime> { Item(1) }) });
+            page.Width = 660;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                root.UpdateLayout();
+                var list = (ItemsRepeater)page.FindName("PersonalBroadcastList");
+                var tile = Assert.IsType<Button>(list.TryGetElement(0));
+                var entry = Assert.Single(page.ViewModel.PersonalBroadcasts);
+                var status = Find<TextBlock>(tile, text => text.Text == entry.Badge);
+                var weekday = Find<TextBlock>(tile, text => text.Text == entry.Subtitle);
+                Assert.InRange(Math.Abs(weekday.TransformToVisual(status).TransformPoint(default).Y), 0, 1);
+                var calendar = Find<Button>(page, button => AutomationProperties.GetName(button) == "放送日历"
+                    || button.Content is "放送日历");
+                Assert.True(calendar.Padding.Left >= 8 && calendar.Padding.Right >= 8);
+                var week = (ItemsRepeater)page.FindName("WeekStrip");
+                for (var i = 1; i < 7; i++)
+                {
+                    var empty = Assert.IsType<Grid>(week.TryGetElement(i));
+                    var expected = DateTime.Today.AddDays(i).ToString("M'/'d", System.Globalization.CultureInfo.InvariantCulture);
+                    var date = Find<TextBlock>(empty, text => text.Text == expected);
+                    Assert.True(date.ActualWidth > 0);
+                    Assert.Contains("0 部", AutomationProperties.GetName(empty));
+                }
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
+    [Fact]
     public Task NewlyVisibleTodayBroadcastStartsAtRestAndStillRespondsToActualHover()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
@@ -248,6 +343,8 @@ public sealed class DesktopFinalMotionVisualTests
                 mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)target.X - 5, DeltaY = (int)target.Y - 12 }]);
                 Assert.NotNull(surface.BackgroundTransition);
                 Assert.Same(Application.Current.Resources["DesktopCardHoverBrush"], surface.Background);
+                Assert.True(surface.BorderThickness.Left > 0);
+                Assert.NotEqual(0, Assert.IsType<SolidColorBrush>(surface.BorderBrush).Color.A);
                 await Task.Delay(130);
                 await UnoVisualEvidence.CaptureAsync(page, "C-motion", "today-04-actual-hover");
             }

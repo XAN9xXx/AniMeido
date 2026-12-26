@@ -53,6 +53,20 @@
                 <Grid x:Name="PageHost">
                     <Frame x:Name="ContentFrame" RenderTransformOrigin="0.5,0.5"/>
                     <Frame x:Name="AlternateFrame" RenderTransformOrigin="0.5,0.5" Visibility="Collapsed"/>
+                    <Border x:Name="PageVeil" Canvas.ZIndex="1" Background="{ThemeResource DesktopPageBrush}"
+                            Visibility="Collapsed" IsHitTestVisible="False"/>
+                    <Border x:Name="PaperEdge" Canvas.ZIndex="3" Width="18" HorizontalAlignment="Left"
+                            Visibility="Collapsed" Opacity="0" IsHitTestVisible="False">
+                        <Border.RenderTransform><TranslateTransform x:Name="PaperEdgeOffset"/></Border.RenderTransform>
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#FF000000" Offset="0"/>
+                                <GradientStop Color="#66000000" Offset="0.24"/>
+                                <GradientStop Color="#17000000" Offset="0.65"/>
+                                <GradientStop Color="#00000000" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
                 </Grid>
             </Border>
         </Grid>

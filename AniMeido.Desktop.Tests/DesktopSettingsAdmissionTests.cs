@@ -539,12 +539,16 @@ public sealed class DesktopSettingsAdmissionTests
             finally { stats.TrySetResult((0, 0)); DesktopFeedback.Requested -= Feedback; await DetachAsync(root, page); await page.PendingOperation; }
         });
 
-    [Fact]
-    public Task SettingsTabsMoveTheFrameAndReuseItsCachedPage()
+    [Theory]
+    [InlineData("Paper")]
+    [InlineData("Fluent10")]
+    [InlineData("Fluent11")]
+    public Task SettingsTabsMoveTheFrameAndReuseItsCachedPage(string style)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var store = new DesktopSettingsStore(fixture);
+            await store.SaveAsync(new DesktopSettings { VisualStyle = style });
             await using var theme = new ThemeService(store, null, () => true);
             await theme.InitializeThemeAsync(root);
             var packages = new PluginPackageManager(new PluginInstallationPaths(Path.Combine(fixture.BackupDirectory, "plugins")), new PluginPackageVerifier(new Version(2, 1, 2)));
@@ -571,6 +575,9 @@ public sealed class DesktopSettingsAdmissionTests
                 Assert.Same(transform, frame.RenderTransform);
                 Click(current);
                 Assert.Same(first, frame.Content);
+                Assert.Same(transform, frame.RenderTransform);
+                await UnoVisualEvidence.WaitForAsync(() => frame.RenderTransform == null);
+                Assert.Equal(1, frame.Opacity);
                 static void Click(Microsoft.UI.Xaml.Controls.Primitives.ToggleButton button) =>
                     typeof(Microsoft.UI.Xaml.Controls.Primitives.ButtonBase).GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(button, null);
             }

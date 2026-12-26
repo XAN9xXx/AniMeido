@@ -63,10 +63,13 @@ public sealed class DesktopArchivePageTests
                 var host = (FrameworkElement)VisualTreeHelper.GetParent((ScrollViewer)page.FindName("StatisticsPanel"));
                 var button = ButtonBase(page, "StatisticsSectionButton");
                 Invoke(button);
+                await page.PendingRead;
+                Assert.Equal(Visibility.Visible, ((ScrollViewer)page.FindName("StatisticsPanel")).Visibility);
                 var motion = Assert.IsType<CompositeTransform>(host.RenderTransform);
                 Assert.True(motion.TranslateX > 0);
                 Invoke(button);
                 Assert.Same(motion, host.RenderTransform);
+                await UnoVisualEvidence.WaitForAsync(() => host.RenderTransform is null);
                 Invoke(ButtonBase(page, "ArchivesSectionButton"));
                 Assert.True(((CompositeTransform)host.RenderTransform).TranslateX < 0);
                 await page.PendingRead;

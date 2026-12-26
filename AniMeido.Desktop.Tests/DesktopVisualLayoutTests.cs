@@ -72,10 +72,20 @@ public sealed class DesktopVisualLayoutTests
                 await (page is TodayPage today ? today.PendingActivation : ((RecommendationPage)page).PendingActivation);
                 var panel = (Border)page.FindName(recommendation ? "PreviewPanel" : "BroadcastCard");
                 Assert.Equal(6, panel.CornerRadius.TopLeft);
+                if (!recommendation) Assert.True(panel.Padding.Left > 0);
                 await theme.SetVisualStyleAsync(DesktopVisualStyle.Fluent10);
                 root.UpdateLayout();
                 Assert.Equal(0, panel.CornerRadius.TopLeft);
                 Assert.Equal(0, panel.BorderThickness.Left);
+                if (!recommendation)
+                {
+                    Assert.Equal(0, panel.Padding.Left);
+                    await theme.SetVisualStyleAsync(DesktopVisualStyle.Paper);
+                    root.UpdateLayout();
+                    Assert.True(panel.Padding.Left > 0);
+                    Assert.Equal(((SolidColorBrush)Application.Current.Resources["DesktopNavigationBrush"]).Color,
+                        ((SolidColorBrush)panel.Background).Color);
+                }
             }
             finally { await DetachAsync(root, page); }
         });
@@ -240,11 +250,83 @@ public sealed class DesktopVisualLayoutTests
                 }
                 var unrated = list.Items.OfType<ArchiveListItem>().Single(entry => entry.Archive.AnimeId == 2);
                 Assert.Equal(Visibility.Collapsed, Child<TextBlock>((ListViewItem)list.ContainerFromItem(unrated), "ArchiveRowRating").Visibility);
+                var detail = (FrameworkElement)page.FindName("DesktopArchiveDetailPane");
                 page.Width = 860;
                 await Task.Delay(40);
                 root.UpdateLayout();
-                Assert.Equal(1, Grid.GetRow((FrameworkElement)page.FindName("DesktopArchiveDetailPane")));
+                Assert.Equal(0, Grid.GetRow(detail));
+                Assert.True(detail.ActualWidth >= 440);
+                Assert.Equal(268, sidebar.ActualWidth, 0);
+                page.Width = 760;
+                await Task.Delay(40);
+                root.UpdateLayout();
+                Assert.Equal(1, Grid.GetRow(detail));
                 Assert.True(sidebar.ActualWidth > 268);
+                Assert.Same(record, list.SelectedItem);
+            }
+            finally { await DetachAsync(root, page); await page.PendingRead; }
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ClassicTimelineSelectionKeepsTimeKindHeadingAndBodyReadable(bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent10, dark, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var archive = new ArchiveService(fixture.Factory);
+            await archive.UpsertArchiveAsync(1, "雾港来信", 8.5, "");
+            await archive.AddEntryAsync(1, DateTimeOffset.Now, 1, "这集的片尾很好听。");
+            var page = fixture.Archives(new Source());
+            await page.OnNavigatedToAsync(1);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.PendingRead;
+                var list = (ListView)page.FindName("EntryList");
+                list.SelectedIndex = 0;
+                await UnoVisualEvidence.WaitForAsync(() => list.ContainerFromIndex(0) is ListViewItem { IsLoaded: true, IsSelected: true });
+                root.UpdateLayout();
+                var item = (ListViewItem)list.ContainerFromIndex(0);
+                var texts = UnoVisualEvidence.Descendants(item).OfType<TextBlock>().Where(t => !string.IsNullOrEmpty(t.Text)).ToArray();
+                Assert.Contains(texts, t => t.Text == "这集的片尾很好听。");
+                Assert.All(texts, t => Assert.Equal(Microsoft.UI.Colors.White, ((SolidColorBrush)t.Foreground).Color));
+                list.SelectedIndex = -1;
+                root.UpdateLayout();
+                Assert.All(texts, t => Assert.NotEqual(((SolidColorBrush)Application.Current.Resources["DesktopPageBrush"]).Color,
+                    ((SolidColorBrush)t.Foreground).Color));
+            }
+            finally { await DetachAsync(root, page); await page.PendingRead; }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10, true)]
+    [InlineData(DesktopVisualStyle.Fluent11, false)]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    public Task ShortArchiveNotesLeaveTheFirstEventInView(DesktopVisualStyle visual, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            await new ArchiveService(fixture.Factory).UpsertArchiveAsync(1, "雾港来信", 8.5, "片尾的灯光。");
+            var page = fixture.Archives(new Source());
+            page.Width = 820;
+            page.Height = 590;
+            await page.OnNavigatedToAsync(1);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.PendingRead;
+                root.UpdateLayout();
+                var pane = (ScrollViewer)page.FindName("ArchiveDetailPanel");
+                var title = (TextBlock)page.FindName("ArchiveTimelineTitle");
+                var filter = (ComboBox)page.FindName("ArchiveTimelineFilter");
+                var events = (ListView)page.FindName("EntryList");
+                Assert.InRange(((RichTextBlock)page.FindName("ArchiveNotePreview")).ActualHeight, 15, 55);
+                Assert.InRange(Math.Abs(filter.TransformToVisual(title).TransformPoint(default).Y), 0, 10);
+                Assert.True(filter.TransformToVisual(title).TransformPoint(default).X >= title.ActualWidth);
+                Assert.True(pane.ActualHeight - events.TransformToVisual(pane).TransformPoint(default).Y >= 90);
             }
             finally { await DetachAsync(root, page); await page.PendingRead; }
         });

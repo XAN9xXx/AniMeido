@@ -22,6 +22,17 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopSeasonGuideTests
 {
+    private static void AssertFeaturePoster(SeasonGuidePage page, string host)
+    {
+        var feature = (ContentControl)page.FindName(host);
+        var image = Assert.Single(DesktopAcceptanceInputTests.Descendants(feature).OfType<Image>());
+        var box = (FrameworkElement)VisualTreeHelper.GetParent(image);
+        Assert.InRange(box.ActualWidth / box.ActualHeight, .64, .78);
+        var edition = (FrameworkElement)page.FindName("Edition");
+        var body = (FrameworkElement)page.FindName("GuideBody");
+        Assert.True(body.TransformToVisual(edition).TransformPoint(default).Y - edition.ActualHeight >= 12);
+    }
+
     [Fact]
     public void GuideIsAnIndependentBaseRouteAndWinterBelongsToNextYear()
     {
@@ -119,16 +130,37 @@ public sealed class DesktopSeasonGuideTests
                 Assert.True(offset > 200);
                 var next = DesktopAcceptanceInputTests.Descendants(page).OfType<Button>().First(b =>
                     b.Name == "PreviewWork" && !ReferenceEquals(b.DataContext, featured));
+                await UnoVisualEvidence.WaitForAsync(() => spotlight.IsLoaded && spotlight.ActualWidth > 0);
+                Application.Current.Resources["DesktopMotionEnabled"] = true;
+                Assert.Equal("Fluent11", Application.Current.Resources["DesktopSectionMotionStyle"]);
+                await UnoVisualEvidence.WaitForAsync(() => DesktopAcceptanceInputTests.Descendants(spotlight)
+                    .OfType<Image>().Any(i => i.Source is BitmapImage { PixelWidth: > 0 }));
+                var body = (Grid)page.FindName("GuideBody");
+                var original = body.Children.Count;
+                var before = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(body);
+                Assert.True(before > 15_000);
                 Invoke(next);
+                root.UpdateLayout();
+                var firstPaint = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(body);
+                Assert.True(firstPaint > before * .8, $"导视右栏首帧封面：{before} → {firstPaint}");
                 var selected = Assert.IsType<SeasonGuideRow>(spotlight.Content);
                 Assert.Same(next.DataContext, selected);
                 Assert.True(selected.IsSelected);
+                var preview = Assert.IsType<CompositeTransform>(spotlight.RenderTransform);
+                Assert.True(preview.TranslateY > 0);
+                Invoke(next);
+                Assert.Same(preview, spotlight.RenderTransform);
+                Assert.Null(scroller.RenderTransform);
+                await UnoVisualEvidence.WaitForAsync(() => spotlight.RenderTransform == null);
+                Assert.Equal(1, spotlight.Opacity);
                 Assert.False(featured.IsSelected);
+                await UnoVisualEvidence.WaitForAsync(() => body.Children.Count == original);
                 var pane = (Border)page.FindName("InspectorPane");
                 Assert.Equal(1, Grid.GetColumn(pane));
                 await UnoVisualEvidence.WaitForAsync(() => DesktopAcceptanceInputTests.Descendants(spotlight)
                     .OfType<Image>().Any(image => image.Source is not null));
                 await UnoVisualEvidence.CaptureAsync(page, "guide", "Fluent11");
+                AssertFeaturePoster(page, "Inspector");
                 Assert.InRange(scroller.VerticalOffset, offset - 1, offset + 1);
                 Invoke(DesktopAcceptanceInputTests.Descendants(spotlight).OfType<Button>().Single(b => b.Name == "OpenDetail"));
                 Assert.Equal(selected.Anime.ID, fixture.Navigation.Parameter);
@@ -167,6 +199,58 @@ public sealed class DesktopSeasonGuideTests
                 await DetachAsync(root, page);
                 foreach (var cover in covers) cover.Dispose();
             }
+        });
+
+    [Fact]
+    public Task GuideCategoryMovesThroughIntermediateOffsetsAndYieldsToInput()
+        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent10, false, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var services = new ServiceCollection().AddLogging().AddSingleton(fixture.Factory);
+            services.AddMetadataService();
+            services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(() => new Handler(1, () =>
+                JsonSerializer.Serialize(new { total = 24, items = Enumerable.Range(1, 24).Select(id => new
+                {
+                    id, format = "tv", sourceType = id < 22 ? "original" : "game",
+                    names = new[] { new { kind = "main", lang = "ja", text = $"作品 {id}" } }
+                }) })));
+            using var provider = services.BuildServiceProvider();
+            var page = new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(),
+                provider.GetRequiredService<TrackingService>(), fixture.Navigation, NullLogger<SeasonGuidePage>.Instance)
+                { Width = 820, Height = 540 };
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingLoad;
+                root.UpdateLayout();
+                var scroll = (ScrollViewer)page.FindName("Scroller");
+                var links = (ItemsRepeater)page.FindName("CategoryLinks");
+                var last = DesktopAcceptanceInputTests.Descendants(links).OfType<Button>().Single(b => Equals(b.Content, "游戏改编"));
+                var resources = Application.Current.Resources;
+                resources["DesktopMotionEnabled"] = false;
+                Invoke(last);
+                await UnoVisualEvidence.WaitForAsync(() => scroll.VerticalOffset > 0);
+                var end = scroll.VerticalOffset;
+                Assert.True(end > 400);
+                scroll.ChangeView(null, 0, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => scroll.VerticalOffset < 1);
+                resources["DesktopMotionEnabled"] = true;
+                Invoke(last);
+                await UnoVisualEvidence.WaitForAsync(() => scroll.VerticalOffset > 1);
+                Assert.True(scroll.VerticalOffset < end - 1);
+                var pointer = new DesktopTestMouse(root);
+                pointer.MoveTo(scroll, 3, 50);
+                pointer.Press();
+                pointer.Release();
+                await Task.Delay(40);
+                var stopped = scroll.VerticalOffset;
+                await Task.Delay(300);
+                Assert.InRange(scroll.VerticalOffset, stopped - 1, stopped + 1);
+                Assert.True(stopped < end - 1);
+                Invoke(last);
+                await UnoVisualEvidence.WaitForAsync(() => Math.Abs(scroll.VerticalOffset - end) < 1);
+            }
+            finally { await DetachAsync(root, page); }
         });
 
     [Fact]
@@ -235,6 +319,7 @@ public sealed class DesktopSeasonGuideTests
                 await UnoVisualEvidence.WaitForAsync(() => DesktopAcceptanceInputTests.Descendants(entries)
                     .OfType<Image>().Any(image => image.Source is not null));
                 await UnoVisualEvidence.CaptureAsync(page, "guide", dark ? $"{theme}-dark" : theme.ToString());
+                AssertFeaturePoster(page, "Spotlight");
                 var buttons = DesktopAcceptanceInputTests.Descendants(entries).OfType<Button>().ToArray();
                 if (theme == DesktopVisualStyle.Paper)
                 {

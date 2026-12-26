@@ -14,7 +14,7 @@ using Windows.System;
 
 namespace AniMeido.Plugin.Base.Views;
 
-public sealed partial class TodayPage : Page, INavigationAware
+public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingPage
 {
     private readonly ActionCenterService _actionCenter;
     private readonly ArchiveService _archive;
@@ -35,6 +35,7 @@ public sealed partial class TodayPage : Page, INavigationAware
     private double _scrollOffset;
 
     public TodayViewModel ViewModel { get; }
+    public DesktopPageLoadSurface LoadSurface { get; }
     internal Task PendingActivation { get; private set; } = Task.CompletedTask;
     internal Task PendingOperation { get => _operations.Pending; private set => _operations.Track(value); }
     internal bool IsPlanDeckOpen => _plans.IsOpen;
@@ -51,11 +52,13 @@ public sealed partial class TodayPage : Page, INavigationAware
         _logger = logger;
         ViewModel = new(dataSource, tracking, featureState, actionCenter, reminders, browseHistory, archive, logger);
         InitializeComponent();
-        _plans = new(PlanCard, PlanVisual, PlanScroll, PlanStackPopup, PlanDismissCanvas, () => _planPanel, DesktopPlanMoreButton);
+        LoadSurface = new(ActivityGrid);
+        _plans = new(PlanCard, PlanVisual, PlanScroll, PlanStackPopup, PlanDismissCanvas,
+            () => _planPanel, DesktopPlanMoreButton, PlanFooter, PageScroll);
         _plans.Closed += (_, _) =>
         {
             _ = ViewModel.SetPlanDeckExpandedAsync(false);
-            DesktopPlanMoreButton.Content = ViewModel.PlanStackHint;
+            UpdatePlanAction();
         };
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -86,7 +89,9 @@ public sealed partial class TodayPage : Page, INavigationAware
     private async Task ActivateVisitAsync(CancellationToken token)
     {
         await _operations.DrainAsync();
-        if (!token.IsCancellationRequested) await ActivateAsync(token, reload: true);
+        if (token.IsCancellationRequested) return;
+        await ActivateAsync(token, reload: true);
+        if (!token.IsCancellationRequested) LoadSurface.PresentAfterLayout();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs args)
@@ -100,6 +105,7 @@ public sealed partial class TodayPage : Page, INavigationAware
         visit.Dispose();
         ViewModel.Theme.CancelLoad();
         ViewModel.SuspendPlanDetails();
+        LoadSurface.Unload();
         ViewModel.PropertyChanged -= OnViewModelChanged;
         DesktopPresentationPreferences.Changed -= OnPreferencesChanged;
         _playback.AvailabilityChanged -= OnPlaybackAvailabilityChanged;
@@ -157,6 +163,7 @@ public sealed partial class TodayPage : Page, INavigationAware
     {
         if (args.PropertyName == nameof(TodayViewModel.ErrorMessage)) UpdateError();
         if (args.PropertyName == nameof(TodayViewModel.Plans)) _plans.Close();
+        if (args.PropertyName == nameof(TodayViewModel.HasNoPlans)) ApplyLayout();
         if (args.PropertyName == nameof(TodayViewModel.PersonalBroadcasts)) ApplyBroadcastWidth(TodayContent.ActualWidth);
     }
 
@@ -177,6 +184,7 @@ public sealed partial class TodayPage : Page, INavigationAware
     {
         _showReminders = DesktopPresentationPreferences.ShowPlanReminders;
         PlanFooter.Visibility = _showReminders ? Visibility.Visible : Visibility.Collapsed;
+        ApplyLayout();
         foreach (var control in _reminderControls) control.Visibility = PlanFooter.Visibility;
     }
 
@@ -234,22 +242,31 @@ public sealed partial class TodayPage : Page, INavigationAware
         var layout = (UniformGridLayout)PersonalBroadcastList.Layout;
         const double minimum = 205;
         var twoColumns = width >= minimum * 2 + layout.MinColumnSpacing;
-        var singleEntry = ViewModel.PersonalBroadcasts.Count == 1;
+        var count = ViewModel.PersonalBroadcasts.Count;
+        // 为短标题留白，但不把四张卡片排成 3+1。
+        layout.MaximumRowsOrColumns = width >= 960 && (count == 3 || count >= 5) ? 3 : 2;
         layout.MinItemWidth = Math.Min(width, minimum);
-        PersonalBroadcastList.Width = twoColumns && singleEntry ? (width - layout.MinColumnSpacing) / 2 : width;
+        PersonalBroadcastList.Width = twoColumns && count == 1 ? (width - layout.MinColumnSpacing) / 2 : width;
     }
-
-    public static string DesktopWeekDayLabel(bool today, string label) => today ? "今天" : label;
-    public static string DesktopWeekDayCount(int count) => count == 0 ? "—" : $"{count} 部";
-    public static string DesktopWeekDayName(bool today, string label, IReadOnlyList<Anime> entries)
-        => $"{DesktopWeekDayLabel(today, label)}，{entries.Count} 部" + (entries.Count == 0 ? "" : "：" + string.Join("、", entries.Select(item => item.Title)));
 
     public static string DesktopBrowseInitial(string title)
         => string.IsNullOrWhiteSpace(title) ? "?" : System.Globalization.StringInfo.GetNextTextElement(title.TrimStart());
 
+    private void OnThemeCardSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (args.NewSize.Width <= 0 || args.PreviousSize.Width == args.NewSize.Width) return;
+        var width = Math.Min(144, args.NewSize.Width);
+        ((AnimeCard)sender).FitPosterToColumn(width);
+        ThemeRowsLayout.MinItemHeight = DesktopAnimeCardPresentation.CompactCoverHeightFor(width) + 50;
+    }
+
     private void ApplyLayout()
     {
-        var beside = _width >= 1024;
+        var empty = ViewModel.HasNoPlans;
+        var wide = _width >= 1024;
+        var beside = wide && !empty;
+        PlanCount.Visibility = PlanScroll.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        PlanRows.RowSpacing = empty && !_showReminders ? 0 : 12;
         Grid.SetColumnSpan(BroadcastCard, beside ? 1 : 2);
         Grid.SetRow(PlanCard, beside ? 0 : 1);
         Grid.SetColumn(PlanCard, beside ? 1 : 0);
@@ -259,20 +276,26 @@ public sealed partial class TodayPage : Page, INavigationAware
         PlanSurface.Padding = beside ? new(16, 17, 0, 0) : new(0);
         Grid.SetRow(ThemeCard, beside ? 1 : 2);
         ThemeCard.Margin = new(0, 22, 0, 0);
-        Grid.SetColumn(ThemeRows, beside ? 1 : 0);
-        Grid.SetColumnSpan(ThemeRows, beside ? 1 : 2);
-        Grid.SetRow(ThemeRows, beside ? 0 : 1);
-        ThemeRows.Margin = new(0, beside ? 0 : 12, 0, 0);
-        Grid.SetColumnSpan(DesktopThemeTitle, beside ? 1 : 2);
-        Grid.SetRow(DesktopThemeStatus, beside ? 1 : 2);
+        Grid.SetColumn(ThemeRows, wide ? 1 : 0);
+        Grid.SetColumnSpan(ThemeRows, wide ? 1 : 2);
+        Grid.SetRow(ThemeRows, wide ? 0 : 1);
+        ThemeRows.Margin = new(0, wide ? 0 : 12, 0, 0);
+        Grid.SetColumnSpan(DesktopThemeTitle, wide ? 1 : 2);
+        Grid.SetRow(DesktopThemeStatus, wide ? 1 : 2);
         Grid.SetRow(PlaybackCard, beside ? 2 : 3);
         PlaybackCard.Margin = new(0, 22, 0, 0);
     }
 
+    // 后排详情补齐也会刷新 PlanStackHint；绑定和开合按钮必须按同一个目标状态显示下一步动作。
+    private string PlanAction(string hint) => _plans?.IsExpanded == true ? "收起计划" : hint;
+    private void UpdatePlanAction() => DesktopPlanMoreButton.Content = PlanAction(ViewModel.PlanStackHint);
+
     internal async Task OpenPlansAsync()
     {
-        if (_visit is not { } visit || !ViewModel.HasOverflowPlans || !_plans.Open()) return;
-        DesktopPlanMoreButton.Content = "收起计划";
+        if (_visit is not { } visit || !ViewModel.HasOverflowPlans) return;
+        var opened = _plans.Open();
+        UpdatePlanAction();
+        if (!opened) return;
         var token = visit.Token;
         try { await ViewModel.SetPlanDeckExpandedAsync(true); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -288,8 +311,9 @@ public sealed partial class TodayPage : Page, INavigationAware
     private void OnPlanPanelLoaded(object sender, RoutedEventArgs args) => _planPanel = (TodayPlanStackPanel)sender;
     private void OnDesktopPlanMoreClick(object sender, RoutedEventArgs args)
     {
-        if (_plans.IsOpen) _plans.Close();
-        else PendingOperation = OpenPlansAsync();
+        if (!_plans.IsOpen) { PendingOperation = OpenPlansAsync(); return; }
+        _plans.ToggleFold();
+        UpdatePlanAction();
     }
     private void OnPlanDeckTapped(object sender, TappedRoutedEventArgs args)
     {

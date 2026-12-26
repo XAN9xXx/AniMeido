@@ -31,13 +31,14 @@ public sealed record TodayAnimeEntry(
 public sealed record TodayBroadcastDay(string Label, IReadOnlyList<Anime> Items)
 {
     public bool IsToday { get; init; }
-    public bool IsOtherDay => !IsToday;
-    public string CountText => IsToday
-        ? (Items.Count == 0 ? "今天" : $"今天 · {Items.Count} 部")
-        : (Items.Count == 0 ? "—" : $"{Items.Count} 部");
+    public string ShortDate { get; init; } = "";
+    public bool HasBroadcasts => Items.Count > 0;
+    public bool IsEmpty => Items.Count == 0;
+    public string DisplayLabel => IsToday ? "今天" : Label;
+    public string CountText => IsEmpty ? "" : $"{Items.Count} 部";
+    public string Description => $"{DisplayLabel}，{Items.Count} 部"
+        + (IsEmpty ? "" : "：" + string.Join("、", Items.Select(item => item.Title)));
     public IReadOnlyList<string> PreviewTitles => Items.Take(2).Select(item => item.Title).ToList();
-    public bool HasMore => Items.Count > 2;
-    public string MoreText => $"等 {Items.Count} 部";
 }
 
 public sealed record TodayBrowseEntry(
@@ -107,8 +108,6 @@ public partial class TodayViewModel : ObservableObject
 
     public bool HasNoBroadcasts => PersonalBroadcasts.Count == 0;
     public bool HasBroadcasts => PersonalBroadcasts.Count > 0;
-    // 今天的放送卡片：一部时占满左栏，两部及以上每行两张。
-    public int BroadcastColumns => Math.Clamp(PersonalBroadcasts.Count, 1, 2);
     public bool HasBroadcastDays => BroadcastDays.Count > 0;
     public bool HasNextBroadcast => NextBroadcastText.Length > 0;
     public bool HasNoPlans => Plans.Count == 0;
@@ -131,7 +130,6 @@ public partial class TodayViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(HasNoBroadcasts));
         OnPropertyChanged(nameof(HasBroadcasts));
-        OnPropertyChanged(nameof(BroadcastColumns));
     }
     partial void OnBroadcastDaysChanged(ObservableCollection<TodayBroadcastDay> value) => OnPropertyChanged(nameof(HasBroadcastDays));
     partial void OnNextBroadcastTextChanged(string value) => OnPropertyChanged(nameof(HasNextBroadcast));
@@ -795,6 +793,7 @@ public partial class TodayViewModel : ObservableObject
                     && HasAiredBy(anime, DateOnly.FromDateTime(date))).ToList())
             {
                 IsToday = offset == 0,
+                ShortDate = date.ToString("M'/'d", System.Globalization.CultureInfo.InvariantCulture),
             };
         }).ToList();
         BroadcastDays = _scheduleFailed || _personalIds.Count == 0 ? [] : new(days);

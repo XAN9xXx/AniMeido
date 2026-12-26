@@ -62,7 +62,9 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         _titleBarRegions = new(RootGrid, BackButton, rectangles => DesktopNativeWindow.SetTitleBarPassthrough(this, rectangles));
         TitleBarHelper.SetWindowIcon(this);
-        _navigation.Initialize(ContentFrame, MountPage);
+        _navigation.Initialize(ContentFrame, MountPage, RetainedTopLevel);
+        ContentFrame.GettingFocus += OnFrameGettingFocus;
+        AlternateFrame.GettingFocus += OnFrameGettingFocus;
         _navigation.Navigated += OnNavigated;
         _contributions.Changed += OnContributionsChanged;
         _theme.ThemeChanged += OnThemeChanged;
@@ -270,6 +272,7 @@ public sealed partial class MainWindow : Window
                 button.Tag is PluginNavigationItem { Kind: PluginNavigationItemKind.Page } item && item.PageType == pageType))
             _selectedPage = pageType;
         SyncSelection();
+        MoveFocusOffOutgoingPage();
         UpdateBackButton();
     }
 
@@ -279,6 +282,7 @@ public sealed partial class MainWindow : Window
             button.IsChecked = button.Tag is PluginNavigationItem { Kind: PluginNavigationItemKind.Page, PageType: not null } item
                 && item.PageType == _selectedPage;
         if (_settingsButton is not null) _settingsButton.IsChecked = _selectedPage == typeof(Views.SettingPage);
+        MoveSelectionMarker(_settingsButton?.IsChecked == true ? _settingsButton : _navigationButtons.FirstOrDefault(b => b.IsChecked == true));
     }
 
     private void UpdateBackButton() => BackButton.IsEnabled = !_isClosing && _navigation.CanGoBack;
@@ -341,6 +345,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateNavigationAppearance()
     {
+        StopSelectionMarker();
         var width = _expanded ? 196 : 60;
         ShellBody.ColumnDefinitions[0].Width = new(width);
         TitleNavigationFill.Width = width;

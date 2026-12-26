@@ -16,16 +16,18 @@ public sealed class DesktopPageLoadSurface
     private enum State { Hidden, Loading, Error }
 
     private readonly FrameworkElement _body;
-    private readonly FrameworkElement _placeholder;
+    private readonly FrameworkElement? _placeholder;
     private readonly ProgressRing? _ring;
     private readonly bool _acceptsInput;
     private State _state;
     private Storyboard? _fade;
     private int _revision;
 
-    public DesktopPageLoadSurface(FrameworkElement body, FrameworkElement placeholder, ProgressRing? ring = null)
+    // 已有页头进度指示的列表只报告首次正文就绪，不接管其后续刷新。
+    internal DesktopPageLoadSurface(FrameworkElement body) => _body = body;
+
+    public DesktopPageLoadSurface(FrameworkElement body, FrameworkElement placeholder, ProgressRing? ring = null) : this(body)
     {
-        _body = body;
         _placeholder = placeholder;
         _ring = ring;
         _acceptsInput = placeholder.IsHitTestVisible;
@@ -34,6 +36,22 @@ public sealed class DesktopPageLoadSurface
 
     public FrameworkElement? ReadyTarget { get; private set; }
     public event EventHandler? Ready;
+
+    internal void PresentAfterLayout()
+    {
+        if (ReadyTarget != null) return;
+        // 数据已到不代表 GridView 已经生成首屏卡片。空结果也要等一次布局。
+        _body.LayoutUpdated -= OnFirstLayout;
+        _body.LayoutUpdated += OnFirstLayout;
+        _body.InvalidateArrange();
+    }
+
+    private void OnFirstLayout(object? sender, object args)
+    {
+        if (!_body.IsLoaded || _body.ActualWidth <= 0) return;
+        _body.LayoutUpdated -= OnFirstLayout;
+        Present();
+    }
 
     public void Present(FrameworkElement? target = null)
     {
@@ -51,12 +69,14 @@ public sealed class DesktopPageLoadSurface
 
     public void Unload()
     {
+        _body.LayoutUpdated -= OnFirstLayout;
         _state = State.Hidden;
         Settle();
     }
 
     public void SetPlaceholder(bool visible, bool error = false)
     {
+        if (_placeholder == null) return;
         var next = !visible ? State.Hidden : error ? State.Error : State.Loading;
         if (next == _state) return;
         var shown = _placeholder.Visibility == Visibility.Visible;
@@ -87,6 +107,7 @@ public sealed class DesktopPageLoadSurface
 
     private void Fade(double from, double to)
     {
+        if (_placeholder == null) return;
         if (to == 1) SetRing(true);
         _placeholder.Visibility = Visibility.Visible;
         _placeholder.Opacity = from;
@@ -117,6 +138,7 @@ public sealed class DesktopPageLoadSurface
 
     private void Settle()
     {
+        if (_placeholder == null) return;
         StopFade();
         _placeholder.Visibility = _state == State.Hidden ? Visibility.Collapsed : Visibility.Visible;
         _placeholder.Opacity = 1;

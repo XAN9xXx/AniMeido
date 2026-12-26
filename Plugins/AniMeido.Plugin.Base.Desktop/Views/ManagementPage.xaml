@@ -57,7 +57,7 @@
                 <Border Width="44" Height="60"
                         CornerRadius="{ThemeResource DesktopCoverRadius}"
                         Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}">
-                    <Image Tag="{x:Bind Anime}" Stretch="UniformToFill"
+                    <Image x:Name="RowCover" Tag="{x:Bind Anime}" Stretch="UniformToFill"
                            Loaded="OnManagedCoverLoaded"
                            DataContextChanged="OnManagedCoverDataContextChanged" Unloaded="OnManagedCoverUnloaded"/>
                 </Border>
@@ -92,6 +92,7 @@
         <DataTemplate x:Key="MineCardTemplate" x:DataType="vm:MineEntry">
             <controls:AnimeCard Anime="{x:Bind Anime}"
                                 DisplayMode="Poster"
+                                Loading="OnPosterLoading"
                                 VerticalAlignment="Top"
                                 TrackingStatus="{x:Bind Status}"
                                 ShowMediaFormatBadge="True"
@@ -101,6 +102,7 @@
         <DataTemplate x:Key="TagCardTemplate" x:DataType="vm:PastSeasonEntry">
             <controls:AnimeCard Anime="{x:Bind Anime}"
                                 DisplayMode="Poster"
+                                Loading="OnPosterLoading"
                                 VerticalAlignment="Top"
                                 TrackingStatus="{x:Bind Status}"
                                 ShowMediaFormatBadge="True"
@@ -135,16 +137,18 @@
         </DataTemplate>
     </Page.Resources>
 
-    <Grid x:Name="DesktopManagementRoot" Padding="{StaticResource DesktopListPageInset}" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="20"
+    <Grid x:Name="DesktopManagementRoot" Padding="{StaticResource DesktopListPageInset}" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="12"
           SizeChanged="OnDesktopManagementSizeChanged">
         <StackPanel>
         <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}">
             <StackPanel Orientation="Horizontal" Spacing="14">
                 <TextBlock Text="我的番剧" Style="{StaticResource AniMeidoPageTitleStyle}"/>
                 <TextBlock Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}"
-                           Style="{StaticResource AniMeidoPageSubtitleStyle}"
+                           Style="{StaticResource DesktopDataTextStyle}"
                            VerticalAlignment="Bottom"
                            Margin="0,0,0,4"/>
+                <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"
+                              Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}"/>
             </StackPanel>
         </ContentControl>
 
@@ -160,10 +164,9 @@
 
         <!-- 工具栏：跨状态搜索、排序、列表／网格、批量选择 -->
         <Border Grid.Row="2" Background="Transparent" BorderThickness="0" Padding="0">
-            <Grid x:Name="DesktopMineToolbar" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="12" ColumnSpacing="16">
+            <Grid x:Name="DesktopMineToolbar" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16">
                 <AutoSuggestBox x:Name="SearchBox"
                                 Width="360"
-                                MaxWidth="480"
                                 HorizontalAlignment="Left"
                                 MinWidth="260"
                                 QueryIcon="Find"
@@ -202,9 +205,9 @@
             </Grid>
         </Border>
 
-        <Border Grid.Row="1" BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,12">
-            <!-- 左侧：五个常用状态平铺，“不想看到”折叠，最后是收藏的标签 -->
-            <controls:DesktopWheelShelf Padding="0,0,0,8" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+        <Border Grid.Row="1" BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,8">
+            <!-- 五个常用状态平铺，“不想看到”折叠，最后是收藏的标签 -->
+            <controls:DesktopWheelShelf HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <ItemsControl ItemsSource="{x:Bind ViewModel.MainSections}" ItemTemplate="{StaticResource StatusNavTemplate}">
                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -259,14 +262,11 @@
             </controls:DesktopWheelShelf>
         </Border>
 
-            <!-- 右侧：标题、批量操作栏、列表或网格；标签视图另用一块 -->
+            <!-- 常用状态在上方已选中，只有搜索、折叠状态和标签需要单独的标题。 -->
             <Grid x:Name="SectionBody" Grid.Row="3" RowDefinitions="Auto,Auto,*">
-                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,10">
-                    <TextBlock Text="{x:Bind ViewModel.HeaderText, Mode=OneWay}" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                    <ProgressRing Width="16" Height="16"
-                                  VerticalAlignment="Center"
-                                  IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"/>
-                </StackPanel>
+                <TextBlock Text="{x:Bind ViewModel.HeaderText, Mode=OneWay}" Style="{StaticResource AniMeidoSectionTitleStyle}"
+                           Visibility="{x:Bind local:ManagementPage.HeaderVisibility(ViewModel.View, ViewModel.SelectedSection), Mode=OneWay}"
+                           Margin="0,0,0,10" MaxLines="2" TextTrimming="CharacterEllipsis"/>
 
                 <Border x:Name="BatchBar"
                         Grid.Row="1"
@@ -293,6 +293,7 @@
 
                 <ListView x:Name="MineList"
                           Grid.Row="2"
+                          AutomationProperties.Name="{x:Bind ViewModel.HeaderText, Mode=OneWay}"
                           Padding="0,0,8,24"
                           ItemsSource="{x:Bind ViewModel.Entries}"
                           ItemTemplate="{StaticResource MineRowTemplate}"
@@ -311,6 +312,8 @@
 
                 <GridView x:Name="MineGrid"
                           Grid.Row="2"
+                          AutomationProperties.Name="{x:Bind ViewModel.HeaderText, Mode=OneWay}"
+                          SizeChanged="OnPosterGridSizeChanged" Margin="0,0,-16,0"
                           Padding="0,0,0,24"
                           ItemsSource="{x:Bind ViewModel.Entries}"
                           ItemTemplate="{StaticResource MineCardTemplate}"
@@ -372,7 +375,8 @@
                                 VerticalAlignment="Center"
                                 Click="OnOpenTagPageClick"/>
                     </Grid>
-                    <GridView Grid.Row="2"
+                    <GridView x:Name="TagPreviewGrid" Grid.Row="2"
+                              SizeChanged="OnPosterGridSizeChanged" Margin="0,0,-16,0"
                               Padding="0,0,0,24"
                               ItemsSource="{x:Bind ViewModel.TagEntries}"
                               ItemTemplate="{StaticResource TagCardTemplate}"

@@ -41,6 +41,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     private Task _manualRefresh = Task.CompletedTask;
     private Task _archiveSelectionRead = Task.CompletedTask;
     private int _readFailures;
+    private readonly Controls.DesktopSectionMotion _screenshotPagingMotion = new();
     private int _desktopScreenshotPage;
     private int _desktopScreenshotPageCount = 1;
     internal Task PendingActivation { get; private set; } = Task.CompletedTask;
@@ -69,7 +70,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         _details = new(queries);
         _coverRequests = new(animeDataSource.GetAnimeDetailAsync, logger);
         _panels.PanelPublished += OnPanelPublished;
-        _panels.PanelLoadCompleted += (_, error) => { if (error is not null) ReportReadFailure(error); };
+        _panels.PanelLoadCompleted += OnPanelLoadCompleted;
         _details.SelectionChanged += OnArchiveDetailsSelectionChanged;
         _details.TimelinePublished += ApplyTimelineFilter;
         _details.DetailsPublished += OnArchiveDetailsPublished;
@@ -123,6 +124,9 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     private void Leave()
     {
         ++_navigationVersion;
+        _animateWhenReady = false;
+        EndPanelPreparation(show: false);
+        SectionBody.IsHitTestVisible = true;
         _idRemap.Changed -= OnPendingRecordsChanged;
         _pageLifetime?.Cancel();
         _pageLifetime?.Dispose();
@@ -170,9 +174,21 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         if (_pageLifetime is not null) ShowStatus("读取记录失败，按 F5 重试。", InfoBarSeverity.Warning);
     }
 
-    private Task<bool> EnsureActivePanelAsync() => _pageLifetime is { } lifetime
-        ? _panels.EnsureActiveAsync(double.IsNaN(ReviewYear.Value) ? DateTime.Today.Year : (int)ReviewYear.Value, lifetime.Token)
-        : Task.FromResult(false);
+    private Task<bool> EnsureActivePanelAsync()
+    {
+        if (_pageLifetime is not { } lifetime) return Task.FromResult(false);
+        var year = double.IsNaN(ReviewYear.Value) ? DateTime.Today.Year : (int)ReviewYear.Value;
+        var load = _panels.EnsureActiveAsync(year, lifetime.Token);
+        if (!load.IsCompleted && _displayedPanel != _panels.ActivePanel) SectionBody.IsHitTestVisible = false;
+        return load;
+    }
+
+    private void OnPanelLoadCompleted(ArchivePanelKind panel, Exception? error)
+    {
+        // 缓存命中没有发布事件，直接在完成时同步预排和交接。
+        if (_displayedPanel != panel) PresentPanel(error is null ? panel : null);
+        if (error is not null) ReportReadFailure(error);
+    }
 
     private void OnPanelPublished(ArchivePanelKind panel)
     {
@@ -186,6 +202,8 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
                 RenderReview(review.Year, review.Statistics, review.Covers, review.Moments, review.Screenshots); break;
             case ArchivePanelKind.Screenshots: ApplyScreenshotFilter(); break;
         }
+        // 新数据发布后立刻预排，让图库在完成通知到达前生成首屏容器。
+        if (_animateWhenReady && panel != _displayedPanel) PreparePanel(panel);
     }
 
     private void ApplyArchiveFilter(bool refreshDetails = false)
@@ -287,9 +305,19 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     }
     private void OnReviewMoreScreenshotsClick(object sender, RoutedEventArgs e)
     { ScreenshotYearFilter.Value = ReviewYear.Value; ShowPanel("screenshots", animate: true); _ = ReadAsync(async () => await EnsureActivePanelAsync()); }
-    private void OnScreenshotUnassignedChanged(object sender, RoutedEventArgs e) { _desktopScreenshotPage = 0; ApplyScreenshotFilter(); }
-    private void OnPreviousScreenshotPage(object sender, RoutedEventArgs e)
-    { if (_desktopScreenshotPage > 0) { --_desktopScreenshotPage; ApplyScreenshotFilter(); } }
-    private void OnNextScreenshotPage(object sender, RoutedEventArgs e)
-    { if (_desktopScreenshotPage + 1 < _desktopScreenshotPageCount) { ++_desktopScreenshotPage; ApplyScreenshotFilter(); } }
+    private void OnScreenshotUnassignedChanged(object sender, RoutedEventArgs e) => RestartScreenshotFilter();
+    private void OnPreviousScreenshotPage(object sender, RoutedEventArgs e) => TurnScreenshotPage(_desktopScreenshotPage - 1);
+    private void OnNextScreenshotPage(object sender, RoutedEventArgs e) => TurnScreenshotPage(_desktopScreenshotPage + 1);
+
+    private void TurnScreenshotPage(int index)
+    {
+        if (index < 0 || index >= _desktopScreenshotPageCount) return;
+        var previous = _desktopScreenshotPage;
+        _desktopScreenshotPage = index;
+        ApplyScreenshotFilter();
+        if (_desktopScreenshotPage == previous) return;
+
+        ScrollToFirstScreenshotGroup();
+        _screenshotPagingMotion.Play(ScreenshotList, _desktopScreenshotPage < previous);
+    }
 }

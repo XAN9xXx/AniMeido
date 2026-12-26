@@ -7,8 +7,10 @@ using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Automation;
+using Windows.Foundation;
 using Windows.System;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -44,8 +46,11 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
     private bool _paperOpening;
     /// <summary>卡片展开期间由纸面覆盖番剧库，窗口保留原页作背景。</summary>
     public bool IsPaperCardOpening => _paperOpening;
-    /// <summary>纸面已铺满详情区域，可以释放下层页面；不等待资料读取。</summary>
+    /// <summary>纸面已铺满或折回，可以释放上一层页面；不等待资料读取。</summary>
     public event EventHandler? PaperCardExpanded;
+    /// <summary>纸卡展开或折回时淡入淡出的正文，不含需要原位交接的封面和标题。</summary>
+    public IEnumerable<UIElement> PaperBody => DetailLayout.Children.Where(child => child != CoverSection && child != DetailHeader)
+        .Concat(DetailHeader.Children.Where(child => child != DetailTitle));
 
     public DesktopPageLoadSurface LoadSurface { get; }
     public AnimeDetailViewModel ViewModel { get; }
@@ -86,7 +91,12 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
         _paperTrip = trip;
         _paperEntryPending = trip is not null && PaperCardTrip.Enabled;
         if (_visit is not null) AttachPaperMotion();
-        if (_currentAnimeId != id) _browseRecorded = false;
+        if (_currentAnimeId != id)
+        {
+            _browseRecorded = false;
+            // 返回同一作品会重新加载关系，但不改变用户选定的展开状态。
+            _seriesExpanded = true;
+        }
         _currentAnimeId = id;
         _tagNames = [];
         _savedTagNames.Clear();
@@ -232,9 +242,8 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
         else if (current)
         {
             LoadSurface.Present();
-            if (!_paperOpening && _paperMotion.Active)
-                _paperMotion.RevealBody(DetailLayout.Children.Where(child => child != CoverSection && child != DetailHeader)
-                    .Concat(DetailHeader.Children.Where(child => child != DetailTitle)));
+            if (_paperOpening) _paperMotion.PreviewBody(DetailBackdrop, DetailTitle, CoverSection);
+            else if (_paperMotion.Active) _paperMotion.RevealBody(PaperBody);
         }
         WorkPreferenceButton.IsEnabled = PersonalArchiveButton.IsEnabled = current && !_editor.IsEditing && !_editingPreference;
         DesktopTrackingButton.IsEnabled = current && !ViewModel.IsLoading;
@@ -450,10 +459,18 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
     {
         if (_paperTrip is not { } trip || (!_paperMotion.Active && !ReferenceEquals(LoadSurface.ReadyTarget, ContentScrollViewer))
             || ContentScrollViewer.ActualWidth <= 0 || DetailLayout.ActualHeight <= 0) return;
-        if (!_paperOpening) ContentScrollViewer.LayoutUpdated -= OnPaperLayoutUpdated;
-        var sheet = PaperCardPose.Bounds(ContentScrollViewer, PaperMotionLayer);
-        var cover = PaperCardPose.Bounds(CoverSection, PaperMotionLayer);
-        var title = PaperCardPose.Bounds(DetailTitle, PaperMotionLayer);
+        // 每次尺寸或数据变化只取一次排版结果。动画自身的变换不能接着触发测量和重新排版。
+        ContentScrollViewer.LayoutUpdated -= OnPaperLayoutUpdated;
+        // 纸面覆盖整页，滚动区上方还可能有提示栏。取排版槽而非动画后的屏幕坐标。
+        var sheet = new Rect(0, 0, PaperMotionLayer.ActualWidth, PaperMotionLayer.ActualHeight);
+        var slot = LayoutInformation.GetLayoutSlot(ContentScrollViewer);
+        var cover = InPage(CoverSection);
+        var title = InPage(DetailTitle);
+        Rect InPage(FrameworkElement element)
+        {
+            var rect = PaperCardPose.Bounds(element, ContentScrollViewer);
+            return new(slot.X + rect.X, slot.Y + rect.Y, rect.Width, rect.Height);
+        }
         // 首帧的封面可能还在解码。沿用卡片的宽高比，不让这次过渡依赖图片请求。
         if (cover.Height <= 0 && cover.Width > 0)
             cover.Height = Math.Min(CoverSection.MaxHeight, cover.Width * trip.Origin.Cover.Height / trip.Origin.Cover.Width);
@@ -465,11 +482,19 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
             return;
         }
         var pose = new PaperCardPose(sheet, cover, title, DetailTitle.FontSize,
-            cover.Bottom > sheet.Top && cover.Top < sheet.Bottom, title.Bottom > sheet.Top && title.Top < sheet.Bottom);
-        trip.Detail = pose;
+            cover.Bottom > slot.Top && cover.Top < slot.Bottom, title.Bottom > slot.Top && title.Top < slot.Bottom);
+        // 标题会在折回途中淡出。封面已滚出视口时没有可接续的图像，沿用普通的页面返回。
+        trip.Detail = pose.CoverVisible ? pose : null;
         if (_paperMotion.Waiting) _paperMotion.Play(trip.Origin, pose, OnPaperExpanded);
-        else _paperMotion.FollowDetail(pose, OnPaperExpanded);
+        else _paperMotion.FollowDetail(pose);
     }
+
+    public bool TryFoldOpeningCard() => _paperOpening && _paperMotion.Reverse(() =>
+    {
+        _paperOpening = false;
+        if (_paperTrip is { } trip) trip.Detail = null;
+        PaperCardExpanded?.Invoke(this, EventArgs.Empty);
+    });
 
     private void OnPaperExpanded()
     {

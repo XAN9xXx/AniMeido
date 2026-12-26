@@ -14,12 +14,13 @@ using System.ComponentModel;
 
 namespace AniMeido.Plugin.Base.Views;
 
-public sealed partial class RecommendationPage : Page, INavigationAware, IDesktopManualRefresh
+public sealed partial class RecommendationPage : Page, INavigationAware, IDesktopManualRefresh, IDesktopLoadingPage
 {
     private readonly IPluginNavigator _navigator;
     private readonly ILogger<RecommendationPage> _logger;
     private readonly DesktopPageOperations _operations = new();
     private readonly HashSet<AnimeCard> _candidates = [];
+    private readonly DesktopImageHandoff _coverFrame = new();
     private CancellationTokenSource? _visit;
     private ContentDialog? _dialog;
     private bool _restoring;
@@ -29,6 +30,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     private Task _manualRefresh = Task.CompletedTask;
 
     public RecommendationViewModel ViewModel { get; }
+    public DesktopPageLoadSurface LoadSurface { get; }
     internal Task PendingActivation { get; private set; } = Task.CompletedTask;
     internal Task PendingOperation { get => _operations.Pending; private set => _operations.Track(value); }
     internal Task PendingTags { get; private set; } = Task.CompletedTask;
@@ -41,6 +43,10 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         _logger = logger;
         ViewModel = new(recommendations, browse, logger);
         InitializeComponent();
+        LoadSurface = new(SectionBody);
+        CandidateScroll.AddHandler(PointerPressedEvent, new PointerEventHandler(OnCandidateInput), true);
+        CandidateScroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnCandidateInput), true);
+        CandidateScroll.AddHandler(KeyDownEvent, new KeyEventHandler(OnCandidateInput), true);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         ShowSection(browse.Section);
@@ -54,19 +60,23 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         _visit = new();
         _restorePending = true;
         ViewModel.PropertyChanged += OnViewModelChanged;
+        DesktopPresentationPreferences.AppearanceChanged += OnCandidateAppearanceChanged;
         PendingActivation = ActivateAsync(_visit.Token);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
         if (_visit is not { } visit) return;
+        StopCandidateMotion();
         SaveScroll();
         _visit = null;
         _dialog?.Hide();
         visit.Cancel();
         visit.Dispose();
         ViewModel.Suspend();
+        LoadSurface.Unload();
         ViewModel.PropertyChanged -= OnViewModelChanged;
+        DesktopPresentationPreferences.AppearanceChanged -= OnCandidateAppearanceChanged;
         ManagedImageLoader.Cancel(PreviewCover);
         _candidates.Clear();
         _restorePending = false;
@@ -86,6 +96,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
             UpdateOnboardingControls();
             UpdateStatus();
             RestoreScroll();
+            LoadSurface.PresentAfterLayout();
             PendingTags = LoadTagsAsync(token);
             await PendingTags;
         }
@@ -94,7 +105,9 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         catch (Exception error)
         {
             _logger.LogError(error, "推荐页读取失败。");
-            if (!token.IsCancellationRequested) ViewModel.ReportError("推荐暂时无法加载，请按 F5 重试。");
+            if (token.IsCancellationRequested) return;
+            ViewModel.ReportError("推荐暂时无法加载，请按 F5 重试。");
+            LoadSurface.PresentAfterLayout();
         }
 #pragma warning restore CA1031
     }
@@ -103,8 +116,16 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     {
         switch (args.PropertyName)
         {
+            case nameof(RecommendationViewModel.IsBusy):
+            case nameof(RecommendationViewModel.IsRefreshing):
+                RecommendationBusyRing.IsActive = ViewModel.IsBusy || ViewModel.IsRefreshing;
+                break;
             case nameof(RecommendationViewModel.SelectedItem):
+                if (PreviewCover.Source != null && ViewModel.SelectedItem is { } next && ImageCacheHelper.HasLocalCache(next.Anime.ID))
+                    _coverFrame.Hold(DesktopRecommendationCover, PreviewPanel.Background);
+                else _coverFrame.Stop();
                 UpdatePreview();
+                OnCandidateSelectionChanged();
                 if (_visit is { } visit) PendingTags = LoadTagsAsync(visit.Token);
                 break;
             case nameof(RecommendationViewModel.HasItems): UpdatePreview(); break;
@@ -153,7 +174,13 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     }
 
     private void OnCandidateClick(object? sender, AnimeCardClickedEventArgs args)
-        => ViewModel.SelectedItem = ViewModel.Items.FirstOrDefault(item => item.Anime.ID == args.Anime.ID);
+    {
+        CandidateScroll.StopScroll();
+        var item = ViewModel.Items.FirstOrDefault(candidate => candidate.Anime.ID == args.Anime.ID);
+        if (item is null || item == ViewModel.SelectedItem) return;
+        var backward = ViewModel.SelectedItem is { } previous && ViewModel.Items.IndexOf(item) < ViewModel.Items.IndexOf(previous);
+        SelectCandidate(item, backward);
+    }
 
     private void OnCandidateLoaded(object sender, RoutedEventArgs args)
     {
@@ -180,6 +207,11 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     internal void ShowSection(string section)
     {
         var previous = ViewModel.BrowseState.Section;
+        if (section != previous)
+        {
+            _coverFrame.Stop();
+            StopCandidateMotion();
+        }
         SaveScroll();
         ViewModel.BrowseState.Section = section;
         RecommendationsPanel.Visibility = section == "recommendations" ? Visibility.Visible : Visibility.Collapsed;
@@ -188,8 +220,9 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         RecommendationsSectionButton.IsChecked = section == "recommendations";
         ProfileSectionButton.IsChecked = section == "profile";
         HiddenSectionButton.IsChecked = section == "hidden";
+        if (section == previous) return;
         if (section == "recommendations") { _restorePending = true; RestoreScroll(); }
-        if (section != previous) _sectionMotion.Play(SectionBody, section == "recommendations" || previous == "hidden");
+        _sectionMotion.Play(SectionBody, section == "recommendations" || previous == "hidden");
     }
 
     private void SaveScroll()
@@ -200,10 +233,11 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     private void RestoreScroll()
     {
         if (_visit is not { } visit || !_restorePending || ViewModel.IsBusy || RecommendationsPanel.Visibility != Visibility.Visible) return;
+        StopCandidateMotion();
         _restoring = true;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!ReferenceEquals(visit, _visit)) return;
+            if (!ReferenceEquals(visit, _visit) || !_restoring || RecommendationsPanel.Visibility != Visibility.Visible) return;
             CandidateScroll.UpdateLayout();
             CandidateScroll.ChangeView(ViewModel.BrowseState.VerticalOffset, null, null, true);
             _restorePending = false;
@@ -292,16 +326,18 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     private void OnSelectedSkipClick(object sender, RoutedEventArgs args)
     {
         if (_visit is null || ViewModel.SelectedItem is not { } item) return;
-        ViewModel.Skip(item);
+        ExpectReplacement(item);
+        try { ViewModel.Skip(item); }
+        finally { _pendingRemoval = null; }
         UpdateStatus(transient: true);
     }
     private void OnSelectedHideClick(object sender, RoutedEventArgs args)
     {
-        if (ViewModel.SelectedItem is { } item) _ = RunActionAsync(token => ViewModel.HideAsync(item, token));
+        if (ViewModel.SelectedItem is { } item) _ = RunRemovalAsync(item, token => ViewModel.HideAsync(item, token));
     }
     private void OnSelectedNotInterestedClick(object sender, RoutedEventArgs args)
     {
-        if (ViewModel.SelectedItem is { } item) _ = RunActionAsync(async token =>
+        if (ViewModel.SelectedItem is { } item) _ = RunRemovalAsync(item, async token =>
         {
             var dialog = Confirmation("标记为不感兴趣", $"《{item.Anime.Title}》之后会移出推荐。可以在“我的番剧”里撤销。", "确认");
             if (await ShowDialogAsync(dialog, token) == ContentDialogResult.Primary) await ViewModel.MarkNotInterestedAsync(item, token);

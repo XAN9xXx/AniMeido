@@ -119,7 +119,7 @@
             </ToggleButton>
         </StackPanel>
 
-        <Grid x:Name="SectionBody" Grid.Row="3">
+        <Grid x:Name="SectionBody" Grid.Row="3" GettingFocus="OnSectionGettingFocus">
             <Grid x:Name="ArchivesPanel" ColumnDefinitions="268,*" RowDefinitions="*,0" ColumnSpacing="22" RowSpacing="16">
                 <Border x:Name="DesktopArchiveListPane" Style="{StaticResource AniMeidoCardStyle}" Background="{ThemeResource DesktopNavigationBrush}" Padding="12">
                     <Grid RowDefinitions="Auto,Auto,*" RowSpacing="12">
@@ -210,7 +210,7 @@
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                         <StackPanel Orientation="Horizontal" Spacing="12">
                                             <TextBlock x:Name="ArchiveRatingText"
-                                                       Foreground="{ThemeResource AniMeidoAccentBrush}"
+                                                       Foreground="{ThemeResource DesktopAccentTextBrush}"
                                                        FontWeight="SemiBold"/>
                                             <TextBlock x:Name="ArchiveStatusText"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -222,21 +222,17 @@
                                             Click="OnEditArchiveClick"/>
                                 </Grid>
                             </Border>
-                            <StackPanel Spacing="24">
-                                <Border BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,20">
-                                    <StackPanel Spacing="14">
+                            <StackPanel Spacing="16">
+                                <Border BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,16">
+                                    <StackPanel Spacing="8">
                                         <Grid ColumnDefinitions="*,Auto">
-                                            <StackPanel Spacing="2">
-                                                <TextBlock Text="作品笔记"
-                                                           Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                                            </StackPanel>
+                                            <TextBlock Text="作品笔记" VerticalAlignment="Center"
+                                                       Style="{StaticResource AniMeidoSectionTitleStyle}"/>
                                             <Button Grid.Column="1" Content="编辑" Click="OnEditNoteClick"/>
                                         </Grid>
-                                        <Border Padding="0,4" Background="Transparent">
-                                            <RichTextBlock x:Name="ArchiveNotePreview" TextWrapping="Wrap"
-                                                           FontFamily="{ThemeResource DesktopReadingFontFamily}" FontSize="{ThemeResource DesktopBodySize}"
-                                                           LineHeight="27" MinHeight="180"/>
-                                        </Border>
+                                        <RichTextBlock x:Name="ArchiveNotePreview" TextWrapping="Wrap"
+                                                       FontFamily="{ThemeResource DesktopReadingFontFamily}" FontSize="{ThemeResource DesktopBodySize}"
+                                                       LineHeight="27"/>
                                         <StackPanel x:Name="ArchiveScreenshotSection"
                                                     Visibility="Collapsed" Spacing="10">
                                             <Grid ColumnDefinitions="*,Auto">
@@ -267,21 +263,21 @@
                                 </Border>
                                 <Border Background="Transparent">
                                     <StackPanel Spacing="12">
-                                        <Grid ColumnDefinitions="*,Auto">
+                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
                                             <TextBlock x:Name="ArchiveTimelineTitle"
-                                                       Text="档案时间线"
+                                                       Text="档案时间线" VerticalAlignment="Center"
                                                        Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                                            <Button Grid.Column="1" Content="写感想"
-                                                    Style="{StaticResource AccentButtonStyle}"
+                                            <ComboBox x:Name="ArchiveTimelineFilter" Grid.Column="1" MinWidth="116"
+                                                      AutomationProperties.Name="时间线类型" VerticalAlignment="Center"
+                                                      SelectionChanged="OnTimelineFilterChanged">
+                                                <x:String>全部</x:String><x:String>感想</x:String>
+                                                <ComboBoxItem x:Name="WatchHistoryFilterItem" Content="观看记录"/>
+                                                <x:String>状态变更</x:String>
+                                            </ComboBox>
+                                            <Button Grid.Column="2" Content="写感想" VerticalAlignment="Center"
+                                                    Style="{StaticResource DesktopAccentButtonStyle}"
                                                     Click="OnAddEntryClick"/>
                                         </Grid>
-                                        <ComboBox x:Name="ArchiveTimelineFilter" Header="显示"
-                                                  SelectionChanged="OnTimelineFilterChanged">
-                                            <x:String>全部</x:String><x:String>感想</x:String>
-                                            <ComboBoxItem x:Name="WatchHistoryFilterItem"
-                                                          Content="观看记录"/>
-                                            <x:String>状态变更</x:String>
-                                        </ComboBox>
                                         <ListView x:Name="EntryList" MinHeight="220" MaxHeight="540"
                                                   SelectionMode="Single"
                                                   SelectionChanged="OnEntrySelectionChanged">
@@ -303,14 +299,13 @@
                                                                  Fill="{ThemeResource AniMeidoAccentBrush}"/>
                                                         <StackPanel Grid.Column="1" Spacing="4"
                                                                     Margin="0,10,0,12">
-                                                            <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{Binding DisplayTime}"
-                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                                            <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{Binding Kind}"
-                                                                       Foreground="{ThemeResource AniMeidoAccentBrush}"/>
-                                                            <TextBlock Style="{StaticResource DesktopEmphasisTextStyle}" Text="{Binding Heading}"
-                                                                       TextWrapping="Wrap"/>
-                                                            <TextBlock Style="{StaticResource DesktopReadingTextStyle}" Text="{Binding Body}" TextWrapping="Wrap"
-                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                                                <TextBlock FontSize="{ThemeResource DesktopDataTextSize}" Text="{Binding DisplayTime}"/>
+                                                                <TextBlock Grid.Column="1" FontSize="{ThemeResource DesktopDataTextSize}"
+                                                                           Text="{Binding Kind}" TextWrapping="Wrap"/>
+                                                            </Grid>
+                                                            <TextBlock FontWeight="{ThemeResource DesktopEmphasisWeight}" Text="{Binding Heading}" TextWrapping="Wrap"/>
+                                                            <TextBlock Style="{StaticResource DesktopListReadingTextStyle}" Text="{Binding Body}"/>
                                                         </StackPanel>
                                                     </Grid>
                                                 </DataTemplate>
@@ -579,21 +574,23 @@
                                     </Style>
                                 </GridView.ItemContainerStyle>
                                 <GridView.ItemTemplate>
-                                    <DataTemplate>
+                                    <DataTemplate x:DataType="models:AnimeScreenshot">
                                         <Border Width="145" CornerRadius="{ThemeResource DesktopControlRadius}"
                                                 Background="{ThemeResource DesktopCardBrush}">
                                             <StackPanel>
-                                                <Image Loaded="OnScreenshotImageLoaded" Unloaded="OnArchiveImageUnloaded"
+                                                <Image x:Name="ScreenshotThumbnail"
+                                                       Loaded="OnScreenshotImageLoaded" Unloaded="OnArchiveImageUnloaded"
                                                        DataContextChanged="OnScreenshotImageDataContextChanged"
                                                         Width="145" Height="82"
                                                         Stretch="UniformToFill"/>
-                                                <Grid Padding="6,6,6,7" ColumnDefinitions="Auto,*"
-                                                      ColumnSpacing="8">
-                                                    <TextBlock Style="{StaticResource DesktopEmphasisDataTextStyle}" Text="{Binding CaptureClockText}"
+                                                <Grid Padding="6,6,6,7" RowDefinitions="Auto,Auto" RowSpacing="2">
+                                                    <TextBlock Style="{StaticResource DesktopEmphasisDataTextStyle}"
+                                                               Text="{x:Bind views:ArchivePage.ScreenshotLocalTime(CapturedAt), Mode=OneWay}"
                                                                TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Style="{StaticResource DesktopDataTextStyle}" Grid.Column="1"
-                                                               Text="{Binding ProcessName}"
-                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" HorizontalAlignment="Right"/>
+                                                    <TextBlock Grid.Row="1" Style="{StaticResource DesktopDataTextStyle}"
+                                                               Text="{x:Bind ProcessName, Mode=OneWay}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               TextTrimming="CharacterEllipsis" MaxLines="1"/>
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
@@ -674,7 +671,7 @@
                                                 <DataTemplate>
                                                     <Button Click="OnRemoveScreenshotTagClick"
                                                             Margin="0,0,6,6" Padding="10,5"
-                                                            Foreground="{ThemeResource AniMeidoAccentBrush}"
+                                                            Foreground="{ThemeResource DesktopAccentTextBrush}"
                                                             Background="{ThemeResource DesktopCardBrush}" AutomationProperties.Name="移除标签">
                                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                                             <TextBlock Text="{Binding}"/>

@@ -9,7 +9,11 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using System.Diagnostics;
 using System.Text.Json;
+using Windows.System;
 
 namespace AniMeido.Plugin.Base.Views;
 
@@ -75,6 +79,12 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
     private SeasonGuideSection[] _sections = [];
     private SeasonGuideRow? _featured;
     private SeasonGuideRow? _selected;
+    private readonly DesktopSectionMotion _previewMotion = new();
+    private readonly DesktopImageHandoff _previewFrame = new();
+    private long _jumpSample;
+    private double _jumpStart;
+    private double _jumpTarget;
+    private double _jumpElapsed;
     private string _layout = "";
     private (int Year, Season Season) _target;
     private double _offset;
@@ -90,6 +100,10 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         _logger = logger;
         InitializeComponent();
         LoadSurface = new(GuideBody, WaitLayer, Ring);
+        Scroller.AddHandler(PointerPressedEvent, new PointerEventHandler(OnScrollInput), true);
+        Scroller.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnScrollInput), true);
+        Scroller.AddHandler(KeyDownEvent, new KeyEventHandler(OnScrollKey), true);
+        Scroller.SizeChanged += (_, _) => StopJump();
         Loaded += (_, _) =>
         {
             DesktopPresentationPreferences.AppearanceChanged += OnAppearanceChanged;
@@ -100,6 +114,7 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         Unloaded += (_, _) =>
         {
             DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
+            StopJump();
             _visit?.Cancel();
             _visit = null;
             LoadSurface.Unload();
@@ -108,6 +123,9 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
 
     private void OnAppearanceChanged(object? sender, EventArgs args)
     {
+        if (_jumpSample != 0 && Application.Current.Resources["DesktopMotionEnabled"] is not true)
+            Scroller.ChangeView(null, _jumpTarget, null, disableAnimation: true);
+        StopJump();
         var style = Application.Current.Resources.TryGetValue("DesktopSectionMotionStyle", out var value)
             ? value as string : null;
         style = style is "Paper" or "Fluent10" ? style : "Fluent11";
@@ -177,7 +195,10 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         if (_selected is not null) _selected.IsSelected = false;
         _selected = row;
         row.IsSelected = true;
+        if (ImageCacheHelper.HasLocalCache(row.Anime.ID)) _previewFrame.Hold(InspectorPane);
+        else _previewFrame.Stop();
         Inspector.Content = row;
+        _previewMotion.Play(Inspector);
     }
 
     private void OnJump(object sender, RoutedEventArgs args)
@@ -189,7 +210,46 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         Entries.UpdateLayout();
         if (grid.TopAt(index) is not double rowTop) return;
         var top = Entries.TransformToVisual((UIElement)Scroller.Content).TransformPoint(default).Y + rowTop;
-        Scroller.ChangeView(null, Math.Clamp(top, 0, Scroller.ScrollableHeight), null, true);
+        StopJump();
+        _jumpStart = Scroller.VerticalOffset;
+        _jumpTarget = Math.Clamp(top, 0, Scroller.ScrollableHeight);
+        if (Math.Abs(_jumpStart - _jumpTarget) < 1
+            || !Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) || enabled is not true)
+        {
+            Scroller.ChangeView(null, _jumpTarget, null, disableAnimation: true);
+            return;
+        }
+        // Uno 内建的平滑滚动收到新的按下事件后仍会跑到终点。按帧推进，使滚轮和拖动随时能接手。
+        _jumpElapsed = 0;
+        _jumpSample = Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += OnJumpRendering;
+    }
+
+    private void OnJumpRendering(object? sender, object args)
+    {
+        if (_jumpSample == 0) return;
+        var now = Stopwatch.GetTimestamp();
+        _jumpElapsed += Math.Min(32, Stopwatch.GetElapsedTime(_jumpSample, now).TotalMilliseconds);
+        _jumpSample = now;
+        var t = Math.Min(1, _jumpElapsed / 285);
+        var y = _jumpStart + (_jumpTarget - _jumpStart) * t * t * (3 - 2 * t);
+        Scroller.ChangeView(null, y, null, disableAnimation: true);
+        if (t >= 1) StopJump();
+    }
+
+    private void OnScrollInput(object sender, PointerRoutedEventArgs args) => StopJump();
+
+    private void OnScrollKey(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key is VirtualKey.Up or VirtualKey.Down or VirtualKey.PageUp or VirtualKey.PageDown or VirtualKey.Home or VirtualKey.End)
+            StopJump();
+    }
+
+    private void StopJump()
+    {
+        if (_jumpSample == 0) return;
+        CompositionTarget.Rendering -= OnJumpRendering;
+        _jumpSample = 0;
     }
 
     internal static (int Year, Season Season) NextSeason(DateOnly today)

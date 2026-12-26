@@ -53,8 +53,10 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         public IReadOnlyList<TrackingStatusSection> HiddenSections { get; }
 
+        private readonly ExplicitSortCollection<MineEntry> _entries = [];
+
         /// <summary>当前列表（状态或搜索结果），原地同步以保留滚动位置。</summary>
-        public ObservableCollection<MineEntry> Entries { get; } = [];
+        public ObservableCollection<MineEntry> Entries => _entries;
 
         public ObservableCollection<PastSeasonEntry> TagEntries { get; } = [];
 
@@ -232,7 +234,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
             SortKey = key;
             if (View != MineView.Tags)
-                SyncEntries(MineBrowse.Sort(Entries.ToList(), key));
+                _entries.ApplyOrder(MineBrowse.Sort(Entries, key));
         }
 
         /// <summary>

@@ -1,0 +1,1019 @@
+﻿using AniMeido.App.Services;
+using AniMeido.Contracts.Models;
+using AniMeido.Plugin.Base.Services;
+using AniMeido.Plugin.Base.ViewModels;
+using AniMeido.Plugin.Base.Views;
+using AniMeido.Plugin.Base.Views.Controls;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System.Collections.Specialized;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Windows.System;
+using Windows.UI.Input.Preview.Injection;
+using Xunit;
+using CachedImage = AniMeido.Desktop.Tests.DesktopManagedImageLifetimeTests.CachedImage;
+using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
+
+namespace AniMeido.Desktop.Tests;
+
+[Collection(UnoHeadlessTestHost.CollectionName)]
+[Trait("Category", "Mechanism")]
+public sealed class DesktopManagementResultMotionTests
+{
+    [Fact]
+    public Task ListGroupSwitchAfterEmptyGridNeverRendersAnEmptyFrame()
+        => WithCachedPageAsync("Paper", true, 6, async (root, page, source) =>
+        {
+            var mouse = new DesktopTestMouse(root);
+            var body = (Grid)page.FindName("SectionBody");
+            var list = Results(page, false);
+            var children = body.Children.Count;
+            await SelectAsync(AnimeTrackingStatus.Following);
+            await SelectAsync(AnimeTrackingStatus.Completed);
+            Assert.Empty(page.ViewModel.Entries);
+            await SelectAsync(AnimeTrackingStatus.Watching);
+            mouse.Click((FrameworkElement)page.FindName("ListLayoutButton"));
+            await SettledAsync(page);
+            Assert.Equal(Visibility.Visible, list.Visibility);
+            await SelectAsync(AnimeTrackingStatus.Following);
+            await WaitForAsync(() => Descendants(list).OfType<Image>().Count(i => i.Source is BitmapImage { PixelWidth: > 0 }) == 6);
+            var before = await CachedImage.BluePixelsAsync(body);
+            var reads = source.DetailCalls;
+            var samples = new List<Task<int>>();
+            void Capture(object? sender, object args)
+            {
+                if (samples.Count < 12) samples.Add(CachedImage.BluePixelsAsync(body));
+            }
+            CompositionTarget.Rendering += Capture;
+            try
+            {
+                mouse.Click(Section(page, AnimeTrackingStatus.Watching));
+                await page.PendingRead;
+                // 不强制布局：旧行已回收，新行和交接层还没有机会等到下一轮排版。
+                Capture(null, EventArgs.Empty);
+                await AssertVisibleBodyAsync(page, list);
+                await SettledAsync(page);
+                await WaitForAsync(() => body.Children.Count == children);
+            }
+            finally { CompositionTarget.Rendering -= Capture; }
+            Assert.Equal(AnimeTrackingStatus.Watching, page.ViewModel.SelectedSection.Status);
+            Assert.Equal(6, page.ViewModel.Entries.Count);
+            Assert.Equal(reads, source.DetailCalls);
+            var first = await Task.WhenAll(samples);
+            var after = await CachedImage.BluePixelsAsync(body);
+            Assert.True(before > 10_000 && after > 10_000 && first.Min() > Math.Min(before, after) * .6,
+                $"列表返回追番中封面面积：{before} → {string.Join(", ", first)} → {after}");
+
+            async Task SelectAsync(AnimeTrackingStatus status)
+            {
+                mouse.Click(Section(page, status));
+                await page.PendingRead;
+                Assert.Equal(status, page.ViewModel.SelectedSection.Status);
+                await SettledAsync(page);
+                await WaitForAsync(() => body.Children.Count == children);
+            }
+        }, grouped: true);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task FirstWheelAfterListSwitchAndSortReachesTheRealRows(bool enabled)
+        => WithCachedPageAsync("Paper", enabled, 16, async (root, page, _) =>
+        {
+            var list = Results(page, false);
+            var body = (Grid)page.FindName("SectionBody");
+            var layers = body.Children.Count;
+            await ShowLayoutAsync(root, page, false);
+            await WheelAsync(-120);
+            End(root, list);
+            var bottom = Scroll(list).VerticalOffset;
+            await ShowLayoutAsync(root, page, true);
+            await ShowLayoutAsync(root, page, false);
+            Assert.Equal(bottom, Scroll(list).VerticalOffset, 1);
+            await WheelAsync(120);
+
+            End(root, list);
+            ((ComboBox)page.FindName("SortComboBox")).SelectedIndex = 1;
+            await SettledAsync(page);
+            await WaitForAsync(() => body.Children.Count == layers);
+            AtStart(root, list);
+            await WheelAsync(-120);
+
+            async Task WheelAsync(int delta)
+            {
+                var viewer = Scroll(list);
+                var before = viewer.VerticalOffset;
+                var at = viewer.TransformToVisual(root).TransformPoint(new(180, 110));
+                var input = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
+                input.InjectMouseInput([
+                    new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)at.X, DeltaY = (int)at.Y },
+                    new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = delta, TimeOffsetInMilliseconds = 1 },
+                ]);
+                await WaitForAsync(() => (before - viewer.VerticalOffset) * Math.Sign(delta) > 10);
+            }
+        });
+
+    [Theory]
+    [InlineData("Paper", true, "sort", true)]
+    [InlineData("Paper", false, "sort", true)]
+    [InlineData("Paper", true, "group", true)]
+    [InlineData("Paper", false, "group", true)]
+    [InlineData("Paper", true, "search", true)]
+    [InlineData("Paper", false, "search", true)]
+    [InlineData("Fluent10", false, "sort", false)]
+    [InlineData("Fluent11", true, "group", false)]
+    public Task SameLayoutChangesKeepCachedCoversThroughTheFirstPaint(string style, bool grid, string change, bool enabled)
+        => WithCachedPageAsync(style, enabled, 6, async (root, page, _) =>
+        {
+            var results = Results(page, grid);
+            if (!grid)
+            {
+                Assert.True(((FrameworkElement)page.FindName("ListLayoutButton")).Focus(FocusState.Keyboard));
+                new DesktopTestMouse(root).Key(VirtualKey.Space);
+                await SettledAsync(page);
+            }
+            var body = (Grid)page.FindName("SectionBody");
+            var children = body.Children.Count;
+            await WaitForAsync(() => Descendants(results).OfType<Image>().Count(i => i.Source is BitmapImage { PixelWidth: > 0 }) >= 6);
+            var before = await CachedImage.BluePixelsAsync(body);
+            var previous = page.ViewModel.Entries[0].Anime.ID;
+            var samples = new List<Task<int>>();
+            void Capture(object? sender, object args)
+            {
+                if (samples.Count < 5 && !page.ViewModel.IsLoading && page.ViewModel.Entries[0].Anime.ID != previous)
+                    samples.Add(CachedImage.BluePixelsAsync(body));
+            }
+            CompositionTarget.Rendering += Capture;
+            try
+            {
+                if (change == "sort") ((ComboBox)page.FindName("SortComboBox")).SelectedIndex = 1;
+                else if (change == "search") await SubmitAsync(root, page, "星空");
+                else
+                {
+                    Invoke(Section(page, AnimeTrackingStatus.Following));
+                    await page.PendingRead;
+                }
+                Assert.Equal(6, page.ViewModel.Entries.Count);
+                Assert.NotEqual(previous, page.ViewModel.Entries[0].Anime.ID);
+                var immediate = await CachedImage.BluePixelsAsync(body);
+                Assert.True(immediate > before * .6, $"{results.Name} {change} 交接前后封面面积：{before} → {immediate}");
+                root.UpdateLayout();
+                await WaitForAsync(() => samples.Count == 5);
+            }
+            finally { CompositionTarget.Rendering -= Capture; }
+            await SettledAsync(page);
+            await WaitForAsync(() => body.Children.Count == children);
+            var first = await Task.WhenAll(samples);
+            var after = await CachedImage.BluePixelsAsync(body);
+            Assert.True(before > 10_000 && after > 10_000 && first.Min() > Math.Min(before, after) * .6,
+                $"{results.Name} {change} 封面面积：{before} → {string.Join(", ", first)} → {after}");
+            AtStart(root, results);
+        }, grouped: true);
+
+    [Theory]
+    [InlineData("Fluent11", true, true)]
+    [InlineData("Fluent10", false, false)]
+    public Task CachedResultHandoffEndsAtEmptyLayoutChangeAndUnload(string style, bool grid, bool enabled)
+        => WithCachedPageAsync(style, enabled, 16, async (root, page, _) =>
+        {
+            var body = (Grid)page.FindName("SectionBody");
+            var layers = body.Children.Count;
+            var results = Results(page, grid);
+            var mouse = new DesktopTestMouse(root);
+            var sort = (ComboBox)page.FindName("SortComboBox");
+            await ShowLayoutAsync(root, page, grid);
+            await SubmitAsync(root, page, "星空");
+            await SettledAsync(page);
+            await WaitForAsync(() => body.Children.Count == layers);
+            End(root, results);
+            await ReadyAsync(results);
+            var before = await CachedImage.BluePixelsAsync(body);
+            await SubmitAsync(root, page, "");
+            Assert.Equal(MineView.Status, page.ViewModel.View);
+            AtStart(root, results);
+            Assert.True(before > 6000 && await CachedImage.BluePixelsAsync(body) > before / 2);
+            await SettledAsync(page);
+            await WaitForAsync(() => body.Children.Count == layers);
+
+            sort.SelectedIndex = 1;
+            root.UpdateLayout();
+            Assert.Equal(layers + 1, body.Children.Count);
+            Assert.Equal(Grid.GetRow(results), Grid.GetRow((FrameworkElement)body.Children.Last()));
+            mouse.Click((FrameworkElement)page.FindName(grid ? "GridLayoutButton" : "ListLayoutButton"));
+            Assert.Equal(layers + 1, body.Children.Count);
+            mouse.Click(Section(page, AnimeTrackingStatus.Completed));
+            await page.PendingRead;
+            root.UpdateLayout();
+            Assert.Empty(page.ViewModel.Entries);
+            Assert.Equal(layers, body.Children.Count);
+            Assert.True(await CachedImage.BluePixelsAsync(body) < 1000);
+
+            Invoke(Section(page, AnimeTrackingStatus.Watching));
+            await page.PendingRead;
+            await SettledAsync(page);
+            await ReadyAsync(results);
+            sort.SelectedIndex = 0;
+            Assert.Equal(layers + 1, body.Children.Count);
+            await ShowLayoutAsync(root, page, !grid);
+            Assert.Equal(layers, body.Children.Count);
+            await ReadyAsync(Results(page, !grid));
+            sort.SelectedIndex = 1;
+            Assert.Equal(layers + 1, body.Children.Count);
+            await DetachAsync(root, page);
+            Assert.Equal(layers, body.Children.Count);
+            Assert.True(body.IsHitTestVisible);
+
+            static Task ReadyAsync(ListViewBase list)
+                => WaitForAsync(() => Descendants(list).OfType<Image>().Count(i => i.Source is BitmapImage { PixelWidth: > 0 }) >= 4);
+        }, grouped: true);
+
+    [Theory]
+    [InlineData("Paper", true, 6)]
+    [InlineData("Paper", true, 16)]
+    [InlineData("Fluent11", true, 16)]
+    [InlineData("Fluent10", false, 16)]
+    public Task CachedCoversArePaintedOnTheFirstListFrame(string style, bool enabled, int count)
+        => WithCachedPageAsync(style, enabled, count, async (root, page, source) =>
+        {
+            var body = (Grid)page.FindName("SectionBody");
+            var grid = Results(page, true);
+            var list = Results(page, false);
+            var samples = new List<Task<int>>();
+            var heldAfterDecode = 0;
+            var mouse = new DesktopTestMouse(root);
+            void Capture(object? sender, object args)
+            {
+                if (grid.Visibility == Visibility.Visible && list.Opacity == 0)
+                {
+                    var images = Descendants(list).OfType<Image>().ToArray();
+                    if (images.Length >= 4 && images.All(image => image.Source is BitmapSource { PixelWidth: > 0 }))
+                        heldAfterDecode++;
+                }
+                // 暖纸入场会左移整个 SectionBody，不能把采样边缘截掉的 9 像素误当成缺图。
+                if (grid.Visibility == Visibility.Collapsed && list.Opacity == 1 && samples.Count < 4)
+                    samples.Add(CachedImage.BluePixelsAsync(list));
+            }
+            async Task CheckFirstPaintAsync()
+            {
+                await WaitForAsync(() => samples.Count == 4);
+                await SettledAsync(page);
+                await WaitForAsync(() => Descendants(list).OfType<Image>().Count(i => i.Source is BitmapImage { PixelWidth: > 0 }) >= 4);
+                var first = await Task.WhenAll(samples);
+                var steady = await CachedImage.BluePixelsAsync(list);
+                Assert.True(steady > 6500 && first.Min() > steady * .85,
+                    $"列表缓存封面首帧面积：{string.Join(", ", first)}，稳定后 {steady}");
+                Assert.InRange(heldAfterDecode, 0, 2);
+            }
+            try
+            {
+                if (count == 6)
+                {
+                    ((ComboBox)page.FindName("SortComboBox")).SelectedIndex = 1;
+                    await SettledAsync(page);
+                }
+                await WaitForAsync(() => Descendants(grid).OfType<AnimeCard>()
+                    .Count(card => card.DisplayedCover is BitmapImage { PixelWidth: > 0 }) >= 4);
+                Assert.True(await CachedImage.BluePixelsAsync(body) > 50_000);
+                var reads = source.DetailCalls;
+                CompositionTarget.Rendering += Capture;
+                var button = (FrameworkElement)page.FindName("ListLayoutButton");
+                var reverse = (FrameworkElement)page.FindName("GridLayoutButton");
+                if (count == 6)
+                {
+                    Assert.True(button.Focus(FocusState.Keyboard));
+                    mouse.Key(VirtualKey.Space);
+                }
+                else
+                {
+                    if (!enabled)
+                    {
+                        // 行已排完但封面未加载，此刻撤回、立即重开不能让旧回调抢走输入。
+                        mouse.Click(button);
+                        root.UpdateLayout();
+                        mouse.Click(reverse);
+                        Assert.Equal(Visibility.Visible, grid.Visibility);
+                        Assert.True(body.IsHitTestVisible);
+                    }
+                    mouse.Click(button);
+                    // 冷开时首次布局本身可能超过解码预算，挂载前的时间不能冒充图片加载。
+                    if (style == "Fluent11") Thread.Sleep(180);
+                }
+                await CheckFirstPaintAsync();
+                Assert.True(reverse.Focus(FocusState.Keyboard));
+                mouse.Key(VirtualKey.Space);
+                root.UpdateLayout();
+                Assert.True(await CachedImage.BluePixelsAsync(body) > 50_000);
+                await SettledAsync(page);
+                if (enabled)
+                {
+                    ((ComboBox)page.FindName("SortComboBox")).SelectedIndex = count == 6 ? 0 : 1;
+                    await SettledAsync(page);
+                }
+                samples.Clear();
+                heldAfterDecode = 0;
+                Assert.True(button.Focus(FocusState.Keyboard));
+                mouse.Key(VirtualKey.Space);
+                await CheckFirstPaintAsync();
+                if (count == 16)
+                {
+                    var menuButton = Find<DropDownButton>(list.ContainerFromIndex(0), _ => true);
+                    var menu = Assert.IsType<MenuFlyout>(menuButton.Flyout);
+                    mouse.Click(menuButton);
+                    try
+                    {
+                        await WaitForAsync(() => menu.IsOpen);
+                        Assert.NotEmpty(menu.Items);
+                    }
+                    finally { menu.Hide(); }
+                }
+                Assert.Equal(reads, source.DetailCalls);
+            }
+            finally { CompositionTarget.Rendering -= Capture; }
+        });
+
+    private static Task WithCachedPageAsync(string style, bool enabled, int count,
+        Func<Grid, ManagementPage, Source, Task> verify, bool grouped = false)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = style, ThemeSetting = "Light" });
+            await using var theme = new ThemeService(settings, null, () => enabled);
+            await theme.InitializeThemeAsync(root);
+            var tracking = new TrackingService(fixture.Factory);
+            var covers = Enumerable.Range(0, grouped ? count * 2 : count).Select(_ => new CachedImage(false, 640, 960)).ToArray();
+            var items = covers.Select((cover, index) => Item(cover.Id) with
+            {
+                Title = (index < count ? "灯塔" : "星空") + (index * 5 + 1) % count,
+                CoverURL = cover.Url,
+            }).ToDictionary(item => item.ID);
+            var source = new Source { Detail = (id, _) => Task.FromResult<Anime?>(items[id]) };
+            var page = fixture.Mine(source);
+            page.Width = count == 6 ? 1083 : 923;
+            page.Height = count == 6 ? 752 : 666;
+            try
+            {
+                for (var i = 0; i < covers.Length; i++)
+                    await tracking.SetStatusAsync(covers[i].Id, i < count ? AnimeTrackingStatus.Watching : AnimeTrackingStatus.Following);
+                if (count == 6) SetScale(root.XamlRoot!, 1.25f);
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                root.UpdateLayout();
+                await verify(root, page, source);
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                if (count == 6) SetScale(root.XamlRoot!, 1);
+                foreach (var cover in covers) cover.Dispose();
+            }
+        });
+
+    [Theory]
+    [InlineData("Paper", true, true)]
+    [InlineData("Fluent11", true, true)]
+    [InlineData("Fluent10", true, true)]
+    [InlineData("Paper", true, false)]
+    [InlineData("Paper", false, true)]
+    public Task LongSectionsKeepVisibleContentOnTheFirstFrameAfterSwitchingAtTheBottom(string style, bool grid, bool enabled)
+        => WithPageAsync(async (root, page, _) =>
+        {
+            // 1120 × 715 的窗口扣去侧栏、标题栏和工作区边框。
+            page.Width = 923;
+            page.Height = 666;
+            root.UpdateLayout();
+            await ShowLayoutAsync(root, page, grid);
+            var results = Results(page, grid);
+            var mouse = new DesktopTestMouse(root);
+            foreach (var status in new[] { AnimeTrackingStatus.Following, AnimeTrackingStatus.Watching })
+            {
+                End(root, results);
+                mouse.Click(Section(page, status));
+                await page.PendingRead;
+                Assert.Equal(status, page.ViewModel.SelectedSection.Status);
+                await AssertVisibleBodyAsync(page, results);
+                await SettledAsync(page);
+                AtStart(root, results);
+            }
+        }, style, enabled);
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task SortingPublishesOnlyTheFinalOrderAndKeepsTheBatchSelection(bool search, bool batch)
+        => WithPageAsync(async (root, page, source) =>
+        {
+            if (search)
+            {
+                await SubmitAsync(root, page, "灯塔");
+                await SettledAsync(page);
+            }
+            var entries = page.ViewModel.Entries;
+            Assert.Equal(search ? 60 : 33, entries.Count);
+            var sort = (ComboBox)page.FindName("SortComboBox");
+            var active = Results(page, !batch);
+            var reads = source.DetailCalls;
+            var selected = new[] { entries[1], entries[^1] };
+            if (batch)
+            {
+                page.SetBatchMode(true);
+                root.UpdateLayout();
+                await WaitForAsync(() => Scroll(active).ScrollableHeight > 500);
+                active.SelectedItems.Add(selected[0]);
+            }
+            End(root, active);
+            if (batch) active.SelectedItems.Add(selected[1]);
+
+            var before = entries.ToDictionary(entry => entry.Anime.ID);
+            var changes = new List<NotifyCollectionChangedAction>();
+            entries.CollectionChanged += (_, e) => changes.Add(e.Action);
+            sort.SelectedIndex = 1;
+            Assert.True(changes.Count == 1, $"{entries.Count} 部作品改为按标题排序，通知 {changes.Count} 次，"
+                + $"其中 Move {changes.Count(action => action == NotifyCollectionChangedAction.Move)} 次");
+            Assert.Same(entries, page.ViewModel.Entries);
+            Assert.Equal(before.Keys.Order(), entries.Select(entry => entry.Anime.ID));
+            Assert.All(entries, entry => Assert.Same(before[entry.Anime.ID], entry));
+            await AssertVisibleBodyAsync(page, active);
+            AtStart(root, active);
+            await SettledAsync(page);
+            CheckSelection();
+
+            // 合成作品均无评分。更改排序键但次序不变时仍要回顶，不必重建容器。
+            changes.Clear();
+            End(root, active);
+            sort.SelectedIndex = 2;
+            Assert.Empty(changes);
+            AtStart(root, active);
+            await SettledAsync(page);
+            CheckSelection();
+            Assert.Equal(reads, source.DetailCalls);
+
+            if (batch)
+            {
+                page.SetBatchMode(false);
+                Assert.Empty(active.SelectedItems);
+                Assert.Equal(Visibility.Visible, Results(page, true).Visibility);
+                AtStart(root, Results(page, true));
+            }
+            else
+            {
+                sort.SelectedIndex = 1;
+                await SettledAsync(page);
+                End(root, active);
+                await page.ViewModel.LoadAsync();
+                Assert.Empty(changes);
+                Assert.True(Scroll(active).VerticalOffset > 500);
+            }
+
+            void CheckSelection()
+            {
+                if (!batch) return;
+                Assert.Equal(selected.Select(entry => entry.Anime.ID).Order(),
+                    active.SelectedItems.Cast<MineEntry>().Select(entry => entry.Anime.ID).Order());
+                Assert.Equal("已选 2 部", ((TextBlock)page.FindName("BatchCountText")).Text);
+            }
+        });
+
+    [Theory]
+    [InlineData("Fluent11", true, false)]
+    [InlineData("Fluent10", true, true)]
+    [InlineData("Paper", true, false)]
+    [InlineData("Paper", false, true)]
+    public Task LayoutAndBatchChangesKeepContentAndEachViewPosition(string style, bool enabled, bool batchFirst)
+        => WithPageAsync(async (root, page, source) =>
+        {
+            page.Width = 923;
+            page.Height = 666;
+            var grid = Results(page, true);
+            var list = Results(page, false);
+            var mouse = new DesktopTestMouse(root);
+            var reads = source.DetailCalls;
+            End(root, grid);
+            var gridOffset = Scroll(grid).VerticalOffset;
+            await SwitchAsync(batchFirst ? "BatchButton" : "ListLayoutButton", list);
+            End(root, list);
+            var listOffset = Scroll(list).VerticalOffset;
+            await SwitchAsync(batchFirst ? "BatchButton" : "GridLayoutButton", grid);
+            Assert.Equal(gridOffset, Scroll(grid).VerticalOffset, 1);
+            await SwitchAsync(batchFirst ? "ListLayoutButton" : "BatchButton", list);
+            Assert.Equal(Math.Min(listOffset, Scroll(list).ScrollableHeight), Scroll(list).VerticalOffset, 1);
+            if (!batchFirst)
+            {
+                await SwitchAsync("BatchButton", grid);
+                Assert.Equal(gridOffset, Scroll(grid).VerticalOffset, 1);
+                await SwitchAsync("ListLayoutButton", list);
+            }
+            // 底部会随批量工具条的高度自然贴边。中间位置不应改变。
+            Scroll(list).ChangeView(null, 740, null, true);
+            root.UpdateLayout();
+            var previous = Scroll(list).VerticalOffset;
+            await SwitchAsync("BatchButton", list);
+            Assert.Equal(ListViewSelectionMode.Multiple, list.SelectionMode);
+            Assert.Equal(previous, Scroll(list).VerticalOffset, 1);
+            list.SelectedItems.Add(page.ViewModel.Entries[^1]);
+            await SwitchAsync("ListLayoutButton", list);
+            Assert.Single(list.SelectedItems);
+            await SwitchAsync("BatchButton", list);
+            Assert.Empty(list.SelectedItems);
+            Assert.Equal(previous, Scroll(list).VerticalOffset, 1);
+            Assert.Equal(reads, source.DetailCalls);
+
+            async Task SwitchAsync(string button, ListViewBase target)
+            {
+                mouse.Click((FrameworkElement)page.FindName(button));
+                Assert.Equal(Visibility.Visible, target.Visibility);
+                await AssertVisibleBodyAsync(page, target);
+                await WaitForAsync(() => (target == grid ? list : grid).Visibility == Visibility.Collapsed
+                    && ((Grid)page.FindName("SectionBody")).IsHitTestVisible);
+                await AssertVisibleBodyAsync(page, target);
+                await SettledAsync(page);
+                root.UpdateLayout();
+            }
+        }, style, enabled);
+
+    [Theory]
+    [InlineData("reverse")]
+    [InlineData("section")]
+    [InlineData("leave")]
+    public Task ColdListSwitchBlocksTheOldGridAndCanBeInterrupted(string interruption)
+        => WithPageAsync(async (root, page, _) =>
+        {
+            page.Width = 923;
+            page.Height = 666;
+            var grid = Results(page, true);
+            var list = Results(page, false);
+            var body = (Grid)page.FindName("SectionBody");
+            var mouse = new DesktopTestMouse(root);
+            End(root, grid);
+            var last = Assert.IsType<GridViewItem>(grid.ContainerFromIndex(grid.Items.Count - 1));
+            var card = Find<AnimeCard>(last, _ => true);
+            await WaitForAsync(() => card.IsLoaded && card.ActualHeight > 0);
+            Assert.InRange(card.TransformToVisual(grid).TransformPoint(default).Y, 0, grid.ActualHeight - 30);
+            int clicks = 0;
+            card.CardClicked += (_, _) => ++clicks;
+            mouse.Click((FrameworkElement)page.FindName("ListLayoutButton"));
+            Assert.Equal(Visibility.Visible, grid.Visibility);
+            Assert.False(body.IsHitTestVisible);
+            Assert.Null(body.RenderTransform);
+            mouse.Click(card, 20, 30);
+            card.Focus(FocusState.Keyboard);
+            Assert.Equal(FocusState.Unfocused, card.FocusState);
+            Assert.Equal(0, clicks);
+
+            if (interruption == "reverse")
+            {
+                mouse.Click((FrameworkElement)page.FindName("GridLayoutButton"));
+                Assert.Equal(Visibility.Collapsed, list.Visibility);
+                Assert.True(body.IsHitTestVisible);
+                Assert.Null(body.RenderTransform);
+                mouse.Click(card, 20, 30);
+                Assert.Equal(1, clicks);
+                await AssertVisibleBodyAsync(page, grid);
+            }
+            else if (interruption == "leave")
+            {
+                // 首轮布局已有列表行，图片还没有接手。此时离页必须同时撤掉画面与输入等待。
+                Task? leaving = null;
+                void OnRendering(object? sender, object args)
+                {
+                    if (leaving == null && !body.IsHitTestVisible && list.ContainerFromIndex(0) is FrameworkElement { ActualHeight: > 0 })
+                        leaving = DetachAsync(root, page);
+                }
+                CompositionTarget.Rendering += OnRendering;
+                try { await WaitForAsync(() => leaving != null); }
+                finally { CompositionTarget.Rendering -= OnRendering; }
+                await leaving!;
+                Assert.True(body.IsHitTestVisible);
+                Assert.Equal(1, list.Opacity);
+                Assert.Equal(Visibility.Collapsed, grid.Visibility);
+                Assert.Null(body.RenderTransform);
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                Assert.Null(body.RenderTransform);
+            }
+            else
+            {
+                mouse.Click(Section(page, AnimeTrackingStatus.Following));
+                await page.PendingRead;
+                Assert.Equal(27, page.ViewModel.Entries.Count);
+            }
+
+            await WaitForAsync(() => body.IsHitTestVisible && list.Opacity == 1);
+            await SettledAsync(page);
+            root.UpdateLayout();
+            Assert.Equal(interruption == "reverse" ? Visibility.Visible : Visibility.Collapsed, grid.Visibility);
+            if (interruption != "reverse") AtStart(root, list);
+        });
+
+    [Fact]
+    public void ExplicitSortNotifiesOnceEvenWhenTheResultCountChanges()
+    {
+        var items = new ExplicitSortCollection<int> { 1, 2, 3 };
+        var counts = new List<int>();
+        ((System.ComponentModel.INotifyPropertyChanged)items).PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(items.Count)) counts.Add(items.Count);
+        };
+        var results = new List<int[]>();
+        items.CollectionChanged += (_, args) =>
+        {
+            Assert.Equal(NotifyCollectionChangedAction.Reset, args.Action);
+            results.Add(items.ToArray());
+        };
+
+        items.ApplyOrder([3, 1]);
+        Assert.Equal(new[] { 3, 1 }, Assert.Single(results));
+        items.ApplyOrder([3, 1]);
+        Assert.Single(results);
+        items.ApplyOrder([1, 2, 3]);
+        Assert.Equal(new[] { 1, 2, 3 }, results[1]);
+        items.ApplyOrder([3, 2, 1]);
+        Assert.Equal(3, results.Count);
+        Assert.Equal(new[] { 2, 3 }, counts);
+    }
+
+    [Fact]
+    public Task EmptySectionsNeverWaitForANonexistentListRow()
+        => WithPageAsync(async (root, page, _) =>
+        {
+            Invoke(Section(page, AnimeTrackingStatus.Completed));
+            await page.PendingRead;
+            await SettledAsync(page);
+            Assert.Empty(page.ViewModel.Entries);
+            var mouse = new DesktopTestMouse(root);
+            mouse.Click((FrameworkElement)page.FindName("ListLayoutButton"));
+            Assert.Equal(Visibility.Collapsed, Results(page, true).Visibility);
+            Assert.True(((Grid)page.FindName("SectionBody")).IsHitTestVisible);
+            Assert.Equal(1, Results(page, false).Opacity);
+        });
+
+    private static async Task AssertVisibleBodyAsync(ManagementPage page, ListViewBase results)
+    {
+        // 不强制布局。只采正文中间区域，工具栏、边框和滚动条都不能冒充新组的卡片。
+        var bitmap = new RenderTargetBitmap();
+        await bitmap.RenderAsync(page);
+        var pixels = (await bitmap.GetPixelsAsync()).ToArray();
+        var body = (Grid)page.FindName("SectionBody");
+        var start = Math.Max(body.TransformToVisual(page).TransformPoint(default).Y + 64,
+            results.TransformToVisual(page).TransformPoint(default).Y);
+        var top = (int)(start * bitmap.PixelHeight / page.ActualHeight) + 12;
+        var edges = 0;
+        for (var y = top; y < bitmap.PixelHeight - 12 && edges <= 100; ++y)
+        {
+            for (var x = bitmap.PixelWidth / 8; x < 7 * bitmap.PixelWidth / 8; ++x)
+            {
+                var i = (y * bitmap.PixelWidth + x) * 4;
+                if (Math.Abs(pixels[i] - pixels[i - 4]) > 32 || Math.Abs(pixels[i + 3] - pixels[i - 1]) > 32) ++edges;
+            }
+        }
+        var first = results.ContainerFromIndex(0) as FrameworkElement;
+        Assert.True(edges > 100, $"{results.Name} 首帧正文边缘数 {edges}，滚动位置 {Descendants(results).OfType<ScrollViewer>().FirstOrDefault()?.VerticalOffset}，"
+            + $"首项高度 {first?.ActualHeight}，已加载 {first?.IsLoaded}，正在读取 {page.ViewModel.IsLoading}，"
+            + $"结果数 {results.Items.Count}，正文透明度 {body.Opacity}，层数 {body.Children.Count}，最上层高度 {((FrameworkElement)body.Children.Last()).ActualHeight}。");
+    }
+
+    [Theory]
+    [InlineData("Paper", true, true)]
+    [InlineData("Paper", false, true)]
+    [InlineData("Fluent11", true, true)]
+    [InlineData("Fluent10", false, true)]
+    [InlineData("Fluent11", false, false)]
+    public Task SortingShowsTheFirstWorkInBothLayoutsWithoutLosingPositionOnLayoutChanges(string style, bool grid, bool enabled)
+        => WithPageAsync(async (root, page, source) =>
+        {
+            var sort = (ComboBox)page.FindName("SortComboBox");
+            var body = (Grid)page.FindName("SectionBody");
+            var reads = source.DetailCalls;
+            await ShowLayoutAsync(root, page, grid);
+            var active = Results(page, grid);
+            var other = Results(page, !grid);
+            End(root, active);
+            await ShowLayoutAsync(root, page, !grid);
+            End(root, other);
+            await ShowLayoutAsync(root, page, grid);
+            Assert.True(Scroll(active).VerticalOffset > 500);
+
+            sort.SelectedIndex = 1;
+            Assert.Equal(101, page.ViewModel.Entries[0].Anime.ID);
+            if (enabled) Assert.IsType<CompositeTransform>(body.RenderTransform);
+            else Assert.Null(body.RenderTransform);
+            await AssertVisibleBodyAsync(page, active);
+            AtStart(root, active);
+            Assert.Null(sort.RenderTransform);
+            await SettledAsync(page);
+            AtStart(root, active);
+            End(root, active);
+            sort.SelectedIndex = 1;
+            Assert.True(Scroll(active).VerticalOffset > 500);
+            Assert.Null(body.RenderTransform);
+
+            await ShowLayoutAsync(root, page, !grid);
+            AtStart(root, other);
+            End(root, other);
+            sort.SelectedIndex = 0;
+            AtStart(root, other);
+            await SettledAsync(page);
+            AtStart(root, other);
+            Assert.Equal(reads, source.DetailCalls);
+        }, style, enabled);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task OnlyADifferentSectionStartsANewResult(bool grid)
+        => WithPageAsync(async (root, page, _) =>
+        {
+            await ShowLayoutAsync(root, page, grid);
+            var results = Results(page, grid);
+            var body = (Grid)page.FindName("SectionBody");
+            End(root, results);
+            Invoke(Section(page, AnimeTrackingStatus.Watching));
+            await page.PendingRead;
+            Assert.True(Scroll(results).VerticalOffset > 500);
+            Assert.Null(body.RenderTransform);
+
+            Invoke(Section(page, AnimeTrackingStatus.Following));
+            await page.PendingRead;
+            Assert.Equal(27, page.ViewModel.Entries.Count);
+            AtStart(root, results);
+            Assert.True(Assert.IsType<CompositeTransform>(body.RenderTransform).TranslateX > 0);
+            await SettledAsync(page);
+            AtStart(root, results);
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task OnlyADifferentSubmittedQueryStartsANewResult(bool grid)
+        => WithPageAsync(async (root, page, _) =>
+        {
+            await ShowLayoutAsync(root, page, grid);
+            var results = Results(page, grid);
+            var body = (Grid)page.FindName("SectionBody");
+            foreach (var query in new[] { "灯塔", "灯塔 1" })
+            {
+                End(root, results);
+                await SubmitAsync(root, page, query);
+                Assert.Equal(query, page.ViewModel.Query);
+                Assert.Equal(60, page.ViewModel.Entries.Count);
+                AtStart(root, results);
+                Assert.IsType<CompositeTransform>(body.RenderTransform);
+                await SettledAsync(page);
+                AtStart(root, results);
+            }
+            End(root, results);
+            await SubmitAsync(root, page, " 灯塔 1 ");
+            Assert.True(Scroll(results).VerticalOffset > 500);
+            Assert.Null(body.RenderTransform);
+            await SubmitAsync(root, page, "");
+            Assert.Equal(MineView.Status, page.ViewModel.View);
+            AtStart(root, results);
+            Assert.True(Assert.IsType<CompositeTransform>(body.RenderTransform).TranslateX < 0);
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ASlowSectionCannotStealTheScrollFromTheLastChoice(bool returnToOriginal)
+        => WithPageAsync(async (root, page, source) =>
+        {
+            var results = Results(page, true);
+            var body = (Grid)page.FindName("SectionBody");
+            End(root, results);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var load = source.Detail;
+            source.Detail = async (id, token) => { started.TrySetResult(); await gate.Task; return await load(id, token); };
+            Invoke(Section(page, AnimeTrackingStatus.Following));
+            var delayed = page.PendingRead;
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.True(Scroll(results).VerticalOffset > 500);
+                Assert.Null(body.RenderTransform);
+                source.Detail = load;
+                Invoke(Section(page, returnToOriginal ? AnimeTrackingStatus.Watching : AnimeTrackingStatus.Following));
+                await page.PendingRead;
+                if (returnToOriginal)
+                {
+                    Assert.True(Scroll(results).VerticalOffset > 500);
+                    Assert.Null(body.RenderTransform);
+                }
+                else
+                {
+                    AtStart(root, results);
+                    Assert.IsType<CompositeTransform>(body.RenderTransform);
+                    await SettledAsync(page);
+                    End(root, results);
+                }
+            }
+            finally { gate.TrySetResult(); await delayed; }
+            Assert.True(Scroll(results).VerticalOffset > 500);
+            Assert.Null(body.RenderTransform);
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AnOlderReadCannotTakeControlAfterARefreshOrWrite(bool write)
+        => WithPageAsync(async (root, page, source) =>
+        {
+            var results = Results(page, true);
+            var load = source.Detail;
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            source.Detail = async (id, token) => { started.TrySetResult(); await gate.Task; return await load(id, token); };
+            var delayed = SubmitAsync(root, page, "灯塔");
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                source.Detail = load;
+                if (write) await page.ChangeEntriesAsync([page.ViewModel.Entries[0]], AnimeTrackingStatus.Completed);
+                else await page.ViewModel.LoadAsync();
+                Assert.Equal(60, page.ViewModel.Entries.Count);
+                await SettledAsync(page);
+                End(root, results);
+            }
+            finally { gate.TrySetResult(); await delayed; }
+            Assert.True(Scroll(results).VerticalOffset > 500);
+            Assert.Null(((Grid)page.FindName("SectionBody")).RenderTransform);
+        });
+
+    [Fact]
+    public Task ANewQueryShowsTheLatestSortingOnlyWhenTheRowsArrive()
+        => WithPageAsync(async (root, page, source) =>
+        {
+            var results = Results(page, true);
+            var body = (Grid)page.FindName("SectionBody");
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            End(root, results);
+            source.Detail = async (id, _) => { await gate.Task; return Item(id) with { Title = $"灯塔 {id}" }; };
+            var search = SubmitAsync(root, page, "灯塔");
+            try
+            {
+                Assert.True(page.ViewModel.IsLoading);
+                ((ComboBox)page.FindName("SortComboBox")).SelectedIndex = 1;
+                Assert.Null(body.RenderTransform);
+            }
+            finally { gate.TrySetResult(); await search; }
+            Assert.Equal(101, page.ViewModel.Entries[0].Anime.ID);
+            AtStart(root, results);
+            Assert.IsType<CompositeTransform>(body.RenderTransform);
+        });
+
+    [Fact]
+    public Task FailedSearchPreservesThePreviousResultAndRetryStartsAtTheFirstMatch()
+        => WithPageAsync(async (root, page, source) =>
+        {
+            var results = Results(page, true);
+            End(root, results);
+            var load = source.Detail;
+            source.Detail = (_, _) => throw new InvalidOperationException("合成读取失败");
+            await SubmitAsync(root, page, "灯塔");
+            Assert.True(page.ViewModel.IsError);
+            Assert.True(Scroll(results).VerticalOffset > 500);
+            Assert.Null(((Grid)page.FindName("SectionBody")).RenderTransform);
+            source.Detail = load;
+            await SubmitAsync(root, page, "灯塔");
+            Assert.False(page.ViewModel.IsError);
+            AtStart(root, results);
+        });
+
+    [Fact]
+    public Task RefreshAndBatchWritesKeepPositionAndReactivationDoesNotReplayMotion()
+        => WithPageAsync(async (root, page, _) =>
+        {
+            await ShowLayoutAsync(root, page, false);
+            var results = Results(page, false);
+            End(root, results);
+            await page.ViewModel.LoadAsync();
+            root.UpdateLayout();
+            Assert.True(Scroll(results).VerticalOffset > 500);
+            await DetachAsync(root, page);
+            await AttachAsync(root, page);
+            await page.PendingActivation;
+            root.UpdateLayout();
+            await WaitForAsync(() => Scroll(results).ScrollableHeight > 500);
+            Assert.Null(((Grid)page.FindName("SectionBody")).RenderTransform);
+            End(root, results);
+            page.SetBatchMode(true);
+            await page.ChangeEntriesAsync(page.ViewModel.Entries.TakeLast(2).ToArray(), AnimeTrackingStatus.Completed);
+            page.SetBatchMode(false);
+            root.UpdateLayout();
+            Assert.Equal(31, page.ViewModel.Entries.Count);
+            Assert.True(Scroll(results).VerticalOffset > 500);
+            Assert.Null(((Grid)page.FindName("SectionBody")).RenderTransform);
+        });
+
+    [Fact]
+    public Task ChangingTheSavedTagStartsAtItsFirstPreviewButReselectingItDoesNot()
+        => WithPageAsync(async (root, page, _) =>
+        {
+            Invoke((Button)page.FindName("TagsNavButton"));
+            await page.PendingRead;
+            await SettledAsync(page);
+            var grid = Assert.IsType<GridView>(page.FindName("TagPreviewGrid"));
+            var tag = page.ViewModel.TagList.Single(t => !t.IsSelected).TagName;
+            Button Choice() => Find<Button>(page, b => Equals(b.Tag, tag) && b.Content is string);
+            End(root, grid);
+            Invoke(Choice());
+            await page.PendingRead;
+            Assert.Equal(tag, page.ViewModel.SelectedTag);
+            await AssertVisibleBodyAsync(page, grid);
+            AtStart(root, grid);
+            await SettledAsync(page);
+            End(root, grid);
+            Invoke(Choice());
+            await page.PendingRead;
+            Assert.True(Scroll(grid).VerticalOffset > 500);
+            Assert.Null(((Grid)page.FindName("SectionBody")).RenderTransform);
+        });
+
+    private static Task WithPageAsync(Func<Grid, ManagementPage, Source, Task> verify, string style = "Paper", bool enabled = true)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = style });
+            await using var theme = new ThemeService(settings, null, () => enabled);
+            await theme.InitializeThemeAsync(root);
+            var tracking = new TrackingService(fixture.Factory);
+            for (int id = 101; id <= 160; id++)
+                await tracking.SetStatusAsync(id, id <= 133 ? AnimeTrackingStatus.Watching : AnimeTrackingStatus.Following);
+            var tags = new SavedTagService(fixture.Factory);
+            await tags.SaveTagAsync("科幻");
+            await tags.SaveTagAsync("旅行");
+            var source = new Source
+            {
+                Detail = (id, _) => Task.FromResult<Anime?>(Item(id) with { Title = $"灯塔 {id}" }),
+                Search = (_, _, _) => Task.FromResult((Enumerable.Range(101, 24).Select(Item).ToList(), 24)),
+            };
+            var page = fixture.Mine(source);
+            page.Width = 1120;
+            page.Height = 715;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                root.UpdateLayout();
+                Assert.Equal(33, page.ViewModel.Entries.Count);
+                await WaitForAsync(() => Scroll(Results(page, true)).ScrollableHeight > 500);
+                await verify(root, page, source);
+            }
+            finally { await DetachAsync(root, page); await page.PendingRead; await page.PendingOperation; }
+        });
+
+    private static Button Section(ManagementPage page, AnimeTrackingStatus status)
+        => Find<Button>(page, b => b.Tag is TrackingStatusSection section && section.Status == status);
+
+    private static ListViewBase Results(ManagementPage page, bool grid)
+        => (ListViewBase)page.FindName(grid ? "MineGrid" : "MineList");
+
+    private static ScrollViewer Scroll(ListViewBase results) => Find<ScrollViewer>(results, _ => true);
+
+    private static Task SettledAsync(ManagementPage page)
+        => WaitForAsync(() => (Grid)page.FindName("SectionBody") is { RenderTransform: null, IsHitTestVisible: true });
+
+    private static async Task ShowLayoutAsync(Grid root, ManagementPage page, bool grid)
+    {
+        if (Results(page, grid).Visibility == Visibility.Visible) return;
+        var button = (FrameworkElement)page.FindName(grid ? "GridLayoutButton" : "ListLayoutButton");
+        Assert.True(button.Focus(FocusState.Keyboard));
+        new DesktopTestMouse(root).Key(VirtualKey.Space);
+        await SettledAsync(page);
+        root.UpdateLayout();
+        Assert.Equal(Visibility.Visible, Results(page, grid).Visibility);
+        await WaitForAsync(() => Scroll(Results(page, grid)).ScrollableHeight > 500);
+    }
+
+    private static Task SubmitAsync(Grid root, ManagementPage page, string query)
+    {
+        var box = (AutoSuggestBox)page.FindName("SearchBox");
+        box.Text = query;
+        Assert.True(Find<TextBox>(box, _ => true).Focus(FocusState.Keyboard));
+        new DesktopTestMouse(root).Key(VirtualKey.Enter);
+        return page.PendingRead;
+    }
+
+    private static void End(Grid root, ListViewBase results)
+    {
+        root.UpdateLayout();
+        var viewer = Scroll(results);
+        viewer.ChangeView(null, viewer.ScrollableHeight, null, true);
+        root.UpdateLayout();
+        Assert.True(viewer.VerticalOffset > 500, $"滚动位置 {viewer.VerticalOffset}/{viewer.ScrollableHeight}");
+    }
+
+    private static void AtStart(Grid root, ListViewBase results)
+    {
+        root.UpdateLayout();
+        Assert.InRange(Scroll(results).VerticalOffset, 0, 1);
+        var first = Assert.IsAssignableFrom<FrameworkElement>(results.ContainerFromIndex(0));
+        Assert.Same(results.Items[0], results.ItemFromContainer(first));
+        Assert.InRange(first.TransformToVisual(results).TransformPoint(default).Y - first.Margin.Top, -1, 1);
+    }
+}

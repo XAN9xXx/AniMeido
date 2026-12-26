@@ -31,6 +31,7 @@ public sealed class DesktopShellNavigationItem : ToggleButton
 
     internal string Caption => _caption.Text;
     internal bool CaptionVisible => _caption.Visibility == Visibility.Visible;
+    internal Border? SelectionMarker => _indicator;
     internal double SelectionIndicatorWidth => _indicator?.Width ?? 0;
     internal bool CaptionFits => _caption.ActualHeight + Padding.Top + Padding.Bottom <= ActualHeight + 0.5;
 

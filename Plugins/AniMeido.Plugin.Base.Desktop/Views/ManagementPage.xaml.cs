@@ -6,11 +6,15 @@ using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using System.ComponentModel;
+using System.Diagnostics;
 
 namespace AniMeido.Plugin.Base.Views;
 
-public sealed partial class ManagementPage : Page, INavigationAware
+public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoadingPage
 {
     private readonly IPluginNavigator _navigator;
     private readonly ILogger<ManagementPage> _logger;
@@ -19,8 +23,10 @@ public sealed partial class ManagementPage : Page, INavigationAware
     private ContentDialog? _dialog;
     private bool _batch;
     private bool _grid = true;
+    private Stopwatch? _listWait;
 
     public ManagementViewModel ViewModel { get; }
+    public DesktopPageLoadSurface LoadSurface { get; }
     internal Task PendingActivation { get; private set; } = Task.CompletedTask;
     internal Task PendingRead { get; private set; } = Task.CompletedTask;
     internal Task PendingOperation => _operations.Pending;
@@ -32,12 +38,26 @@ public sealed partial class ManagementPage : Page, INavigationAware
         _logger = logger;
         ViewModel = new(trackingService, dataSource, savedTagService, searchService, archiveService, logger);
         InitializeComponent();
+        LoadSurface = new(SectionBody);
         foreach (var (key, label) in new[] { (MineSortKey.RecentlyMarked, "最近标记"), (MineSortKey.Title, "标题"), (MineSortKey.Score, "评分") })
             SortComboBox.Items.Add(new ComboBoxItem { Content = label, Tag = key });
         SortComboBox.SelectedIndex = 0;
         SortComboBox.SelectionChanged += (_, _) =>
         {
-            if (SortComboBox.SelectedItem is ComboBoxItem { Tag: MineSortKey sort }) ViewModel.SetSortKey(sort);
+            if (SortComboBox.SelectedItem is not ComboBoxItem { Tag: MineSortKey sort } || sort == ViewModel.SortKey) return;
+            var selected = _batch ? MineList.SelectedItems.Cast<MineEntry>().Select(item => item.Anime.ID).ToHashSet() : null;
+            _holdOnChange = true;
+            ViewModel.SetSortKey(sort);
+            // 读取期间也可以先排序；稍后到达的新结果仍需要自己的交接。
+            _holdOnChange = _showOnLoad;
+            // 重排会清掉 ListView 的选择；按作品恢复，不能把旧行号套到新次序上。
+            if (selected is { Count: > 0 } && MineList.SelectedItems.Count == 0)
+            {
+                foreach (var entry in ViewModel.Entries)
+                    if (selected.Contains(entry.Anime.ID)) MineList.SelectedItems.Add(entry);
+            }
+            if (_visit != null && ViewModel.IsStatusOrSearchView && !ViewModel.IsLoading && ViewModel.Entries.Count > 0)
+                ShowFirstResult();
         };
         Unloaded += OnPageUnloaded;
         UpdateLayoutState();
@@ -56,6 +76,7 @@ public sealed partial class ManagementPage : Page, INavigationAware
         if (_visit is not null) return;
         _visit = new();
         ViewModel.PropertyChanged += OnViewModelChanged;
+        ((INotifyPropertyChanged)ViewModel.Entries).PropertyChanged += OnEntriesPropertyChanged;
         PendingActivation = ActivateAsync(_visit.Token);
     }
 
@@ -63,11 +84,22 @@ public sealed partial class ManagementPage : Page, INavigationAware
     {
         if (_visit is not { } visit) return;
         _visit = null;
+        _beforeRead = null;
+        _showOnLoad = false;
+        _holdOnChange = false;
+        ((INotifyPropertyChanged)ViewModel.Entries).PropertyChanged -= OnEntriesPropertyChanged;
+        _resultsFrame.Stop();
+        if (_listWait != null)
+        {
+            StopWaitingForList();
+            MineGrid.Visibility = Visibility.Collapsed;
+        }
         _dialog?.Hide();
         visit.Cancel();
         visit.Dispose();
         ViewModel.CancelPendingLoads();
         ViewModel.PropertyChanged -= OnViewModelChanged;
+        LoadSurface.Unload();
     }
 
     private async Task ActivateAsync(CancellationToken token)
@@ -75,21 +107,68 @@ public sealed partial class ManagementPage : Page, INavigationAware
         await _operations.DrainAsync();
         if (token.IsCancellationRequested) return;
         await RunSafelyAsync(() => ViewModel.LoadAsync(token), token);
-        if (!token.IsCancellationRequested) UpdateLayoutState();
+        if (token.IsCancellationRequested) return;
+        UpdateLayoutState();
+        LoadSurface.PresentAfterLayout();
     }
 
     private readonly DesktopSectionMotion _sectionMotion = new();
-    private int _readVersion;
+    private readonly DesktopImageHandoff _resultsFrame = new();
+    private bool _holdOnChange;
+    private (MineView View, TrackingStatusSection Section, string? Filter, MineSortKey Sort)? _beforeRead;
+    private bool _showOnLoad;
+    private string? Filter => ViewModel.IsTagsView ? ViewModel.SelectedTag : ViewModel.Query;
 
-    private void Read(Func<Task> read, bool animate = false, bool backward = false)
+    private void Read(Func<Task> read)
     {
         if (_visit is not { } visit) return;
-        int version = ++_readVersion;
-        PendingRead = RunSafelyAsync(async () =>
+        // 选中项比列表先变。连点或失败重试时，从上一次实际呈现的结果判断是否需要换页。
+        _beforeRead ??= (ViewModel.View, ViewModel.SelectedSection, Filter, ViewModel.SortKey);
+        _showOnLoad = true;
+        _holdOnChange = true;
+        PendingRead = RunSafelyAsync(read, visit.Token);
+    }
+
+    private void OnEntriesPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        // ObservableCollection 先通知索引器，再发 CollectionChanged；此时旧行还没有被列表回收。
+        if (!_holdOnChange || args.PropertyName != "Item[]") return;
+        _holdOnChange = false;
+        if (_listWait == null && ViewModel.IsStatusOrSearchView)
+            _resultsFrame.Hold(_grid && !_batch ? MineGrid : MineList);
+    }
+
+    private void OnResultsLoaded()
+    {
+        // 只有最新一轮读取会结束 IsLoading。旧请求可能晚于刷新或批量写入返回，不能再抢回滚动位置。
+        var requested = _showOnLoad;
+        _showOnLoad = false;
+        _holdOnChange = false;
+        if (ViewModel.Entries.Count == 0) _resultsFrame.Stop();
+        if (_beforeRead is not { } previous || ViewModel.IsError) return;
+        _beforeRead = null;
+        if (!requested || (previous.View == ViewModel.View && previous.Section == ViewModel.SelectedSection
+            && previous.Sort == ViewModel.SortKey && string.Equals(previous.Filter, Filter, StringComparison.OrdinalIgnoreCase))) return;
+        var backward = ViewModel.View == MineView.Status && (previous.View != MineView.Status
+            || ViewModel.StatusSections.IndexOf(ViewModel.SelectedSection) < ViewModel.StatusSections.IndexOf(previous.Section));
+        ShowFirstResult(backward);
+    }
+
+    private void ShowFirstResult(bool backward = false)
+    {
+        if (ViewModel.IsTagsView)
+            DesktopListViewport.ScrollToStart(TagPreviewGrid);
+        else
         {
-            await read();
-            if (animate && version == _readVersion && _visit == visit) _sectionMotion.Play(SectionBody, backward);
-        }, visit.Token);
+            // 网格和列表共享数据，但各自保留滚动位置。只在更换结果时同步起点。
+            DesktopListViewport.ScrollToStart(MineGrid);
+            DesktopListViewport.ScrollToStart(MineList);
+            // 整组替换时，旧行可能已回收，新行和交接层都还没有尺寸。入场前只补排当前视图。
+            ListViewBase visible = MineGrid.Visibility == Visibility.Visible ? MineGrid : MineList;
+            if (visible.Items.Count > 0 && visible.ContainerFromIndex(0) is not FrameworkElement { IsLoaded: true, ActualHeight: > 0 })
+                visible.UpdateLayout();
+        }
+        _sectionMotion.Play(SectionBody, backward);
     }
 
     private Task Write(Func<Task> write)
@@ -116,7 +195,9 @@ public sealed partial class ManagementPage : Page, INavigationAware
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(ManagementViewModel.View))
+        if (args.PropertyName == nameof(ManagementViewModel.IsLoading) && !ViewModel.IsLoading)
+            OnResultsLoaded();
+        else if (args.PropertyName == nameof(ManagementViewModel.View))
         {
             if (ViewModel.IsTagsView) SetBatchMode(false);
             UpdateLayoutState();
@@ -127,25 +208,35 @@ public sealed partial class ManagementPage : Page, INavigationAware
     {
         if (sender is not FrameworkElement { Tag: TrackingStatusSection section }) return;
         SearchBox.Text = "";
-        Read(() => ViewModel.SelectSectionAsync(section), ViewModel.View != MineView.Status || section != ViewModel.SelectedSection,
-            ViewModel.View != MineView.Status || ViewModel.StatusSections.IndexOf(section) < ViewModel.StatusSections.IndexOf(ViewModel.SelectedSection));
+        Read(() => ViewModel.SelectSectionAsync(section));
     }
-    private void OnTagsNavClick(object sender, RoutedEventArgs args) { SearchBox.Text = ""; Read(ViewModel.ShowTagsAsync, !ViewModel.IsTagsView); }
+    private void OnTagsNavClick(object sender, RoutedEventArgs args) { SearchBox.Text = ""; Read(ViewModel.ShowTagsAsync); }
     private void OnHiddenToggleClick(object sender, RoutedEventArgs args) => ViewModel.IsHiddenExpanded = !ViewModel.IsHiddenExpanded;
     private void OnSearchQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        if (string.IsNullOrWhiteSpace(sender.Text)) Read(ViewModel.ClearSearchAsync, ViewModel.View == MineView.Search, backward: true);
-        else Read(() => ViewModel.SearchAsync(sender.Text.Trim()), ViewModel.View != MineView.Search);
+        if (string.IsNullOrWhiteSpace(sender.Text)) ClearSearch();
+        else Read(() => ViewModel.SearchAsync(sender.Text.Trim()));
     }
     private void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
-        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput && string.IsNullOrWhiteSpace(sender.Text)) Read(ViewModel.ClearSearchAsync, ViewModel.View == MineView.Search, backward: true);
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput && string.IsNullOrWhiteSpace(sender.Text)) ClearSearch();
+    }
+    private void ClearSearch()
+    {
+        if (ViewModel.View == MineView.Search) Read(ViewModel.ClearSearchAsync);
     }
     private void OnErrorInfoBarClosed(InfoBar sender, InfoBarClosedEventArgs args) => ViewModel.IsError = false;
     public static Visibility EmptyVisibility(bool empty, bool loading, bool list) => empty && !loading && list ? Visibility.Visible : Visibility.Collapsed;
     public static Visibility NoTagsVisibility(bool hasTags) => hasTags ? Visibility.Collapsed : Visibility.Visible;
 
-    private void OnLayoutClick(object sender, RoutedEventArgs args) { _grid = ReferenceEquals(sender, GridLayoutButton); UpdateLayoutState(); }
+    private void OnLayoutClick(object sender, RoutedEventArgs args)
+    {
+        var previous = MineGrid.Visibility == Visibility.Visible;
+        _grid = ReferenceEquals(sender, GridLayoutButton);
+        UpdateLayoutState();
+        if (previous != _grid && !_batch && _listWait == null) _sectionMotion.Play(SectionBody, backward: !_grid);
+    }
+
     private void OnBatchClick(object sender, RoutedEventArgs args) => SetBatchMode(BatchButton.IsChecked == true);
     internal void SetBatchMode(bool enabled)
     {
@@ -159,15 +250,74 @@ public sealed partial class ManagementPage : Page, INavigationAware
     {
         var list = ViewModel.IsStatusOrSearchView;
         var grid = list && _grid && !_batch;
-        MineGrid.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
+        ListViewBase incoming = grid ? MineGrid : MineList;
+        var batchBar = list && _batch ? Visibility.Visible : Visibility.Collapsed;
+        if (!list || incoming.Visibility == Visibility.Collapsed || batchBar != BatchBar.Visibility)
+            _resultsFrame.Stop();
+        var switching = IsLoaded && list && incoming.Items.Count > 0 && incoming.Visibility == Visibility.Collapsed
+            && (grid ? MineList.Visibility : MineGrid.Visibility) == Visibility.Visible;
+
+        if (_listWait != null && (grid || !list)) StopWaitingForList();
+        if (switching && !grid && !ListReady())
+        {
+            // 首次排版后，行内 Image 还未 Loaded，磁盘封面也未解码。保留网格直到列表能接手。
+            _listWait = new();
+            MineList.Opacity = 0;
+            SectionBody.IsHitTestVisible = false;
+            SectionBody.GettingFocus += OnWaitingForListFocus;
+            CompositionTarget.Rendering += OnFirstListFrame;
+        }
+        MineGrid.Visibility = grid || _listWait != null ? Visibility.Visible : Visibility.Collapsed;
         MineList.Visibility = list && !grid ? Visibility.Visible : Visibility.Collapsed;
         GridLayoutButton.IsChecked = _grid;
         ListLayoutButton.IsChecked = !_grid;
         GridLayoutButton.IsEnabled = !_batch;
-        BatchBar.Visibility = list && _batch ? Visibility.Visible : Visibility.Collapsed;
+        BatchBar.Visibility = batchBar;
         MineList.IsItemClickEnabled = !_batch;
         MineList.SelectionMode = _batch ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
         UpdateBatchCount();
+        // 已经生成过的行仍须在折叠后重新排版，保留各自原有的滚动位置。
+        if (switching && _listWait == null) incoming.UpdateLayout();
+    }
+
+    private static void OnWaitingForListFocus(UIElement sender, GettingFocusEventArgs args) => args.TryCancel();
+
+    private bool ListReady()
+    {
+        if (MineList.Items.Count == 0) return true;
+        if (MineList.ItemsPanelRoot is not { } panel) return false;
+        var hasRow = false;
+        foreach (var child in panel.Children)
+        {
+            if (child is not ListViewItem { ActualHeight: > 0, ContentTemplateRoot: FrameworkElement row } item) continue;
+            var y = item.TransformToVisual(MineList).TransformPoint(default).Y;
+            if (y >= MineList.ActualHeight || y + item.ActualHeight <= 0) continue;
+            if (!item.IsLoaded || row.FindName("RowCover") is not Image { IsLoaded: true } cover) return false;
+            if (cover.Source is BitmapImage { UriSource: { IsFile: true } uri } bitmap
+                && uri != ImageCacheHelper.PlaceholderUri && (bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0)) return false;
+            hasRow = true;
+        }
+        return hasRow;
+    }
+
+    private void OnFirstListFrame(object? sender, object args)
+    {
+        if (_listWait == null) return;
+        // 只从首个渲染帧计时，不让冷开模板吃掉解码预算；慢盘或坏图也不能阻塞列表。
+        _listWait.Start();
+        if (_listWait.ElapsedMilliseconds < 150 && !ListReady()) return;
+        StopWaitingForList();
+        MineGrid.Visibility = Visibility.Collapsed;
+        if (!_batch) _sectionMotion.Play(SectionBody, backward: true);
+    }
+
+    private void StopWaitingForList()
+    {
+        _listWait = null;
+        CompositionTarget.Rendering -= OnFirstListFrame;
+        MineList.ClearValue(OpacityProperty);
+        SectionBody.IsHitTestVisible = true;
+        SectionBody.GettingFocus -= OnWaitingForListFocus;
     }
     private void OnMineSelectionChanged(object sender, SelectionChangedEventArgs args) => UpdateBatchCount();
     private void UpdateBatchCount()
@@ -240,7 +390,7 @@ public sealed partial class ManagementPage : Page, INavigationAware
     }
     private void OnSelectTagClick(object sender, RoutedEventArgs args)
     {
-        if (sender is FrameworkElement { Tag: string tag }) Read(() => ViewModel.SelectTagAsync(tag));
+        if (sender is FrameworkElement { Tag: string tag } && tag != ViewModel.SelectedTag) Read(() => ViewModel.SelectTagAsync(tag));
     }
     private void OnRemoveTagClick(object sender, RoutedEventArgs args)
     {

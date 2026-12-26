@@ -20,7 +20,8 @@ public sealed partial class ArchivePage
             args.NewSize.Width - DesktopArchiveRoot.Padding.Left - DesktopArchiveRoot.Padding.Right);
         ApplyDesktopArchiveSupplementalLayout();
         ApplyDesktopScreenshotLayout();
-        var stacked = args.NewSize.Width < 1000;
+        // 留出列表、栏间距和能并排摆下两张截图及时间线操作的正文。
+        var stacked = _desktopArchiveContentWidth < 268 + 22 + 440;
         if (_desktopArchiveStacked == stacked) return;
         _desktopArchiveStacked = stacked;
         ArchivesPanel.RowSpacing = stacked ? 16 : 0;

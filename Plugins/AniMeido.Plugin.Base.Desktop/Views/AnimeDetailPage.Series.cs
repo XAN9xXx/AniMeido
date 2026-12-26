@@ -27,7 +27,6 @@ public sealed partial class AnimeDetailPage
         _seriesLoad = null;
         _series = [];
         _seriesFailed = false;
-        _seriesExpanded = true;
     }
 
     private void StartSeries(int id)

@@ -6,6 +6,7 @@ using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -18,6 +19,93 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopPaperCardNavigationTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task LongHeadingStaysInsideTheSheetAndClearOfTheMovingPoster(bool back, bool stacked)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            var body = new Border();
+            var layer = new Canvas();
+            var panel = new Grid { Width = 900, Height = 600, Children = { body, layer } };
+            root.Children.Add(panel);
+            var motion = new PaperCardMotion(layer, body);
+            var card = new PaperCardPose(new(340, 210, 170, 310), new(340, 210, 170, 255), new(340, 473, 170, 43), 14);
+            var page = stacked
+                ? new PaperCardPose(new(0, 0, 620, 600), new(238, 28, 144, 210), new(28, 262, 564, 76), 28)
+                : new PaperCardPose(new(0, 0, 900, 600), new(652, 28, 220, 330), new(28, 28, 584, 76), 28);
+            var trip = new PaperCardTrip(42, "从两行海报标题变成详情大标题时也不应穿过封面", null, card) { Detail = page };
+            try
+            {
+                var from = back ? page : card;
+                motion.Hold(trip, from, suspendInput: !back);
+                panel.UpdateLayout();
+                bool done = false, sawHeading = false;
+                motion.Play(from, back ? card : page, back ? null : () => done = true);
+                var sheet = (Border)layer.Children[0];
+                var poster = (Border)layer.Children[1];
+                var heading = (TextBlock)layer.Children[2];
+                panel.UpdateLayout();
+                await UnoVisualEvidence.WaitForAsync(() =>
+                {
+                    if (!motion.Active) return true;
+                    if (heading.Opacity > .01)
+                    {
+                        var paper = PaperCardPose.Bounds(sheet, layer);
+                        var image = PaperCardPose.Bounds(poster, layer);
+                        var text = PaperCardPose.Bounds(heading, layer);
+                        Assert.True(text.Left >= paper.Left - 1 && text.Right <= paper.Right + 1
+                            && text.Top >= paper.Top - 1 && text.Bottom <= paper.Bottom + 1, $"标题 {text} 超出纸面 {paper}");
+                        Assert.True(text.Right <= image.Left + 1 || text.Bottom <= image.Top + 1
+                            || text.Left >= image.Right - 1 || text.Top >= image.Bottom - 1, $"标题 {text} 穿过封面 {image}");
+                        sawHeading |= heading.Opacity > .6;
+                    }
+                    return done;
+                });
+                Assert.True(sawHeading);
+            }
+            finally { motion.Stop(); root.Children.Remove(panel); }
+        });
+
+    [Fact]
+    public Task FractionalLayoutNoiseCannotKeepAHeldCardAtTheDestination()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            var body = new Border();
+            var layer = new Canvas();
+            var panel = new Grid { Width = 600, Height = 480, Children = { body, layer } };
+            root.Children.Add(panel);
+            var motion = new PaperCardMotion(layer, body);
+            var card = new PaperCardPose(new(20, 20, 160, 290), new(20, 20, 160, 240), new(20, 268, 160, 20), 14);
+            var page = new PaperCardPose(new(0, 0, 600, 480), new(420, 24, 144, 210), new(24, 24, 360, 36), 28);
+            var rounded = page with { Cover = new(420.01, 24, 144, 210) };
+            var frames = 0;
+            var settled = new System.Diagnostics.Stopwatch();
+            bool done = false;
+            void NextFrame(object? sender, object args)
+            {
+                if (done) return;
+                motion.FollowDetail(++frames % 2 == 0 ? page : rounded);
+                if (layer.Children[0].RenderTransform is CompositeTransform { ScaleX: >= .9999 }) settled.Start();
+            }
+            try
+            {
+                motion.Hold(new PaperCardTrip(1, "作品", null, card), card, suspendInput: true);
+                motion.Play(card, page, () => done = true);
+                CompositionTarget.Rendering += NextFrame;
+                await UnoVisualEvidence.WaitForAsync(() => done || settled.ElapsedMilliseconds > 200);
+                Assert.True(done, $"纸面到位 {settled.ElapsedMilliseconds} ms 后仍未交接，帧数 {frames}");
+            }
+            finally
+            {
+                CompositionTarget.Rendering -= NextFrame;
+                motion.Stop();
+                root.Children.Remove(panel);
+            }
+        });
+
     [Fact]
     public Task MatchingPixelsDoNotLightenDuringPaperHandoff()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -55,8 +143,10 @@ public sealed class DesktopPaperCardNavigationTests
             }
         });
 
-    [Fact]
-    public Task OpeningTitleFollowsTheDetailHeadingWhenTheCoverFinishesLayout()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task OpeningTitleFollowsTheDetailHeadingWhenTheCoverFinishesLayout(bool late)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
@@ -80,17 +170,28 @@ public sealed class DesktopPaperCardNavigationTests
                 await UnoVisualEvidence.WaitForAsync(() => layer.Children.LastOrDefault()?.RenderTransform is CompositeTransform);
                 var moving = (TextBlock)layer.Children.Last();
                 var heading = (TextBlock)page.FindName("DetailTitle");
-                var first = PaperCardPose.Bounds(heading, layer);
+                var body = (ScrollViewer)page.FindName("ContentScrollViewer");
+                // 晚到的图片解码时，正文自身也在缩放。终点取未缩放的排版位置。
+                Point HeadingPosition()
+                {
+                    var bounds = PaperCardPose.Bounds(heading, body);
+                    var slot = LayoutInformation.GetLayoutSlot(body);
+                    return new(bounds.X + slot.X, bounds.Y + slot.Y);
+                }
+                if (late) await UnoVisualEvidence.WaitForAsync(() => moving.Opacity is > .4 and < 1);
+                var first = HeadingPosition();
+                var previous = PaperCardPose.Bounds(moving, layer);
                 cover.Height = 192;
                 root.UpdateLayout();
-                var final = PaperCardPose.Bounds(heading, layer);
+                var final = HeadingPosition();
                 Assert.True(final.Y > first.Y + 100);
                 Assert.Equal(final.Y, Canvas.GetTop(moving), 1);
                 Assert.Equal(final.X, Canvas.GetLeft(moving), 1);
-                var body = (ScrollViewer)page.FindName("ContentScrollViewer");
+                if (late) Assert.Equal(previous.Y, PaperCardPose.Bounds(moving, layer).Y, 1);
                 await UnoVisualEvidence.WaitForAsync(() => layer.Opacity is > 0 and < 1);
                 Assert.Equal(1, body.Opacity);
                 var atHandoff = PaperCardPose.Bounds(moving, layer);
+                Assert.Equal(PaperCardPose.Bounds(heading, layer).Y, atHandoff.Y, 1);
                 Assert.Equal(final.X, atHandoff.X, 1);
                 Assert.Equal(final.Y, atHandoff.Y, 1);
                 await load;
