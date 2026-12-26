@@ -93,6 +93,10 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
     [InlineData(7)]
     [InlineData(9)]
     [InlineData(10)]
+    [InlineData(13)]
+    [InlineData(14)]
+    [InlineData(15)]
+    [InlineData(16)]
     public async Task OldAlgorithmRoundCannotContinueEvenWhenPassedDirectly(int schema)
     {
         await using var provider = RecommendationTestServices.CreateCandidates();
@@ -169,6 +173,39 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Refresh_RebuildsReasonsInsteadOfRestoringAnExcludedSeed()
+    {
+        await using var provider = Provider(new Source { Count = 1 });
+        await using var service = RecommendationTestServices.CreateService(_database.Factory, provider);
+        await service.Preferences.SetWorkAsync(21, new(WorkAttitude.Like));
+        var first = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+        Assert.Contains("作品21", Assert.Single(first.Snapshot.Items).PrimaryReason);
+
+        await service.Preferences.SetWorkAsync(21, new(WorkAttitude.Like, true));
+        var refreshed = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync(preferNewBatch: true));
+
+        Assert.Empty(refreshed.Profile);
+        Assert.False(refreshed.Snapshot.IsPersonalized);
+        Assert.DoesNotContain("作品21", Assert.Single(refreshed.Snapshot.Items).PrimaryReason);
+        Assert.Null(refreshed.Snapshot.RoundProfile);
+    }
+
+    [Fact]
+    public async Task AWorkWithAnAttitudeButNoRatingLeavesDiscoveryWhileOptOutAloneDoesNotHideIt()
+    {
+        await using var provider = Provider(new Source { Count = 2 });
+        await using var service = RecommendationTestServices.CreateService(_database.Factory, provider);
+        var first = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+        Assert.Equal(2, first.Snapshot.Items.Count);
+        await service.Preferences.SetWorkAsync(1, new(WorkAttitude.Neutral));
+        await service.Preferences.SetWorkAsync(2, new(ExcludeFromLearning: true));
+        var filtered = await service.FilterRatedItemsAsync(first.Snapshot);
+        Assert.Equal(2, Assert.Single(filtered.Items).Anime.ID);
+        var refreshed = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+        Assert.Equal(2, Assert.Single(refreshed.Snapshot.Items).Anime.ID);
+    }
+
+    [Fact]
     public async Task ReadingCacheAndReusingPreviousBatchBothFilterNewRatings()
     {
         await using var provider = Provider(new Source { Count = 1 });
@@ -180,6 +217,33 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
         Assert.Empty(cached.Items);
         var refreshed = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync(preferNewBatch: true));
         Assert.Empty(refreshed.Snapshot.Items);
+    }
+
+    [Theory]
+    [InlineData("habit")]
+    [InlineData("opt-out")]
+    [InlineData("blocked")]
+    public async Task RefreshCannotPublishOldLearningChoicesAfterAnEditDuringEnrichment(string change)
+    {
+        var source = new Source { Count = 1, PauseFirstTag = true };
+        await using var provider = Provider(source);
+        await using var service = RecommendationTestServices.CreateService(_database.Factory, provider);
+        await service.Preferences.SetWorkAsync(21, new(WorkAttitude.Like));
+        var refresh = service.RefreshAsync();
+        try
+        {
+            await source.TagStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var elsewhere = new PreferenceService(_database.Factory);
+            if (change == "blocked") await new TrackingService(_database.Factory).SetStatusAsync(21, AnimeTrackingStatus.Blocked);
+            else if (change == "habit") await elsewhere.SetHabitsAsync(new(CompletionHabit.Ignore));
+            else await elsewhere.SetWorkAsync(21, new(WorkAttitude.Like, true));
+        }
+        finally { source.ReleaseTag.TrySetResult(); }
+
+        Assert.Null(await refresh);
+        Assert.Null(await service.GetCachedSnapshotAsync(true));
+        var next = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+        Assert.Equal(change == "habit", next.Profile.Count > 0);
     }
 
     [Theory]

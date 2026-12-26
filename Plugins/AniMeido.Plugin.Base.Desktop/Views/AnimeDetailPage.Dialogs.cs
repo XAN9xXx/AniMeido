@@ -1,5 +1,7 @@
 ﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
+using AniMeido.Plugin.Base.Services;
+using AniMeido.Shared;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -8,12 +10,49 @@ namespace AniMeido.Plugin.Base.Views;
 
 public sealed partial class AnimeDetailPage
 {
+    private bool _editingPreference;
+
+    private void OnWorkPreferenceClick(object sender, RoutedEventArgs args)
+    {
+        if (_visit is null || _editor.IsEditing || _editingPreference || _dialog is not null
+            || ViewModel.AnimeDetail is not { } anime || anime.ID != _currentAnimeId) return;
+        var version = _navigationVersion;
+        _editingPreference = true;
+        WorkPreferenceButton.IsEnabled = PersonalArchiveButton.IsEnabled = false;
+        _ = Write(async token =>
+        {
+            bool IsCurrent() => !token.IsCancellationRequested && IsCurrentNavigation(version, anime.ID);
+            try
+            {
+                var current = await _archive.Preferences.GetWorkAsync(anime.ID, token);
+                if (!IsCurrent() || _dialog is not null || XamlRoot is not { } root) return;
+                var dialog = new WorkPreferenceDialog(root, anime.Title, current)
+                {
+                    Style = (Style)Application.Current.Resources[typeof(ContentDialog)],
+                };
+                _dialog = dialog;
+                try
+                {
+                    if (await dialog.ShowAsync() != ContentDialogResult.Primary || !IsCurrent()) return;
+                    await _archive.Preferences.SetWorkAsync(anime.ID, dialog.Value);
+                    if (IsCurrent()) DesktopFeedback.TryShow("作品偏好已保存，刷新推荐后生效。", error: false);
+                }
+                finally { if (ReferenceEquals(_dialog, dialog)) _dialog = null; }
+            }
+            finally
+            {
+                _editingPreference = false;
+                if (IsCurrent()) UpdateState();
+            }
+        });
+    }
+
     private void OnPersonalArchiveClick(object sender, RoutedEventArgs args)
     {
-        if (_visit is null || _editor.IsEditing || ViewModel.AnimeDetail is not { } anime) return;
+        if (_visit is null || _editor.IsEditing || _editingPreference || ViewModel.AnimeDetail is not { } anime) return;
         var id = _currentAnimeId;
         var version = _navigationVersion;
-        PersonalArchiveButton.IsEnabled = false;
+        WorkPreferenceButton.IsEnabled = PersonalArchiveButton.IsEnabled = false;
         _ = Write(async token =>
         {
             bool IsCurrent() => !token.IsCancellationRequested && IsCurrentNavigation(version, id);

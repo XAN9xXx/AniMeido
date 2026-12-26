@@ -251,6 +251,33 @@ public sealed class DesktopTodayRecommendationPageTests
         });
 
     [Fact]
+    public Task PreviewRendersTheNamedPrequelAndClearsItForTheNextWork()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var source = fixture.CreateRatingSource(new HttpClient(new PreviewRelationHandler())
+                { BaseAddress = new Uri("https://api.animeido.com:38443") });
+            var page = fixture.Recommendation(source, State(2));
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.PendingTags;
+                var expected = page.ViewModel.Items[0].Metadata + " · 前作《起点》";
+                var metadata = Find<TextBlock>(page, text => text.Text == expected);
+                Assert.Equal(TextWrapping.Wrap, metadata.TextWrapping);
+
+                page.ViewModel.SelectedItem = page.ViewModel.Items[1];
+                await page.PendingTags;
+                Assert.Equal(page.ViewModel.Items[1].Metadata, metadata.Text);
+                page.ViewModel.SelectedItem = page.ViewModel.Items[0];
+                await page.PendingTags;
+                Assert.Equal(expected, metadata.Text);
+            }
+            finally { await DetachAsync(root, page); await page.PendingTags; await page.PendingPrefetch; }
+        });
+
+    [Fact]
     public Task LateTagsForTheOldSelectionDoNotReplaceTheNewSelection()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
@@ -727,7 +754,7 @@ public sealed class DesktopTodayRecommendationPageTests
                 new Playback(), NullLogger<TodayPage>.Instance);
         }
 
-        internal RecommendationPage Recommendation(Source source, RecommendationBrowseState state, ILogger<RecommendationPage>? logger = null)
+        internal RecommendationPage Recommendation(IAnimeDataSource source, RecommendationBrowseState state, ILogger<RecommendationPage>? logger = null)
         {
             var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
             RecommendationCache = new CacheService(Factory);
@@ -845,6 +872,22 @@ public sealed class DesktopTodayRecommendationPageTests
     private sealed class WindowActivation : AniMeido.Contracts.Desktop.IAppWindowActivationService
     {
         public void ActivateMainWindow() { }
+    }
+
+    private sealed class PreviewRelationHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var json = request.RequestUri!.AbsolutePath switch
+            {
+                "/v1/works/1" => """{"data":{"id":1,"relatedWorks":[{"id":9,"relation":"prequel","title":"起点"}]}}""",
+                "/v1/works/2" => """{"data":{"id":2}}""",
+                _ => """{"items":[]}""",
+            };
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) };
+            response.Headers.Add("X-Data-Version", "20261112.1");
+            return Task.FromResult(response);
+        }
     }
 
     private sealed class RatingHandler : HttpMessageHandler

@@ -28,6 +28,7 @@ public enum RecommendationEvidenceSource
     Browsing,
     CatchUpPlan,
     EpisodeProgress,
+    ExplicitAttitude,
 }
 
 internal sealed record RecommendationSignal(
@@ -58,6 +59,9 @@ public sealed record RecommendationFeature(
     string Key,
     string DisplayName)
 {
+    // 仍允许主动挑选国家、形式、改编来源，但不把这些属性当作题材相似度。
+    internal bool IsAttribute { get; init; }
+
     public string KindText => Kind switch
     {
         RecommendationFeatureKind.Tag => "标签",
@@ -70,7 +74,26 @@ public sealed record RecommendationEvidence(
     int AnimeId,
     string Title,
     double Contribution,
-    RecommendationEvidenceSource Source = RecommendationEvidenceSource.Unknown);
+    RecommendationEvidenceSource Source = RecommendationEvidenceSource.Unknown)
+{
+    internal string Action => Source switch
+    {
+        RecommendationEvidenceSource.Completed => "看完",
+        RecommendationEvidenceSource.Watching => "在追",
+        RecommendationEvidenceSource.Following => "关注",
+        RecommendationEvidenceSource.PlanToWatch => "计划观看",
+        RecommendationEvidenceSource.PersonalRating => "评过分",
+        RecommendationEvidenceSource.ExplicitAttitude => Contribution > 0 ? "喜欢" : "不喜欢",
+        RecommendationEvidenceSource.Browsing => "浏览过",
+        RecommendationEvidenceSource.CatchUpPlan => "列入补番计划",
+        RecommendationEvidenceSource.EpisodeProgress => "看过几集",
+        _ => "记录过",
+    };
+
+    internal string Example => Source == RecommendationEvidenceSource.PersonalRating
+        ? $"《{Title}》（评分{(Contribution > 0 ? "加分" : "减分")}）"
+        : $"{Action}《{Title}》";
+}
 
 public sealed record RecommendationFeatureProfile(
     RecommendationFeature Feature,
@@ -79,6 +102,10 @@ public sealed record RecommendationFeatureProfile(
     IReadOnlyList<RecommendationEvidence> Evidence,
     bool IsSavedTag = false)
 {
+    // 仅用于分配有限的检索入口。正向评分贡献已经按系列、同类特征数分摊。
+    [System.Text.Json.Serialization.JsonInclude]
+    internal double RatingSupport { get; init; }
+
     public double EffectiveScore => Adjustment switch
     {
         RecommendationAdjustment.Like => Math.Max(0, InferredScore) + 6,
@@ -88,21 +115,29 @@ public sealed record RecommendationFeatureProfile(
 
     public bool IsActiveForRecommendation => EffectiveScore > 0.25;
 
+    // 正反题材票抵消时，单个标签不是偏好；仍可用它找齐候选，再核对组合。
+    internal bool HasPositiveExample => Feature.Kind == RecommendationFeatureKind.Tag
+        && Adjustment != RecommendationAdjustment.Reduce
+        && Evidence.Any(e => e.Source == RecommendationEvidenceSource.ExplicitAttitude && e.Contribution > 0);
+
     public string DirectionText => Adjustment switch
     {
         RecommendationAdjustment.Like => "喜欢 · 手动",
         RecommendationAdjustment.Reduce => "减少 · 手动",
         _ when IsSavedTag && EffectiveScore > 0 => "收藏的标签",
+        _ when Math.Abs(EffectiveScore) <= 0.25 && Evidence.Any(e => e.Contribution > 0)
+            && Evidence.Any(e => e.Contribution < 0) => "感受不一",
         _ when EffectiveScore > 0.25 => "推测感兴趣",
         _ when EffectiveScore < -0.25 => "减少 · 自动",
         _ => "无偏好",
     };
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public string EvidenceText => IsSavedTag && Evidence.Count == 0
         ? "你收藏了这个标签"
         : Evidence.Count == 0
         ? "你手动设置的"
-        : $"展示 {Evidence.Select(item => item.AnimeId).Distinct().Count()} 部参考作品";
+        : string.Join(" · ", Evidence.Select(item => item.Example));
 }
 
 public sealed record RecommendationReason(
@@ -131,6 +166,10 @@ public sealed record RecommendationItem(
         : AgeText;
 }
 
+/// <summary>本轮纳入统计的作品数，不把评分和习惯折算成用户的表态。</summary>
+public sealed record RecommendationOverview(
+    int Completed, int Liked, int Neutral, int Disliked, int Labels, int WithContent, bool UsesCombinations);
+
 public sealed record RecommendationSnapshot(
     int SchemaVersion,
     DateTimeOffset GeneratedAt,
@@ -139,7 +178,45 @@ public sealed record RecommendationSnapshot(
     IReadOnlyList<RecommendationFeatureProfile>? RoundProfile = null,
     bool HasMore = false)
 {
-    public const int CurrentSchemaVersion = 13;
+    public const int CurrentSchemaVersion = 17;
+    public RecommendationOverview? Overview { get; init; }
+
+    // 仅本机推荐缓存续页用。不包含作品或系列 ID、原始评分、个人设置和浏览时间。
+    [System.Text.Json.Serialization.JsonInclude]
+    internal TasteBasis? RoundTaste { get; init; }
+}
+
+// 每个系列内相同题材集合合成一项。三态贡献、发现用的净票和近期兴趣分别计算。
+internal sealed record TastePoint(string[] Tags, double Positive, double Neutral, double Negative,
+    double Support, double Signed, double Inferred, double Recent);
+
+internal sealed record TasteBasis(TastePoint[][] Groups, double Hint, Dictionary<string, double>? RatingEffects = null,
+    Dictionary<int, double>? PremiereEffects = null)
+{
+    // 换一批时核对完整判断依据。看过同一部作品后自然流逝的时间不是一次偏好修改。
+    internal static bool SameSignals(TasteBasis? a, TasteBasis? b)
+    {
+        if (a is null || b is null) return a == b;
+        if (a.Hint != b.Hint || a.Groups.Length != b.Groups.Length) return false;
+        static bool Same<TKey>(Dictionary<TKey, double>? x, Dictionary<TKey, double>? y) where TKey : notnull =>
+            x is null || y is null ? x == y :
+            x.Count == y.Count && x.All(p => y.TryGetValue(p.Key, out var value) && p.Value == value);
+        if (!Same(a.RatingEffects, b.RatingEffects) || !Same(a.PremiereEffects, b.PremiereEffects)) return false;
+        for (int i = 0; i < a.Groups.Length; i++)
+        {
+            if (a.Groups[i].Length != b.Groups[i].Length) return false;
+            for (int j = 0; j < a.Groups[i].Length; j++)
+            {
+                var x = a.Groups[i][j];
+                var y = b.Groups[i][j];
+                if (x.Positive != y.Positive || x.Neutral != y.Neutral || x.Negative != y.Negative
+                    || x.Signed != y.Signed || x.Support != y.Support || x.Inferred != y.Inferred
+                    || (x.Recent > 0) != (y.Recent > 0) || !x.Tags.AsSpan().SequenceEqual(y.Tags))
+                    return false;
+            }
+        }
+        return true;
+    }
 }
 
 public sealed record RecommendationGeneration(
@@ -156,11 +233,21 @@ internal sealed record RecommendationSeed(
     double Weight,
     IReadOnlyList<RecommendationSignal>? Signals = null);
 
+internal sealed record RecommendationReference(int AnimeId, string Title,
+    IReadOnlyList<RecommendationFeature> Features, IReadOnlyList<int> RelatedIds, double? PublicScore = null,
+    int? PremiereYear = null);
+
+internal sealed record RecommendationPreview(IReadOnlyList<RecommendationFeature> Tags, IReadOnlyList<string> Prequels);
+
 internal sealed record RecommendationCandidate(
     Anime Anime,
     IReadOnlyList<RecommendationFeature> Features,
     DateOnly? PartialDateEnd = null)
 {
+    internal bool IsDiscovery { get; init; }
+    internal long RatingCount { get; init; }
+    internal int[] PrequelIds { get; init; } = [];
+
     internal static bool IsRecentSince(Anime anime, DateOnly boundary, DateOnly? partialDateEnd = null)
     {
         if ((anime.AirDate ?? partialDateEnd) is { } date) return date >= boundary;

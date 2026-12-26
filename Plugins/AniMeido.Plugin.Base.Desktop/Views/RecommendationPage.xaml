@@ -158,11 +158,13 @@
                                                 Background="{ThemeResource DesktopCardBrush}">
                                             <Image x:Name="PreviewCover" Stretch="Uniform" Unloaded="OnCoverUnloaded"/>
                                         </Border>
-                                        <StackPanel x:Name="SelectedPreviewContent" Grid.Column="0" VerticalAlignment="Top" Spacing="16">
+                                    <StackPanel x:Name="PreviewDetails" Grid.Column="0" VerticalAlignment="Top" Spacing="16">
+                                        <StackPanel x:Name="SelectedPreviewContent" Spacing="16">
                                             <TextBlock Text="{Binding Anime.Title}" Style="{StaticResource AniMeidoPageTitleStyle}" FontSize="28" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                            <TextBlock Text="{Binding Metadata}" TextWrapping="Wrap" Style="{StaticResource DesktopDataTextStyle}"
+                                            <TextBlock Text="{x:Bind ViewModel.PreviewMetadata, Mode=OneWay}" TextWrapping="Wrap" Style="{StaticResource DesktopDataTextStyle}"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                             <TextBlock Text="{Binding Anime.Description}" Style="{StaticResource DesktopReadingTextStyle}" MaxLines="5" TextTrimming="CharacterEllipsis" MaxWidth="720" HorizontalAlignment="Left"/>
+                                        </StackPanel>
                                     <Expander Header="推荐依据" HorizontalAlignment="Stretch">
                                     <ItemsControl ItemsSource="{Binding Reasons}">
                                         <ItemsControl.ItemTemplate>
@@ -258,17 +260,17 @@
                   RowSpacing="16"
                   Padding="0,0,4,4">
                     <Border Style="{StaticResource AniMeidoCardStyle}">
-                        <Grid ColumnDefinitions="*,Auto">
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="我的偏好"
-                                           Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                                <TextBlock Text="根据你的评分、标记、观看进度和浏览记录自动整理，手动设置的优先。"
-                                           TextWrapping="Wrap"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="6">
+                            <TextBlock Text="本轮推荐依据" VerticalAlignment="Center"
+                                       Style="{StaticResource AniMeidoSectionTitleStyle}"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button x:Name="PreferenceHabitsButton" Content="看番习惯" Click="OnPreferenceHabitsClick"/>
+                                <Button Content="清除特征偏好" Click="OnClearPreferencesClick"/>
                             </StackPanel>
-                            <Button Grid.Column="1"
-                                    Content="清除手动设置"
-                                    Click="OnClearPreferencesClick"/>
+                            <TextBlock Grid.Row="1" Grid.ColumnSpan="2"
+                                       Text="{x:Bind ViewModel.TasteSummary, Mode=OneWay}"
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         </Grid>
                     </Border>
                     <ListView Grid.Row="1"
@@ -289,6 +291,7 @@
                                     <StackPanel Grid.Column="1" Spacing="3">
                                         <TextBlock Style="{StaticResource DesktopEmphasisTextStyle}" Text="{x:Bind Feature.DisplayName}"/>
                                         <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind EvidenceText}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                     </StackPanel>
                                     <Button Grid.Column="2"

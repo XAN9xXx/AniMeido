@@ -24,7 +24,7 @@ public partial class RecommendationViewModel : ObservableObject
     private readonly RecommendationService _recommendations;
     private readonly RecommendationBrowseState _browse;
     private readonly ILogger _logger;
-    private readonly Dictionary<int, Task<IReadOnlyList<RecommendationFeature>>> _tagRequests = [];
+    private readonly Dictionary<int, Task<RecommendationPreview>> _tagRequests = [];
     private int _selectionGeneration;
     private int _tagLoadGeneration;
     private int _preferenceGeneration;
@@ -34,6 +34,9 @@ public partial class RecommendationViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection))]
     private RecommendationItem? _selectedItem;
+
+    [ObservableProperty]
+    private string _previewMetadata = "";
 
     [ObservableProperty]
     private ObservableCollection<RecommendationTagPreference> _selectedTags = [];
@@ -61,7 +64,10 @@ public partial class RecommendationViewModel : ObservableObject
     {
         _browse.SelectedAnimeId = value?.Anime.ID;
         _selectionGeneration++;
-        SelectedTags = new(value?.Reasons.Where(reason => reason.Feature.Kind == RecommendationFeatureKind.Tag)
+        PreviewMetadata = value?.Metadata ?? "";
+        // 本季补位的正向理由是栏目名，不是可以配置的题材。
+        SelectedTags = new(value?.Reasons.Where(reason => reason.Feature.Kind == RecommendationFeatureKind.Tag
+                && (value.IsPersonalized || reason.IsReduction))
             .DistinctBy(reason => reason.Feature.Key)
             .Select(reason => new RecommendationTagPreference(reason.Feature,
                 Profile.FirstOrDefault(profile => profile.Feature.Kind == RecommendationFeatureKind.Tag
@@ -114,7 +120,7 @@ public partial class RecommendationViewModel : ObservableObject
             && !cancellationToken.IsCancellationRequested;
         IsLoadingTags = true;
         TagError = null;
-        Task<IReadOnlyList<RecommendationFeature>>? request = null;
+        Task<RecommendationPreview>? request = null;
         try
         {
             var status = await _recommendations.GetTrackingStatusAsync(item.Anime.ID);
@@ -129,10 +135,17 @@ public partial class RecommendationViewModel : ObservableObject
             else _browse.TrackingLabels[item.Anime.ID] = FollowLabel;
             if (!_tagRequests.TryGetValue(item.Anime.ID, out request))
             {
-                request = _recommendations.GetPreviewTagsAsync(item.Anime.ID, cancellationToken);
+                request = _recommendations.GetPreviewAsync(item.Anime.ID, cancellationToken);
                 _tagRequests[item.Anime.ID] = request;
             }
-            var tags = await request;
+            var (tags, prequels) = await request;
+            if (!IsCurrent()) return;
+            PreviewMetadata = prequels.Count switch
+            {
+                0 => item.Metadata,
+                1 => $"{item.Metadata} · 前作《{prequels[0]}》",
+                _ => $"{item.Metadata} · 前作《{prequels[0]}》等 {prequels.Count} 部",
+            };
             var preferenceGeneration = _preferenceGeneration;
             var preferences = await _recommendations.GetFeaturePreferencesAsync(cancellationToken);
             if (!IsCurrent()) return;
@@ -277,6 +290,11 @@ public partial class RecommendationViewModel : ObservableObject
     [ObservableProperty]
     private string _snapshotText = "尚未生成推荐";
 
+    private const string TastePrompt = "在作品详情里标记喜欢、无感或不喜欢，刷新后就能看到这些选择的影响。";
+
+    [ObservableProperty]
+    private string _tasteSummary = TastePrompt;
+
     [ObservableProperty]
     private string? _message;
 
@@ -418,19 +436,10 @@ public partial class RecommendationViewModel : ObservableObject
             {
                 saved = await _recommendations.FilterRatedItemsAsync(saved, cancellationToken);
                 if (!IsCurrentLoad(generation, cancellationToken)) return;
-                _browse.Snapshot = saved;
-                var selectedId = _browse.SelectedAnimeId;
-                Profile = new(_browse.Profile);
-                Items = new(_browse.VisibleItems);
-                SelectedItem = Items.FirstOrDefault(item => item.Anime.ID == selectedId) ?? Items.FirstOrDefault();
-                IsPersonalized = saved.IsPersonalized;
-                HasMoreRecommendations = saved.HasMore;
-                SnapshotText = $"{saved.GeneratedAt.ToLocalTime():M月d日 HH:mm} 更新";
+                RestoreBrowse(saved);
                 await LoadHiddenAsync(generation, cancellationToken);
                 if (!IsCurrentLoad(generation, cancellationToken))
                     return;
-                OnPropertyChanged(nameof(HasItems));
-                OnPropertyChanged(nameof(IsColdStart));
                 if (_browse.HasPendingPreferences) Message = "偏好已保存，刷新推荐后生效。";
                 if (!RecommendationService.IsSnapshotFresh(saved, DateTimeOffset.UtcNow))
                 {
@@ -477,6 +486,10 @@ public partial class RecommendationViewModel : ObservableObject
         {
             if (generation == _loadGeneration)
             {
+                // 本机记录暂时不可读时保留上次已经展示的内容，不把读取失败当作空推荐。
+                if (!HasItems && !cancellationToken.IsCancellationRequested
+                    && _browse.Snapshot is { SchemaVersion: RecommendationSnapshot.CurrentSchemaVersion } saved)
+                    RestoreBrowse(saved);
                 if (!cancellationToken.IsCancellationRequested && ex is not MetadataServiceException { IsRateLimited: true })
                     _logger.LogError(ex, "Recommendation load failed.");
                 ShowError(ex is MetadataServiceException { IsRateLimited: true }
@@ -501,6 +514,8 @@ public partial class RecommendationViewModel : ObservableObject
         IsLoadingMore = false;
         LoadMoreError = null;
         var previousIds = Items.Select(item => item.Anime.ID).ToHashSet();
+        // 刚保存选择时先按新偏好重排。把屏幕上的作品全部排除，可能连唯一的匹配也丢掉。
+        preferNewBatch &= !_browse.HasPendingPreferences;
         IsRefreshing = true;
         ClearMessage();
         RefreshNotice = null;
@@ -537,7 +552,7 @@ public partial class RecommendationViewModel : ObservableObject
                     : "暂时没有更多不同的作品了。"
                 : result.Snapshot.IsPersonalized
                 ? "推荐已更新。"
-                : "你标记的作品还不多，先显示热门作品。";
+                : "本轮没有找到合适的个性化推荐，先看看热门作品。";
             return true;
         }
         catch (OperationCanceledException) when (
@@ -672,6 +687,18 @@ public partial class RecommendationViewModel : ObservableObject
         Message = "已恢复全部隐藏作品。";
     }
 
+    internal Task<PreferenceHabits> GetHabitsAsync(CancellationToken cancellationToken)
+        => _recommendations.Preferences.GetHabitsAsync(cancellationToken);
+
+    internal async Task SetHabitsAsync(PreferenceHabits habits, CancellationToken cancellationToken)
+    {
+        await CompletePersonalWriteAsync(token => _recommendations.Preferences.SetHabitsAsync(habits, token), cancellationToken);
+        _browse.HasPendingPreferences = true;
+        if (cancellationToken.IsCancellationRequested) return;
+        Message = "看番习惯已保存，刷新推荐后生效。";
+        HasError = false;
+    }
+
     public async Task SetPreferenceAsync(
         RecommendationFeature feature,
         RecommendationAdjustment? adjustment,
@@ -690,11 +717,16 @@ public partial class RecommendationViewModel : ObservableObject
                 ? new RecommendationFeatureProfile(feature, 0, adjustment, [])
                 : existing with { Adjustment = adjustment };
             var profile = Profile.ToList();
-            if (existing is not null) profile[profile.IndexOf(existing)] = updated;
+            if (adjustment is null && updated.Evidence.Count == 0 && !updated.IsSavedTag)
+            {
+                if (existing is not null) profile.Remove(existing);
+            }
+            else if (existing is not null) profile[profile.IndexOf(existing)] = updated;
             else profile.Add(updated);
             _browse.Profile = profile;
             if (cancellationToken.IsCancellationRequested) return;
             Profile = new(profile);
+            OnPropertyChanged(nameof(IsColdStart));
             foreach (var tag in SelectedTags.Where(tag => tag.Feature.Kind == feature.Kind && tag.Feature.Key == feature.Key))
                 tag.Adjustment = adjustment;
             OnPropertyChanged(nameof(TagSummary));
@@ -751,9 +783,10 @@ public partial class RecommendationViewModel : ObservableObject
 
         HiddenAnime = new(hidden);
         OnPropertyChanged(nameof(HasHiddenAnime));
-        if (_recommendations.LastProfile.Count > 0)
+        var recorded = _browse.Snapshot?.RoundProfile ?? _recommendations.LastProfile;
+        if (recorded.Count > 0)
         {
-            var profile = await WithInvalidPreferencesAsync(_recommendations.LastProfile, cancellationToken);
+            var profile = await WithInvalidPreferencesAsync(recorded, cancellationToken);
             if (!IsCurrentLoad(generation, cancellationToken))
                 return;
             Profile = new(profile);
@@ -778,6 +811,7 @@ public partial class RecommendationViewModel : ObservableObject
                     [])));
         }
 
+        _browse.Profile = Profile.ToArray();
         OnPropertyChanged(nameof(IsColdStart));
     }
 
@@ -807,6 +841,21 @@ public partial class RecommendationViewModel : ObservableObject
         OnPropertyChanged(nameof(HasHiddenAnime));
     }
 
+    private void RestoreBrowse(RecommendationSnapshot saved)
+    {
+        _browse.Snapshot = saved;
+        var selectedId = _browse.SelectedAnimeId;
+        Profile = new(_browse.Profile);
+        Items = new(_browse.VisibleItems);
+        SelectedItem = Items.FirstOrDefault(item => item.Anime.ID == selectedId) ?? Items.FirstOrDefault();
+        IsPersonalized = saved.IsPersonalized;
+        HasMoreRecommendations = saved.HasMore;
+        SnapshotText = $"{saved.GeneratedAt.ToLocalTime():M月d日 HH:mm} 更新";
+        TasteSummary = DescribeTaste(saved.Overview);
+        OnPropertyChanged(nameof(HasItems));
+        OnPropertyChanged(nameof(IsColdStart));
+    }
+
     private void ApplySnapshot(RecommendationSnapshot snapshot)
     {
         var selectedId = _browse.SelectedAnimeId;
@@ -818,7 +867,20 @@ public partial class RecommendationViewModel : ObservableObject
         SelectedItem = Items.FirstOrDefault(item => item.Anime.ID == selectedId) ?? Items.FirstOrDefault();
         IsPersonalized = snapshot.IsPersonalized;
         SnapshotText = $"{snapshot.GeneratedAt.ToLocalTime():M月d日 HH:mm} 更新";
+        TasteSummary = DescribeTaste(snapshot.Overview);
         OnPropertyChanged(nameof(HasItems));
+    }
+
+    private static string DescribeTaste(RecommendationOverview? stats)
+    {
+        if (stats is null) return TastePrompt;
+        var completed = stats.Completed == 0 ? "" :
+            $"已看完 {stats.Completed} 部：喜欢 {stats.Liked} 部、无感 {stats.Neutral} 部、不喜欢 {stats.Disliked} 部、" +
+            $"未表态 {stats.Completed - stats.Liked - stats.Neutral - stats.Disliked} 部。\n";
+        var details = stats.Labels == 0 ? TastePrompt :
+            $"{stats.Labels} 部已表态作品中，{stats.WithContent} 部有题材资料。" +
+            (stats.UsesCombinations ? "本轮还会比较题材组合。" : "");
+        return completed + details;
     }
 
     private void ClearMessage()

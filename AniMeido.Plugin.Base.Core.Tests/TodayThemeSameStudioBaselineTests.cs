@@ -95,7 +95,8 @@ public sealed class TodayThemeSameStudioBaselineTests(ITestOutputHelper output) 
         command.Parameters.AddWithValue("@summary", new string('文', SummaryLength));
         for (var index = 1; index <= count; index++)
         {
-            id.Value = index;
+            // 两种档案规模都给 201–204 留出未评分候选，避免大样本本身把候选全部排除。
+            id.Value = index >= 201 ? index + 4 : index;
             title.Value = $"作品{index:D5}";
             rating.Value = index <= 6 ? 9 : 8;
             updatedAt.Value = UpdatedAt.AddDays(1 - index).ToString("O", CultureInfo.InvariantCulture);

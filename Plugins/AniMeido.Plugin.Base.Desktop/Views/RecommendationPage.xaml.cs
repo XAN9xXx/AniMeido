@@ -4,6 +4,7 @@ using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views.Controls;
+using AniMeido.Shared;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -124,7 +125,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     private void UpdatePreview()
     {
         var item = ViewModel.SelectedItem;
-        SelectedPreviewContent.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
+        PreviewDetails.Visibility = SelectedPreviewContent.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
         NoSelectionText.Visibility = item is null ? Visibility.Visible : Visibility.Collapsed;
         PreviewPanel.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
         EmptyRecommendations.Visibility = ViewModel.HasItems || ViewModel.HasMoreRecommendations ? Visibility.Collapsed : Visibility.Visible;
@@ -328,10 +329,23 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
             if (ViewModel.HiddenAnime.Count > 0 && await ShowDialogAsync(Confirmation("恢复全部隐藏作品", "刷新后，这些作品可能再次出现。", "全部恢复"), token) == ContentDialogResult.Primary)
                 await ViewModel.ClearHiddenAsync(token);
         });
+    private void OnPreferenceHabitsClick(object sender, RoutedEventArgs args)
+        => _ = RunActionAsync(async token =>
+        {
+            var habits = await ViewModel.GetHabitsAsync(token);
+            if (token.IsCancellationRequested || XamlRoot is not { } root) return;
+            var dialog = new PreferenceHabitsDialog(root, habits)
+            {
+                Style = (Style)Application.Current.Resources[typeof(ContentDialog)],
+            };
+            if (await ShowDialogAsync(dialog, token) == ContentDialogResult.Primary)
+                await ViewModel.SetHabitsAsync(dialog.Value, token);
+        });
+
     private void OnClearPreferencesClick(object sender, RoutedEventArgs args)
         => _ = RunActionAsync(async token =>
         {
-            if (await ShowDialogAsync(Confirmation("清除手动设置", "之后按你的记录自动判断，推荐会重新生成。", "清除并刷新"), token) == ContentDialogResult.Primary)
+            if (await ShowDialogAsync(Confirmation("清除特征偏好", "清除手动设置的标签、制作方和声优偏好。看番习惯和单部作品的选择会保留。", "清除并刷新"), token) == ContentDialogResult.Primary)
                 await ViewModel.ClearPreferencesAsync(token);
         }, transient: false);
 

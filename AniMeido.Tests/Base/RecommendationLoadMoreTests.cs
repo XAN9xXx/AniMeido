@@ -314,7 +314,7 @@ public class RecommendationLoadMoreTests : DbTestBase
         var source = new PagedSource(delayCancellation: true, blockTags: true);
         await using var candidates = CreateCandidates(source);
         var queries = Enumerable.Range(1, 5)
-            .Select(id => candidates.GetTagsForPreviewAsync(id, CancellationToken.None)).ToArray();
+            .Select(id => candidates.GetPreviewAsync(id, CancellationToken.None)).ToArray();
 
         try
         {
@@ -325,7 +325,7 @@ public class RecommendationLoadMoreTests : DbTestBase
             Assert.False(stopping.IsCompleted);
             Assert.Same(stopping, candidates.DisposeAsync().AsTask());
             await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-                candidates.GetTagsForPreviewAsync(6, CancellationToken.None));
+                candidates.GetPreviewAsync(6, CancellationToken.None));
             source.ReleaseDetails.TrySetResult();
             foreach (var query in queries)
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => query.WaitAsync(TimeSpan.FromSeconds(5)));

@@ -1,6 +1,7 @@
 ﻿using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
+using AniMeido.Contracts.Models;
 using Microsoft.UI.Xaml.Controls;
 using System.Reflection;
 using Xunit;
@@ -11,6 +12,69 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopRecommendationReturnTests
 {
+    [Fact]
+    public Task RefreshAfterEditingATagReconsidersVisibleCandidatesBeforeRotating()
+        => UnoHeadlessTestHost.RunAsync(async _ =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var source = new Source
+            {
+                Seasonal = _ => Task.FromResult(new List<Anime> { Item(1) }),
+                Search = (_, from, _) => Task.FromResult((from is null ? new List<Anime>() : [Item(1)], from is null ? 0 : 1)),
+            };
+            var state = new RecommendationBrowseState();
+            var model = fixture.Recommendation(source, state).ViewModel;
+            await model.LoadAsync();
+            Assert.False(Assert.Single(model.Items).IsPersonalized);
+            var tag = new RecommendationFeature(RecommendationFeatureKind.Tag, "校园", "校园");
+            await model.SetPreferenceAsync(tag, RecommendationAdjustment.Like);
+            Assert.True(state.HasPendingPreferences);
+            Assert.True(await model.RefreshAsync(preferNewBatch: true));
+            Assert.False(state.HasPendingPreferences);
+            Assert.Contains("设为了喜欢", Assert.Single(model.Items).PrimaryReason);
+            await model.SetPreferenceAsync(tag, null);
+            Assert.Empty(model.Profile);
+            Assert.True(model.IsColdStart);
+        });
+
+    [Fact]
+    [Trait("Category", "Mechanism")]
+    public Task CachedProfileRestoresExamplesAndDistinguishesNeutralFromMissing()
+        => UnoHeadlessTestHost.RunAsync(async _ =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var source = new Source
+            {
+                Tags = (_, _) => Task.FromResult(new List<Tag> { new("校园") }),
+                Search = (_, from, _) => Task.FromResult((from is null ? new List<Anime>() : [Item(100)], from is null ? 0 : 1)),
+            };
+            var first = fixture.Recommendation(source, new()).ViewModel;
+            var service = fixture.Recommendations!;
+            var tracking = new TrackingService(fixture.Factory);
+            foreach (var id in Enumerable.Range(1, 5))
+                await tracking.SetStatusAsync(id, AnimeTrackingStatus.Completed);
+            await service.Preferences.SetWorkAsync(1, new(WorkAttitude.Like));
+            await service.Preferences.SetWorkAsync(2, new(WorkAttitude.Neutral));
+            await service.Preferences.SetWorkAsync(3, new(WorkAttitude.Dislike));
+            await service.Preferences.SetWorkAsync(4, new(WorkAttitude.Like, true));
+            Assert.True(await first.RefreshAsync());
+            var state = new RecommendationBrowseState();
+            var restored = fixture.Recommendation(new Source(), state).ViewModel;
+            await restored.LoadAsync();
+            Assert.Contains("喜欢 1 部、无感 1 部、不喜欢 1 部、未表态 1 部", restored.TasteSummary);
+            Assert.Contains("3 部已表态作品中，3 部有题材资料", restored.TasteSummary);
+            Assert.Equal(first.TasteSummary, restored.TasteSummary);
+            var profile = Assert.Single(restored.Profile);
+            Assert.Contains("喜欢《作品1》", profile.EvidenceText);
+            Assert.Contains("不喜欢《作品3》", profile.EvidenceText);
+            Assert.DoesNotContain("作品4", profile.EvidenceText);
+            Assert.Equal(profile, Assert.Single(state.Profile));
+            restored.Suspend();
+            await restored.LoadAsync();
+            Assert.Equal(first.TasteSummary, restored.TasteSummary);
+            Assert.Equal(profile, Assert.Single(restored.Profile));
+        });
+
     [Fact]
     [Trait("Category", "Mechanism")]
     public Task CancellingViewModelDuringCacheWriteKeepsTheBatchForTheNextVisit()

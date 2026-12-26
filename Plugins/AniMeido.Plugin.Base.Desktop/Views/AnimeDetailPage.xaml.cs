@@ -236,7 +236,7 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
                 _paperMotion.RevealBody(DetailLayout.Children.Where(child => child != CoverSection && child != DetailHeader)
                     .Concat(DetailHeader.Children.Where(child => child != DetailTitle)));
         }
-        PersonalArchiveButton.IsEnabled = current && !_editor.IsEditing;
+        WorkPreferenceButton.IsEnabled = PersonalArchiveButton.IsEnabled = current && !_editor.IsEditing && !_editingPreference;
         DesktopTrackingButton.IsEnabled = current && !ViewModel.IsLoading;
         if (current && ViewModel.AnimeDetail is { } anime && IsLoaded)
             ManagedImageLoader.ConfigureCover(DetailCoverImage, anime.ID, anime.CoverURL, 220);

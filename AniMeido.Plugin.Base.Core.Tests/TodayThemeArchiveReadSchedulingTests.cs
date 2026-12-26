@@ -94,9 +94,10 @@ public sealed class TodayThemeArchiveReadSchedulingTests : IAsyncLifetime
                 Assert.Equal(new[] { 1, 2, 3 }, source.TagRequests.Order());
                 await archive.UpsertArchiveAsync(3, "种子3", 7, string.Empty);
                 var genre = Assert.IsType<TodayThemeContent>(await service.BuildAsync(kind, context, default));
-                Assert.Equal("你最近看完的 4 部作品里，最常见的题材是“科幻” · 你还没标记的高分作品", genre.Caption);
+                // 不足三部 8 分以上作品。回到个人尺度：9 分为正，8.5 正好居中，7 分偏低。
+                Assert.Equal("你最近看完的 2 部作品里，最常见的题材是“科幻” · 你还没标记的高分作品", genre.Caption);
                 AssertCandidates(genre);
-                Assert.Equal(new[] { 1, 1, 2, 2, 3, 3, 42 }, source.TagRequests.Order());
+                Assert.Equal(new[] { 1, 1, 2, 3, 42 }, source.TagRequests.Order());
                 Assert.Equal(1, source.SearchCount);
                 break;
             case TodayThemeKind.SameStudio:
@@ -110,6 +111,77 @@ public sealed class TodayThemeArchiveReadSchedulingTests : IAsyncLifetime
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind));
         }
+    }
+
+    [Theory]
+    [InlineData(TodayThemeKind.FavoriteGenre)]
+    [InlineData(TodayThemeKind.SameStudio)]
+    public async Task PersonalTheme_SkipsRatedCandidatesEvenWithoutAMark(TodayThemeKind kind)
+    {
+        var archive = new ArchiveService(Factory);
+        await archive.Preferences.SetHabitsAsync(new(LikeFrom: 8, DislikeThrough: 4));
+        await archive.SetPersonalRatingAsync(1, "参考作品", 9);
+        await archive.SetPersonalRatingAsync(201, "不喜欢的作品", 2);
+        await archive.Preferences.SetWorkAsync(202, new(ExcludeFromLearning: true));
+        var context = new TodayThemeContext(Date, new Dictionary<int, AnimeTrackingStatus>
+        {
+            [1] = AnimeTrackingStatus.Completed, [203] = AnimeTrackingStatus.Blocked,
+        }, 204);
+        var service = new TodayThemeService(new ThemeSource(), new TrackingService(Factory),
+            new BrowseHistoryService(Factory), archive, new ActionCenterService(Factory), NullLogger.Instance);
+
+        var result = Assert.IsType<TodayThemeContent>(await service.BuildAsync(kind, context, default));
+        Assert.Equal(202, Assert.Single(result.Candidates).Anime.ID);
+    }
+
+    [Theory]
+    [InlineData(TodayThemeKind.FavoriteGenre)]
+    [InlineData(TodayThemeKind.SameStudio)]
+    public async Task PersonalThemesUseAnUnratedLikeButRespectHiddenWorksAndManualReductions(TodayThemeKind kind)
+    {
+        var archive = new ArchiveService(Factory);
+        await archive.Preferences.SetWorkAsync(1, new(WorkAttitude.Like));
+        var context = new TodayThemeContext(Date, new Dictionary<int, AnimeTrackingStatus>
+        {
+            [203] = AnimeTrackingStatus.Blocked,
+        }, 204);
+        var source = new ThemeSource();
+        var theme = new TodayThemeService(source, new TrackingService(Factory), new BrowseHistoryService(Factory),
+            archive, new ActionCenterService(Factory), NullLogger.Instance);
+        await using var provider = RecommendationTestServices.CreateCandidates();
+        await using var service = RecommendationTestServices.CreateService(Factory, provider);
+        await service.HideAnimeAsync(201, "先隐藏");
+        var content = Assert.IsType<TodayThemeContent>(await theme.BuildAsync(kind, context, default));
+        Assert.Equal(202, Assert.Single(content.Candidates).Anime.ID);
+        if (kind == TodayThemeKind.SameStudio)
+            Assert.Contains("你喜欢的《远端种子名称》", content.Caption);
+
+        var feature = kind == TodayThemeKind.SameStudio
+            ? new RecommendationFeature(RecommendationFeatureKind.Studio, "701", "动画工作室")
+            : new RecommendationFeature(RecommendationFeatureKind.Tag, "科幻", "科幻");
+        await service.SetFeaturePreferenceAsync(feature, RecommendationAdjustment.Reduce);
+        Assert.Null(await theme.BuildAsync(kind, context, default));
+        await service.SetFeaturePreferenceAsync(feature, null);
+        Assert.NotNull(await theme.BuildAsync(kind, context, default));
+    }
+
+    [Fact]
+    public void GenreSeedsUseTheSameCompletionEvidenceAndRespectExplicitExceptions()
+    {
+        var context = new TodayThemeContext(Date,
+            Enumerable.Range(1, 5).ToDictionary(i => i, _ => AnimeTrackingStatus.Completed), null);
+        var works = new Dictionary<int, WorkPreference>
+        {
+            [1] = new(WorkAttitude.Like),
+            [2] = new(WorkAttitude.Dislike),
+            [3] = new(WorkAttitude.Neutral),
+            [4] = new(WorkAttitude.Like, true),
+        };
+        var sample = TodayThemeService.SelectGenreSeeds(context, new Dictionary<int, double>(), new(default, works));
+        Assert.Equal(1, Assert.Single(sample.AnimeIds));
+        var usually = TodayThemeService.SelectGenreSeeds(context, new Dictionary<int, double>(),
+            new(new(CompletionHabit.UsuallyLike), works));
+        Assert.Equal([1, 5], usually.AnimeIds);
     }
 
     private static void AssertCandidates(TodayThemeContent content)

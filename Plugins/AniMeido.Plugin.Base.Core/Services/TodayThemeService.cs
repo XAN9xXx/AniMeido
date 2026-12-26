@@ -40,7 +40,8 @@ namespace AniMeido.Plugin.Base.Services
 
     /// <summary>统计偏爱题材用的作品。</summary>
     /// <param name="FromHighRatings">来自你打了高分的作品；为 false 时是最近看完的作品。</param>
-    internal sealed record TodayGenreSample(IReadOnlyList<int> AnimeIds, bool FromHighRatings);
+    internal sealed record TodayGenreSample(IReadOnlyList<int> AnimeIds, bool FromHighRatings,
+        bool IncludesExplicitLikes = false);
 
     /// <param name="Caption">标题下方说明这批作品是怎么来的。</param>
     /// <param name="Candidates">候选，换一批时在其中翻页。</param>
@@ -389,9 +390,11 @@ namespace AniMeido.Plugin.Base.Services
             CancellationToken ct)
         {
             var ratings = await archive.GetPersonalRatingsAsync(ct);
-            var sample = SelectGenreSeeds(context, ratings);
+            var choices = await archive.Preferences.ReadAsync(ct);
+            var sample = SelectGenreSeeds(context, ratings, choices);
             if (sample.AnimeIds.Count == 0)
                 return null;
+            var (hidden, reduced) = await archive.Preferences.ReadDiscoveryControlsAsync(RecommendationFeatureKind.Tag, ct);
 
             // 标签有 7 天缓存；单部失败只少统计这一部。
             var tagLists = new ConcurrentBag<IReadOnlyList<string>>();
@@ -403,7 +406,8 @@ namespace AniMeido.Plugin.Base.Services
                     try
                     {
                         var tags = await dataSource.GetTagsAsync(animeId, token);
-                        tagLists.Add(tags.Select(tag => tag.Name).ToList());
+                        tagLists.Add(tags.Where(tag => !reduced.Contains(RecommendationCandidateProvider.NormalizeTag(tag.Name)))
+                            .Select(tag => tag.Name).ToList());
                     }
                     catch (Exception ex) when (
                         ex is HttpRequestException
@@ -423,7 +427,9 @@ namespace AniMeido.Plugin.Base.Services
             if (PickFavoriteGenre(tagLists) is not { } genre)
                 return null;
 
-            var ranked = RankUnmarked(await SearchGenreAsync(genre, context.Date, ct), context);
+            var candidates = await SearchGenreAsync(genre, context.Date, ct);
+            var excluded = ExcludedFromDiscovery(context, choices, ratings.Keys, hidden);
+            var ranked = RankUnmarked(candidates.Where(anime => !excluded.Contains(anime.ID)), context);
             return ranked.Count == 0
                 ? null
                 : new TodayThemeContent(
@@ -434,7 +440,9 @@ namespace AniMeido.Plugin.Base.Services
 
         /// <summary>说明这个题材是从哪些作品里统计出来的。</summary>
         internal static string DescribeGenreSample(TodayGenreSample sample)
-            => sample.FromHighRatings
+            => sample.IncludesExplicitLikes
+                ? $"根据你的偏好选出的 {sample.AnimeIds.Count} 部参考作品里"
+                : sample.FromHighRatings
                 ? $"你打了 {HighRating:0} 分以上的 {sample.AnimeIds.Count} 部作品里"
                 : $"你最近看完的 {sample.AnimeIds.Count} 部作品里";
 
@@ -454,28 +462,58 @@ namespace AniMeido.Plugin.Base.Services
             return items;
         }
 
-        /// <summary>
-        /// 统计偏爱题材用的作品：看完的作品里个人评分达到 <see cref="HighRating"/> 的至少有
-        /// <see cref="MinHighRatedSeeds"/> 部时只用它们；不够时用最近看完的作品，
-        /// 避免一两部作品就决定了题材。最近看完的在前，最多 <see cref="GenreSeedCount"/> 部。
-        /// </summary>
+        private static IReadOnlyDictionary<double, double>? RatingPositions(TodayThemeContext context,
+            IEnumerable<(int Id, double Score)> ratings, PreferenceSnapshot? choices)
+        {
+            if (choices?.Habits.LikeFrom is not null || choices?.Habits.DislikeThrough is not null)
+                return null;
+            return PersonalTasteModel.RatingPositions(ratings.Select(item => new TasteObservation(
+                item.Id, [], choices?.Works.GetValueOrDefault(item.Id) ?? default,
+                context.Statuses.GetValueOrDefault(item.Id), item.Score)));
+        }
+
+        /// <summary>明确喜欢无需看完。高分专题按指定分界取材，普通看完样本使用个人尺度。</summary>
         internal static TodayGenreSample SelectGenreSeeds(
             TodayThemeContext context,
-            IReadOnlyDictionary<int, double> ratings)
+            IReadOnlyDictionary<int, double> ratings, PreferenceSnapshot? choices = null)
         {
-            var completed = context.Statuses
-                .Where(pair => pair.Value == AnimeTrackingStatus.Completed)
-                .Select(pair => pair.Key)
-                .ToList();
-            var liked = completed.Where(id => ratings.GetValueOrDefault(id) >= HighRating).ToList();
-            var fromHighRatings = liked.Count >= MinHighRatedSeeds;
-            return new TodayGenreSample(
-                (fromHighRatings ? liked : completed)
-                    .OrderByDescending(id => context.UpdatedAt.GetValueOrDefault(id))
-                    .ThenBy(id => id)
-                    .Take(GenreSeedCount)
-                    .ToList(),
-                fromHighRatings);
+            IEnumerable<int> ids = context.Statuses.Where(pair => pair.Value == AnimeTrackingStatus.Completed)
+                .Select(pair => pair.Key).ToArray();
+            double completionWeight = choices is null ? 2 : WorkPreferenceEvaluator.CompletionWeight(ids, choices.Works);
+            var positions = RatingPositions(context, ratings.Select(p => (p.Key, p.Value)), choices);
+            if (choices is not null)
+                ids = ids.Union(choices.Works.Where(x => x.Value.Attitude == WorkAttitude.Like).Select(x => x.Key));
+
+            var eligible = new List<int>();
+            var high = new List<int>();
+            var explicitLikes = new HashSet<int>();
+            foreach (var id in ids)
+            {
+                var work = choices?.Works.GetValueOrDefault(id) ?? default;
+                double? rating = ratings.TryGetValue(id, out var score) ? score : null;
+                var status = context.Statuses.GetValueOrDefault(id);
+                var habits = choices?.Habits ?? default;
+                var evaluated = WorkPreferenceEvaluator.Evaluate(status, rating, habits, work,
+                    completionWeight: completionWeight, positions: positions);
+                if (evaluated.Signal is { Weight: > 0 }) eligible.Add(id);
+                if (work.Attitude == WorkAttitude.Like && evaluated.Signal is not null)
+                {
+                    explicitLikes.Add(id);
+                    high.Add(id);
+                }
+                else if (rating >= (habits.LikeFrom ?? HighRating)
+                    && WorkPreferenceEvaluator.Evaluate(status, rating, habits, work).Signal is { Weight: > 0 })
+                {
+                    high.Add(id);
+                }
+            }
+            var useHigh = high.Count >= MinHighRatedSeeds;
+            var selected = (useHigh ? high : eligible)
+                .OrderByDescending(explicitLikes.Contains)
+                .ThenByDescending(id => context.UpdatedAt.GetValueOrDefault(id))
+                .ThenBy(id => id).Take(GenreSeedCount).ToArray();
+            return new TodayGenreSample(selected, useHigh, selected.Any(explicitLikes.Contains) ||
+                (useHigh && choices?.Habits.LikeFrom.HasValue == true));
         }
 
         /// <summary>
@@ -503,12 +541,27 @@ namespace AniMeido.Plugin.Base.Services
             TodayThemeContext context,
             CancellationToken ct)
         {
-            var seeds = (await ReadArchiveThemeSeedsAsync(ct))
-                .Where(item => context.Statuses.GetValueOrDefault(item.AnimeId) != AnimeTrackingStatus.Blocked)
-                .OrderByDescending(item => item.PersonalRating)
+            var choices = await archive.Preferences.ReadAsync(ct);
+            var rated = await ReadArchiveThemeSeedsAsync(ct);
+            var ratedIds = rated.Select(item => item.AnimeId).ToHashSet();
+            var positions = RatingPositions(context, rated.Select(r => (r.AnimeId, r.PersonalRating)), choices);
+            var unscoredLikes = choices.Works.Where(pair => pair.Value.Attitude == WorkAttitude.Like &&
+                    !ratedIds.Contains(pair.Key))
+                .Select(pair => (AnimeId: pair.Key, TitleSnapshot: "", PersonalRating: (double?)null,
+                    UpdatedAt: DateTimeOffset.MinValue));
+            var seeds = rated.Select(r => (r.AnimeId, r.TitleSnapshot, PersonalRating: (double?)r.PersonalRating, r.UpdatedAt))
+                .Concat(unscoredLikes)
+                .Where(item => WorkPreferenceEvaluator.Evaluate(context.Statuses.GetValueOrDefault(item.AnimeId),
+                    item.PersonalRating, choices.Habits, choices.Works.GetValueOrDefault(item.AnimeId),
+                    positions: positions).Signal is { Weight: > 0 })
+                .OrderByDescending(item => choices.Works.GetValueOrDefault(item.AnimeId).Attitude == WorkAttitude.Like)
+                .ThenByDescending(item => item.PersonalRating)
                 .ThenByDescending(item => item.UpdatedAt)
                 .Take(StudioSeedCount)
                 .ToDictionary(item => item.AnimeId);
+            if (seeds.Count == 0) return null;
+            var (hidden, reduced) = await archive.Preferences.ReadDiscoveryControlsAsync(RecommendationFeatureKind.Studio, ct);
+            var excluded = ExcludedFromDiscovery(context, choices, ratedIds, hidden);
 
             // 按日期挑出发作品；这一部找不到制作公司或没有可列的作品时换下一部。
             foreach (var seedId in StableShuffle.ByDate(seeds.Keys, context.Date))
@@ -516,14 +569,15 @@ namespace AniMeido.Plugin.Base.Services
                 var seed = seeds[seedId];
                 foreach (var studio in (await dataSource.GetStudioAsync(seedId, ct)).Take(StudioCandidatesPerSeed))
                 {
+                    if (reduced.Contains(studio.ID.ToString(CultureInfo.InvariantCulture))) continue;
                     // 制作人员里的公司还包括出版社、发行商，只认在这部作品里负责动画制作的那一家。
                     var works = PersonalAnimeDataSource.GetMetadataSource(dataSource) is { } metadata
                         ? await metadata.GetStudioWorksAsync(studio.ID, ct)
                         : await dataSource.GetPersonWorksAsync(studio.ID, ct);
-                    if (!works.Any(work => work.ID == seedId && IsAnimationProduction(work.Staff)))
+                    if (works.FirstOrDefault(work => work.ID == seedId && IsAnimationProduction(work.Staff)) is not { } origin)
                         continue;
 
-                    var picked = SelectStudioWorks(works, seedId, context);
+                    var picked = SelectStudioWorks(works.Where(work => !excluded.Contains(work.ID)), seedId, context);
                     if (picked.Count == 0)
                         break;
 
@@ -533,8 +587,11 @@ namespace AniMeido.Plugin.Base.Services
                     var resolved = missing.Count == 0
                         ? new Dictionary<int, Anime>()
                         : await ResolveAsync(missing.Select(work => (work.ID, (string?)work.Title)).ToList(), ct);
+                    var title = string.IsNullOrWhiteSpace(seed.TitleSnapshot) ? origin.Title : seed.TitleSnapshot;
+                    var reason = choices.Works.GetValueOrDefault(seedId).Attitude == WorkAttitude.Like
+                        ? "你喜欢的" : $"你打了 {seed.PersonalRating!.Value.ToString("0.#", CultureInfo.InvariantCulture)} 分的";
                     return new TodayThemeContent(
-                        $"你打了 {seed.PersonalRating.ToString("0.#", CultureInfo.InvariantCulture)} 分的《{seed.TitleSnapshot}》出自 {studio.Name} · 你还没标记的",
+                        $"{reason}《{title}》出自 {studio.Name} · 你还没标记的",
                         picked
                             .Select(work => resolved.GetValueOrDefault(work.ID) ?? FromPersonWork(work))
                             .OrderByDescending(item => item.Score ?? 0)
@@ -546,6 +603,15 @@ namespace AniMeido.Plugin.Base.Services
             }
 
             return null;
+        }
+
+        private HashSet<int> ExcludedFromDiscovery(TodayThemeContext context, PreferenceSnapshot choices,
+            IEnumerable<int> rated, HashSet<int> hidden)
+        {
+            hidden.UnionWith(rated);
+            hidden.UnionWith(choices.Works.Where(p => p.Value.Attitude.HasValue).Select(p => p.Key));
+            hidden.UnionWith(context.Statuses.Where(pair => pair.Value != AnimeTrackingStatus.None).Select(pair => pair.Key));
+            return PersonalAnimeDataSource.GetMetadataSource(dataSource)?.ExpandKnownMergedIds(hidden) ?? hidden;
         }
 
         /// <summary>人物作品已带评分时直接用它，不再查详情；形态未知，说明只显示年份。</summary>

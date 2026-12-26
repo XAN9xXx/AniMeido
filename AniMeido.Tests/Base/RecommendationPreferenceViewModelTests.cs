@@ -10,6 +10,122 @@ namespace AniMeido.Tests;
 public partial class RecommendationPreferenceViewModelTests : DbTestBase
 {
     [Fact]
+    public async Task SeasonalFallbackIsNotAnEditableTagWhenPreviewFails()
+    {
+        await RunProductionMigrationAsync();
+        var source = new NoNetworkSource { Tags = () => Task.FromException<List<Tag>>(new HttpRequestException()) };
+        await using var provider = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
+        await using var service = CreateService(provider);
+        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance);
+        var seasonal = new RecommendationFeature(RecommendationFeatureKind.Tag, "popular", "本季热门");
+        var reduced = new RecommendationFeature(RecommendationFeatureKind.Tag, "冒险", "冒险");
+        vm.SelectedItem = Item(1) with
+        {
+            Reasons = [new(seasonal, 0, false, "本季推荐"), new(reduced, -6, true, "减少冒险")],
+        };
+        await vm.LoadSelectedTagsAsync();
+        Assert.NotNull(vm.TagError);
+        Assert.Equal(reduced, Assert.Single(vm.SelectedTags).Feature);
+    }
+
+    [Fact]
+    public async Task PreviewUsesOnlyNamedDirectPrequelsFromTheTagRequestAndClearsThemOnSelection()
+    {
+        await RunProductionMigrationAsync();
+        var handler = new PreviewHandler();
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://api.animeido.com:38443") };
+        var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(DbFactory));
+        await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
+        await using var service = CreateService(provider);
+        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance) { SelectedItem = Item(1) };
+        Assert.Equal(Item(1).Metadata, vm.PreviewMetadata);
+        await vm.LoadSelectedTagsAsync();
+        Assert.Equal(Item(1).Metadata + " · 前作《第一部》", vm.PreviewMetadata);
+        Assert.Equal("日常", Assert.Single(vm.SelectedTags).Name);
+        vm.SelectedItem = Item(2);
+        Assert.Equal(Item(2).Metadata, vm.PreviewMetadata);
+        await vm.LoadSelectedTagsAsync();
+        Assert.Equal(Item(2).Metadata, vm.PreviewMetadata);
+        vm.SelectedItem = Item(1);
+        await vm.LoadSelectedTagsAsync();
+        Assert.EndsWith("前作《第一部》", vm.PreviewMetadata);
+        Assert.Equal([1, 2], handler.Requested);
+    }
+
+    [Fact]
+    public async Task LatePreviewCannotOverwriteTheNewTitlesPrequels()
+    {
+        await RunProductionMigrationAsync();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new PreviewHandler(async id =>
+        {
+            if (id != 1) return;
+            started.SetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        });
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://api.animeido.com:38443") };
+        var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(DbFactory));
+        await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
+        await using var service = CreateService(provider);
+        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance) { SelectedItem = Item(1) };
+        var slow = vm.LoadSelectedTagsAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        vm.SelectedItem = Item(7);
+        try
+        {
+            await vm.LoadSelectedTagsAsync();
+            Assert.Equal(Item(7).Metadata + " · 前作《第一部》等 2 部", vm.PreviewMetadata);
+        }
+        finally
+        {
+            release.SetResult();
+            await slow;
+        }
+        Assert.Equal(Item(7).Metadata + " · 前作《第一部》等 2 部", vm.PreviewMetadata);
+        Assert.Equal([1, 7], handler.Requested);
+        Assert.False(vm.IsLoadingTags);
+        Assert.Null(vm.TagError);
+    }
+
+    private sealed class PreviewHandler(Func<int, Task>? beforeWork = null) : HttpMessageHandler
+    {
+        internal List<int> Requested { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            object payload = new { };
+            if (request.Method != HttpMethod.Head)
+            {
+                if (request.RequestUri!.AbsolutePath == "/v1/vocab")
+                    payload = new { items = new[] { new { category = "tag", code = "sol", nameZh = "日常" } } };
+                else
+                {
+                    int id = int.Parse(request.RequestUri.Segments[^1]);
+                    Requested.Add(id);
+                    if (beforeWork is not null) await beforeWork(id);
+                    object[] links = [
+                        new { id = 3, title = " 第一部 ", relation = "prequel" },
+                        new { id = 3, title = "第一部", relation = "prequel" },
+                        new { id = 4, title = "续作", relation = "sequel" },
+                        new { id = 5, title = "番外", relation = "side-story" },
+                        new { id, title = "自己", relation = "prequel" },
+                        new { id = 6, title = " ", relation = "prequel" },
+                    ];
+                    if (id == 7) links = [.. links, new { id = 8, title = "另一部", relation = "prequel" }];
+                    payload = new { data = new { id, tags = new[] { "sol" }, relatedWorks = id == 2 ? [] : links } };
+                }
+            }
+            var reply = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(payload)),
+            };
+            reply.Headers.Add("X-Data-Version", "20261221.1");
+            return reply;
+        }
+    }
+
+    [Fact]
     public async Task TagTimeout_RetryStartsANewRequest()
     {
         await RunProductionMigrationAsync();

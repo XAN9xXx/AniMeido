@@ -144,6 +144,107 @@ public sealed class PublicServiceRequestsTests
     }
 
     [Fact]
+    public async Task MetadataListsShareTwoSlotsWithoutBlockingSingleWorkDetails()
+    {
+        using var handler = new Handler(_ => Ok());
+        using var http = Client(handler);
+        var requests = new PublicServiceRequests(http);
+        var release = Signal();
+        using var cancel = new CancellationTokenSource();
+        Task<string> Hold(string path, CancellationToken ct = default) =>
+            requests.ReadAsync(path, async (_, token) =>
+            {
+                await release.Task.WaitAsync(token);
+                return "ok";
+            }, ct);
+
+        var tags = Hold("/v1/brief?tag=a");
+        var works = Hold("/v1/works?ids=12,34");
+        var cancelled = Hold("/v1/participants/1/works?offset=0", cancel.Token);
+        var queued = Hold("/v1/participants/2/works?relation=staff");
+        try
+        {
+            Assert.Equal(2, handler.Calls);
+            Assert.Equal("ok", await requests.ReadAsync("/v1/works/10", Content, default).WaitAsync(Budget));
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Budget));
+            Assert.Equal(3, handler.Calls);
+            release.TrySetResult();
+            await Task.WhenAll(tags, works, queued).WaitAsync(Budget);
+            Assert.Equal(4, handler.Calls);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await Observe(tags, works, cancelled, queued);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataPacesActualSendsAcrossRoutesAndCancellationDoesNotSpendTheNextSlot()
+    {
+        var time = new ServiceTestTime();
+        using var handler = new Handler(_ => Ok());
+        using var http = Client(handler);
+        var requests = new PublicServiceRequests(http, time: time);
+        using var cancel = new CancellationTokenSource();
+        for (int i = 1; i <= 12; i++)
+            await requests.ReadAsync($"/v1/works/{i}", Content, default).WaitAsync(Budget);
+        var pending = requests.ReadAsync("/v1/works?ids=13", Content, cancel.Token);
+        var budget = new ServiceReadBudget();
+        var detail = requests.ReadAsync("/v1/works/14", Content, default, budget);
+        try
+        {
+            Assert.Equal(12, handler.Calls);
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(Budget));
+            time.Advance(TimeSpan.FromMilliseconds(109));
+            Assert.Equal(12, handler.Calls);
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.Equal("ok", await detail.WaitAsync(Budget));
+            Assert.Equal(13, handler.Calls);
+            Assert.Equal(TimeSpan.FromSeconds(30), budget.Remaining);
+            // 图片服务有单独的并发和冷却，不挤占资料请求的额度。
+            Assert.Equal("ok", await requests.ReadOnceAsync("https://images.example.test/v1/cover", Content,
+                default, new()).WaitAsync(Budget));
+        }
+        finally
+        {
+            cancel.Cancel();
+            time.Advance(TimeSpan.FromDays(1));
+            await Observe(pending, detail);
+        }
+    }
+
+    [Fact]
+    public async Task MetadataRechecksServerCooldownAfterLocalPacing()
+    {
+        var time = new ServiceTestTime();
+        using var handler = new Handler(_ => Ok());
+        using var http = Client(handler);
+        var requests = new PublicServiceRequests(http, time: time);
+        for (int i = 1; i <= 12; i++)
+            await requests.ReadAsync($"/v1/works/{i}", Content, default).WaitAsync(Budget);
+        var waiting = requests.ReadAsync("/v1/brief?tag=a", Content, default);
+        try
+        {
+            using var limited = Limited(2);
+            requests.ObserveRateLimit(limited);
+            time.Advance(TimeSpan.FromMilliseconds(110));
+            await time.WaitForDelayAsync(TimeSpan.FromMilliseconds(1890)).WaitAsync(Budget);
+            Assert.Equal(12, handler.Calls);
+            time.Advance(TimeSpan.FromMilliseconds(1890));
+            Assert.Equal("ok", await waiting.WaitAsync(Budget));
+            Assert.Equal(13, handler.Calls);
+        }
+        finally
+        {
+            time.Advance(TimeSpan.FromDays(1));
+            await Observe(waiting);
+        }
+    }
+
+    [Fact]
     public async Task AttemptTimeoutCancelsBodyButRetainsThePermitUntilActualWorkEnds()
     {
         var time = new ServiceTestTime();

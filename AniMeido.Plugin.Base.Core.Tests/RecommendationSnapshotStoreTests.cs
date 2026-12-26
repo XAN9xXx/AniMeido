@@ -27,10 +27,41 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
     }
 
     [Fact]
+    public async Task FrozenRatingCorrectionRestoresWithoutRawScoresAndInvalidatesAChangedRound()
+    {
+        var tags = new[] { new RecommendationFeature(RecommendationFeatureKind.Tag, "音乐", "音乐") };
+        var other = new[] { new RecommendationFeature(RecommendationFeatureKind.Tag, "科幻", "科幻") };
+        TasteBasis? Basis(double q) => new PersonalTasteModel(
+            [new(1, tags, Rating: 9, PublicScore: q, PremiereYear: 2010),
+             new(2, other, Rating: 6, PublicScore: 7, PremiereYear: 2000)],
+            DateTimeOffset.UnixEpoch).Ranking.SnapshotBasis;
+
+        var snapshot = Snapshot() with { RoundTaste = Basis(6.25) };
+        using (var store = new RecommendationSnapshotStore(_cache))
+            Assert.True(await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(), store.Revision, CancellationToken.None));
+        using var restarted = new RecommendationSnapshotStore(_cache);
+        var restored = (await restarted.ReadAsync(true, CancellationToken.None))!.RoundTaste;
+        Assert.NotNull(restored);
+        Assert.True(TasteBasis.SameSignals(restored, snapshot.RoundTaste));
+        Assert.False(TasteBasis.SameSignals(restored, Basis(7.5)));
+        Assert.True(new TasteRanking(restored).Predict(tags).RatingLift > 0);
+        Assert.True(restored.PremiereEffects![2010] > 0);
+        Assert.False(TasteBasis.SameSignals(restored, restored with { PremiereEffects = null }));
+        Assert.False(TasteBasis.SameSignals(restored, restored with { PremiereEffects = restored.PremiereEffects
+            .ToDictionary(p => p.Key, p => -p.Value) }));
+        var json = JsonSerializer.Serialize(restored);
+        Assert.DoesNotContain("6.25", json);
+        Assert.DoesNotContain("AnimeId", json);
+    }
+
+    [Fact]
     public async Task WriteKeepsTheExistingJsonFormatAndCanBeReadAfterRestart()
     {
         using var store = new RecommendationSnapshotStore(_cache);
-        var snapshot = Snapshot();
+        var snapshot = Snapshot() with
+        {
+            RoundProfile = [new(new(RecommendationFeatureKind.Tag, "音乐", "音乐"), 1, null, []) { RatingSupport = 2.5 }],
+        };
 
         Assert.True(await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(),
             store.Revision, CancellationToken.None));
@@ -47,6 +78,7 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
         Assert.NotNull(restored);
         Assert.Equal(snapshot.Items.Select(item => item.Anime.ID), restored.Items.Select(item => item.Anime.ID));
         Assert.Equal(snapshot.HasMore, restored.HasMore);
+        Assert.Equal(2.5, Assert.Single(restored.RoundProfile!).RatingSupport);
     }
 
     [Theory]
@@ -55,6 +87,10 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
     [InlineData(8)]
     [InlineData(11)]
     [InlineData(12)]
+    [InlineData(13)]
+    [InlineData(14)]
+    [InlineData(15)]
+    [InlineData(16)]
     public async Task PreviousAlgorithmSnapshot_IsIgnoredEvenWhenFresh(int version)
     {
         using var store = new RecommendationSnapshotStore(_cache);
@@ -114,6 +150,15 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
         await store.TryWriteAsync(Snapshot(), generation, store.Revision, CancellationToken.None);
 
         Assert.Null(await _cache.GetCacheAllowExpiredAsync(SnapshotKey));
+    }
+
+    [Fact]
+    public async Task APartialTastePayloadIsIgnoredInsteadOfBreakingTheNextRefresh()
+    {
+        using var store = new RecommendationSnapshotStore(_cache);
+        var snapshot = Snapshot() with { RoundTaste = new([null!], 0.5) };
+        await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(), store.Revision, CancellationToken.None);
+        Assert.Null(await store.ReadAsync(allowExpired: true, CancellationToken.None));
     }
 
     [Fact]

@@ -5,7 +5,7 @@ using System.Globalization;
 
 namespace AniMeido.Plugin.Base.Services;
 
-public sealed class RecommendationService : IAsyncDisposable
+public sealed partial class RecommendationService : IAsyncDisposable
 {
     private readonly SqliteConnectionFactory _dbFactory;
     private readonly TrackingService _tracking;
@@ -45,9 +45,12 @@ public sealed class RecommendationService : IAsyncDisposable
 
     public async Task<IReadOnlyList<RecommendationFeature>> GetPreviewTagsAsync(
         int animeId, CancellationToken cancellationToken = default)
+        => (await GetPreviewAsync(animeId, cancellationToken)).Tags;
+
+    internal async Task<RecommendationPreview> GetPreviewAsync(int animeId, CancellationToken cancellationToken)
     {
         using var request = _lifetime.Begin(cancellationToken);
-        return await _candidates.GetTagsForPreviewAsync(animeId, request.Token);
+        return await _candidates.GetPreviewAsync(animeId, request.Token);
     }
 
     public async Task<AnimeTrackingStatus?> GetTrackingStatusAsync(int animeId)
@@ -66,6 +69,8 @@ public sealed class RecommendationService : IAsyncDisposable
         if (result.Changed) await _snapshots.InvalidateAsync();
         return result;
     }
+
+    public PreferenceService Preferences => _archive.Preferences;
 
     public IReadOnlyList<RecommendationFeatureProfile> LastProfile
     {
@@ -105,11 +110,11 @@ public sealed class RecommendationService : IAsyncDisposable
         try
         {
             snapshot = RestoreCommittedSnapshot(snapshot);
-            var rated = await ReadRatedAnimeIdsAsync(cancellationToken);
+            var excluded = await ReadUnavailableIdsAsync(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            var filtered = snapshot with { Items = snapshot.Items.Where(item => !rated.Contains(item.Anime.ID)).ToArray() };
+            var filtered = snapshot with { Items = snapshot.Items.Where(item => !excluded.Contains(item.Anime.ID)).ToArray() };
             RememberFilteredSnapshot(filtered);
-            if (_roundGeneratedAt == snapshot.GeneratedAt) _round?.Exclude(rated);
+            if (_roundGeneratedAt == snapshot.GeneratedAt) _round?.Exclude(excluded);
             return filtered;
         }
         finally { _refreshGate.Release(); }
@@ -163,41 +168,52 @@ public sealed class RecommendationService : IAsyncDisposable
             var tracking = await _tracking.GetAllTrackingAsync();
             var hidden = await ReadHiddenAnimeAsync(cancellationToken);
             var rated = await _archive.GetRatedArchiveSeedsAsync(cancellationToken);
+            var choices = await Preferences.ReadAsync(cancellationToken);
             var excluded = tracking.Select(item => item.AnimeId)
                 .Concat(hidden.Select(item => item.AnimeId))
                 .Concat(rated.Select(item => item.AnimeId))
+                .Concat(choices.Works.Where(pair => pair.Value.Attitude.HasValue).Select(pair => pair.Key))
                 .ToHashSet();
-            if (previousIds is not null)
-            {
-                excluded.UnionWith(previousIds);
-            }
             var preferences = await ReadFeaturePreferencesAsync(
                 cancellationToken);
             preferences = preferences.Where(p => !p.Invalid).ToList();
             var savedTags = (await _savedTags.GetSavedTagStatesAsync()).Where(t => !t.Invalid).Select(t => t.Name).ToList();
-            var seeds = await BuildSeedsAsync(
-                tracking, rated,
-                cancellationToken);
-            seeds = await _candidates.ResolveTitlesAsync(
-                seeds,
-                cancellationToken);
-            var features = await _candidates.GetFeaturesAsync(
-                seeds,
-                cancellationToken);
-            var profile = RecommendationScorer.BuildProfile(
-                seeds,
-                features,
-                preferences,
-                savedTags);
+            var (profile, taste) = await BuildProfileAsync(tracking, rated, choices, preferences,
+                savedTags, generatedAt, cancellationToken);
+            var ranking = taste.Ranking;
+            var completion = taste.Completion;
+            var overview = new RecommendationOverview(completion.Total, completion.Liked,
+                completion.Labeled - completion.Liked - completion.Disliked, completion.Disliked,
+                taste.Labels, taste.UsableLabels, ranking.HasCombinations);
+            // 用户刚纠正了口味时，允许按新依据重排同一部作品，不能在没找到新作时恢复旧理由。
+            if (previousSnapshot is not null && (!SameProfile(previousSnapshot.RoundProfile, profile)
+                || previousSnapshot.Overview != overview
+                || (previousSnapshot.IsPersonalized && !TasteBasis.SameSignals(previousSnapshot.RoundTaste, ranking.SnapshotBasis))))
+                previousSnapshot = null;
+            else if (previousIds is not null)
+                excluded.UnionWith(previousIds);
             excluded = _candidates.ExpandKnownExcludedIds(excluded);
 
             IReadOnlyList<RecommendationItem> items;
             RecommendationCandidateProvider.CandidateRound? newRound = null;
-            var personalized = profile.Any(item => item.IsActiveForRecommendation);
+            var personalized = profile.Any(item => item.IsActiveForRecommendation ||
+                (ranking.HasCombinations && item.HasPositiveExample));
             if (personalized)
             {
-                newRound = _candidates.CreateRound(profile, excluded, roundDate);
-                items = await GenerateBatchAsync(newRound, profile,
+                // 同一天、同一口味下，换一批和下拉共用游标。只排除上一屏会让第三批又回到第一批。
+                if (previousSnapshot is { IsPersonalized: true, HasMore: true }
+                    && _round is { HasMore: true } active && _roundGeneratedAt == previousSnapshot.GeneratedAt
+                    && active.Today == roundDate)
+                {
+                    active.Exclude(excluded);
+                    newRound = active;
+                }
+                else
+                {
+                    newRound = _candidates.CreateRound(profile, excluded, roundDate, ranking);
+                }
+                var completed = tracking.Where(t => t.Status == AnimeTrackingStatus.Completed).Select(t => t.AnimeId);
+                items = await GenerateBatchAsync(newRound, profile, completed, previousSnapshot,
                     cancellationToken);
                 if (items.Count == 0 && !newRound.HasMore)
                 {
@@ -215,10 +231,18 @@ public sealed class RecommendationService : IAsyncDisposable
                     cancellationToken, profile);
             }
 
-            // 档案评分可在远端读取期间保存，发布结果前再次读取轻量 ID 集合。
-            var currentRated = await ReadRatedAnimeIdsAsync(cancellationToken);
+            // 详情页、另一端同步等也能修改学习开关，不能只看推荐页自身的写入版本。
+            var currentChoices = await Preferences.ReadAsync(cancellationToken);
+            if (choices.Habits != currentChoices.Habits || choices.Works.Count != currentChoices.Works.Count ||
+                choices.Works.Any(p => !currentChoices.Works.TryGetValue(p.Key, out var value) || p.Value != value))
+                return null;
+            var suppressed = new HashSet<int>();
+            var currentUnavailable = await ReadUnavailableIdsAsync(cancellationToken, suppressed);
+            if (!suppressed.SetEquals(tracking.Where(t => t.Status is AnimeTrackingStatus.Blocked
+                or AnimeTrackingStatus.NotInterested).Select(t => t.AnimeId)))
+                return null;
             excluded = _candidates.ExpandKnownExcludedIds(excluded);
-            items = items.Where(item => !excluded.Contains(item.Anime.ID) && !currentRated.Contains(item.Anime.ID))
+            items = items.Where(item => !excluded.Contains(item.Anime.ID) && !currentUnavailable.Contains(item.Anime.ID))
                 .DistinctBy(item => item.Anime.ID)
                 .Take(20)
                 .ToArray();
@@ -230,8 +254,7 @@ public sealed class RecommendationService : IAsyncDisposable
                 if (snapshotRevision != _snapshots.Revision)
                     return null;
                 LastProfile = profile;
-                var unavailable = _candidates.ExpandKnownExcludedIds(tracking.Select(item => item.AnimeId)
-                    .Concat(hidden.Select(item => item.AnimeId)).Concat(currentRated));
+                var unavailable = currentUnavailable;
                 return new RecommendationGeneration(
                     previousSnapshot with { Items = previousSnapshot.Items.Where(item => !unavailable.Contains(item.Anime.ID)).ToArray() },
                     profile);
@@ -242,8 +265,12 @@ public sealed class RecommendationService : IAsyncDisposable
                 generatedAt,
                 personalized,
                 items,
-                personalized ? profile : null,
-                newRound?.HasMoreAfterConsuming(items.Select(item => item.Anime.ID)) == true);
+                profile.Count == 0 ? null : profile,
+                newRound?.HasMoreAfterConsuming(items.Select(item => item.Anime.ID)) == true)
+            {
+                Overview = personalized ? overview : overview with { UsesCombinations = false },
+                RoundTaste = newRound?.Taste?.SnapshotBasis,
+            };
             if (!await _snapshots.TryWriteAsync(snapshot, cacheGeneration,
                 snapshotRevision, cancellationToken))
                 return null;
@@ -282,11 +309,9 @@ public sealed class RecommendationService : IAsyncDisposable
             snapshot = RestoreCommittedSnapshot(snapshot);
             var snapshotRevision = _snapshots.Revision;
             var cacheGeneration = _snapshots.CaptureCacheGeneration();
-            var tracking = await _tracking.GetAllTrackingAsync();
-            var hidden = await ReadHiddenAnimeAsync(cancellationToken);
-            var rated = await ReadRatedAnimeIdsAsync(cancellationToken);
-            var unavailable = _candidates.ExpandKnownExcludedIds(tracking.Select(item => item.AnimeId)
-                .Concat(hidden.Select(item => item.AnimeId)).Concat(removedIds).Concat(rated));
+            var completed = new HashSet<int>();
+            var unavailable = await ReadUnavailableIdsAsync(cancellationToken, completed: completed);
+            unavailable.UnionWith(_candidates.ExpandKnownExcludedIds(removedIds));
             var shownIds = snapshot.Items.Select(item => item.Anime.ID).ToArray();
             snapshot = snapshot with { Items = snapshot.Items.Where(item => !unavailable.Contains(item.Anime.ID)).ToArray() };
             if (snapshot.SchemaVersion != RecommendationSnapshot.CurrentSchemaVersion)
@@ -305,15 +330,16 @@ public sealed class RecommendationService : IAsyncDisposable
             if (_round is null || _roundGeneratedAt != snapshot.GeneratedAt)
             {
                 _round = _candidates.CreateRound(profile, excluded,
-                    DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(snapshot.GeneratedAt, Clock.LocalTimeZone).DateTime));
+                    DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(snapshot.GeneratedAt, Clock.LocalTimeZone).DateTime),
+                    new TasteRanking(snapshot.RoundTaste ?? new([], 0)));
                 _roundGeneratedAt = snapshot.GeneratedAt;
             }
             _round.Exclude(excluded);
-            var items = await GenerateBatchAsync(_round, profile, cancellationToken);
-            var currentRated = await ReadRatedAnimeIdsAsync(cancellationToken);
-            _round.Exclude(currentRated);
-            items = items.Where(item => !currentRated.Contains(item.Anime.ID)).ToArray();
-            snapshot = snapshot with { Items = snapshot.Items.Where(item => !currentRated.Contains(item.Anime.ID)).ToArray() };
+            var items = await GenerateBatchAsync(_round, profile, completed, snapshot, cancellationToken);
+            var currentUnavailable = await ReadUnavailableIdsAsync(cancellationToken);
+            _round.Exclude(currentUnavailable);
+            items = items.Where(item => !currentUnavailable.Contains(item.Anime.ID)).ToArray();
+            snapshot = snapshot with { Items = snapshot.Items.Where(item => !currentUnavailable.Contains(item.Anime.ID)).ToArray() };
             var updated = snapshot with
             {
                 Items = snapshot.Items.Concat(items)
@@ -330,12 +356,8 @@ public sealed class RecommendationService : IAsyncDisposable
             }
             if (snapshotRevision != _snapshots.Revision)
             {
-                var currentTracking = await _tracking.GetAllTrackingAsync();
-                var currentHidden = await ReadHiddenAnimeAsync(cancellationToken);
-                var currentExcluded = _candidates.ExpandKnownExcludedIds(currentTracking.Select(item => item.AnimeId)
-                    .Concat(currentHidden.Select(item => item.AnimeId))
-                    .Concat(removedIds)
-                    .Concat(currentRated));
+                var currentExcluded = await ReadUnavailableIdsAsync(cancellationToken);
+                currentExcluded.UnionWith(unavailable);
                 _round.Exclude(currentExcluded);
                 items = items.Where(item => !currentExcluded.Contains(item.Anime.ID))
                     .ToArray();
@@ -368,6 +390,8 @@ public sealed class RecommendationService : IAsyncDisposable
     private async Task<IReadOnlyList<RecommendationItem>> GenerateBatchAsync(
         RecommendationCandidateProvider.CandidateRound round,
         IReadOnlyList<RecommendationFeatureProfile> profile,
+        IEnumerable<int> completed,
+        RecommendationSnapshot? previous,
         CancellationToken cancellationToken)
     {
         for (var attempt = 0; attempt < 3; attempt++)
@@ -378,8 +402,14 @@ public sealed class RecommendationService : IAsyncDisposable
                 if (!round.HasMore) return [];
                 continue;
             }
-            var ranked = RecommendationScorer.Rank(profile, window,
-                round.Today);
+            var known = window.Any(item => item.PrequelIds.Length > 0)
+                ? completed.Select(_candidates.KnownId).ToHashSet() : null;
+            // 上一屏刚推荐过前作时，近分优先让其他系列露面；它不代表用户已经看过。
+            var lastPage = known is null ? null : previous?.Items
+                .TakeLast(RecommendationScorer.RecentTarget + RecommendationScorer.ClassicTarget)
+                .Select(item => _candidates.KnownId(item.Anime.ID)).ToHashSet();
+            var ranked = RecommendationScorer.Rank(profile, window, round.Today, taste: round.Taste,
+                completed: known, previous: lastPage);
             if (ranked.Count > 0) return ranked;
             // None of these candidates matched a positive feature. Do not keep
             // offering the same window or misreport it as source exhaustion.
@@ -624,99 +654,48 @@ public sealed class RecommendationService : IAsyncDisposable
         await _snapshots.InvalidateAsync();
     }
 
-    private async Task<IReadOnlyList<RecommendationSeed>> BuildSeedsAsync(
-        IReadOnlyList<(
-            int AnimeId,
-            AnimeTrackingStatus Status,
-            string UpdatedAt)> tracking,
-        IReadOnlyList<(int AnimeId, string TitleSnapshot, double PersonalRating)> rated,
-        CancellationToken cancellationToken)
+    private static bool SameProfile(IReadOnlyList<RecommendationFeatureProfile>? previous,
+        IReadOnlyList<RecommendationFeatureProfile> current)
     {
-        var seeds = new Dictionary<int, SeedAccumulator>();
-        foreach (var item in tracking)
+        if (previous is null) return current.Count == 0;
+        if (previous.Count != current.Count) return false;
+        for (int i = 0; i < previous.Count; i++)
         {
-            if (item.Status == AnimeTrackingStatus.Blocked)
-            {
-                continue;
-            }
-
-            AddSeed(seeds, item.AnimeId, null, StatusWeight(item.Status),
-                item.Status switch
-                {
-                    AnimeTrackingStatus.Completed => RecommendationEvidenceSource.Completed,
-                    AnimeTrackingStatus.Watching => RecommendationEvidenceSource.Watching,
-                    AnimeTrackingStatus.Following => RecommendationEvidenceSource.Following,
-                    AnimeTrackingStatus.PlanToWatch => RecommendationEvidenceSource.PlanToWatch,
-                    AnimeTrackingStatus.Dropped => RecommendationEvidenceSource.Dropped,
-                    AnimeTrackingStatus.NotInterested => RecommendationEvidenceSource.NotInterested,
-                    _ => RecommendationEvidenceSource.Unknown,
-                });
+            var a = previous[i];
+            var b = current[i];
+            if (a.Feature != b.Feature || a.InferredScore != b.InferredScore || a.RatingSupport != b.RatingSupport ||
+                a.Adjustment != b.Adjustment || a.IsSavedTag != b.IsSavedTag ||
+                !a.Evidence.SequenceEqual(b.Evidence))
+                return false;
         }
-
-        foreach (var item in rated)
-        {
-            AddSeed(
-                seeds,
-                item.AnimeId,
-                item.TitleSnapshot,
-                item.PersonalRating - 5.5,
-                RecommendationEvidenceSource.PersonalRating);
-        }
-
-        foreach (var item in await _history.GetHistoryAsync(
-            100,
-            cancellationToken))
-        {
-            var browseWeight = Math.Min(
-                0.5,
-                Math.Log2(item.ViewCount + 1) * 0.125);
-            AddSeed(seeds, item.AnimeId, item.Title, browseWeight,
-                RecommendationEvidenceSource.Browsing);
-        }
-
-        foreach (var plan in await _actionCenter.GetPlansAsync(
-            includeArchived: false,
-            cancellationToken))
-        {
-            AddSeed(
-                seeds,
-                plan.AnimeId,
-                plan.TitleSnapshot,
-                ((int)plan.Priority + 1) * 0.125,
-                RecommendationEvidenceSource.CatchUpPlan);
-        }
-
-        var completedIds = await GetCompletedAnimeIdsAsync(cancellationToken);
-        foreach (var animeId in completedIds)
-        {
-            AddSeed(seeds, animeId, null, 0.5,
-                RecommendationEvidenceSource.EpisodeProgress);
-        }
-
-        var blocked = tracking
-            .Where(item => item.Status == AnimeTrackingStatus.Blocked)
-            .Select(item => item.AnimeId)
-            .ToHashSet();
-        return seeds.Values
-            .Where(item => item.AnimeId > 0 && !blocked.Contains(item.AnimeId) && item.NormalizedWeight != 0)
-            .OrderByDescending(item => Math.Abs(item.NormalizedWeight))
-            .Take(30)
-            .Select(item => new RecommendationSeed(
-                item.AnimeId,
-                item.Title ?? string.Empty,
-                item.NormalizedWeight,
-                item.NormalizedSignals))
-            .ToArray();
+        return true;
     }
 
-    private async Task<HashSet<int>> ReadRatedAnimeIdsAsync(CancellationToken cancellationToken)
+    private async Task<HashSet<int>> ReadUnavailableIdsAsync(CancellationToken cancellationToken,
+        HashSet<int>? suppressed = null, HashSet<int>? completed = null)
     {
         await using var connection = await _dbFactory.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT AnimeId FROM anime_archives WHERE PersonalRating IS NOT NULL";
+        command.CommandText = """
+            SELECT AnimeId, NULL FROM anime_archives WHERE PersonalRating IS NOT NULL
+            UNION ALL
+            SELECT AnimeId, NULL FROM work_preferences WHERE Attitude IS NOT NULL
+            UNION ALL
+            SELECT AnimeId, Status FROM tracking
+            UNION ALL
+            SELECT AnimeId, NULL FROM recommendation_hidden_anime
+            """;
         var result = new HashSet<int>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken)) result.Add(reader.GetInt32(0));
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var id = reader.GetInt32(0);
+            result.Add(id);
+            if ((suppressed is null && completed is null) || reader.IsDBNull(1)) continue;
+            var status = (AnimeTrackingStatus)reader.GetInt32(1);
+            if (status is AnimeTrackingStatus.Blocked or AnimeTrackingStatus.NotInterested) suppressed?.Add(id);
+            if (status == AnimeTrackingStatus.Completed) completed?.Add(id);
+        }
         return _candidates.ExpandKnownExcludedIds(result);
     }
 
@@ -740,41 +719,6 @@ public sealed class RecommendationService : IAsyncDisposable
         return result;
     }
 
-    private static void AddSeed(
-        Dictionary<int, SeedAccumulator> seeds,
-        int animeId,
-        string? title,
-        double weight,
-        RecommendationEvidenceSource source)
-    {
-        if (weight == 0 && source != RecommendationEvidenceSource.PersonalRating)
-        {
-            return;
-        }
-
-        if (!seeds.TryGetValue(animeId, out var accumulator))
-        {
-            accumulator = new SeedAccumulator(animeId);
-            seeds.Add(animeId, accumulator);
-        }
-
-        accumulator.Signals.Add(new RecommendationSignal(source, weight));
-        if (!string.IsNullOrWhiteSpace(title))
-        {
-            accumulator.Title = title;
-        }
-    }
-
-    private static double StatusWeight(AnimeTrackingStatus status) => status switch
-    {
-        AnimeTrackingStatus.Completed => 2,
-        AnimeTrackingStatus.Watching => 1.5,
-        AnimeTrackingStatus.Following => 1,
-        AnimeTrackingStatus.PlanToWatch => 0.5,
-        AnimeTrackingStatus.Dropped => -2,
-        AnimeTrackingStatus.NotInterested => -3,
-        _ => 0,
-    };
 
     private static void ValidateFeature(RecommendationFeature feature)
     {
@@ -799,27 +743,4 @@ public sealed class RecommendationService : IAsyncDisposable
         _snapshots.Dispose();
     });
 
-    private sealed class SeedAccumulator(int animeId)
-    {
-        public int AnimeId { get; } = animeId;
-
-        public string? Title { get; set; }
-
-        public List<RecommendationSignal> Signals { get; } = [];
-
-        // 明确意图优先；同一作品的浏览、计划与观看行为只贡献一次。
-        public IReadOnlyList<RecommendationSignal> NormalizedSignals
-        {
-            get
-            {
-                var signal = Signals.FirstOrDefault(item => item.Source == RecommendationEvidenceSource.NotInterested)
-                    ?? Signals.FirstOrDefault(item => item.Source == RecommendationEvidenceSource.PersonalRating)
-                    ?? Signals.Where(item => item.Weight < 0).OrderBy(item => item.Weight).FirstOrDefault()
-                    ?? Signals.OrderByDescending(item => item.Weight).ThenBy(item => item.Source).FirstOrDefault();
-                return signal is null ? [] : [signal with { Weight = Math.Clamp(signal.Weight, -3, 4) }];
-            }
-        }
-
-        public double NormalizedWeight => NormalizedSignals.Sum(signal => signal.Weight);
-    }
 }

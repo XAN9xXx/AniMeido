@@ -329,6 +329,48 @@ public sealed partial class MobileShell
 
     private static string RatingName(double? rating) => rating is {} value ? $"我的评分  {value:0.#}" : "我的评分";
 
+    private async void OpenPreferenceHabits(object sender, RoutedEventArgs e)
+        => await EditPreferencesAsync(null);
+
+    private async void OpenWorkPreference(object sender, RoutedEventArgs e)
+    {
+        if (_work is { } work) await EditPreferencesAsync(work);
+    }
+
+    private async Task EditPreferencesAsync(Anime? work)
+    {
+        if (_markOpen || _closing || _library is null || XamlRoot is not { } root) return;
+        _markOpen = true;
+        var preferences = _library.Archive.Preferences;
+        bool IsCurrent() => IsLoaded && !_closing && XamlRoot == root && _work?.ID == work?.ID
+            && (work is not null || _page == "我的番剧");
+        try
+        {
+            if (work is null)
+            {
+                var habits = await preferences.GetHabitsAsync();
+                if (!IsCurrent()) return;
+                var dialog = new AniMeido.Shared.PreferenceHabitsDialog(root, habits);
+                if (await dialog.ShowAsync() == ContentDialogResult.Primary && IsCurrent())
+                    await preferences.SetHabitsAsync(dialog.Value);
+            }
+            else
+            {
+                var current = await preferences.GetWorkAsync(work.ID);
+                if (!IsCurrent()) return;
+                var dialog = new AniMeido.Shared.WorkPreferenceDialog(root, work.Title, current);
+                if (await dialog.ShowAsync() == ContentDialogResult.Primary && IsCurrent())
+                    await preferences.SetWorkAsync(work.ID, dialog.Value);
+            }
+        }
+        catch (Exception ex) when (CanRetry(ex) || ex is ArgumentException or InvalidDataException)
+        {
+            Android.Util.Log.Warn("AniMeido", ex.GetType().Name);
+            if (IsCurrent()) await DataMessageAsync("偏好设置未完成", "没能读取或保存偏好，请重试。");
+        }
+        finally { _markOpen = false; }
+    }
+
     private async void RatingClick(object sender, RoutedEventArgs e)
     {
         if (_work is not {} work || _markOpen) return;

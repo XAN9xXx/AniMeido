@@ -20,6 +20,45 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
     public Task InitializeAsync() => _database.InitializeAsync();
     public Task DisposeAsync() => _database.DisposeAsync();
 
+    [Fact]
+    [Trait("Category", "Performance")]
+    public async Task LargeRatedHistoryAndFourThousandSummariesUseOneDeterministicWindow()
+    {
+        var sources = Enumerable.Range(1, 14).Select(i => new RecommendationFeatureProfile(
+            new(i <= 6 ? RecommendationFeatureKind.Tag :
+                i <= 9 ? RecommendationFeatureKind.Studio : RecommendationFeatureKind.VoiceActor, $"{i}", $"来源{i}"),
+            1, null, [])).ToArray();
+        var history = Enumerable.Range(1, 1280).Select(i => new TasteObservation(i,
+            [sources[i % 6].Feature], Rating: i % 40 < 20 ? 6 : 8, PublicScore: 7, PremiereYear: 1980 + i % 40)).ToArray();
+        var summaries = Enumerable.Range(2001, 4000).Select(i =>
+            new Anime(i, RemoteTitle(i), null, [], null, null, "", 1980 + i % 47, 1, Score: 6 + i % 13 * 0.2)).ToArray();
+        var source = new SeedCaptureSource();
+        await using var provider = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
+        int[]? expected = null;
+        var times = new List<double>();
+        for (int i = 0; i < WarmupRounds + MeasurementRounds; i++)
+        {
+            source.ResetReads();
+            var started = Stopwatch.GetTimestamp();
+            var model = new PersonalTasteModel(history, DateTimeOffset.UnixEpoch);
+            var round = provider.CreateRound(sources, new HashSet<int>(), new DateOnly(2026, 12, 1), model.Ranking);
+            round.InitialFetchComplete = true;
+            foreach (var summary in i % 2 == 0 ? summaries : summaries.Reverse())
+                round.Add(summary, sources[summary.ID % sources.Length]);
+            var window = await provider.GetNextWindowAsync(round, 30, default);
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            if (i >= WarmupRounds) times.Add(elapsed.TotalMilliseconds);
+            Assert.Equal(58, model.Ranking.Basis.PremiereEffects!.Count);
+            Assert.Equal(30, source.DetailReads.Count);
+            var result = window.Select(c => c.Anime.ID).ToArray();
+            Assert.Equal(30, result.Distinct().Count());
+            expected ??= result;
+            Assert.Equal(expected, result);
+        }
+        output.WriteLine("1280 部评分历史、4000 部内存摘要，建模到补全 30 部中位 {0:F2} ms（无网络）。",
+            times.Order().ElementAt(MeasurementRounds / 2));
+    }
+
     [Theory]
     [InlineData(100)]
     [InlineData(1000)]
@@ -75,8 +114,10 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
             + "This is service timing, not UI frame timing.");
     }
 
-    [Fact]
-    public async Task Refresh_PreservesRatingSignalsTitleFallbackAndSeedExclusions()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Refresh_PreservesRatingSignalsTitleFallbackAndSeedExclusions(bool configured)
     {
         await SeedControlArchivesAsync();
         var source = new SeedCaptureSource();
@@ -84,14 +125,25 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
             source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var recommendations = RecommendationTestServices.CreateService(_database.Factory, candidates);
 
+        if (configured)
+            await recommendations.Preferences.SetHabitsAsync(new(LikeFrom: 7.5, DislikeThrough: 3.5));
         var generation = await recommendations.RefreshAsync(preferNewBatch: true);
 
-        AssertSeeds(
+        // 未设置分界时，个人尺度来自 2.5、5.5、8.5、8.5、10。最后一部仅本地保留，
+        // 参与分数比较但不会去查询；屏蔽作品连分布也不参与。
+        AssertSeeds(configured ?
         [
             new ExpectedSeed(1, "档案标题1", 3, 3, RecommendationEvidenceSource.PersonalRating),
             new ExpectedSeed(2, "低分标题2", -3, -3, RecommendationEvidenceSource.PersonalRating),
             new ExpectedSeed(4, RemoteTitle(4), 1, 1, RecommendationEvidenceSource.Following),
             new ExpectedSeed(6, RemoteTitle(6), 3, 3, RecommendationEvidenceSource.PersonalRating),
+        ] :
+        [
+            new ExpectedSeed(1, "档案标题1", 0.6, 0.6, RecommendationEvidenceSource.PersonalRating),
+            new ExpectedSeed(2, "低分标题2", -2.4, -2.4, RecommendationEvidenceSource.PersonalRating),
+            new ExpectedSeed(3, "中间标题3", -1.2, -1.2, RecommendationEvidenceSource.PersonalRating),
+            new ExpectedSeed(4, RemoteTitle(4), 1, 1, RecommendationEvidenceSource.Following),
+            new ExpectedSeed(6, RemoteTitle(6), 0.6, 0.6, RecommendationEvidenceSource.PersonalRating),
         ], source, generation);
         Assert.Equal(new[] { 4, 6 }, source.DetailReads.Order());
     }
@@ -128,14 +180,15 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
     [InlineData(AnimeTrackingStatus.Completed, 8.5, 3, RecommendationEvidenceSource.PersonalRating)]
     [InlineData(AnimeTrackingStatus.Dropped, 10d, 4, RecommendationEvidenceSource.PersonalRating)]
     [InlineData(AnimeTrackingStatus.Dropped, 5.5, 0, RecommendationEvidenceSource.PersonalRating)]
-    [InlineData(AnimeTrackingStatus.NotInterested, 10d, -3, RecommendationEvidenceSource.NotInterested)]
-    [InlineData(AnimeTrackingStatus.NotInterested, 5.5, -3, RecommendationEvidenceSource.NotInterested)]
-    [InlineData(AnimeTrackingStatus.NotInterested, 4d, -3, RecommendationEvidenceSource.NotInterested)]
+    // 不想再看到这部，不等于不喜欢它的全部题材、制作方和声优。
+    [InlineData(AnimeTrackingStatus.NotInterested, 10d, 0, RecommendationEvidenceSource.NotInterested)]
+    [InlineData(AnimeTrackingStatus.NotInterested, 5.5, 0, RecommendationEvidenceSource.NotInterested)]
+    [InlineData(AnimeTrackingStatus.NotInterested, 4d, 0, RecommendationEvidenceSource.NotInterested)]
     [InlineData(AnimeTrackingStatus.Completed, null, 2, RecommendationEvidenceSource.Completed)]
     [InlineData(AnimeTrackingStatus.Watching, null, 1.5, RecommendationEvidenceSource.Watching)]
     [InlineData(AnimeTrackingStatus.Following, null, 1, RecommendationEvidenceSource.Following)]
     [InlineData(AnimeTrackingStatus.PlanToWatch, null, 0.5, RecommendationEvidenceSource.PlanToWatch)]
-    [InlineData(AnimeTrackingStatus.Dropped, null, -2, RecommendationEvidenceSource.Dropped)]
+    [InlineData(AnimeTrackingStatus.Dropped, null, 0, RecommendationEvidenceSource.Dropped)]
     public async Task ExplicitIntentWinsOverRepeatedBehavior(AnimeTrackingStatus status, double? rating,
         double expected, RecommendationEvidenceSource expectedSource)
     {
@@ -175,6 +228,137 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
         }
     }
 
+    [Fact]
+    public async Task Refresh_ClearingAndReplacingRatingReevaluatesTheSameCompletedWork()
+    {
+        var archive = new ArchiveService(_database.Factory);
+        await new TrackingService(_database.Factory).SetStatusAsync(1, AnimeTrackingStatus.Completed);
+        await using var candidates = new RecommendationCandidateProvider(
+            new SeedCaptureSource(), NullLogger<RecommendationCandidateProvider>.Instance);
+        await using var service = RecommendationTestServices.CreateService(_database.Factory, candidates);
+
+        await archive.SetPersonalRatingAsync(1, "看完的作品", 2);
+        var low = await RefreshSingleEvidenceAsync(service);
+        Assert.Equal(RecommendationEvidenceSource.PersonalRating, low.Source);
+        Assert.True(low.Contribution < 0);
+
+        await archive.SetPersonalRatingAsync(1, "看完的作品", null);
+        var cleared = await RefreshSingleEvidenceAsync(service);
+        Assert.Equal(RecommendationEvidenceSource.Completed, cleared.Source);
+        Assert.True(cleared.Contribution > 0);
+
+        await archive.SetPersonalRatingAsync(1, "看完的作品", 9);
+        var high = await RefreshSingleEvidenceAsync(service);
+        Assert.Equal(RecommendationEvidenceSource.PersonalRating, high.Source);
+        Assert.True(high.Contribution > 0);
+    }
+
+    [Fact]
+    public async Task Refresh_BrowsingAndActivePlansKeepTheirOwnEvidenceSources()
+    {
+        await new BrowseHistoryService(_database.Factory).RecordAsync(1, "浏览过的作品");
+        await new ActionCenterService(_database.Factory).UpsertPlanAsync(
+            2, "计划中的作品", AnimePlanPriority.High, null, 0);
+        await using var candidates = new RecommendationCandidateProvider(
+            new SeedCaptureSource(), NullLogger<RecommendationCandidateProvider>.Instance);
+        await using var service = RecommendationTestServices.CreateService(_database.Factory, candidates);
+
+        var generation = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+        var evidence = generation.Profile.SelectMany(feature => feature.Evidence)
+            .ToDictionary(item => item.AnimeId, item => item.Source);
+
+        Assert.Equal(2, evidence.Count);
+        Assert.Equal(RecommendationEvidenceSource.Browsing, evidence[1]);
+        Assert.Equal(RecommendationEvidenceSource.CatchUpPlan, evidence[2]);
+    }
+
+    [Fact]
+    public async Task Refresh_HidingKeepsRatingEvidenceButBlockingExcludesTheWorkFromLearning()
+    {
+        var archive = new ArchiveService(_database.Factory);
+        await archive.SetPersonalRatingAsync(1, "已评分的作品", 9);
+        await new BrowseHistoryService(_database.Factory).RecordAsync(1, "已评分的作品");
+        var source = new SeedCaptureSource();
+        await using var candidates = new RecommendationCandidateProvider(
+            source, NullLogger<RecommendationCandidateProvider>.Instance);
+        await using var service = RecommendationTestServices.CreateService(_database.Factory, candidates);
+
+        await service.HideAnimeAsync(1, "已评分的作品");
+        var hidden = await RefreshSingleEvidenceAsync(service);
+        Assert.Equal(RecommendationEvidenceSource.PersonalRating, hidden.Source);
+        Assert.True(hidden.Contribution > 0);
+
+        source.ResetReads();
+        await new TrackingService(_database.Factory).SetStatusAsync(1, AnimeTrackingStatus.Blocked);
+        var blocked = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+        Assert.Empty(blocked.Profile);
+        Assert.Empty(source.FeatureReads);
+        Assert.Equal(9d, (await archive.GetArchiveAsync(1))?.PersonalRating);
+    }
+
+    [Fact]
+    public async Task Refresh_MakesRoomForDirectOpinionsWithinTheMetadataBudget()
+    {
+        var source = new SeedCaptureSource();
+        await using var candidates = new RecommendationCandidateProvider(
+            source, NullLogger<RecommendationCandidateProvider>.Instance);
+        await using var service = RecommendationTestServices.CreateService(_database.Factory, candidates);
+        var archive = new ArchiveService(_database.Factory);
+        for (var id = 1; id <= 31; id++)
+            await archive.SetPersonalRatingAsync(id, ArchiveTitle(id), 10);
+        await service.Preferences.SetWorkAsync(32, new(WorkAttitude.Dislike));
+        await service.Preferences.SetWorkAsync(1, new(WorkAttitude.Like));
+
+        var generation = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+
+        Assert.Equal(30, source.FeatureReads.Count);
+        var direct = generation.Profile.SelectMany(item => item.Evidence)
+            .Where(item => item.Source == RecommendationEvidenceSource.ExplicitAttitude)
+            .ToDictionary(item => item.AnimeId);
+        Assert.True(direct.TryGetValue(1, out var liked) && liked.Contribution > 0);
+        Assert.True(direct.TryGetValue(32, out var rejected) && rejected.Contribution < 0);
+    }
+
+    [Fact]
+    public async Task Refresh_ExplicitAttitudeAndOptOutOverrideAllSignalsBeforeFetchingMetadata()
+    {
+        var archive = new ArchiveService(_database.Factory);
+        await new TrackingService(_database.Factory).SetStatusAsync(1, AnimeTrackingStatus.Completed);
+        await new BrowseHistoryService(_database.Factory).RecordAsync(1, "仅喜欢角色");
+        await archive.SetPersonalRatingAsync(1, "仅喜欢角色", 9);
+        await archive.Preferences.SetHabitsAsync(new(CompletionHabit.UsuallyLike, 8, 4));
+        await archive.Preferences.SetWorkAsync(1, new(WorkAttitude.Neutral));
+        await archive.Preferences.SetWorkAsync(2, new(WorkAttitude.Like));
+        var source = new SeedCaptureSource();
+        await using var candidates = new RecommendationCandidateProvider(
+            source, NullLogger<RecommendationCandidateProvider>.Instance);
+        await using var service = RecommendationTestServices.CreateService(_database.Factory, candidates);
+
+        var opinionOnly = await RefreshSingleEvidenceAsync(service);
+        Assert.Equal(2, opinionOnly.AnimeId);
+        Assert.Equal(RecommendationEvidenceSource.ExplicitAttitude, opinionOnly.Source);
+        Assert.Equal(2, Assert.Single(source.FeatureReads));
+
+        source.ResetReads();
+        await archive.Preferences.SetWorkAsync(1, new(WorkAttitude.Dislike, true));
+        await archive.Preferences.SetWorkAsync(2, default);
+        Assert.Empty(Assert.IsType<RecommendationGeneration>(await service.RefreshAsync()).Profile);
+        Assert.Empty(source.FeatureReads);
+        Assert.Empty(source.DetailReads);
+
+        await archive.Preferences.SetWorkAsync(1, default);
+        var restored = await RefreshSingleEvidenceAsync(service);
+        Assert.Equal(RecommendationEvidenceSource.PersonalRating, restored.Source);
+        Assert.True(restored.Contribution > 0);
+        Assert.Equal(9d, (await archive.GetArchiveAsync(1))?.PersonalRating);
+    }
+
+    private static async Task<RecommendationEvidence> RefreshSingleEvidenceAsync(RecommendationService service)
+    {
+        var generation = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+        return Assert.Single(Assert.Single(generation.Profile).Evidence);
+    }
+
     private async Task SeedArchivesAsync(int count)
     {
         using var connection = await _database.Factory.OpenAsync();
@@ -209,7 +393,7 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
             VALUES
                 (1, '档案标题1', 8.5, '', @at, @at),
                 (2, '低分标题2', 2.5, '', @at, @at),
-                (3, '零贡献标题3', 5.5, '', @at, @at),
+                (3, '中间标题3', 5.5, '', @at, @at),
                 (4, '', NULL, '', @at, @at),
                 (5, '屏蔽标题5', 8.5, '', @at, @at),
                 (6, '   ', 8.5, '', @at, @at),

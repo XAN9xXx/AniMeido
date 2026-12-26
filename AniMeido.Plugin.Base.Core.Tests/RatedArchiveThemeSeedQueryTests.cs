@@ -109,6 +109,42 @@ public sealed class RatedArchiveThemeSeedQueryTests : IAsyncLifetime
         Assert.All(source.Requests, id => Assert.Contains(id, new[] { -1, 2, 3, 4, 5 }));
     }
 
+    [Fact]
+    public async Task SameStudioCanStartFromTheTopOfAPersonalLowRatingScale()
+    {
+        var source = new BoundaryStudioSource();
+        var archive = new ArchiveService(_database.Factory);
+        await archive.SetPersonalRatingAsync(1, "较低", 1);
+        await archive.SetPersonalRatingAsync(2, "中间", 2);
+        await archive.SetPersonalRatingAsync(5, "最高", 3);
+        await archive.SetPersonalRatingAsync(6, "排除", 10);
+        await archive.Preferences.SetWorkAsync(6, new(ExcludeFromLearning: true));
+        var service = new TodayThemeService(source, new TrackingService(_database.Factory),
+            new BrowseHistoryService(_database.Factory), archive, new ActionCenterService(_database.Factory), NullLogger.Instance);
+        var context = new TodayThemeContext(new(2026, 12, 20), new Dictionary<int, AnimeTrackingStatus>(), null);
+        var theme = Assert.IsType<TodayThemeContent>(await service.BuildAsync(TodayThemeKind.SameStudio, context, default));
+        Assert.Equal(5, Assert.Single(source.Requests));
+        Assert.Contains("你打了 3 分的《最高》", theme.Caption);
+        Assert.DoesNotContain("喜欢", theme.Caption);
+    }
+
+    [Fact]
+    public async Task SameStudioDoesNotReadMetadataForAnExcludedOrDislikedHighRating()
+    {
+        var source = new BoundaryStudioSource();
+        var archive = new ArchiveService(_database.Factory);
+        await archive.SetPersonalRatingAsync(1, "例外", 10);
+        await archive.SetPersonalRatingAsync(2, "明确不喜欢", 9);
+        await archive.Preferences.SetWorkAsync(1, new(ExcludeFromLearning: true));
+        await archive.Preferences.SetWorkAsync(2, new(WorkAttitude.Dislike));
+        var service = new TodayThemeService(source, new TrackingService(_database.Factory),
+            new BrowseHistoryService(_database.Factory), archive, new ActionCenterService(_database.Factory),
+            NullLogger.Instance);
+        var context = new TodayThemeContext(new(2026, 12, 20), new Dictionary<int, AnimeTrackingStatus>(), null);
+        Assert.Null(await service.BuildAsync(TodayThemeKind.SameStudio, context, default));
+        Assert.Empty(source.Requests);
+    }
+
     private async Task SeedAsync()
     {
         await using var connection = await _database.Factory.OpenAsync();

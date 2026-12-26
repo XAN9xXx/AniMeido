@@ -120,7 +120,7 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
         using var handler = new StubHandler(_ => Reply(new { data = Work(1, date) }));
         using var client = Client(handler);
         var candidate = Assert.IsType<AniMeido.Plugin.Base.Models.RecommendationCandidate>(
-            await Source(client).GetRecommendationDetailAsync(1, default));
+            (await Source(client).GetRecommendationDetailAsync(1, default)).Candidate);
         var item = Assert.Single(RecommendationScorer.Rank([], [candidate], new(2026, 11, 20), requirePositiveMatch: false));
 
         Assert.Equal(recent, item.IsRecent);

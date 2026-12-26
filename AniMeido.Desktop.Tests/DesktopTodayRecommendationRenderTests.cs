@@ -89,8 +89,9 @@ public sealed class DesktopTodayRecommendationRenderTests
             }
             finally { await DetachAsync(root, today); await today.PendingActivation; await today.ViewModel.Theme.PendingLoad; }
 
+            // 1 已在今天页关注。推荐样本用同款封面和标题、尚未标记的 7、8、9。
             var state = State();
-            state.Snapshot = state.Snapshot! with { Items = state.Snapshot.Items.Select(item => item with { Anime = VisualItem(item.Anime.ID) }).ToArray() };
+            state.Snapshot = state.Snapshot! with { Items = state.Snapshot.Items.Select(item => item with { Anime = VisualItem(item.Anime.ID + 6) }).ToArray() };
             var feed = fixture.Recommendation(new Source { Tags = (_, _) => Task.FromResult(new List<Tag> { new("科幻"), new("冒险"), new("治愈"), new("音乐") }) }, state);
             feed.Width = width;
             feed.Height = 1100;
@@ -129,6 +130,63 @@ public sealed class DesktopTodayRecommendationRenderTests
                 root.UpdateLayout();
                 await Task.Delay(20);
                 await RenderAsync((Grid)feed.FindName("TagPackVisual"), $"tags-expanded-{visual}-{dark}-{width}{suffix}");
+            }
+            finally { await DetachAsync(root, feed); await feed.PendingTags; await feed.PendingPrefetch; }
+        });
+
+    [Theory]
+    [InlineData(680, DesktopVisualStyle.Fluent11, false)]
+    [InlineData(860, DesktopVisualStyle.Paper, true)]
+    [InlineData(1280, DesktopVisualStyle.Fluent10, false)]
+    public Task TastePanelShowsTheLearningSampleAndActualExamples(int width, DesktopVisualStyle visual, bool dark)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = dark ? "Dark" : "Light" });
+            await using var theme = new ThemeService(settings);
+            await theme.InitializeThemeAsync(root);
+            var state = State();
+            state.Section = "profile";
+            state.Profile =
+            [
+                new(new(RecommendationFeatureKind.Tag, "科幻", "科幻"), 0, null,
+                    [new(101, "星海中的远行", 1, RecommendationEvidenceSource.ExplicitAttitude),
+                     new(102, "漫长的旅途结束之后，我们仍在等候同一片星空", -1, RecommendationEvidenceSource.ExplicitAttitude)]),
+                new(new(RecommendationFeatureKind.Studio, "12", "动画工作室"), 2, null,
+                    [new(103, "风吹过夏天", 1, RecommendationEvidenceSource.Completed),
+                     new(104, "四季车站", 1, RecommendationEvidenceSource.PersonalRating)]),
+                new(new(RecommendationFeatureKind.Tag, "校园", "校园"), 0, RecommendationAdjustment.Like, []),
+                new(new(RecommendationFeatureKind.Tag, "竞技", "竞技"), 0, RecommendationAdjustment.Reduce, []),
+            ];
+            state.Snapshot = state.Snapshot! with
+            {
+                IsPersonalized = true, Overview = new(126, 54, 12, 5, 83, 70, true), RoundProfile = state.Profile,
+            };
+            var feed = fixture.Recommendation(new Source(), state);
+            feed.Width = width;
+            feed.Height = 760;
+            try
+            {
+                await AttachAsync(root, feed);
+                await feed.PendingActivation;
+                root.UpdateLayout();
+                await Task.Delay(20);
+                var panel = Assert.IsType<Grid>(feed.FindName("ProfilePanel"));
+                Assert.Equal(Visibility.Visible, panel.Visibility);
+                var summary = Assert.Single(VisualChildren<TextBlock>(panel), b => b.Text.Contains("未表态 55 部"));
+                Assert.Contains("已看完 126 部", summary.Text);
+                Assert.Contains("70 部有题材资料", summary.Text);
+                Assert.Contains("组合", summary.Text);
+                var button = Assert.IsType<Button>(feed.FindName("PreferenceHabitsButton"));
+                Assert.True(summary.ActualWidth > 120 && summary.ActualHeight > 0);
+                Assert.True(summary.TransformToVisual(button).TransformPoint(new(0, 0)).Y >= button.ActualHeight);
+                Assert.True(summary.TransformToVisual(panel).TransformPoint(new(summary.ActualWidth, 0)).X <= panel.ActualWidth);
+                Assert.True(summary.ActualHeight <= 64);
+                var examples = Assert.Single(VisualChildren<TextBlock>(panel), b => b.Text.Contains("不喜欢《漫长"));
+                Assert.Equal(2, examples.MaxLines);
+                Assert.True(examples.ActualHeight > 0);
+                await RenderAsync(feed, $"taste-{visual}-{width}");
             }
             finally { await DetachAsync(root, feed); await feed.PendingTags; await feed.PendingPrefetch; }
         });

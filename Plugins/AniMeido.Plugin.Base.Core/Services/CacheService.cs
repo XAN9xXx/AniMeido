@@ -153,6 +153,31 @@ namespace AniMeido.Plugin.Base.Services
             return GetFromSqliteAsync(key, onlyValid: true);
         }
 
+        // 画像会查许多已有详情。用一次索引查询按行投影，避免逐条开连接或用大批详情挤掉热缓存。
+        internal async Task<Dictionary<string, T>> ReadFreshAsync<T>(IEnumerable<string> keys,
+            Func<string, string, T?> project, CancellationToken ct) where T : class
+        {
+            ct.ThrowIfCancellationRequested();
+            var generation = CaptureGeneration();
+            var result = new Dictionary<string, T>(StringComparer.Ordinal);
+            using var connection = await _dbFactory.OpenAsync(ct).ConfigureAwait(false);
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT CacheKey, Data FROM cache
+                WHERE CacheKey IN (SELECT value FROM json_each(@keys)) AND ExpiresAt > @now
+                """;
+            command.Parameters.AddWithValue("@keys", System.Text.Json.JsonSerializer.Serialize(keys));
+            command.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("O"));
+            using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                ct.ThrowIfCancellationRequested();
+                var key = reader.GetString(0);
+                if (project(key, reader.GetString(1)) is { } item) result[key] = item;
+            }
+            return generation == CaptureGeneration() ? result : [];
+        }
+
         /// <summary>
         /// 获取仍在保留期内的缓存数据，即使已过期也可用于网络失败降级。
         /// </summary>

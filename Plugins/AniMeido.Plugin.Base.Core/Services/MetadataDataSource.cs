@@ -130,18 +130,36 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         return expanded;
     }
 
-    internal async Task<RecommendationCandidate?> GetRecommendationDetailAsync(int id, CancellationToken ct)
+    internal async Task<(RecommendationCandidate? Candidate, List<(string Category, string Code)> Tags)>
+        GetRecommendationDetailAsync(int id, CancellationToken ct)
     {
-        if (await DetailAsync(id, ct).ConfigureAwait(false) is not { } work) return null;
+        if (await DetailAsync(id, ct).ConfigureAwait(false) is not { } work) return (null, []);
+        return (MapRecommendation(work), TagCodes(work));
+    }
+
+    private RecommendationCandidate MapRecommendation(MetadataWork work)
+    {
         var anime = MapAnime(work, detail: true);
-        if (anime.AirDate.HasValue) return new(anime, []);
+        var features = new List<RecommendationFeature>();
+        AddPeople(features, Studios(work), anime.CVs);
+        var today = Today;
+        var candidate = new RecommendationCandidate(anime, features)
+        {
+            RatingCount = work.Ratings.Max(r => CompositeRating.IsAvailable(r, today) ? r.Votes : null) ?? 0,
+            PrequelIds = work.RelatedWorks.Where(r => r.Relation == "prequel" && r.Id > 0)
+                .Select(r => r.Id).ToArray(),
+        };
+        if (anime.AirDate.HasValue) return candidate;
         if (work.FirstDate is not { Length: 4 or 7 } raw || StartDate(raw) is not { } start)
-            return new(anime with { SeasonYear = 0, SeasonMonth = 0 }, []);
+            return candidate with { Anime = anime with { SeasonYear = 0, SeasonMonth = 0 } };
 
         // 只用于推荐年代比较，不把用于比较的月末或年末写成实际首播日。
         var month = raw.Length == 4 ? 12 : start.Month;
-        return new(anime with { SeasonYear = start.Year }, [],
-            new DateOnly(start.Year, month, DateTime.DaysInMonth(start.Year, month)));
+        return candidate with
+        {
+            Anime = anime with { SeasonYear = start.Year },
+            PartialDateEnd = new DateOnly(start.Year, month, DateTime.DaysInMonth(start.Year, month)),
+        };
     }
 
     public async Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) =>
@@ -188,7 +206,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         CachedAsync($"metadata:vocab:{category}", TimeSpan.FromDays(7), true,
             readBudget => SendJsonAsync<MetadataPage<MetadataVocab>>($"/v1/vocab?category={category}", ct, readBudget), ct, budget);
 
-    private async Task<List<MetadataVocab>> TagVocabAsync(CancellationToken ct, ServiceReadBudget? budget = null)
+    internal async Task<List<MetadataVocab>> TagVocabAsync(CancellationToken ct, ServiceReadBudget? budget = null)
     {
         budget ??= new();
         for (var attempt = 0; attempt < 2; attempt++)
@@ -217,12 +235,19 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     public Task<List<Anime>> GetWorkSummariesAsync(IEnumerable<int> ids, CancellationToken ct)
         => WorksByIdsAsync(ids, ct, includeLowVotes: true);
 
-    private async Task<List<Anime>> WorksByIdsAsync(IEnumerable<int> ids, CancellationToken ct, ServiceReadBudget? budget = null, bool includeLowVotes = false, string? expectedVersion = null)
+    private Task<List<Anime>> WorksByIdsAsync(IEnumerable<int> ids, CancellationToken ct, ServiceReadBudget? budget = null, bool includeLowVotes = false, string? expectedVersion = null)
+        => ReadWorkBatchesAsync(ids, work => Summary(work, includeLowVotes), ct, budget, expectedVersion);
+
+    private Anime Summary(MetadataWork work, bool includeLowVotes = false)
+        => MapAnime(work, includeLowVotes: includeLowVotes) with { AirDate = StartDate(work.FirstDate) };
+
+    private async Task<List<T>> ReadWorkBatchesAsync<T>(IEnumerable<int> ids, Func<MetadataWork, T> map,
+        CancellationToken ct, ServiceReadBudget? budget, string? expectedVersion = null)
     {
         budget ??= new();
         var requested = ids.Where(id => id > 0).Distinct().ToList();
         if (requested.Count == 0) return [];
-        var items = new Dictionary<int, Anime>();
+        var items = new Dictionary<int, T>();
         // 按固定 ID 分批，使评分门槛和排序切换复用同一份原始响应缓存。
         foreach (var batch in requested.Order().Chunk(100))
         {
@@ -233,7 +258,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
             if (expectedVersion is not null && response.DataVersion != expectedVersion)
                 throw MetadataServiceException.SearchFailure("search_context_changed", "搜索结果已更新，请重新搜索。");
             foreach (var work in response.Items.Where(w => w.Id > 0 && w.Status is not ("merged" or "deactivated" or "not_found")))
-                items[work.Id] = MapAnime(work, includeLowVotes: includeLowVotes) with { AirDate = StartDate(work.FirstDate) };
+                items[work.Id] = map(work);
         }
         // 批量响应按服务顺序返回，必须还原搜索/本地排序选出的页内顺序。
         return requested.Where(items.ContainsKey).Select(id => items[id]).ToList();
@@ -257,18 +282,11 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     public async Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
         CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
     {
-        var page = await SearchTagPageAsync(tag, offset, sort, ct, airDateFrom, airDateTo).ConfigureAwait(false);
-        return (page.Results, page.Total);
-    }
-
-    internal async Task<(List<Anime> Results, int Total, int NextOffset)> SearchTagPageAsync(string tag, int offset, string sort,
-        CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
-    {
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         var budget = new ServiceReadBudget();
-        var ids = await FindTagIdsAsync(tag, sort, airDateFrom, airDateTo, ct, budget).ConfigureAwait(false);
-        var results = await WorksByIdsAsync(ids.Skip(offset).Take(PageSize), ct, budget).ConfigureAwait(false);
-        return (results, ids.Count, offset + Math.Min(PageSize, Math.Max(0, ids.Count - offset)));
+        var works = await FindTagWorksAsync(tag, sort, airDateFrom, airDateTo, ct, budget).ConfigureAwait(false);
+        var ids = works.Skip(offset).Take(PageSize).Select(w => w.Id);
+        return (await WorksByIdsAsync(ids, ct, budget).ConfigureAwait(false), works.Count);
     }
 
     internal async Task<List<Anime>> SearchAllByTagAsync(
@@ -276,16 +294,23 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     {
         var budget = new ServiceReadBudget();
         // 页面保留全部作品，切换到日期排序时仍能浏览低票和未播作品。
-        var ids = await FindTagIdsAsync(tag, sort, airDateFrom, airDateTo, ct, budget,
+        var works = await FindTagWorksAsync(tag, sort, airDateFrom, airDateTo, ct, budget,
             includeLowVotes, rankedOnly: false).ConfigureAwait(false);
-        return await WorksByIdsAsync(ids, ct, budget, includeLowVotes).ConfigureAwait(false);
+        return await WorksByIdsAsync(works.Select(w => w.Id), ct, budget, includeLowVotes).ConfigureAwait(false);
     }
 
-    private async Task<List<int>> FindTagIdsAsync(
+    private async Task<List<RankedTagWork>> FindTagWorksAsync(
         string tag, string sort, string? airDateFrom, string? airDateTo, CancellationToken ct, ServiceReadBudget budget,
         bool includeLowVotes = false, bool rankedOnly = true)
     {
         var vocab = await TagVocabAsync(ct, budget).ConfigureAwait(false);
+        var brief = await ReadTagBriefAsync(tag, vocab, ct, budget).ConfigureAwait(false);
+        return RankTagWorks(brief, sort, airDateFrom, airDateTo, ct, includeLowVotes, rankedOnly);
+    }
+
+    private async Task<List<MetadataBrief>> ReadTagBriefAsync(
+        string tag, List<MetadataVocab> vocab, CancellationToken ct, ServiceReadBudget budget)
+    {
         var entry = vocab.FirstOrDefault(v => v.NameZh == tag);
         if (entry is null)
         {
@@ -295,27 +320,39 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         var filter = $"{TagParameter(entry.Category)}={Uri.EscapeDataString(entry.Code)}";
         var response = await CachedAsync($"metadata:brief:{filter}", TimeSpan.FromHours(12), true,
             readBudget => SendJsonAsync<MetadataPage<MetadataBrief>>($"/v1/brief?{filter}", ct, readBudget), ct, budget).ConfigureAwait(false);
+        return response.Items;
+    }
+
+    private List<RankedTagWork> RankTagWorks(IEnumerable<MetadataBrief> brief, string sort,
+        string? airDateFrom, string? airDateTo, CancellationToken ct, bool includeLowVotes = false, bool rankedOnly = true)
+    {
         var from = FullDate(airDateFrom);
         var to = FullDate(airDateTo);
-        IEnumerable<MetadataBrief> items = response.Items.Where(i => i.Id > 0).DistinctBy(i => i.Id);
+        var items = brief.Where(i => i.Id > 0).DistinctBy(i => i.Id);
         // 只有年或年月的首播日期按该年、该月的 1 日比较，否则新番和待播作品会被整体滤掉。
         if (from.HasValue) items = items.Where(i => StartDate(i.FirstDate) >= from.Value);
         if (to.HasValue) items = items.Where(i => StartDate(i.FirstDate) < to.Value);
         var today = Today;
-        items = sort switch
+        var ranked = sort switch
         {
-            "rank" => items.Select(item => (Work: item, Score: CompositeRating.ScoreForRanking(item.Ratings, item.FirstDate, today, includeLowVotes)))
-                .Where(item => !rankedOnly || item.Score.HasValue)
-                .OrderByDescending(item => item.Score)
+            "rank" => items.Select(item =>
+                {
+                    var rating = CompositeRating.Calculate(item.Ratings, item.FirstDate, today);
+                    double? score = rating is { } value && value.IsEligible(includeLowVotes) ? value.Score : null;
+                    return (Work: item, Hit: new RankedTagWork(item.Id, score, rating?.MaximumVotes ?? 0));
+                })
+                .Where(item => !rankedOnly || item.Hit.Score.HasValue)
+                .OrderByDescending(item => item.Hit.Score)
                 .ThenByDescending(item => BangumiRating(item.Work.Ratings)?.Score)
                 .ThenByDescending(item => BangumiRating(item.Work.Ratings)?.Votes)
-                .ThenBy(item => item.Work.Id).Select(item => item.Work),
-            "date" => items.OrderByDescending(i => i.FirstDate, StringComparer.Ordinal).ThenBy(i => i.Id),
-            _ => items,
+                .ThenBy(item => item.Work.Id).Select(item => item.Hit),
+            "date" => items.OrderByDescending(i => i.FirstDate, StringComparer.Ordinal).ThenBy(i => i.Id)
+                .Select(item => new RankedTagWork(item.Id, null, 0)),
+            _ => items.Select(item => new RankedTagWork(item.Id, null, 0)),
         };
-        var ids = items.Select(item => item.Id).ToList();
+        var result = ranked.ToList();
         ct.ThrowIfCancellationRequested();
-        return ids;
+        return result;
     }
 
     public async Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct)

@@ -63,6 +63,32 @@ public class RecommendationCandidateProviderTests
     }
 
     [Fact]
+    public async Task SourceSelectionUsesPositiveRatingSupportWithoutAdmittingANegativeFeature()
+    {
+        // A 有三次正向评分，一次反例。B 的净分更高，但只有一个正例。
+        var seeds = new List<RecommendationSeed>();
+        var features = new Dictionary<int, IReadOnlyList<RecommendationFeature>>();
+        void Add(string tag, double weight)
+        {
+            int id = seeds.Count + 1;
+            seeds.Add(new(id, tag, weight, [new(RecommendationEvidenceSource.PersonalRating, weight)]));
+            features[id] = [new(RecommendationFeatureKind.Tag, tag, tag)];
+        }
+        for (int i = 0; i < 5; i++) Add($"主题{i}", 3);
+        Add("A", 1); Add("A", 1); Add("A", 1); Add("A", -2);
+        Add("B", 1.5);
+        Add("C", 3); Add("C", 2); Add("C", -6);
+        var profile = RecommendationScorer.BuildProfile(seeds, features, []);
+        await using var provider = new RecommendationCandidateProvider(new TagCandidateDataSource(),
+            NullLogger<RecommendationCandidateProvider>.Instance);
+        var round = provider.CreateRound(profile, new HashSet<int>());
+        Assert.Equal(6, round.Sources.Count);
+        Assert.Contains(round.Sources, item => item.Feature.Key == "A");
+        Assert.DoesNotContain(round.Sources, item => item.Feature.Key is "B" or "C");
+        Assert.Equal(1, profile.Single(p => p.Feature.Key == "A").EffectiveScore);
+    }
+
+    [Fact]
     public async Task SavedTag_IsNotDisplacedByHigherInferredSourceTags()
     {
         var dataSource = new TagCandidateDataSource();

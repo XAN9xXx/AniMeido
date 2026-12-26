@@ -266,6 +266,30 @@ public class RecommendationScorerTests
     }
 
     [Fact]
+    public void ExplanationsKeepAWatchlistSeparateFromAnUnfavorableRatingOrAnExplicitDislike()
+    {
+        var genre = Feature(RecommendationFeatureKind.Tag, "M", "音乐");
+        var other = Feature(RecommendationFeatureKind.Tag, "S", "校园");
+        var today = new DateOnly(2026, 10, 1);
+        RecommendationItem Explain(RecommendationEvidenceSource source) =>
+            Assert.Single(RecommendationScorer.Rank([
+                new(genre, 1, null, [new(1, "甲", 1, RecommendationEvidenceSource.Following)]),
+                new(other, -2, null, [new(2, "乙", -2, source)]),
+            ], [new(Anime(3, today, 8), [genre, other])], today, taste: new TasteRanking(new([], 0))));
+
+        var rating = Explain(RecommendationEvidenceSource.PersonalRating);
+        Assert.Equal(8, rating.Score);
+        Assert.Contains("关注的《甲》", rating.PrimaryReason);
+        Assert.Contains("《乙》", rating.ReasonSummary);
+        Assert.Contains("评分", rating.ReasonSummary);
+        Assert.DoesNotContain("喜欢", rating.ReasonSummary);
+        Assert.DoesNotContain("减分", rating.ReasonSummary);
+        var dislike = Explain(RecommendationEvidenceSource.ExplicitAttitude);
+        Assert.Contains("不喜欢的《乙》", dislike.ReasonSummary);
+        Assert.DoesNotContain("评分", dislike.ReasonSummary);
+    }
+
+    [Fact]
     public void ManualReduction_RemainsNegativeDespiteStrongInference()
     {
         var feature = Feature(RecommendationFeatureKind.Tag, "POPULAR", "常见标签");
@@ -379,6 +403,30 @@ public class RecommendationScorerTests
     }
 
     [Fact]
+    public void CachedExamplesKeepAnExplicitLikeEvenWhenLargerScoresHideItInTheTotal()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "科幻", "科幻");
+        RecommendationSeed[] rows = [
+            new(1, "喜欢的作品", 1, [new(RecommendationEvidenceSource.ExplicitAttitude, 1)]),
+            new(2, "评分一", 3, [new(RecommendationEvidenceSource.PersonalRating, 3)]),
+            new(3, "评分二", 3, [new(RecommendationEvidenceSource.PersonalRating, 3)]),
+            new(4, "评分三", -3, [new(RecommendationEvidenceSource.PersonalRating, -3)]),
+            new(5, "评分四", -3, [new(RecommendationEvidenceSource.PersonalRating, -3)]),
+            new(6, "评分五", -1, [new(RecommendationEvidenceSource.PersonalRating, -1)]),
+        ];
+        var entry = Assert.Single(RecommendationScorer.BuildProfile(rows,
+            rows.ToDictionary(r => r.AnimeId, _ => (IReadOnlyList<RecommendationFeature>)[tag]), []));
+        Assert.False(entry.IsActiveForRecommendation);
+        Assert.True(entry.HasPositiveExample);
+        Assert.Contains("喜欢《喜欢的作品》", entry.EvidenceText);
+        Assert.Contains("减分", entry.EvidenceText);
+        Assert.Equal(3, entry.Evidence.Count);
+
+        var weak = entry with { InferredScore = 0.1, Evidence = [new(1, "单部", 0.1, RecommendationEvidenceSource.ExplicitAttitude)] };
+        Assert.NotEqual("感受不一", weak.DirectionText);
+    }
+
+    [Fact]
     public void EvidenceText_DescribesDisplayedExamplesRatherThanAllSources()
     {
         var feature = Feature(RecommendationFeatureKind.Tag, "SHARED", "共同标签");
@@ -391,7 +439,9 @@ public class RecommendationScorerTests
         var profile = RecommendationScorer.BuildProfile(seeds, features, []);
 
         Assert.Equal(3, Assert.Single(profile).Evidence.Count);
-        Assert.Equal("展示 3 部参考作品", profile[0].EvidenceText);
+        foreach (var example in profile[0].Evidence) Assert.Contains(example.Title, profile[0].EvidenceText);
+        Assert.DoesNotContain("作品6", profile[0].EvidenceText);
+        Assert.DoesNotContain("喜欢", profile[0].EvidenceText);
     }
 
     [Fact]
@@ -449,6 +499,66 @@ public class RecommendationScorerTests
     }
 
     [Fact]
+    public void DiscoveryKeepsExplicitPrioritiesAndRejectsPoorOrNegativeMatches()
+    {
+        var a = Feature(RecommendationFeatureKind.Tag, "A", "A");
+        var b = Feature(RecommendationFeatureKind.Tag, "B", "B");
+        var c = Feature(RecommendationFeatureKind.Tag, "C", "C");
+        RecommendationFeatureProfile[] profile =
+        [
+            new(a, 2, null, []), new(b, 0, RecommendationAdjustment.Reduce, []), new(c, -5, null, []),
+        ];
+        var taste = new TasteRanking(new([], 0));
+        var today = new DateOnly(2026, 12, 21);
+        var usual = Enumerable.Range(1, 20).Select(id => new RecommendationCandidate(Anime(id, today, 8), [a])
+            { RatingCount = 10000 });
+        RecommendationCandidate Other(int id, double score, params RecommendationFeature[] features)
+            => new(Anime(id, today, score), features) { IsDiscovery = true, RatingCount = 2000 };
+        RecommendationCandidate[] pool =
+        [
+            .. usual, Other(21, 7.5, a), Other(22, 7.1, a), Other(23, 7.8, a, b),
+            Other(24, 7.9, a, c), Other(25, 7.8, c),
+        ];
+        var items = RecommendationScorer.Rank(profile, pool, today, taste: taste);
+        Assert.Equal(21, Assert.Single(items, i => i.Anime.ID > 20).Anime.ID);
+        Assert.Equal(items.Select(i => i.Anime.ID),
+            RecommendationScorer.Rank(profile, pool.Reverse().ToArray(), today, taste: taste).Select(i => i.Anime.ID));
+        var favorite = Feature(RecommendationFeatureKind.Tag, "D", "D");
+        var preferred = usual.Select(i => i with { Features = [favorite] }).Append(Other(30, 7.9, a)).ToArray();
+        var manual = RecommendationScorer.Rank([.. profile, new(favorite, 1, RecommendationAdjustment.Like, [])],
+            preferred, today, taste: taste);
+        Assert.DoesNotContain(manual, item => item.Anime.ID == 30);
+    }
+
+    [Fact]
+    public void LowerReachAloneCannotDisplaceAMuchBetterRatedAndMoreRelevantWork()
+    {
+        var a = Feature(RecommendationFeatureKind.Tag, "A", "A");
+        var b = Feature(RecommendationFeatureKind.Tag, "B", "B");
+        RecommendationFeatureProfile[] profile = [new(a, 5, null, []), new(b, 1, null, [])];
+        var today = new DateOnly(2026, 12, 21);
+        var usual = Enumerable.Range(1, 20).Select(id => new RecommendationCandidate(
+            Anime(id, today, 8), [a, b]) { RatingCount = 10000 }).ToArray();
+        // 两部的主要依据都是 A，探索候选少了一个本人喜欢的题材。
+        var other = new RecommendationCandidate(Anime(21, today, 7.4), [a])
+            { IsDiscovery = true, RatingCount = 500 };
+        var result = RecommendationScorer.Rank(profile, [.. usual, other], today, taste: new TasteRanking(new([], 0)));
+        Assert.DoesNotContain(result, item => item.Anime.ID == 21);
+    }
+
+    [Fact]
+    public void DiscoveriesDoNotTakeAwayScarceRecentSlots()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "A", "A");
+        var pool = Enumerable.Range(1, 30).Select(id => new RecommendationCandidate(
+            Anime(id, new(id <= 8 ? 2026 : 2010, 1, 1), id <= 8 ? 8 : id <= 26 ? 8.5 : 7.8), [tag])
+            { IsDiscovery = id > 26, RatingCount = id > 26 ? 2000 : 10000 }).ToArray();
+        var page = RecommendationScorer.Rank([new(tag, 2, null, [])], pool,
+            new(2026, 12, 21), taste: new TasteRanking(new([], 0)));
+        Assert.Equal(8, page.Count(item => item.IsRecent));
+    }
+
+    [Fact]
     public void DiversityRemainsSoftWhenOnlyOnePreferenceHasCandidates()
     {
         var tag = Feature(RecommendationFeatureKind.Tag, "ONE", "唯一题材");
@@ -501,6 +611,195 @@ public class RecommendationScorerTests
             Assert.Equal([4, 7, 10, 14, 17, 20], batch.Select((x, i) => x.IsRecent ? 0 : i + 1).Where(i => i != 0));
         Assert.Equal(batch.Select(x => x.Anime.ID),
             RecommendationScorer.Rank(profile, candidates.Reverse().ToArray(), today).Select(x => x.Anime.ID));
+    }
+
+    [Fact]
+    public void ADirectContinuationCanWaitIfAnEquallyGoodDifferentSeriesFitsThisPage()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        RecommendationFeatureProfile[] profile = [new(tag, 3, null, [])];
+        DateOnly today = new(2026, 12, 1);
+        var candidates = Enumerable.Range(1, 21).Select(id =>
+            new RecommendationCandidate(Anime(id, today, id < 3 ? 8.5 : 8.25), [tag])
+            { PrequelIds = id == 2 ? [1] : [] }).ToArray();
+        var taste = new TasteRanking(new([], 0));
+
+        var page = RecommendationScorer.Rank(profile, candidates, today, taste: taste, completed: new HashSet<int>());
+        Assert.Equal(20, page.Count);
+        Assert.Equal(1, page[0].Anime.ID);
+        Assert.DoesNotContain(page, item => item.Anime.ID == 2);
+
+        // 不足一页时照常展示，不改作品的分数和解释。
+        var small = RecommendationScorer.Rank(profile, candidates[..3], today, taste: taste, completed: new HashSet<int>());
+        Assert.Equal([1, 3, 2], small.Select(item => item.Anime.ID));
+        Assert.Equal(small[0].Score, small[2].Score);
+        Assert.Equal(small[0].PrimaryReason, small[2].PrimaryReason);
+    }
+
+    [Fact]
+    public void KnownSeasonChainSharesAPlaceEvenWhenItsMiddleSeasonMissesThePage()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        DateOnly today = new(2026, 12, 1);
+        var pool = Enumerable.Range(1, 22).Select(id => new RecommendationCandidate(
+            Anime(id, today, id switch { 1 => 8.9, 2 => 7, 3 => 8.8, _ => 8.35 }), [tag])
+            { PrequelIds = id is 2 or 3 ? [id - 1] : [] }).ToArray();
+        int[] Page() => RecommendationScorer.Rank([new(tag, 3, null, [])], pool, today,
+            taste: new TasteRanking(new([], 0)), completed: new HashSet<int>()).Select(r => r.Anime.ID).ToArray();
+
+        Assert.Equal([1, .. Enumerable.Range(4, 19)], Page());
+        pool[1] = pool[1] with { PrequelIds = [] };
+        Assert.Contains(3, Page()); // 没有完整的关系，不猜测第一季和第三季是否有关。
+    }
+
+    [Fact]
+    public void ExtraRoomForSeriesDiversityCannotPromoteAHigherReachReplacement()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        DateOnly today = new(2026, 12, 1);
+        var pool = Enumerable.Range(1, 21).Select(id => new RecommendationCandidate(
+            Anime(id, today, id switch { 1 => 9, 2 => 8.8, _ => 8.25 }), [tag])
+            { PrequelIds = id == 2 ? [1] : [], RatingCount = id == 2 ? 500 : 4000 }).ToArray();
+        int[] Page() => RecommendationScorer.Rank([new(tag, 3, null, [])], pool, today,
+            taste: new TasteRanking(new([], 0)), completed: new HashSet<int>()).Select(r => r.Anime.ID).ToArray();
+        Assert.Contains(2, Page());
+        pool[20] = pool[20] with { RatingCount = 400 };
+        Assert.DoesNotContain(2, Page());
+    }
+
+    [Fact]
+    public void AnEntryCanWinACloseLastPlaceWithoutChangingTheOrderOfTheOtherTitles()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        DateOnly today = new(2026, 12, 1);
+        int Last(double score, long votes, bool completed = false, bool discovery = false)
+        {
+            var pool = Enumerable.Range(1, 21).Select(id => new RecommendationCandidate(
+                Anime(id, today, id switch { 20 => 8.35, 21 => score, _ => 9 }), [tag])
+                {
+                    PrequelIds = id == 20 ? [42] : [], RatingCount = id == 21 ? votes : 1000,
+                    IsDiscovery = id == 20 && discovery,
+                }).ToArray();
+            var page = RecommendationScorer.Rank([new(tag, 3, null, [])], pool, today,
+                taste: new TasteRanking(new([], 0)), completed: completed ? new HashSet<int> { 42 } : new HashSet<int>());
+            Assert.Equal(Enumerable.Range(1, 19), page.Take(19).Select(item => item.Anime.ID));
+            return page[^1].Anime.ID;
+        }
+        Assert.Equal(21, Last(8.1, 500));
+        Assert.Equal(21, Last(8.1, 1500));
+        Assert.Equal(20, Last(8.1, 500, true));
+        Assert.Equal(20, Last(8.1, 500, discovery: true));
+        Assert.Equal(20, Last(8.1, 0));
+        Assert.Equal(21, Last(8, 500));
+        Assert.Equal(21, Last(7.95, 500));
+        Assert.Equal(20, Last(7.9, 500));
+    }
+
+    [Fact]
+    public void AnExtraEntryAtTheBackDoesNotDisplaceAnUnrelatedFrontRunner()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        DateOnly today = new(2026, 12, 1);
+        var pool = Enumerable.Range(1, 21).Select(id => new RecommendationCandidate(
+            Anime(id, today, id switch { 1 => 8.9, 2 => 8.35, 21 => 8, _ => 8.1 }), [tag])
+            { PrequelIds = id == 2 ? [42] : [], RatingCount = 1000 }).ToArray();
+        var page = RecommendationScorer.Rank([new(tag, 3, null, [])], pool, today,
+            taste: new TasteRanking(new([], 0)), completed: new HashSet<int>());
+        Assert.Equal(Enumerable.Range(1, 20), page.Select(item => item.Anime.ID));
+    }
+
+    [Fact]
+    public void SeriesSpacingKeepsAnEntryPointAndWillNotSwapOneUnresolvedSequelForAnother()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        DateOnly today = new(2026, 12, 1);
+        var pool = Enumerable.Range(1, 21).Select(id => new RecommendationCandidate(
+            Anime(id, today, id switch { 1 => 9, 2 => 8.65, _ => 8.1 }), [tag])
+            { PrequelIds = id switch { 2 => [1], 21 => [42], _ => [] } }).ToArray();
+        int[] Page() => RecommendationScorer.Rank([new(tag, 3, null, [])], pool, today,
+            taste: new TasteRanking(new([], 0)), completed: new HashSet<int>()).Select(r => r.Anime.ID).ToArray();
+        Assert.Contains(2, Page());
+        pool[0] = pool[0] with { PrequelIds = [2] };
+        pool[1] = pool[1] with { PrequelIds = [] };
+        pool[20] = pool[20] with { PrequelIds = [] };
+        Assert.Contains(2, Page());
+    }
+
+    [Fact]
+    public void AQuieterSequelCannotReintroduceADuplicateSeriesDuringDiscovery()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        DateOnly today = new(2026, 12, 1);
+        var pool = Enumerable.Range(1, 21).Select(id => new RecommendationCandidate(
+            Anime(id, today, id == 21 ? 7.9 : 8), [tag])
+            {
+                RatingCount = id == 21 ? 100 : 1000,
+                IsDiscovery = id == 21,
+                PrequelIds = id == 21 ? [1] : [],
+            }).ToArray();
+        int[] Page() => RecommendationScorer.Rank([new(tag, 3, null, [])], pool, today,
+            taste: new TasteRanking(new([], 0)), completed: new HashSet<int>()).Select(r => r.Anime.ID).ToArray();
+        Assert.Equal(Enumerable.Range(1, 20), Page());
+        pool[20] = pool[20] with { PrequelIds = [] };
+        Assert.Contains(21, Page());
+    }
+
+    [Fact]
+    public void TheSameEntryGapAppliesToQuieterAndOtherSequels()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        DateOnly today = new(2026, 12, 1);
+        var sequel = new RecommendationCandidate(Anime(2, today, 8.25), [tag])
+            { PrequelIds = [1], RatingCount = 100 };
+        var popular = new RecommendationCandidate(Anime(3, today, 8), [tag]) { RatingCount = 1500 };
+        int First(bool quieter) => RecommendationScorer.Rank([new(tag, 3, null, [])],
+            [sequel with { IsDiscovery = quieter }, popular], today, taste: new TasteRanking(new([], 0)),
+            completed: new HashSet<int>())[0].Anime.ID;
+        Assert.Equal(2, First(false));
+        Assert.Equal(2, First(true));
+    }
+
+    [Fact]
+    public void TheNextBatchCanDeferALinkedSequelButDoesNotCountSeeingACardAsACompletion()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        DateOnly today = new(2026, 12, 1);
+        var pool = Enumerable.Range(2, 21).Select(id => new RecommendationCandidate(
+            Anime(id, today, id == 2 ? 8.4 : 8), [tag])
+            {
+                PrequelIds = id == 2 ? [1] : [],
+                RatingCount = id == 2 ? 100 : 1000,
+                IsDiscovery = id == 2,
+            }).ToArray();
+        int[] Page(int shown, bool completed, int size = 21) => RecommendationScorer.Rank(
+            [new(tag, 3, null, [])], pool[..size], today, taste: new TasteRanking(new([], 0)),
+            completed: completed ? new HashSet<int> { 1 } : new HashSet<int>(),
+            previous: new HashSet<int> { shown }).Select(item => item.Anime.ID).ToArray();
+
+        Assert.Contains(2, Page(42, false));
+        Assert.DoesNotContain(2, Page(1, false));
+        Assert.Equal(2, Page(1, true)[0]);
+        Assert.Contains(2, Page(1, false, 3));
+    }
+
+    [Fact]
+    public void EntryOrderingCannotOverrideAManualChoiceOrDemoteASequelOfACompletedWork()
+    {
+        var tag = Feature(RecommendationFeatureKind.Tag, "T", "日常");
+        var favorite = Feature(RecommendationFeatureKind.Tag, "M", "音乐");
+        RecommendationFeatureProfile[] profile = [new(tag, 3, null, []),
+            new(favorite, 0, RecommendationAdjustment.Like, [])];
+        DateOnly today = new(2026, 12, 1);
+        RecommendationCandidate[] candidates = [
+            new(Anime(1, today, 7), [favorite]) { PrequelIds = [50] },
+            new(Anime(2, today, 8.1), [tag]) { PrequelIds = [100, 101] },
+            new(Anime(3, today, 8), [tag])];
+        var taste = new TasteRanking(new([], 0));
+        var unknown = RecommendationScorer.Rank(profile, candidates, today, taste: taste, completed: new HashSet<int>());
+        var known = RecommendationScorer.Rank(profile, candidates, today, taste: taste, completed: new HashSet<int> { 101 });
+        Assert.Equal([1, 3, 2], unknown.Select(item => item.Anime.ID));
+        Assert.Equal([1, 2, 3], known.Select(item => item.Anime.ID));
+        Assert.Equal(known[1].Score, unknown[2].Score);
     }
 
     [Fact]

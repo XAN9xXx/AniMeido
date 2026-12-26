@@ -28,6 +28,10 @@ internal sealed class RecommendationSnapshotStore(CacheService cache) : IDisposa
         var snapshot = await ReadPayloadAsync<RecommendationSnapshot>(cancellationToken);
         if (snapshot?.SchemaVersion != RecommendationSnapshot.CurrentSchemaVersion)
             return null;
+        if (snapshot.RoundTaste is { } taste && (taste.Groups is null ||
+            taste.Groups.Any(g => g is null || g.Any(p => p?.Tags is not { Length: > 0 } ||
+                p.Tags.Any(string.IsNullOrWhiteSpace)))))
+            return null;
 
         return allowExpired || IsFresh(snapshot, DateTimeOffset.UtcNow) ? snapshot : null;
     }

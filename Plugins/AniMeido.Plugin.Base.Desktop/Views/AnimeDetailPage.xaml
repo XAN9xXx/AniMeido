@@ -59,12 +59,15 @@
                 <Border x:Name="ArchiveSection" Grid.Row="3" Grid.ColumnSpan="2" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,1" Padding="0,20">
                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="10" ColumnSpacing="16">
                         <TextBlock Text="个人档案" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
-                        <Button x:Name="PersonalArchiveButton" Grid.Column="1" Click="OnPersonalArchiveClick" IsEnabled="False" Padding="14,8">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE70F;" FontSize="14"/>
-                                <TextBlock Text="编辑档案"/>
-                            </StackPanel>
-                        </Button>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="WorkPreferenceButton" Content="作品偏好" Click="OnWorkPreferenceClick" IsEnabled="False" Padding="14,8"/>
+                            <Button x:Name="PersonalArchiveButton" Click="OnPersonalArchiveClick" IsEnabled="False" Padding="14,8">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE70F;" FontSize="14"/>
+                                    <TextBlock Text="编辑档案"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                         <TextBlock x:Name="DesktopPersonalArchiveSummaryText" Grid.Row="1" Grid.ColumnSpan="2"
                                    TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </Grid>

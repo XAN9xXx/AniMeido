@@ -55,6 +55,54 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
     internal HashSet<int> ExpandKnownExcludedIds(IEnumerable<int> ids)
         => _dataSource is MetadataDataSource metadata ? metadata.ExpandKnownMergedIds(ids) : ids.ToHashSet();
 
+    internal int KnownId(int id) => _dataSource is MetadataDataSource metadata ? metadata.KnownRecommendationId(id) : id;
+
+    internal async Task<IReadOnlyDictionary<int, RecommendationReference>> ReadReferencesAsync(
+        IReadOnlyList<RecommendationSeed> ordered, IEnumerable<int> localIds, CancellationToken cancellationToken)
+    {
+        const int budget = 30;
+        using var request = _lifetime.Begin(cancellationToken);
+        var token = request.Token;
+        if (_dataSource is not MetadataDataSource metadata)
+        {
+            var seeds = await ResolveTitlesAsync(ordered.Take(budget).ToArray(), token);
+            var features = await GetFeaturesAsync(seeds, token);
+            return seeds.ToDictionary(s => s.AnimeId, s => new RecommendationReference(
+                s.AnimeId, s.Title, features[s.AnimeId], []));
+        }
+
+        var ids = ordered.Select(seed => seed.AnimeId).Union(localIds).ToArray();
+        if (ids.Length == 0) return new Dictionary<int, RecommendationReference>();
+        IReadOnlyDictionary<string, string> vocabulary;
+        try { vocabulary = await WithNetworkGateAsync(metadata.GetContentVocabularyAsync, token); }
+        catch (Exception ex) when (ex is HttpRequestException or MetadataServiceException or System.Text.Json.JsonException)
+        {
+            LogEnrichmentFailure(ex, token);
+            vocabulary = new Dictionary<string, string>();
+        }
+        var withPeople = ordered.Where(s => s.Weight != 0).Take(budget).Select(s => s.AnimeId).ToHashSet();
+        var cached = await metadata.ReadCachedReferencesAsync(ids, withPeople, vocabulary, token);
+        var missing = ordered.Where(s => !cached.ContainsKey(s.AnimeId)).Take(budget);
+        var fetched = new ConcurrentDictionary<int, RecommendationReference>();
+        await Parallel.ForEachAsync(missing,
+            new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 4 },
+            async (seed, ct) =>
+            {
+                try
+                {
+                    var item = await WithNetworkGateAsync(t => metadata.FetchReferenceAsync(seed.AnimeId,
+                        withPeople.Contains(seed.AnimeId), vocabulary, t), ct);
+                    if (item is not null) fetched[seed.AnimeId] = item;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or MetadataServiceException or System.Text.Json.JsonException)
+                {
+                    LogEnrichmentFailure(ex, ct);
+                }
+            });
+        foreach (var (id, item) in fetched) cached[id] = item;
+        return cached;
+    }
+
     internal async Task<IReadOnlyList<RecommendationSeed>> ResolveTitlesAsync(
         IReadOnlyList<RecommendationSeed> seeds,
         CancellationToken cancellationToken)
@@ -91,14 +139,17 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
     internal CandidateRound CreateRound(
         IReadOnlyList<RecommendationFeatureProfile> profile,
         IReadOnlySet<int> excludedIds,
-        DateOnly? today = null)
+        DateOnly? today = null,
+        TasteRanking? taste = null)
     {
         var sources = profile
-            .Where(item => item.IsActiveForRecommendation)
+            .Where(item => item.IsActiveForRecommendation || (taste?.HasCombinations == true && item.HasPositiveExample))
             .GroupBy(item => item.Feature.Kind)
             .SelectMany(group => group
                 .OrderByDescending(GetExplicitPreferencePriority)
-                .ThenByDescending(item => item.EffectiveScore)
+                .ThenByDescending(item => taste?.HasCombinations == true && item.HasPositiveExample)
+                // 只对已通过正匹配的入口比较支持量，不能用正向评分抵消手动减少。
+                .ThenByDescending(item => item.EffectiveScore + item.RatingSupport)
                 .ThenBy(item => item.Feature.Key, StringComparer.OrdinalIgnoreCase)
                 .Take(group.Key switch
                 {
@@ -119,8 +170,16 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
                 }
                 : [new CandidateCursor(source, null, null)]).ToArray();
         return new CandidateRound(sources, cursors, excludedIds, roundDate,
-            profile.Where(item => item.EffectiveScore < 0).Select(item => item.Feature.Kind).Distinct().ToArray());
+            profile.Where(item => item.EffectiveScore < 0).Select(item => item.Feature.Kind).Distinct().ToArray())
+        {
+            Taste = taste,
+            ReducedTags = ReducedTagKeys(profile),
+        };
     }
+
+    private static HashSet<string> ReducedTagKeys(IEnumerable<RecommendationFeatureProfile> profile) =>
+        profile.Where(p => p.Feature.Kind == RecommendationFeatureKind.Tag && p.Adjustment == RecommendationAdjustment.Reduce)
+            .Select(p => p.Feature.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     internal async Task<IReadOnlyList<RecommendationCandidate>> GetNextWindowAsync(
         CandidateRound round,
@@ -129,28 +188,27 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
     {
         using var request = _lifetime.Begin(cancellationToken);
         cancellationToken = request.Token;
-        var failedToProgress = false;
+        // 本次失败的来源留到下一次请求，补页预算只用来找新作品。
+        var failed = new ConcurrentDictionary<CandidateCursor, byte>();
+        IRecommendationTagSource? tagSource = _dataSource is MetadataDataSource metadata
+            ? new MetadataDataSource.RecommendationWindow(metadata, cancellationToken)
+            : _dataSource as IRecommendationTagSource;
         // Fetch every source's first page before ranking the first window, so
         // source order cannot decide which preference gets represented.
         if (!round.InitialFetchComplete)
         {
-            await FetchCursorsAsync(round, round.Cursors, cancellationToken);
+            await FetchCursorsAsync(round, round.Cursors, tagSource, failed, cancellationToken);
             round.InitialFetchComplete = true;
         }
 
         var pageBudget = 8;
-        while (round.Pending.Count < count && pageBudget > 0
-            && round.Cursors.Any(cursor => !cursor.Exhausted))
+        while (round.Pending.Count < count && pageBudget > 0)
         {
-            var cursors = round.Cursors.Where(cursor => !cursor.Exhausted)
+            var cursors = round.Cursors.Where(cursor => !cursor.Exhausted && !failed.ContainsKey(cursor))
                 .Take(Math.Min(4, pageBudget)).ToArray();
+            if (cursors.Length == 0) break;
             pageBudget -= cursors.Length;
-            var progressed = await FetchCursorsAsync(round, cursors, cancellationToken);
-            if (!progressed)
-            {
-                failedToProgress = true;
-                break; // Failed sources remain retryable on the next request.
-            }
+            await FetchCursorsAsync(round, cursors, tagSource, failed, cancellationToken);
             // Rotate the cursors rather than draining the strongest tag first.
             foreach (var cursor in cursors)
             {
@@ -159,19 +217,24 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
             }
         }
 
-        var pending = round.Pending.Values
-            .Where(item => !round.ExcludedIds.Contains(item.Anime.ID))
-            .OrderByDescending(item => item.SourceScore)
-            .ThenByDescending(item => item.Anime.Score ?? 0)
-            .ThenBy(item => item.Anime.ID)
-            .Take(MaximumCandidates)
-            .ToArray();
-        var selected = SelectEnrichmentCandidates(pending, round.Pending.Values
-            .Where(item => !round.ExcludedIds.Contains(item.Anime.ID)), round.Sources)
-            .Take(count).ToArray();
-        if (selected.Length == 0 && failedToProgress)
+        var selected = SelectEnrichmentCandidates(round, Math.Min(count, EnrichedCandidateCount));
+        if (selected.Length == 0 && !failed.IsEmpty)
             throw new HttpRequestException("推荐的作品没能加载出来，请重试。");
 
+        // 同一窗口共用词表。词表暂不可用时仍可取详情和人物；标签按原有的分类重试规则处理。
+        List<MetadataVocab>? vocabulary = null;
+        if (tagSource is MetadataDataSource.RecommendationWindow window &&
+            selected.Any(c => !round.Enriched.TryGetValue(c.Anime.ID, out var prior) || prior.NeedsVocabulary))
+        {
+            try
+            {
+                vocabulary = await WithNetworkGateAsync(_ => window.Vocabulary, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogEnrichmentFailure(ex, cancellationToken);
+            }
+        }
         var enriched = new ConcurrentBag<RecommendationCandidate>();
         var exhausted = new ConcurrentBag<int>();
         await Parallel.ForEachAsync(selected,
@@ -179,7 +242,7 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
             async (candidate, token) =>
             {
                 var state = round.Enriched.GetOrAdd(candidate.Anime.ID, _ => new CandidateEnrichment());
-                await EnrichAsync(candidate.Anime.ID, state, Enum.GetValues<RecommendationFeatureKind>(), true, token);
+                await EnrichAsync(candidate.Anime.ID, state, Enum.GetValues<RecommendationFeatureKind>(), true, token, vocabulary);
                 if (state.Detail is not { Anime: { ID: > 0 } anime } detail)
                 {
                     if (state.DetailCompleted || state.DetailAttempts >= 2) exhausted.Add(candidate.Anime.ID);
@@ -198,10 +261,17 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
                 }
                 if (candidate.SourceFeatures.Any(feature => feature.Kind != RecommendationFeatureKind.Tag
                     && state.Categories[feature.Kind] is { Features: null, Attempts: < 2 })) return;
+                // 旧 ID 检索到的标签不一定属于合并后的作品。跨身份时只用新详情确认的特征。
                 var features = state.Categories.Values.SelectMany(category => category.Features ?? [])
-                    .Concat(candidate.SourceFeatures.Where(feature => feature.Kind == RecommendationFeatureKind.Tag))
+                    .Concat(candidate.SourceFeatures.Where(feature => anime.ID == candidate.Anime.ID
+                        && feature.Kind == RecommendationFeatureKind.Tag))
                     .DistinctBy(feature => (feature.Kind, feature.Key)).ToArray();
-                enriched.Add(detail with { Features = features });
+                enriched.Add(detail with
+                {
+                    Features = features,
+                    IsDiscovery = candidate.DiscoverySupport > 0 && anime.ID == candidate.Anime.ID
+                        && anime.Score >= RecommendationTagPage.MinimumQuality,
+                });
             });
         round.Exclude(ExpandKnownExcludedIds(round.ExcludedIds.Concat(exhausted)));
         // 缓存只属于当前轮次；已展示项目随 Consume 释放，额外保留最多 120 部。
@@ -214,26 +284,38 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
             .Select(group => group.First() with
             {
                 Features = group.SelectMany(item => item.Features).DistinctBy(feature => (feature.Kind, feature.Key)).ToArray(),
+                // 其他详情可能刚确认过 ID 合并。复用未上屏的候选时，也需用最新的前作 ID。
+                PrequelIds = group.SelectMany(item => item.PrequelIds).Select(KnownId)
+                    .Where(id => id != group.Key).Distinct().ToArray(),
             }).ToArray();
     }
 
-    private async Task<bool> FetchCursorsAsync(CandidateRound round,
-        IReadOnlyList<CandidateCursor> cursors, CancellationToken cancellationToken)
+    private async Task FetchCursorsAsync(CandidateRound round,
+        IReadOnlyList<CandidateCursor> cursors, IRecommendationTagSource? tagSource,
+        ConcurrentDictionary<CandidateCursor, byte> failed, CancellationToken cancellationToken)
     {
-        var succeeded = 0;
-        await Parallel.ForEachAsync(cursors,
+        var groups = tagSource is null ? cursors.Select(c => new[] { c })
+            : cursors.GroupBy(c => c.Source.Feature).Select(g => g.ToArray());
+        await Parallel.ForEachAsync(groups,
             new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 4 },
-            async (cursor, token) =>
+            async (group, token) =>
             {
+                var cursor = group[0];
                 try
                 {
                     if (cursor.Source.Feature.Kind == RecommendationFeatureKind.Tag)
                     {
-                        var (items, total, nextOffset) = await WithNetworkGateAsync(ct => ReadTagPageAsync(cursor, ct), token);
-                        foreach (var item in items)
-                            round.Add(item, cursor.Source);
-                        cursor.Exhausted = nextOffset <= cursor.Offset || nextOffset >= total;
-                        cursor.Offset = nextOffset;
+                        var pages = await WithNetworkGateAsync(ct => ReadTagPagesAsync(group, round, tagSource, ct), token);
+                        for (int i = 0; i < group.Length; i++)
+                        {
+                            var page = pages[i];
+                            var range = group[i];
+                            foreach (var item in page.Results)
+                                round.Add(item, range.Source, page.Discoveries?.Contains(item.ID) == true,
+                                    page.Summaries?.GetValueOrDefault(item.ID));
+                            range.Exhausted = page.NextOffset <= range.Offset || page.NextOffset >= page.Total;
+                            range.Offset = page.NextOffset;
+                        }
                     }
                     else if (int.TryParse(cursor.Source.Feature.Key, out var personId))
                     {
@@ -242,29 +324,35 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
                                 ? metadata.GetStudioWorksAsync(personId, ct)
                                 : _dataSource.GetPersonWorksAsync(personId, ct), token);
                         foreach (var work in works)
-                            round.Add(new Anime(work.ID, work.Title, null, [], null,
-                                work.CoverURL, string.Empty, 0, 0), cursor.Source);
+                            round.Add(new Anime(work.ID, work.Title, null, [], work.AirDate,
+                                work.CoverURL, string.Empty, work.AirDate?.Year ?? 0, work.AirDate?.Month ?? 0,
+                                Score: work.Score), cursor.Source);
                         cursor.Exhausted = true;
                     }
                     else cursor.Exhausted = true;
-                    Interlocked.Increment(ref succeeded);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    foreach (var range in group) failed.TryAdd(range, 0);
                     if (!token.IsCancellationRequested && ex is not MetadataServiceException { IsRateLimited: true })
                         _logger.LogWarning(ex, "Recommendation source {Kind}:{Key} failed.",
                             cursor.Source.Feature.Kind, cursor.Source.Feature.Key);
                 }
             });
-        return succeeded > 0;
     }
 
-    private async Task<(List<Anime> Results, int Total, int NextOffset)> ReadTagPageAsync(CandidateCursor cursor, CancellationToken token)
+    private async Task<RecommendationTagPage[]> ReadTagPagesAsync(
+        CandidateCursor[] group, CandidateRound round, IRecommendationTagSource? source, CancellationToken token)
     {
-        if (_dataSource is MetadataDataSource metadata)
-            return await metadata.SearchTagPageAsync(cursor.Source.Feature.DisplayName, cursor.Offset, "rank", token, cursor.From, cursor.To);
+        var cursor = group[0];
+        if (source is not null)
+        {
+            var ranges = group.Select(c => new RecommendationTagRange(c.Offset, c.From, c.To)).ToArray();
+            return await source.ReadTagPagesAsync(cursor.Source.Feature.DisplayName, ranges,
+                id => round.AlreadyRead(id, cursor.Source.Feature), token);
+        }
         var (items, total) = await _dataSource.SearchByTagAsync(cursor.Source.Feature.DisplayName, cursor.Offset, "rank", token, cursor.From, cursor.To);
-        return (items, total, cursor.Offset + items.Count);
+        return [new(items, total, cursor.Offset + items.Count)];
     }
 
     internal sealed class CandidateRound(
@@ -275,6 +363,8 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
         IReadOnlyList<RecommendationFeatureKind> negativeKinds)
     {
         internal DateOnly Today { get; } = today;
+        internal TasteRanking? Taste { get; init; }
+        internal required HashSet<string> ReducedTags { get; init; }
         internal IReadOnlyList<RecommendationFeatureKind> NegativeKinds { get; } = negativeKinds;
         internal ConcurrentDictionary<int, CandidateEnrichment> Enriched { get; } = new();
         internal IReadOnlyList<RecommendationFeatureProfile> Sources { get; } = sources;
@@ -313,15 +403,23 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
         internal void Consume(IEnumerable<int> ids)
             => Exclude(ids);
 
-        internal void Add(Anime anime, RecommendationFeatureProfile source)
+        internal bool AlreadyRead(int id, RecommendationFeature feature) =>
+            ExcludedIds.Contains(id) || _seen.ContainsKey((id, feature.Kind, feature.Key));
+
+        internal void Add(Anime anime, RecommendationFeatureProfile source, bool discovery = false,
+            RecommendationBrief? summary = null)
         {
             if (anime.ID <= 0 || ExcludedIds.Contains(anime.ID)
                 || !_seen.TryAdd((anime.ID, source.Feature.Kind, source.Feature.Key), 0)) return;
+            // 候选获取只代表值得补全资料。评分阶段再决定它是否真的合适。
+            double weight = source.IsActiveForRecommendation ? source.EffectiveScore : 0.5;
+            var support = discovery && source.IsActiveForRecommendation ? weight : 0;
             Pending.AddOrUpdate(anime.ID,
-                _ => new CandidateSource(anime, source.EffectiveScore, [source.Feature]),
-                (_, existing) => new CandidateSource(PreferComplete(anime, existing.Anime),
-                    existing.SourceScore + source.EffectiveScore,
-                    MergeSourceFeatures(existing.SourceFeatures, source.Feature)));
+                _ => new CandidateSource(anime, weight, [source.Feature], support, summary),
+                (_, existing) => new CandidateSource(MergeSummary(existing.Anime, anime, source.Feature.Kind),
+                    existing.SourceScore + weight,
+                    MergeSourceFeatures(existing.SourceFeatures, source.Feature),
+                    existing.DiscoverySupport + support, summary ?? existing.Summary));
         }
     }
 
@@ -335,52 +433,146 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
         internal bool Exhausted { get; set; }
     }
 
-    private static IReadOnlyList<CandidateSource> SelectEnrichmentCandidates(
-        IReadOnlyList<CandidateSource> provisional,
-        IEnumerable<CandidateSource> allCandidates,
-        IReadOnlyList<RecommendationFeatureProfile> sources)
+    private static HashSet<int>? FindUnconfirmedMatches(CandidateRound round, IEnumerable<CandidateSource> pending)
     {
-        var selected = new List<CandidateSource>(EnrichedCandidateCount);
-        var selectedIds = new HashSet<int>();
-        foreach (var source in sources
-            .Where(item => GetExplicitPreferencePriority(item) > 0)
-            .OrderByDescending(GetExplicitPreferencePriority)
-            .ThenByDescending(item => item.EffectiveScore))
-        {
-            foreach (var candidate in allCandidates
-                .Where(item => item.SourceFeatures.Any(feature =>
-                    FeatureEquals(feature, source.Feature)))
-                .OrderByDescending(item => item.SourceScore)
-                .ThenByDescending(item => item.Anime.Score ?? 0)
-                .ThenBy(item => item.Anime.ID)
-                .Take(3))
-            {
-                if (selectedIds.Add(candidate.Anime.ID))
-                {
-                    selected.Add(candidate);
-                }
+        if (round.Sources.All(s => s.IsActiveForRecommendation) || round.Taste is not { HasCombinations: true } taste)
+            return null;
 
-                if (selected.Count == EnrichedCandidateCount)
-                {
-                    return selected;
-                }
+        // 分数抵消的标签只负责找组合。没有单项正匹配时，先补全已有组合证据的作品。
+        // 摘要只呈现部分题材，其他候选仍留在本轮，最终判断一律读完整特征。
+        var singles = round.Sources.Where(s => s.IsActiveForRecommendation).Select(s => s.Feature).ToHashSet();
+        var uncertain = pending.Where(c => !c.SourceFeatures.Any(singles.Contains))
+            .Select(c => new RecommendationCandidate(c.Anime, c.SourceFeatures));
+        var deferred = new HashSet<int>();
+        foreach (var (candidate, prediction) in taste.PredictPool(uncertain))
+            if (prediction.Direction <= 0 || taste.Example(candidate.Features) is null)
+                deferred.Add(candidate.Anime.ID);
+        return deferred;
+    }
+
+    // 只比较同平台、同热度组的近作。保留的四个探索位另行提名。
+    // 用想看数和想看占比的几何平均打破近分平局。分母纳入想看数，避免只有一两票时放大信号。
+    private static Dictionary<int, double> RecentInterestLifts(IEnumerable<CandidateSource> recent)
+    {
+        var groups = from candidate in recent
+                     let brief = candidate.Summary
+                     where brief is { Platform: not null, Votes: > 0, Wishes: > 0 }
+                     let wishes = (double)brief.Wishes.GetValueOrDefault()
+                     group (candidate.Anime.ID, Interest: wishes / Math.Sqrt(brief.Votes + wishes))
+                     by (brief.Platform, candidate.DiscoverySupport > 0);
+        var lifts = new Dictionary<int, double>();
+        foreach (var group in groups)
+        {
+            var entries = group.OrderBy(entry => entry.Interest).ToArray();
+            if (entries.Length < 6) continue;
+            var median = (entries[(entries.Length - 1) / 2].Interest + entries[entries.Length / 2].Interest) / 2;
+            foreach (var entry in entries)
+                if (entry.Interest > median)
+                    lifts[entry.ID] = 0.1 * Math.Min(1, entry.Interest / median - 1);
+        }
+        return lifts;
+    }
+
+    private static CandidateSource[] SelectEnrichmentCandidates(CandidateRound round, int limit)
+    {
+        if (limit <= 0) return [];
+        var pending = round.Pending.Values;
+        var deferred = pending.Count > limit ? FindUnconfirmedMatches(round, pending) : null;
+        var boundary = round.Today.AddYears(-3);
+        bool IsRecent(CandidateSource c) => RecommendationCandidate.IsRecentSince(c.Anime, boundary);
+        var interest = RecentInterestLifts(pending.Where(IsRecent));
+        // 只用最强一项正向题材修正争取候选名额，避免同一作品因命中多个入口反复加分。
+        const double maxTagLift = 0.25;
+        var boosts = pending.Count > limit && round.Taste?.Basis.RatingEffects is { } effects
+            ? round.Sources.Where(s => s.IsActiveForRecommendation && PersonalTasteModel.IsContent(s.Feature))
+                .ToDictionary(s => s.Feature, s => effects.GetValueOrDefault(PersonalTasteModel.ContentKey(s.Feature)))
+            : null;
+        double NominationLift(CandidateSource candidate)
+        {
+            double best = 0;
+            if (boosts is not null)
+            {
+                foreach (var feature in candidate.SourceFeatures)
+                    best = Math.Max(best, boosts.GetValueOrDefault(feature));
             }
+            return (round.Taste?.PremiereLift(candidate.Anime) ?? 0) + Math.Min(best, maxTagLift);
         }
 
-        foreach (var candidate in provisional)
-        {
-            if (selectedIds.Add(candidate.Anime.ID))
-            {
-                selected.Add(candidate);
-            }
+        var ranked = pending.Where(c => !round.ExcludedIds.Contains(c.Anime.ID))
+            .OrderBy(c => deferred?.Contains(c.Anime.ID) == true)
+            .ThenByDescending(c => RecommendationScorer.CorrectQuality(c.Anime.Score,
+                NominationLift(c) + interest.GetValueOrDefault(c.Anime.ID)))
+            .ThenByDescending(c => Math.Round(c.SourceScore, 12))
+            .ThenBy(c => c.Anime.ID).ToArray();
+        if (ranked.Length <= limit) return ranked;
 
-            if (selected.Count == EnrichedCandidateCount)
-            {
-                break;
-            }
+        // 摘要里的“减少”优先于喜欢、收藏和探索。其余候选不够才补位，正式打分仍以详情为准。
+        var eligible = round.ReducedTags.Count == 0 ? ranked
+            : ranked.Where(c => c.Summary?.Tags.Any(t => round.ReducedTags.Contains(t.Key)) != true).ToArray();
+        if (eligible.Length <= limit)
+            return eligible.Concat(ranked.ExceptBy(eligible.Select(c => c.Anime.ID), c => c.Anime.ID)
+                .Take(limit - eligible.Length)).ToArray();
+        ranked = eligible;
+
+        int recentCount = ranked.Count(IsRecent);
+        // 给两个年代留出与待选池占比相称的机会，最多保留到本批展示目标，不强塞低分作。
+        int Reserve(int count, int target) => Math.Min(target, (int)Math.Ceiling((double)count * limit / ranked.Length));
+        int recent = Reserve(recentCount, RecommendationScorer.RecentTarget);
+        int classic = Reserve(ranked.Length - recentCount, RecommendationScorer.ClassicTarget);
+        var selected = new HashSet<int>();
+        void Pick(CandidateSource candidate)
+        {
+            if (!selected.Add(candidate.Anime.ID)) return;
+            if (IsRecent(candidate)) recent--;
+            else classic--;
         }
 
-        return selected;
+        // 先让各路都有代表，再给手动喜欢和收藏补到三部。同一部作品可以代表多个来源。
+        const int manualQuota = 3;
+        var reservations = round.Sources.OrderByDescending(GetExplicitPreferencePriority)
+            .Select(source => ranked.Where(c => c.SourceFeatures.Contains(source.Feature)
+                    || (GetExplicitPreferencePriority(source) > 0 && source.Feature.Kind == RecommendationFeatureKind.Tag
+                        && c.Summary?.Tags.Any(t => string.Equals(t.Key, source.Feature.Key, StringComparison.OrdinalIgnoreCase)) == true))
+                .Take(GetExplicitPreferencePriority(source) > 0 ? manualQuota : 1).ToArray())
+            .ToArray();
+        for (int place = 0; place < manualQuota && selected.Count < limit; place++)
+        {
+            foreach (var hits in reservations)
+            {
+                if (place < hits.Length) Pick(hits[place]);
+                if (selected.Count == limit) break;
+            }
+        }
+        foreach (var candidate in ranked)
+        {
+            if (selected.Count == limit || (recent <= 0 && classic <= 0)) break;
+            if (IsRecent(candidate) ? recent > 0 : classic > 0) Pick(candidate);
+        }
+        // 仍只补全 30 部。先保留常规候选和各来源、年代的名额，再用剩余位置试探。
+        void Fill(IEnumerable<CandidateSource> pool, int target)
+        {
+            foreach (var candidate in pool)
+            {
+                if (selected.Count >= target) break;
+                selected.Add(candidate.Anime.ID);
+            }
+        }
+        Fill(ranked, limit - RecommendationScorer.DiscoveryTarget);
+        var discoveries = ranked.Where(c => c.DiscoverySupport > 0 && !selected.Contains(c.Anime.ID)).ToArray();
+        if (discoveries.Length > 0 && selected.Count < limit)
+        {
+            // 题材支持最多加 0.25 分；近作按这批探索候选中的占比保留机会。
+            var strongest = discoveries.Max(c => c.DiscoverySupport);
+            var ordered = discoveries.OrderByDescending(c => RecommendationScorer.CorrectQuality(c.Anime.Score,
+                (round.Taste?.PremiereLift(c.Anime) ?? 0) + 0.25 * c.DiscoverySupport / strongest))
+                .ThenByDescending(c => RecommendationScorer.CorrectQuality(c.Anime.Score, NominationLift(c)))
+                .ThenByDescending(c => Math.Round(c.SourceScore, 12)).ThenBy(c => c.Anime.ID).ToArray();
+            var recentSlots = (int)Math.Round((double)discoveries.Count(IsRecent)
+                * (limit - selected.Count) / discoveries.Length);
+            Fill(ordered.Where(IsRecent).Take(recentSlots).Concat(ordered), limit);
+        }
+        Fill(ranked, limit);
+        return ranked.Where(c => selected.Contains(c.Anime.ID)).ToArray();
     }
 
     internal async Task<IReadOnlyList<RecommendationItem>> GetPopularAsync(
@@ -391,31 +583,54 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
         using var request = _lifetime.Begin(cancellationToken);
         cancellationToken = request.Token;
         var (year, season) = SeasonHelper.GetCurrentSeason();
-        var anime = await WithNetworkGateAsync(
-            ct => _dataSource.GetAnimeBySeasonAsync(year, season, ct),
-            cancellationToken);
-        var ordered = anime
-            .Where(item => !excludedIds.Contains(item.ID))
-            .OrderByDescending(item => item.Score ?? 0)
-            .ThenBy(item => item.ID).ToArray();
         var today = DateOnly.FromDateTime(DateTime.Today);
         var negativeProfile = (profile ?? []).Where(item => item.EffectiveScore < 0).ToArray();
+        var kinds = negativeProfile.Select(item => item.Feature.Kind).Distinct().ToArray();
+        IReadOnlyList<RecommendationItem> RankSeason(IReadOnlyList<RecommendationCandidate> items) =>
+            RecommendationScorer.Rank(negativeProfile, items, today, requirePositiveMatch: false)
+                .Select(item => item with { Reasons = item.Reasons.Prepend(PopularReason()).ToArray() }).ToArray();
+
+        // 先核对整季标签。即使还要核对人物，也不让已知要减少的题材用光详情名额。
+        var metadata = _dataSource as MetadataDataSource;
+        List<MetadataVocab>? vocabulary = null;
+        HashSet<int>? reduced = null;
+        IEnumerable<Anime> anime;
+        if (metadata is not null && kinds.Contains(RecommendationFeatureKind.Tag))
+        {
+            vocabulary = await WithNetworkGateAsync(ct => metadata.TagVocabAsync(ct), cancellationToken);
+            var seasonItems = await WithNetworkGateAsync(
+                ct => metadata.GetSeasonWithTagsAsync(year, season, vocabulary, ct), cancellationToken);
+            if (kinds.Length == 1)
+                return RankSeason(seasonItems.Where(c => !excludedIds.Contains(c.Anime.ID)).ToArray());
+            var tags = ReducedTagKeys(negativeProfile);
+            reduced = seasonItems.Where(c => c.Features.Any(f => tags.Contains(f.Key)))
+                .Select(c => c.Anime.ID).ToHashSet();
+            anime = seasonItems.Select(c => c.Anime);
+        }
+        else
+        {
+            anime = await WithNetworkGateAsync(
+                ct => _dataSource.GetAnimeBySeasonAsync(year, season, ct), cancellationToken);
+        }
+        var ordered = anime
+            .Where(item => !excludedIds.Contains(item.ID))
+            .OrderBy(item => reduced?.Contains(item.ID) == true)
+            .ThenByDescending(item => item.Score ?? 0)
+            .ThenBy(item => item.ID).ToArray();
         if (negativeProfile.Length > 0)
         {
-            var kinds = negativeProfile.Select(item => item.Feature.Kind).Distinct().ToArray();
             var candidates = new ConcurrentBag<RecommendationCandidate>();
             await Parallel.ForEachAsync(ordered.Take(EnrichedCandidateCount),
                 new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 4 },
                 async (item, token) =>
                 {
                     var state = new CandidateEnrichment();
-                    await EnrichAsync(item.ID, state, kinds, false, token);
+                    await EnrichAsync(item.ID, state, kinds, metadata is not null, token, vocabulary);
+                    if (metadata is not null && state.Detail?.Anime.ID != item.ID) return;
                     if (kinds.All(kind => state.Categories[kind].Features is not null))
                         candidates.Add(new(item, state.Categories.Values.SelectMany(category => category.Features ?? []).ToArray()));
                 });
-            return RecommendationScorer.Rank(negativeProfile, candidates.ToArray(), today,
-                requirePositiveMatch: false).Select(item => item with
-                { Reasons = item.Reasons.Prepend(PopularReason()).ToArray() }).ToArray();
+            return RankSeason(candidates.ToArray());
         }
         return ordered.Take(20)
             .Select(item => new RecommendationItem(
@@ -435,21 +650,27 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
         internal RecommendationCandidate? Detail { get; set; }
         internal bool DetailCompleted { get; set; }
         internal int DetailAttempts { get; set; }
+        internal List<(string Category, string Code)> TagCodes { get; set; } = [];
+        internal bool NeedsVocabulary => !DetailCompleted ||
+            Categories.GetValueOrDefault(RecommendationFeatureKind.Tag) is { Features: null, Attempts: < 2 };
         internal Dictionary<RecommendationFeatureKind, FeatureRead> Categories { get; } = new();
     }
 
     internal sealed record FeatureRead(IReadOnlyList<RecommendationFeature>? Features, int Attempts);
 
     private async Task EnrichAsync(int animeId, CandidateEnrichment state,
-        IReadOnlyList<RecommendationFeatureKind> kinds, bool includeDetail, CancellationToken token)
+        IReadOnlyList<RecommendationFeatureKind> kinds, bool includeDetail, CancellationToken token,
+        List<MetadataVocab>? vocabulary = null)
     {
         if (includeDetail && !state.DetailCompleted && state.DetailAttempts < 2)
         {
             try
             {
-                state.Detail = _dataSource is MetadataDataSource metadata
-                    ? await WithNetworkGateAsync(ct => metadata.GetRecommendationDetailAsync(animeId, ct), token)
-                    : await WithNetworkGateAsync(ct => _dataSource.GetAnimeDetailAsync(animeId, ct), token) is { } anime
+                if (_dataSource is MetadataDataSource metadata)
+                    (state.Detail, state.TagCodes) = await WithNetworkGateAsync(
+                        ct => metadata.GetRecommendationDetailAsync(animeId, ct), token);
+                else
+                    state.Detail = await WithNetworkGateAsync(ct => _dataSource.GetAnimeDetailAsync(animeId, ct), token) is { } anime
                         ? new(anime, []) : null;
                 state.DetailCompleted = true;
                 state.DetailAttempts++;
@@ -460,6 +681,8 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
                 LogEnrichmentFailure(ex, token);
             }
         }
+        // 自有资料服务在同一份详情里给出三类特征。重试词表时只重新翻译标签，不再读取作品详情。
+        if (includeDetail && state.Detail is null && _dataSource is MetadataDataSource) return;
         // 各类别保留成功空集合；只有失败类别下一次读取时重试一次。
         foreach (var kind in kinds)
         {
@@ -470,6 +693,10 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
             {
                 features = kind switch
                 {
+                    RecommendationFeatureKind.Tag when includeDetail && _dataSource is MetadataDataSource =>
+                        vocabulary is null ? null : MetadataDataSource.RecommendationTags(state.TagCodes, vocabulary),
+                    _ when includeDetail && _dataSource is MetadataDataSource =>
+                        state.Detail!.Features.Where(f => f.Kind == kind).ToArray(),
                     RecommendationFeatureKind.Tag => (await WithNetworkGateAsync(ct => _dataSource.GetTagsAsync(animeId, ct), token))
                         .Select(tag => new RecommendationFeature(kind, NormalizeTag(tag.Name), tag.Name.Trim())).ToArray(),
                     RecommendationFeatureKind.Studio => (await WithNetworkGateAsync(ct => _dataSource.GetStudioAsync(animeId, ct), token))
@@ -494,18 +721,20 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
             _logger.LogWarning(exception, "Recommendation enrichment failed; retaining category state for the next request.");
     }
 
-    internal async Task<IReadOnlyList<RecommendationFeature>> GetTagsForPreviewAsync(
+    internal async Task<RecommendationPreview> GetPreviewAsync(
         int animeId, CancellationToken cancellationToken)
     {
         using var request = _lifetime.Begin(cancellationToken);
         cancellationToken = request.Token;
         // Unlike ranking enrichment, the editor must distinguish failure from an empty tag set.
+        if (_dataSource is MetadataDataSource metadata)
+            return await WithNetworkGateAsync(ct => metadata.GetRecommendationPreviewAsync(animeId, ct), cancellationToken);
         var tags = await WithNetworkGateAsync(
             ct => _dataSource.GetTagsAsync(animeId, ct), cancellationToken);
-        return tags.Where(tag => !string.IsNullOrWhiteSpace(tag.Name))
+        return new(tags.Where(tag => !string.IsNullOrWhiteSpace(tag.Name))
             .Select(tag => new RecommendationFeature(RecommendationFeatureKind.Tag,
                 NormalizeTag(tag.Name), tag.Name.Trim()))
-            .DistinctBy(tag => tag.Key).ToArray();
+            .DistinctBy(tag => tag.Key).ToArray(), []);
     }
 
     private async Task<IReadOnlyList<RecommendationFeature>>
@@ -610,19 +839,15 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
             ? 2
             : profile.IsSavedTag ? 1 : 0;
 
-    private static bool FeatureEquals(
-        RecommendationFeature first,
-        RecommendationFeature second)
-        => first.Kind == second.Kind
-            && string.Equals(
-                first.Key,
-                second.Key,
-                StringComparison.OrdinalIgnoreCase);
-
-    private static Anime PreferComplete(Anime first, Anime second)
-        => first.AirDate is not null || second.AirDate is null
-            ? first
-            : second;
+    private static Anime MergeSummary(Anime current, Anime incoming, RecommendationFeatureKind kind)
+    {
+        // 标签摘要来自当前资料版本。人物作品表仍可补上缺失字段，不能让到达顺序丢掉评分或日期。
+        var (main, fallback) = kind == RecommendationFeatureKind.Tag ? (incoming, current) : (current, incoming);
+        var score = main.Score is > 0 and <= 10 ? main.Score : fallback.Score;
+        var date = main.AirDate ?? fallback.AirDate;
+        if (score == main.Score && date == main.AirDate) return main;
+        return main with { Score = score, AirDate = date };
+    }
 
     internal static string NormalizeTag(string value)
         => value.Trim().Normalize().ToUpperInvariant();
@@ -632,5 +857,7 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
     internal sealed record CandidateSource(
         Anime Anime,
         double SourceScore,
-        IReadOnlyList<RecommendationFeature> SourceFeatures);
+        IReadOnlyList<RecommendationFeature> SourceFeatures,
+        double DiscoverySupport = 0,
+        RecommendationBrief? Summary = null);
 }

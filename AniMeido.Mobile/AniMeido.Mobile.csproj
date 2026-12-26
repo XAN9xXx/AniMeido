@@ -33,6 +33,7 @@
     <Compile Include="../AniMeido.Desktop/Services/DesktopLoadingMotionData.cs" Link="Loading/DesktopLoadingMotionData.cs" />
     <Compile Include="../AniMeido.Desktop/Services/DesktopAppearanceLoading.cs" Link="Loading/DesktopAppearanceLoading.cs" />
     <Compile Include="../Shared/PersonalSyncDialog.cs" Link="Sync/PersonalSyncDialog.cs" />
+    <Compile Include="../Shared/PreferenceDialog.cs" Link="Views/PreferenceDialog.cs" />
     <ApplicationDefinition Include="App.xaml" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3.android" />
     <!-- Android RID 也会匹配 Linux 资产；此处只打包 Android AAR 里的 SQLite。 -->
