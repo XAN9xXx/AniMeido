@@ -14,11 +14,7 @@ internal static class AnimeCardDragTokenVisualFactory
     private static readonly Dictionary<CacheKey, byte[]> Cache = new();
     private static readonly object CacheLock = new();
 
-    public static void TryApplyDragToken(DragStartingEventArgs args, Anime anime)
-        => _ = ApplyTokenAsync(args, anime, args.GetDeferral());
-
-    private static async Task ApplyTokenAsync(DragStartingEventArgs args, Anime anime,
-        DragOperationDeferral deferral)
+    public static async Task TryApplyDragTokenAsync(DragStartingEventArgs args, Anime anime)
     {
         try
         {
@@ -37,10 +33,6 @@ internal static class AnimeCardDragTokenVisualFactory
             Debug.WriteLine($"[DragToken] Desktop token failed: {ex}");
         }
 #pragma warning restore CA1031
-        finally
-        {
-            deferral.Complete();
-        }
     }
 
     private static byte[] CreateToken(string path)

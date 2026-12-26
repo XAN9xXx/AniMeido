@@ -46,9 +46,13 @@ public sealed class DesktopDragTransitionTests
                 var info = Create<CoreDragInfo>(Assert.IsType<PointerRoutedEventArgs>(pointer), data.GetView(), DataPackageOperation.Copy, null!);
                 var args = Create<DragEventArgs>(first, info, Create<DragUIOverride>(new CoreDragUIOverride()));
                 drag.HandleStandardDragOver(args, first);
-                root.UpdateLayout();
+                // 一次移动就进入左上角并松手，首个 DragOver 和 Drop 之间没有布局帧。
                 Assert.Equal(Visibility.Visible, canvas.Visibility);
                 Assert.Equal(["bl", "tl"], canvas.Children.OfType<Border>().Select(zone => (string)zone.Tag).Order().ToArray());
+                var topLeft = canvas.Children.OfType<Border>().Single(zone => zone.Tag is "tl");
+                var hint = Assert.Single(UnoVisualEvidence.Descendants(topLeft).OfType<TextBlock>(),
+                    text => text.Text == DragDropService.GetActionHint(DragAction.NotInterested));
+                Assert.Equal(Visibility.Visible, hint.Visibility);
                 Assert.True(await drag.HandleStandardDropAsync(args, first));
                 Assert.Equal(Visibility.Collapsed, canvas.Visibility);
                 Assert.Empty(canvas.Children);

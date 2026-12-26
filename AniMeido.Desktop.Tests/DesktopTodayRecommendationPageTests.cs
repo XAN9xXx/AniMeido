@@ -767,12 +767,15 @@ public sealed class DesktopTodayRecommendationPageTests
             return new(service, Navigation, state, logger ?? NullLogger<RecommendationPage>.Instance);
         }
 
+        internal static LocalSearchService LocalSearch(TrackingService tracking, Source source)
+            => (LocalSearchService)Activator.CreateInstance(typeof(LocalSearchService),
+                BindingFlags.Instance | BindingFlags.NonPublic, null,
+                [tracking, source, NullLogger<LocalSearchService>.Instance], null)!;
+
         internal ManagementPage Mine(Source source)
         {
             var tracking = new TrackingService(Factory);
-            var search = (LocalSearchService)Activator.CreateInstance(typeof(LocalSearchService),
-                BindingFlags.Instance | BindingFlags.NonPublic, null,
-                [tracking, source, NullLogger<LocalSearchService>.Instance], null)!;
+            var search = LocalSearch(tracking, source);
             return new(tracking, source, new SavedTagService(Factory), search, new ArchiveService(Factory), Navigation,
                 NullLogger<ManagementPage>.Instance);
         }
@@ -850,7 +853,8 @@ public sealed class DesktopTodayRecommendationPageTests
         public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<Studio>());
         public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<VoiceActor>());
         public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Characters(animeID, ct);
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Task.FromResult(new List<PersonWork>());
+        internal Func<int, CancellationToken, Task<List<PersonWork>>> Works { get; init; } = (_, _) => Task.FromResult(new List<PersonWork>());
+        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Works(personId, ct);
         public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct,
             string? airDateFrom = null, string? airDateTo = null) => Search(offset, airDateFrom, ct);
         public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset,

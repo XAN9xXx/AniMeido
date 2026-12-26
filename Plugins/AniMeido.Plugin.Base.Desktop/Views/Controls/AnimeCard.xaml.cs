@@ -40,9 +40,12 @@ public sealed partial class AnimeCard : UserControl
     private bool _keyboardFocus;
     private bool _pressed;
     private bool _clickCandidate;
-    private bool _dragStarted;
+    private bool _dragging;
     private Point _pressPoint;
     private Anime? _pressedAnime;
+    private string? _motionStyle;
+    private Point _pressOrigin;
+    private double _retargetMs;
     private double _pressProgress;
     private long _pressSample;
 
@@ -50,6 +53,27 @@ public sealed partial class AnimeCard : UserControl
     public event EventHandler<AnimeCardTrackingActionEventArgs>? TrackingActionRequested;
 
     internal ImageSource? DisplayedCover => CoverImage.Source;
+
+    internal IEnumerable<FrameworkElement> CoverBadges()
+    {
+        yield return StatusBadge;
+        yield return WeekdayBadge;
+        yield return MediaFormatBadge;
+        yield return ScoreBadge;
+        yield return NotYetAiredBadge;
+    }
+
+    internal (Rect Cover, Point Grip, double Scale) DragOrigin(UIElement layer)
+    {
+        var grip = TransformToVisual(layer).TransformPoint(_pressPoint);
+        var cover = PaperCardPose.Bounds(CoverHost, layer);
+        // 浮起时继承按压尺寸，Esc 时回到已经回弹的原图。
+        var scale = (CardSurface.RenderTransform as ScaleTransform)?.ScaleX ?? 1;
+        if (scale < 1)
+            cover = PaperCardPose.ScaleFrom(cover, PaperCardPose.Bounds(CardSurface, layer), CardSurface.RenderTransformOrigin, 1 / scale);
+        return (cover, grip, scale);
+    }
+
     internal const double ReleaseMilliseconds = 110;
 
     internal PaperCardPose? MeasurePaperCard(UIElement relativeTo)
@@ -62,6 +86,7 @@ public sealed partial class AnimeCard : UserControl
             PaperCardPose.Bounds(title, relativeTo), title.FontSize)
         {
             PressScale = (CardSurface.RenderTransform as ScaleTransform)?.ScaleX ?? 1,
+            PressOrigin = CardSurface.RenderTransformOrigin,
         };
     }
 
@@ -108,21 +133,32 @@ public sealed partial class AnimeCard : UserControl
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         CoverHost.SizeChanged += (_, _) => CoverClip.Rect = new Rect(0, 0, CoverHost.ActualWidth, CoverHost.ActualHeight);
-        PointerEntered += (_, _) =>
+        PointerEntered += (_, args) =>
         {
+            if (_dragging) return;
+            if (ShowQuickActions && _actionsProgress == 0)
+                _actionSide = Math.Clamp(2 * args.GetCurrentPoint(CoverHost).Position.X / Math.Max(1, CoverHost.ActualWidth) - 1, -1, 1);
             _pointerOver = true;
+            FollowPointer(args);
             RefreshInteraction();
         };
-        PointerExited += (_, _) => { _pointerOver = false; ResetPress(); RefreshInteraction(); };
+        PointerExited += (_, _) =>
+        {
+            _pointerOver = false;
+            _light?.Hide();
+            ResetPress();
+            RefreshInteraction();
+        };
         PointerPressed += OnPointerPressed;
         PointerReleased += OnPointerReleased;
         PointerMoved += OnPointerMoved;
-        PointerCanceled += (_, _) => { ResetPress(); RefreshInteraction(); };
+        PointerCanceled += (_, _) => { _light?.Hide(); ResetPress(); RefreshInteraction(); };
         PointerCaptureLost += (_, _) => { ResetPress(); RefreshInteraction(); };
         GotFocus += OnFocusChanged;
         LostFocus += OnFocusChanged;
         KeyDown += OnKeyDown;
         DragStarting += OnDragStarting;
+        DropCompleted += (_, _) => _dragging = false;
         AddHandler(DragOverEvent, new DragEventHandler(OnDragOver), true);
         UpdateContent();
     }
@@ -134,13 +170,7 @@ public sealed partial class AnimeCard : UserControl
     {
         var card = (AnimeCard)sender;
         var recycled = !ReferenceEquals(args.OldValue, args.NewValue);
-        if (recycled)
-        {
-            card._pointerOver = card._keyboardFocus = false;
-            card.FinishQuickActions(false);
-            card.ResetPress();
-            card.StopPressMotion();
-        }
+        if (recycled) card.ClearInteraction();
         card.UpdateContent();
         if (recycled) DesktopSurfaceMotion.Stop(card.CardSurface);
         card.ConfigureCover();
@@ -213,15 +243,13 @@ public sealed partial class AnimeCard : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
         DesktopPresentationPreferences.AppearanceChanged -= OnThemeChanged;
-        _pointerOver = _keyboardFocus = false;
-        FinishQuickActions(false);
-        ResetPress();
-        StopPressMotion();
+        ClearInteraction();
         if (_hasRetryOverlay) RetryRing.IsActive = false;
     }
 
     private void OnThemeChanged(object? sender, EventArgs args)
     {
+        _light?.Hide(immediately: true);
         FinishQuickActions(_showActions);
         StopPressMotion();
         RefreshAppearance();
@@ -235,6 +263,8 @@ public sealed partial class AnimeCard : UserControl
     internal void ApplyAppearance()
     {
         var resources = Application.Current.Resources;
+        _motionStyle = resources["DesktopSectionMotionStyle"] as string;
+        _lightEnabled = resources.TryGetValue("DesktopMotionEnabled", out var motion) && motion is true;
         var font = (FontFamily)resources["DesktopUiFontFamily"];
         var serif = font.Source.Contains("DesktopSerif", StringComparison.Ordinal);
         var compact = DisplayMode == AnimeCardDisplayMode.Compact;
@@ -312,7 +342,6 @@ public sealed partial class AnimeCard : UserControl
             WatchActionButton.Visibility = Visible(ShowWatchAction);
             Grid.SetColumn(FollowActionButton, ShowWatchAction ? 1 : 0);
             Grid.SetColumnSpan(FollowActionButton, ShowWatchAction ? 1 : 2);
-            WatchActionButton.Opacity = FollowActionButton.Opacity = IsTrackingActionPending ? .55 : 1;
         }
         if (IsLoaded) UpdateBadgeColors();
         RefreshInteraction();
@@ -364,11 +393,23 @@ public sealed partial class AnimeCard : UserControl
         DesktopSurfaceMotion.Apply(CardSurface, background, _pointerOver, _pressed);
     }
 
-    // 只缩放内容，不改变可点击区域，也不让同一行的邻卡参与布局。
-    private void AnimatePress()
+    // 只动内容。卡片本身的命中面积不随按压、回弹或快速二次按压变化。
+    private void AnimatePress(Point? contact = null)
     {
-        if (_pressSample != 0 || !_pressed && _pressProgress == 0) return;
-        if (!IsLoaded || !Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) || enabled is not true) return;
+        if (!IsLoaded || !_pressed && _pressProgress == 0
+            || !Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var motion) || motion is not true) return;
+        if (contact is { } point)
+        {
+            var pivot = CardSurface.RenderTransformOrigin;
+            var scale = (CardSurface.RenderTransform as ScaleTransform)?.ScaleX ?? 1;
+            // GetCurrentPoint 读到的是当前缩放下的局部坐标。还原到静止位置再换支点。
+            double Axis(double value, double size, double from)
+                => Math.Clamp(from + (value / Math.Max(1, size) - from) * scale, 0, 1);
+            _pressOrigin = new Point(Axis(point.X, CardSurface.ActualWidth, pivot.X), Axis(point.Y, CardSurface.ActualHeight, pivot.Y));
+            _retargetMs = scale < 1 && pivot != _pressOrigin ? 56 : 0;
+            if (_retargetMs == 0) CardSurface.RenderTransformOrigin = _pressOrigin;
+        }
+        if (_pressSample != 0) return;
         _pressSample = Stopwatch.GetTimestamp();
         CardSurface.RenderTransform ??= new ScaleTransform();
         CompositionTarget.Rendering += OnPressRendering;
@@ -380,11 +421,26 @@ public sealed partial class AnimeCard : UserControl
         var now = Stopwatch.GetTimestamp();
         var ms = Math.Min(32, Stopwatch.GetElapsedTime(_pressSample, now).TotalMilliseconds);
         _pressSample = now;
-        _pressProgress = Math.Clamp(_pressProgress + (_pressed ? ms / 70 : -ms / ReleaseMilliseconds), 0, 1);
+        if (_pressed && _retargetMs > 0)
+        {
+            var from = CardSurface.RenderTransformOrigin;
+            var step = Math.Min(1, ms / _retargetMs);
+            CardSurface.RenderTransformOrigin = new Point(from.X + (_pressOrigin.X - from.X) * step, from.Y + (_pressOrigin.Y - from.Y) * step);
+            _retargetMs -= ms;
+        }
+        var (duration, depth) = _motionStyle switch
+        {
+            "Fluent10" => (54, .014),
+            "Fluent11" => (68, .021),
+            _ => (80, .025),
+        };
+        _pressProgress = Math.Clamp(_pressProgress + (_pressed ? ms / duration : -ms / ReleaseMilliseconds), 0, 1);
         var t = _pressProgress;
         var scale = (ScaleTransform)CardSurface.RenderTransform;
-        scale.ScaleX = scale.ScaleY = 1 - Math.Min(.023, 6 / CardSurface.ActualWidth) * t * t * (3 - 2 * t);
-        if (t is 0 or 1) StopPressMotion(hold: t == 1);
+        var limit = 8 / Math.Max(CardSurface.ActualWidth, CardSurface.ActualHeight);
+        scale.ScaleX = scale.ScaleY = 1 - Math.Min(depth, limit) * t * t * (3 - 2 * t);
+        _light?.Invalidate();
+        if (t == 0 || t == 1 && _retargetMs <= 0) StopPressMotion(hold: t == 1);
     }
 
     private void StopPressMotion(bool hold = false)
@@ -392,8 +448,10 @@ public sealed partial class AnimeCard : UserControl
         if (_pressSample != 0) CompositionTarget.Rendering -= OnPressRendering;
         _pressSample = 0;
         if (hold) return;
-        _pressProgress = 0;
-        if (CardSurface.RenderTransform != null) CardSurface.ClearValue(RenderTransformProperty);
+        _pressProgress = _retargetMs = 0;
+        if (CardSurface.RenderTransform == null) return;
+        CardSurface.ClearValue(RenderTransformProperty);
+        CardSurface.RenderTransformOrigin = new Point(.5, .5);
     }
 
     private static Visibility Visible(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
@@ -449,6 +507,8 @@ public sealed partial class AnimeCard : UserControl
     {
         DispatcherQueue.TryEnqueue(() =>
         {
+            // Uno 可能到 DragStarting 后才派发按下前的 GotFocus；不能在源卡上重开操作条。
+            if (_dragging || !IsLoaded) return;
             _keyboardFocus = XamlRoot is { } root && FocusManager.GetFocusedElement(root)
                 is Control { FocusState: FocusState.Keyboard } focused && BelongsToCard(focused);
             RefreshInteraction();
@@ -475,15 +535,15 @@ public sealed partial class AnimeCard : UserControl
         var point = args.GetCurrentPoint(this);
         if (!point.Properties.IsLeftButtonPressed || IsActionSource(args.OriginalSource)) return;
         _pressed = _clickCandidate = true;
-        _dragStarted = false;
         _pressedAnime = Anime;
         _pressPoint = point.Position;
-        AnimatePress();
+        AnimatePress(args.GetCurrentPoint(CardSurface).Position);
         RefreshInteraction();
     }
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs args)
     {
+        FollowPointer(args);
         if (!_pressed) return;
         var position = args.GetCurrentPoint(this).Position;
         if (Math.Abs(position.X - _pressPoint.X) >= 8 || Math.Abs(position.Y - _pressPoint.Y) >= 8)
@@ -492,16 +552,28 @@ public sealed partial class AnimeCard : UserControl
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs args)
     {
-        var open = _clickCandidate && !_dragStarted && ReferenceEquals(_pressedAnime, Anime) && !IsActionSource(args.OriginalSource);
+        var open = _clickCandidate && ReferenceEquals(_pressedAnime, Anime) && !IsActionSource(args.OriginalSource);
         var anime = _pressedAnime;
         ResetPress();
         RefreshInteraction();
         if (open && anime is not null) CardClicked?.Invoke(this, new AnimeCardClickedEventArgs(anime));
     }
 
+    private void ClearInteraction(bool pickup = false)
+    {
+        _light?.Hide(immediately: !pickup);
+        _dragging = pickup;
+        _pointerOver = _keyboardFocus = _pressed = _clickCandidate = false;
+        _pressedAnime = null;
+        FinishQuickActions(false);
+        // 制作抓取图还要跨一次调度，原卡从当前按压位置回弹，不能提前跳回原尺寸。
+        if (pickup) AnimatePress();
+        else StopPressMotion();
+    }
+
     private void ResetPress()
     {
-        _pressed = _clickCandidate = _dragStarted = false;
+        _pressed = _clickCandidate = false;
         _pressedAnime = null;
         AnimatePress();
     }
@@ -514,11 +586,10 @@ public sealed partial class AnimeCard : UserControl
         CardClicked?.Invoke(this, new AnimeCardClickedEventArgs(anime));
     }
 
-    private void OnDragStarting(UIElement sender, DragStartingEventArgs args)
+    private async void OnDragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        _dragStarted = true;
-        _clickCandidate = false;
-        StopPressMotion();
+        ClearInteraction(pickup: Anime != null);
+        RefreshInteraction();
         if (Anime is not { } anime) { args.Cancel = true; return; }
         var payload = new AnimeCardDragPayload
         {
@@ -528,8 +599,19 @@ public sealed partial class AnimeCard : UserControl
         };
         args.Data.SetText(AnimeCardDragPayloadSerializer.Serialize(payload));
         args.Data.RequestedOperation = args.AllowedOperations = DataPackageOperation.Copy;
-        DragDropService.TrackCardDrag(this, args);
-        AnimeCardDragTokenVisualFactory.TryApplyDragToken(args, anime);
+        // Uno 分别取两次 deferral 会由先完成的一方放行。抓取图与本次落区共用一次。
+        var zones = DragDropService.TrackCardDrag(this, args);
+        var deferral = args.GetDeferral();
+        try
+        {
+            await AnimeCardDragTokenVisualFactory.TryApplyDragTokenAsync(args, anime);
+            await zones;
+        }
+        finally
+        {
+            if (args.Cancel) _dragging = false;
+            deferral.Complete();
+        }
     }
 
     private void OnDragOver(object sender, DragEventArgs args)

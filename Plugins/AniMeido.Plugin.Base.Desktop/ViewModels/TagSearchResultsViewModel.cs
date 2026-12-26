@@ -245,6 +245,8 @@ public sealed partial class TagSearchResultsViewModel : ObservableObject
         }
     }
 
+    internal Task RefreshBlockedAsync() => RefreshBlockedIdsAsync(_searchVersion);
+
     private async Task RefreshBlockedIdsAsync(int version)
     {
         try

@@ -21,7 +21,6 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
     private readonly ILogger<CurrentSeasonPage> _logger;
     private readonly HashSet<FrameworkElement> _hoveredRows = [];
     private IDisposable? _dropHost;
-    private long _dropVisibilityCallback;
     private int _visit;
     private bool _active;
     private bool _refreshing;
@@ -66,8 +65,9 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         var visit = ++_visit;
         ViewModel.PropertyChanged += OnViewModelChanged;
         DesktopPresentationPreferences.AppearanceChanged += OnAppearanceChanged;
-        _dropVisibilityCallback = DragOverlay.RegisterPropertyChangedCallback(VisibilityProperty, OnDropVisibilityChanged);
-        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, DragAction.PlanToWatch);
+        var feedback = new CatalogDragFeedback(DragFeedback, BodyScroller,
+            _ => RefreshAfterDropAsync(), _posters.Cards, FilterGroups: [WeekStrip, DayHeading]);
+        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, feedback, DragAction.PlanToWatch);
         UpdateControls();
         PendingActivation = ActivateAsync(visit);
     }
@@ -81,8 +81,7 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
             await (ViewModel.LoadSeasonalAnimeCommand.ExecutionTask ?? Task.CompletedTask);
             if (!IsCurrent(visit)) return;
             PresentBodyWhenArranged();
-            await _dragDrop.ReloadConfigAsync();
-            if (IsCurrent(visit)) await ViewModel.ReloadStatusesAsync();
+            await ViewModel.ReloadStatusesAsync();
         }
         catch (OperationCanceledException) when (!IsCurrent(visit)) { }
 #pragma warning disable CA1031 // 页面读取入口统一收口未由 ViewModel 处理的失败。
@@ -103,7 +102,6 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
         ++_visit;
         ViewModel.PropertyChanged -= OnViewModelChanged;
-        DragOverlay.UnregisterPropertyChangedCallback(VisibilityProperty, _dropVisibilityCallback);
         ViewModel.LoadSeasonalAnimeCommand.Cancel();
         ViewModel.CancelSupplementaryLoads();
         StopWaitingForInitialLayout();
@@ -154,15 +152,10 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         if (ViewModel.IsError) await RefreshAsync();
     }
 
-    private async void OnDropVisibilityChanged(DependencyObject sender, DependencyProperty property)
+    private async Task RefreshAfterDropAsync()
     {
-        if (!_active || DragOverlay.Visibility != Visibility.Collapsed) return;
         var visit = _visit;
-        try
-        {
-            await _dragDrop.ReloadConfigAsync();
-            if (IsCurrent(visit)) await ViewModel.ReloadStatusesAsync();
-        }
+        try { await ViewModel.ReloadStatusesAsync(); }
 #pragma warning disable CA1031 // 拖放结束后的界面刷新与已经提交的标记分别报告。
         catch (Exception error)
         {

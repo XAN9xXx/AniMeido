@@ -7,6 +7,7 @@ namespace AniMeido.Plugin.Base.Views.Controls;
 public sealed partial class AnimeCard
 {
     private bool _showActions;
+    private double _actionSide;
     private double _actionsProgress;
     private long _actionsSample;
     private int _framesUntilActionHitTest;
@@ -36,7 +37,8 @@ public sealed partial class AnimeCard
     {
         if (_actionsSample == 0) return;
         var now = Stopwatch.GetTimestamp();
-        var step = Math.Min(32, Stopwatch.GetElapsedTime(_actionsSample, now).TotalMilliseconds) / 132;
+        var duration = _motionStyle switch { "Fluent10" => 110, "Fluent11" => 132, _ => 150 };
+        var step = Math.Min(32, Stopwatch.GetElapsedTime(_actionsSample, now).TotalMilliseconds) / duration;
         _actionsSample = now;
         _actionsProgress = Math.Clamp(_actionsProgress + (_showActions ? step : -step), 0, 1);
         if (_actionsProgress == (_showActions ? 1 : 0)) FinishQuickActions(_showActions);
@@ -95,5 +97,27 @@ public sealed partial class AnimeCard
         QuickActions.Opacity = alpha;
         // 先让底部文字退下，避免和操作名称叠成两行重影。
         ScoreBadge.Opacity = NotYetAiredBadge.Opacity = (1 - alpha) * (1 - alpha);
+
+        // 入场和中途反向共用同一条曲线。靠近来向的按钮先抵达，单按钮不偏向任一侧。
+        var lead = ShowWatchAction ? _actionSide * t * (1 - t) : 0;
+        var distance = _motionStyle switch { "Fluent10" => 2, "Fluent11" => 4, _ => 6 };
+        Position(WatchActionButton, t - lead);
+        Position(FollowActionButton, t + lead);
+
+        void Position(Button button, double progress)
+        {
+            var opacity = IsTrackingActionPending ? .55 : 1;
+            if (t is 0 or 1 || button.Visibility == Visibility.Collapsed)
+            {
+                if (button.RenderTransform is TranslateTransform) button.ClearValue(RenderTransformProperty);
+                button.Opacity = opacity;
+                return;
+            }
+            var offset = (1 - progress) * (1 - progress);
+            var shift = (TranslateTransform)(button.RenderTransform ??= new TranslateTransform());
+            shift.Y = distance * offset;
+            shift.X = ShowWatchAction ? distance * offset * _actionSide * .55 : 0;
+            button.Opacity = opacity * (.3 + .7 * progress);
+        }
     }
 }

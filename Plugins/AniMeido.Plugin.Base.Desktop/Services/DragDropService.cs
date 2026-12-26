@@ -1,6 +1,7 @@
 ﻿using AniMeido.Contracts.DragDrop;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
+using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -42,6 +43,10 @@ namespace AniMeido.Plugin.Base.Services
         private readonly ILogger<DragDropService> _logger;
 
         private List<DragZoneConfig> _dragZones = DragZoneConfig.GetDefaults();
+        private Task _zonesReady = Task.CompletedTask;
+        private int _zoneRequest;
+        private DragTarget[]? _targets;
+        private CatalogDragPreview? _preview;
         private readonly Dictionary<string, ZoneVisual> _overlayZones = new();
 
         private UIElement? _standardPageRoot;
@@ -52,10 +57,13 @@ namespace AniMeido.Plugin.Base.Services
         private static readonly DependencyProperty DragHostProperty = DependencyProperty.RegisterAttached(
             "DragHost", typeof(DragDropService), typeof(DragDropService), new PropertyMetadata(null));
         private FrameworkElement? _source;
+        private long? _sourceChange;
         private UIElement? _inputRoot;
         private DragStartingEventArgs? _starting;
         private DataPackageView? _currentData;
         private WeakReference<DataPackageView>? _endedData;
+        private TaskCompletionSource? _released;
+        internal bool HasDeferredRefresh => _released != null;
 
         public DragDropService(
             TrackingService tracking,
@@ -67,28 +75,41 @@ namespace AniMeido.Plugin.Base.Services
             _logger = logger;
         }
 
-        public async Task ReloadConfigAsync()
+        public Task ReloadConfigAsync() => _zonesReady = LoadPageZonesAsync(++_zoneRequest);
+
+        private async Task LoadPageZonesAsync(int request)
         {
-            _dragZones = await _featureState.LoadDragZoneConfigAsync();
+            try
+            {
+                var zones = await _featureState.LoadDragZoneConfigAsync();
+                if (request == _zoneRequest) _dragZones = zones;
+            }
+#pragma warning disable CA1031 // 沿用上次可用的区域，设置读取失败不影响作品列表。
+            catch (Exception error) { _logger.LogWarning(error, "暂时无法更新拖放标记区域。"); }
+#pragma warning restore CA1031
         }
 
         public void BuildAndShowZones(UIElement overlay, params DragAction[] excludeActions)
         {
-            foreach (var kv in _overlayZones)
+            _preview?.Stop();
+            ClearZonesFrom(overlay);
+            if (overlay is not Canvas { ActualWidth: > 0, ActualHeight: > 0 } canvas) return;
+
+            var width = canvas.ActualWidth;
+            var height = canvas.ActualHeight;
+            _targets = _dragZones.Where(c => c.Action != DragAction.None && !excludeActions.Contains(c.Action))
+                .Select(c => new DragTarget(c.Id, c.Action, new Rect(width * c.XPercent, height * c.YPercent,
+                    width * c.WidthPercent, height * c.HeightPercent))).ToArray();
+
+            // 只为本页发起的拖动接管海报。外部拖放仍用标准提示。
+            if (_source is AnimeCard card && ActiveHost?.Feedback is { } feedback)
             {
-                if (overlay is Panel p) p.Children.Remove(kv.Value.Root);
+                _preview = new CatalogDragPreview(feedback, card, _targets, () => _preview = null);
+                return;
             }
-            _overlayZones.Clear();
 
-            var pw = overlay is FrameworkElement fe ? fe.ActualWidth : 0;
-            var ph = overlay is FrameworkElement fe2 ? fe2.ActualHeight : 0;
-            var excludeSet = new HashSet<DragAction>(excludeActions);
-
-            foreach (var config in _dragZones)
+            foreach (var config in _targets)
             {
-                if (config.Action == DragAction.None || excludeSet.Contains(config.Action))
-                    continue;
-
                 var label = new TextBlock
                 {
                     Text = GetActionLabel(config.Action),
@@ -154,16 +175,12 @@ namespace AniMeido.Plugin.Base.Services
                 };
 #pragma warning restore CA1031
 
-                if (pw > 0 && ph > 0)
-                {
-                    zone.Width = pw * config.WidthPercent;
-                    zone.Height = ph * config.HeightPercent;
-                    Canvas.SetLeft(zone, pw * config.XPercent);
-                    Canvas.SetTop(zone, ph * config.YPercent);
-
-                    if (overlay is Canvas canvas) canvas.Children.Add(zone);
-                    _overlayZones[config.Id] = new ZoneVisual(zone, inner, hint);
-                }
+                zone.Width = config.Bounds.Width;
+                zone.Height = config.Bounds.Height;
+                Canvas.SetLeft(zone, config.Bounds.X);
+                Canvas.SetTop(zone, config.Bounds.Y);
+                canvas.Children.Add(zone);
+                _overlayZones[config.Id] = new ZoneVisual(zone, inner, hint);
             }
         }
 
@@ -172,6 +189,7 @@ namespace AniMeido.Plugin.Base.Services
         /// </summary>
         public void ClearZonesFrom(UIElement overlay)
         {
+            _targets = null;
             foreach (var kv in _overlayZones)
             {
                 if (overlay is Panel p) p.Children.Remove(kv.Value.Root);
@@ -240,7 +258,7 @@ namespace AniMeido.Plugin.Base.Services
 
             var owner = _standardPageRoot;
             var result = await HandleDropAsync(
-                () => RoutePayloadToZoneAsync(payload, dropPoint),
+                () => MarkAsync(payload, TargetAt(dropPoint)),
                 message => ShowDropFailureAsync(owner, message));
             if (!result)
                 System.Diagnostics.Debug.WriteLine("[DragDropService] HandleExternalDrop no valid target, ignored");
@@ -276,20 +294,24 @@ namespace AniMeido.Plugin.Base.Services
         }
 
         // DragStarting 和 DropCompleted 不冒泡，只接管当前页内发起的卡片拖动。
-        internal static void TrackCardDrag(FrameworkElement source, DragStartingEventArgs args)
+        internal static Task TrackCardDrag(FrameworkElement source, DragStartingEventArgs args)
         {
             for (DependencyObject? node = source; node != null; node = VisualTreeHelper.GetParent(node))
             {
                 if (node.GetValue(DragHostProperty) is not DragDropService service) continue;
-                if (ReferenceEquals(node, service._standardPageRoot)) service.WatchSource(source, args);
-                return;
+                if (!ReferenceEquals(node, service._standardPageRoot)) break;
+                service.WatchSource(source, args);
+                return service._zonesReady;
             }
+            return Task.CompletedTask;
         }
+
+        internal bool IsDraggingFrom(Panel overlay) => _source is AnimeCard && _standardOverlay == overlay;
 
         private void WatchSource(FrameworkElement source, DragStartingEventArgs args)
         {
             if (source.XamlRoot?.Content is not { } root) return;
-            if (_source != null) CancelStandardDrag();
+            if (_source != null || _preview != null) CancelStandardDrag();
             _starting = args;
             _source = source;
             _inputRoot = root;
@@ -298,6 +320,19 @@ namespace AniMeido.Plugin.Base.Services
             root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnSourceReleased), true);
             root.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(OnSourceReleased), true);
             root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnDragKeyDown), true);
+
+            // Uno 在拖动中换接收元素时会跳过一次 DragOver。首个落点就使用同一块透明画布，
+            // 否则只移动两次便松手时，第二个位置既没有反馈，也收不到 Drop。
+            if (source is AnimeCard { Anime.ID: var id } card && ActiveHost is { Feedback: not null, Overlay: { } canvas })
+            {
+                // 虚拟列表可直接给原控件换作品，不一定触发 Unloaded。
+                _sourceChange = card.RegisterPropertyChangedCallback(AnimeCard.AnimeProperty, (_, _) =>
+                {
+                    if (card.Anime?.ID != id) CancelStandardDrag();
+                });
+                canvas.Visibility = Visibility.Visible;
+                canvas.UpdateLayout();
+            }
         }
 
         private void OnSourceReleased(object sender, PointerRoutedEventArgs args)
@@ -310,12 +345,12 @@ namespace AniMeido.Plugin.Base.Services
         {
             if (args.Key != VirtualKey.Escape) return;
             args.Handled = true;
-            CancelStandardDrag();
+            ReturnToSource();
         }
 
         private void OnSourceUnloaded(object sender, RoutedEventArgs args) => CancelStandardDrag();
 
-        private void OnSourceCompleted(UIElement sender, DropCompletedEventArgs args) => CancelStandardDrag();
+        private void OnSourceCompleted(UIElement sender, DropCompletedEventArgs args) => ReturnToSource();
 
         private void StopWatchingSource()
         {
@@ -325,6 +360,11 @@ namespace AniMeido.Plugin.Base.Services
             _currentData = null;
             if (_source != null && _inputRoot != null)
             {
+                if (_sourceChange is { } token)
+                {
+                    _source.UnregisterPropertyChangedCallback(AnimeCard.AnimeProperty, token);
+                    _sourceChange = null;
+                }
                 _source.DropCompleted -= OnSourceCompleted;
                 _source.Unloaded -= OnSourceUnloaded;
                 _inputRoot.RemoveHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnSourceReleased));
@@ -332,6 +372,8 @@ namespace AniMeido.Plugin.Base.Services
                 _inputRoot.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnDragKeyDown));
                 _source = null;
                 _inputRoot = null;
+                _released?.TrySetResult();
+                _released = null;
             }
         }
 
@@ -348,35 +390,31 @@ namespace AniMeido.Plugin.Base.Services
             if (HasEnded(e)) return;
             _starting = null;
             if (_source != null) _currentData = e.DataView;
-            if (_standardOverlay != null && _overlayZones.Count == 0)
+            if (_standardOverlay != null && _targets == null)
             {
-                _standardOverlay.Visibility = Visibility.Visible;
-                _standardOverlay.UpdateLayout();
+                if (_standardOverlay.Visibility != Visibility.Visible)
+                {
+                    _standardOverlay.Visibility = Visibility.Visible;
+                    _standardOverlay.UpdateLayout();
+                }
                 BuildAndShowZones(_standardOverlay, _standardExcludeActions);
             }
 
-            if (_standardOverlay == null || _overlayZones.Count == 0)
-                return;
-
+            if (_standardOverlay == null || _targets == null) return;
             var overlayPt = e.GetPosition(_standardOverlay);
-
-            string? hitZoneId = null;
-            foreach (var kv in _overlayZones)
-            {
-                var z = kv.Value.Root;
-                var zx = Canvas.GetLeft(z);
-                var zy = Canvas.GetTop(z);
-                var zr = new Rect(zx, zy, z.ActualWidth, z.ActualHeight);
-                if (zr.Contains(overlayPt))
-                {
-                    hitZoneId = kv.Key;
-                    break;
-                }
-            }
-
-            e.DragUIOverride.IsContentVisible = true;
+            var target = TargetAt(overlayPt);
+            e.DragUIOverride.IsContentVisible = _preview == null;
             e.DragUIOverride.IsCaptionVisible = false;
             e.DragUIOverride.IsGlyphVisible = false;
+
+            if (_preview != null)
+            {
+                _standardCurrentZoneId = target?.Id;
+                _preview.Move(overlayPt, target);
+                return;
+            }
+
+            var hitZoneId = target?.Id;
 
             if (hitZoneId != null)
             {
@@ -424,82 +462,73 @@ namespace AniMeido.Plugin.Base.Services
 
         private async Task<bool> HandleStandardDropCoreAsync(DragEventArgs e)
         {
-            System.Diagnostics.Debug.WriteLine("[DragDropService] StandardDrop called");
-
+            var host = ActiveHost;
+            var targets = _targets;
+            var preview = _preview;
+            var saved = DragAction.None;
             try
             {
-                if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
-                {
-                    System.Diagnostics.Debug.WriteLine("[DragDropService] StandardDrop no text data");
+                if (targets == null || _standardOverlay == null || !e.DataView.Contains(StandardDataFormats.Text))
                     return false;
+
+                // 松手的坐标可能比最后一次 DragOver 更新。先确定落点，再读数据和保存。
+                var point = e.GetPosition(_standardOverlay);
+                var target = TargetAt(point);
+                if (target == null) return false;
+                if (preview != null)
+                {
+                    preview.Release(point, target);
+                    _standardOverlay.Visibility = Visibility.Collapsed;
                 }
 
                 var text = await e.DataView.GetTextAsync();
-                if (string.IsNullOrEmpty(text))
-                {
-                    System.Diagnostics.Debug.WriteLine("[DragDropService] StandardDrop empty text");
-                    return false;
-                }
-
-                var payload = AnimeCardDragPayloadSerializer.Deserialize(text);
-                if (payload == null)
-                {
-                    System.Diagnostics.Debug.WriteLine("[DragDropService] StandardDrop payload parse fail");
-                    return false;
-                }
-
-                System.Diagnostics.Debug.WriteLine($"[DragDropService] StandardDrop payload parse success: animeId={payload.AnimeId}");
-
-                if (_standardOverlay == null || _overlayZones.Count == 0)
-                {
-                    System.Diagnostics.Debug.WriteLine("[DragDropService] StandardDrop no active drop context");
-                    return false;
-                }
-
-                var overlayPt = e.GetPosition(_standardOverlay);
-
-                var routed = await RoutePayloadToZoneAsync(payload, overlayPt);
-                if (!routed)
-                    System.Diagnostics.Debug.WriteLine("[DragDropService] StandardDrop no valid zone, ignored");
-                return routed;
+                if (targets != _targets || string.IsNullOrEmpty(text)
+                    || AnimeCardDragPayloadSerializer.Deserialize(text) is not { } payload) return false;
+                if (await MarkAsync(payload, target)) saved = target.Action;
+                return saved != DragAction.None;
             }
             finally
             {
-                CancelStandardDrag();
-                System.Diagnostics.Debug.WriteLine("[DragDropService] StandardDrag cleanup");
+                // 写入可能跨过切页或下一次拖动。旧任务不能收走新拖动的反馈。
+                if (targets == _targets)
+                {
+                    ClearDragInput();
+                    preview?.Finish(saved != DragAction.None);
+                }
+
+                if (saved != DragAction.None && host?.Feedback is { } feedback)
+                    _ = RefreshAfterMarkAsync(host, feedback, saved);
             }
         }
 
-        /// <summary>
-        /// 将 AnimeCardDragPayload 路由到坐标命中的 Zone，并执行标记状态写入。
-        /// </summary>
-        /// <param name="overlayPoint">相对于 overlay 的 Drop 坐标。</param>
-        /// <returns>是否命中有效 Zone 并执行标记。</returns>
-        private async Task<bool> RoutePayloadToZoneAsync(AnimeCardDragPayload payload, Point overlayPoint)
+        private async Task RefreshAfterMarkAsync(DragHost host, CatalogDragFeedback feedback, DragAction action)
         {
-            foreach (var kv in _overlayZones)
-            {
-                var z = kv.Value.Root;
-                var zx = Canvas.GetLeft(z);
-                var zy = Canvas.GetTop(z);
-                var zr = new Rect(zx, zy, z.ActualWidth, z.ActualHeight);
-                if (zr.Contains(overlayPoint))
-                {
-                    var cfg = _dragZones.Find(c => c.Id == kv.Key);
-                    if (cfg != null && cfg.Action != DragAction.None)
-                    {
-                        var st = DragActionToStatus(cfg.Action);
-                        if (st != AnimeTrackingStatus.None)
-                        {
-                            System.Diagnostics.Debug.WriteLine($"[DragPayload] RoutePayloadToZone: zone={cfg.Id}, action={cfg.Action}, animeId={payload.AnimeId}");
-                            await _tracking.SetStatusAsync(payload.AnimeId, st);
-                            return true;
-                        }
-                    }
-                    break;
-                }
-            }
-            return false;
+            // 刷新搜索结果或屏蔽列表可能卸载正在拖的卡片。只等手势结束，不等回收动画。
+            while (!feedback.RefreshWhileDragging && _source != null && ReferenceEquals(ActiveHost, host))
+                await (_released ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            if (!_pageDragHosts.Contains(host)) return;
+            try { await feedback.Marked(action); }
+#pragma warning disable CA1031 // 标记已经保存，刷新失败不能再报告为写入失败。
+            catch (Exception error) { _logger.LogWarning(error, "标记已保存，列表状态暂时未刷新。"); }
+#pragma warning restore CA1031
+        }
+
+        private async Task<bool> MarkAsync(AnimeCardDragPayload payload, DragTarget? target)
+        {
+            if (target == null) return false;
+            var status = DragActionToStatus(target.Action);
+            if (status == AnimeTrackingStatus.None) return false;
+            await _tracking.SetStatusAsync(payload.AnimeId, status);
+            return true;
+        }
+
+        private DragTarget? TargetAt(Point pointer)
+        {
+            // 新建的区域还没经过布局，首个 DragOver 就可能已到落点。预览与松手都用本轮配置的矩形。
+            if (_targets == null) return null;
+            foreach (var target in _targets)
+                if (target.Bounds.Contains(pointer)) return target;
+            return null;
         }
 
         /// <summary>高亮 DropZone（不改变尺寸）。</summary>
@@ -735,6 +764,18 @@ namespace AniMeido.Plugin.Base.Services
         /// </summary>
         public void CancelStandardDrag()
         {
+            ClearDragInput();
+            _preview?.Stop();
+        }
+
+        private void ReturnToSource()
+        {
+            ClearDragInput();
+            _preview?.Finish(saved: false);
+        }
+
+        private void ClearDragInput()
+        {
             StopWatchingSource();
             HideAllZoneHints();
             RemoveTailPreview();
@@ -775,8 +816,10 @@ namespace AniMeido.Plugin.Base.Services
         }
 
         // 两个页面在转场中可能同时挂载。按最近挂载的顺序保留各自的覆盖层与排除项。
-        private sealed record DragHost(UIElement Root, Panel? Overlay, DragAction[] Excluded, StandardDragHostLease? Lease);
+        private sealed record DragHost(UIElement Root, Panel? Overlay, DragAction[] Excluded,
+            StandardDragHostLease? Lease, CatalogDragFeedback? Feedback = null);
         private readonly List<DragHost> _pageDragHosts = new();
+        private DragHost? ActiveHost => _pageDragHosts.FindLast(host => host.Root == _standardPageRoot && host.Overlay == _standardOverlay);
 
         /// <summary>
         /// 一次性附加页面拖放上下文和标准拖放事件。
@@ -786,10 +829,15 @@ namespace AniMeido.Plugin.Base.Services
             UIElement host,
             Panel overlay,
             params DragAction[] excludeActions)
+            => AttachStandardDragHost(host, overlay, null, excludeActions);
+
+        internal IDisposable AttachStandardDragHost(UIElement host, Panel overlay, CatalogDragFeedback? feedback,
+            params DragAction[] excludeActions)
         {
             var lease = new StandardDragHostLease(this);
-            RegisterHost(new(host, overlay, excludeActions, lease));
+            RegisterHost(new(host, overlay, excludeActions, lease, feedback));
             SetActiveDropContext(host, overlay, excludeActions);
+            if (feedback != null) _ = ReloadConfigAsync();
             return lease;
         }
 
@@ -929,6 +977,11 @@ namespace AniMeido.Plugin.Base.Services
             await dialog.ShowAsync();
         }
     }
+
+    internal sealed record CatalogDragFeedback(Canvas Layer, FrameworkElement Body,
+        Func<DragAction, Task> Marked, IEnumerable<AnimeCard>? Cards = null, bool RefreshWhileDragging = false,
+        IReadOnlyList<FrameworkElement>? FilterGroups = null);
+    internal sealed record DragTarget(string Id, DragAction Action, Rect Bounds);
 
     internal sealed record ZoneVisual(
         Border Root,

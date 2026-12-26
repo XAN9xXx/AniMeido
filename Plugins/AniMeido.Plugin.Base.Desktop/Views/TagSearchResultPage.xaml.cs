@@ -101,7 +101,10 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
     {
         if (_active) return;
         _active = true;
-        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, DragAction.PlanToWatch);
+        var feedback = new CatalogDragFeedback(DragFeedback, TagWorkspace,
+            action => action == DragAction.Blocked ? ViewModel.RefreshBlockedAsync() : Task.CompletedTask,
+            FilterGroups: [TagFilterPanel]);
+        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, feedback, DragAction.PlanToWatch);
         ViewModel.PropertyChanged += OnViewModelChanged;
         UpdatePresentation();
         if (_tag is not null) PendingFavorite = RefreshFavoriteAsync();

@@ -74,5 +74,6 @@
             </StackPanel>
         </Grid>
         <Canvas x:Name="DragOverlay" Grid.RowSpan="2" Visibility="Collapsed" Background="Transparent" AllowDrop="True"/>
+        <Canvas x:Name="DragFeedback" Grid.RowSpan="2" IsHitTestVisible="False"/>
     </Grid>
 </Page>

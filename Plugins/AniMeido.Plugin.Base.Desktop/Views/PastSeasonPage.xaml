@@ -298,6 +298,7 @@
                 Visibility="Collapsed"
                 Background="Transparent"
                 AllowDrop="True"/>
+        <Canvas x:Name="DragFeedback" Grid.RowSpan="4" IsHitTestVisible="False"/>
     </Grid>
         <Canvas x:Name="PaperMotionLayer" IsHitTestVisible="False"/>
     </Grid>

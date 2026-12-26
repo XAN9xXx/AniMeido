@@ -211,6 +211,8 @@ public sealed partial class PersonSearchResultsViewModel(
         }
     }
 
+    internal Task RefreshBlockedAsync() => RefreshBlockedOnlyAsync(_load.Generation);
+
     private async Task RefreshBlockedOnlyAsync(int generation)
     {
         try

@@ -245,7 +245,7 @@
             </VisualStateManager.VisualStateGroups>
                     <Grid x:Name="PersonalMatchesPanel" Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="12"
                           Width="258" Margin="0,0,24,0" Visibility="{x:Bind ViewModel.HasLocalMatches, Mode=OneWay}">
-                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10">
+                        <Grid x:Name="PersonalHeading" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10">
                             <TextBlock Text="在我的番剧中" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
                             <TextBlock Grid.Column="1"
                                        VerticalAlignment="Bottom"
@@ -322,7 +322,7 @@
             </GridView.ItemContainerStyle>
             <GridView.Header>
                 <StackPanel Spacing="8" Margin="0,0,16,12">
-                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10" MinHeight="32">
+                    <Grid x:Name="ResultsHeading" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10" MinHeight="32">
                         <TextBlock Text="全部作品" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
                         <TextBlock Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -333,7 +333,7 @@
                         <CheckBox x:Name="IncludeLowVotes" Grid.Column="3" Content="包含评分人数较少的作品"
                                   Checked="OnIncludeLowVotesChanged" Unchecked="OnIncludeLowVotesChanged"/>
                     </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Grid x:Name="ResultFilters" ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <controls:DesktopWheelShelf HorizontalScrollMode="Auto"
                                       HorizontalScrollBarVisibility="Hidden"
                                       VerticalScrollMode="Disabled"
@@ -413,5 +413,6 @@
                 Visibility="Collapsed"
                 Background="Transparent"
                 AllowDrop="True"/>
+        <Canvas x:Name="DragFeedback" Grid.RowSpan="3" IsHitTestVisible="False"/>
     </Grid>
 </Page>

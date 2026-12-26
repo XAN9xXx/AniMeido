@@ -12,6 +12,14 @@ namespace AniMeido.Plugin.Base.Views.Controls;
 internal sealed record PaperCardPose(Rect Sheet, Rect Cover, Rect Title, double FontSize, bool CoverVisible = true, bool TitleVisible = true)
 {
     internal double PressScale { get; init; } = 1;
+    internal Point PressOrigin { get; init; } = new(.5, .5);
+
+    internal static Rect ScaleFrom(Rect rect, Rect sheet, Point origin, double scale)
+    {
+        var x = sheet.X + sheet.Width * origin.X;
+        var y = sheet.Y + sheet.Height * origin.Y;
+        return new(x + (rect.X - x) * scale, y + (rect.Y - y) * scale, rect.Width * scale, rect.Height * scale);
+    }
 
     // Uno 换算正在缩放的坐标时会产生亚像素误差。把它再次写回 Canvas 会触发下一轮布局。
     internal bool MatchesLayout(PaperCardPose other) =>
@@ -179,11 +187,8 @@ internal sealed class PaperCardMotion(Canvas layer, FrameworkElement body)
             // 鼠标松开后底下的真卡已经回弹。展开途中的折返只反转行程，不能再把封面按小一次。
             _release = Math.Min(1, _release + ms / AnimeCard.ReleaseMilliseconds);
             var scale = 1 + (1 / card.PressScale - 1) * Smooth(_release);
-            var cx = origin.X + origin.Width / 2;
-            var cy = origin.Y + origin.Height / 2;
-            Rect Release(Rect r) => new(cx + (r.X - cx) * scale, cy + (r.Y - cy) * scale, r.Width * scale, r.Height * scale);
-            origin = Release(origin);
-            image = Release(image);
+            origin = PaperCardPose.ScaleFrom(origin, card.Sheet, card.PressOrigin, scale);
+            image = PaperCardPose.ScaleFrom(image, card.Sheet, card.PressOrigin, scale);
         }
         var sheet = (FrameworkElement)layer.Children[0];
         var poster = (FrameworkElement)layer.Children[1];

@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using AniMeido.Plugin.Base.Views.Controls;
+using System.Reflection;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
@@ -113,6 +114,38 @@ public sealed class DesktopWheelShelfTests
             mouse.Tick(-120, elapsed: 250);
             mouse.Tick(-120);
             await UntilAsync(() => shelf.HorizontalOffset == 240);
+        });
+
+    [Theory]
+    [InlineData(-120, 249.9985)]
+    [InlineData(120, 249.9995)]
+    [Trait("Category", "Mechanism")]
+    public Task NearExactLastFrameDoesNotConsumeTheNextTickAtEitherEdge(int delta, double elapsed)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            var shelf = Shelf(540);
+            var scene = new Scene(shelf);
+            await scene.AttachAsync(root);
+            if (delta > 0) shelf.ChangeView(shelf.ScrollableWidth, null, null, true);
+            var mouse = new Mouse(root);
+            mouse.MoveTo(shelf);
+            var handled = new List<bool>();
+            shelf.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, args) => handled.Add(args.Handled)), true);
+            mouse.Tick(delta);
+            mouse.Tick(delta);
+
+            // 模拟 250 ms 终点前最后几微秒的采样。帧步长封顶 32 ms，避免依赖机器帧率碰巧命中。
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            var type = typeof(DesktopWheelShelf);
+            var sample = type.GetField("_scrollSample", flags)!;
+            type.GetField("_scrollElapsed", flags)!.SetValue(shelf, elapsed - 32);
+            sample.SetValue(shelf, 1L);
+            type.GetMethod("OnScrollFrame", flags)!.Invoke(shelf, [null, root]);
+            await UntilAsync(() => (long)sample.GetValue(shelf)! == 0);
+
+            mouse.Tick(delta);
+            Assert.Equal([true, true, false], handled);
+            Assert.Equal(delta < 0 ? shelf.ScrollableWidth : 0, shelf.HorizontalOffset);
         });
 
     [Fact]

@@ -83,7 +83,9 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
         if (_active) return;
         _active = true;
         _restoreScroll = true;
-        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, DragAction.PlanToWatch);
+        var feedback = new CatalogDragFeedback(DragFeedback, ResultScroller,
+            action => action == DragAction.Blocked ? ViewModel.RefreshBlockedAsync() : Task.CompletedTask);
+        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, feedback, DragAction.PlanToWatch);
         ViewModel.PropertyChanged += OnViewModelChanged;
         ViewModel.Results.CollectionChanged += OnResultsChanged;
         UpdatePresentation();

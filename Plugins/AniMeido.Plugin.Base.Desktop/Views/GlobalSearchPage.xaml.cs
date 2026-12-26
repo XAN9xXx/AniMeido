@@ -79,11 +79,11 @@ public sealed partial class GlobalSearchPage : Page
         _active = true;
         var visit = ++_visit;
         var activation = _action + 1;
-        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, DragAction.PlanToWatch);
+        var feedback = new CatalogDragFeedback(DragFeedback, WorkHost,
+            _ => ViewModel.RefreshStatusesAsync(), _posters.Cards, FilterGroups: [PersonalHeading, ResultsHeading, ResultFilters]);
+        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, feedback, DragAction.PlanToWatch);
         PendingActivation = ObserveAsync(async () =>
         {
-            await _dragDrop.ReloadConfigAsync();
-            if (!Current(visit) || activation != _action) return;
             if (InParticipantMode) { await Participants.ResumeAsync(); return; }
             await ViewModel.LoadLandingAsync();
             if (!Current(visit) || activation != _action) return;

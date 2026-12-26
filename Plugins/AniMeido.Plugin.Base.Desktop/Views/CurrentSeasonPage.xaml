@@ -310,7 +310,7 @@
                         Margin="0,14,0,0">
                     <Grid RowDefinitions="Auto,Auto,*" RowSpacing="12">
                         <!-- 周一至周日加“其他”。窄窗分两排，让今天标记、星期、数量都能完整显示。 -->
-                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.Days}" SizeChanged="OnWeekSizeChanged"
+                        <ItemsRepeater x:Name="WeekStrip" ItemsSource="{x:Bind ViewModel.Days}" SizeChanged="OnWeekSizeChanged"
                                        ItemTemplate="{StaticResource DayTemplate}">
                             <ItemsRepeater.Layout>
                                 <UniformGridLayout MaximumRowsOrColumns="8"
@@ -322,7 +322,7 @@
                             </ItemsRepeater.Layout>
                         </ItemsRepeater>
 
-                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="18" Padding="2,0,0,0">
+                        <StackPanel x:Name="DayHeading" Grid.Row="1" Orientation="Horizontal" Spacing="18" Padding="2,0,0,0">
                             <TextBlock Text="{x:Bind ViewModel.ListTitle, Mode=OneWay}"
                                        Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
                         </StackPanel>
@@ -649,6 +649,7 @@
                 Visibility="Collapsed"
                 Background="Transparent"
                 AllowDrop="True"/>
+        <Canvas x:Name="DragFeedback" Grid.RowSpan="2" IsHitTestVisible="False"/>
 
         <VisualStateManager.VisualStateGroups>
             <!-- 窄：工具栏在标题下方分两行；中：标题下方一行；宽：并到标题右侧 -->

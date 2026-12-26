@@ -6,7 +6,7 @@ using Xunit;
 
 namespace AniMeido.Desktop.Tests;
 
-internal sealed class DesktopTestMouse(Grid root)
+internal sealed class DesktopTestMouse(Grid root, uint moveMilliseconds = 0)
 {
     private readonly InputInjector _mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
     private int _x;
@@ -17,7 +17,11 @@ internal sealed class DesktopTestMouse(Grid root)
         var point = target.TransformToVisual(root).TransformPoint(
             new Point(x ?? target.ActualWidth / 2, y ?? target.ActualHeight / 2));
         var (nextX, nextY) = ((int)point.X, (int)point.Y);
-        _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = nextX - _x, DeltaY = nextY - _y }]);
+        _mouse.InjectMouseInput([new()
+        {
+            MouseOptions = InjectedInputMouseOptions.Move, DeltaX = nextX - _x, DeltaY = nextY - _y,
+            TimeOffsetInMilliseconds = moveMilliseconds,
+        }]);
         (_x, _y) = (nextX, nextY);
     }
 

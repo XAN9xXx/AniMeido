@@ -43,6 +43,8 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     private bool _active;
     private bool _syncingControls;
     private bool _layoutQueued;
+    private bool _layoutAfterDrag;
+    private long _dropVisibilityCallback;
     private bool _restoreScroll;
     private bool _scrollRestoreQueued;
     private readonly DispatcherQueueTimer _settleScrollTimer;
@@ -148,7 +150,16 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         if (_active) return;
         _active = true;
         var visit = ++_visit;
-        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, DragAction.PlanToWatch);
+        _dropVisibilityCallback = DragOverlay.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            if (!_layoutAfterDrag || DragOverlay.Visibility != Visibility.Collapsed) return;
+            _layoutAfterDrag = false;
+            QueueLayout();
+        });
+        // 番剧库已在 UpdateRows 延迟重排，数据和计数可以先更新。
+        var feedback = new CatalogDragFeedback(DragFeedback, SeasonBody,
+            _ => ReloadPersonalStateAsync(visit), _realizedCards, RefreshWhileDragging: true);
+        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, feedback, DragAction.PlanToWatch);
         ViewModel.PropertyChanged += OnViewModelChanged;
         DesktopPresentationPreferences.Changed += OnPreferencesChanged;
         DesktopPresentationPreferences.AppearanceChanged += OnFilterAppearanceChanged;
@@ -190,6 +201,8 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         SeasonSwitchHint.Visibility = Visibility.Collapsed;
         LoadSurface.Unload();
         if (ViewModel.LoadedAnime.Count == 0 || !ReferenceEquals(LoadSurface.ReadyTarget, CatalogReadyTarget())) LoadSurface.Reset();
+        DragOverlay.UnregisterPropertyChangedCallback(VisibilityProperty, _dropVisibilityCallback);
+        _layoutAfterDrag = false;
         _dropHost?.Dispose();
         _dropHost = null;
         ViewModel.PropertyChanged -= OnViewModelChanged;
@@ -206,10 +219,9 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     {
         try
         {
-            await _dragDrop.ReloadConfigAsync();
             if (_active && _visit == visit) await ViewModel.ReloadStatusesAsync();
         }
-#pragma warning disable CA1031 // 页面接纳的配置读取在这里记录，保留已有列表。
+#pragma warning disable CA1031 // 刷新失败时保留已有列表。
         catch (Exception error)
         {
             if (_active && _visit == visit)
@@ -453,6 +465,12 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     private void UpdateRows()
     {
         if (_holdingSeason || _seasonPending || ViewModel.Season != _selected) return;
+        // 上一笔保存可能在下一次拖动中返回。此时替换网格项会卸载新拖动的源卡。
+        if (_dragDrop.IsDraggingFrom(DragOverlay))
+        {
+            _layoutAfterDrag = true;
+            return;
+        }
         var width = CatalogScroller.ViewportWidth > 0 ? CatalogScroller.ViewportWidth : CatalogScroller.ActualWidth;
         if (width <= 0) return;
         // 空结果只隐藏画面，保留已测量的有效视口；折叠后首次重新显示可能一次实现整个季度。

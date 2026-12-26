@@ -121,9 +121,15 @@ public sealed class DesktopWheelShelf : ScrollViewer
         // 滚轮贴近原有缓出速度，翻页与预览入场同步。
         var duration = _fromWheel ? 250 : 210;
         var t = 1 - Math.Min(1, _scrollElapsed / duration);
-        if (t == 0) StopScroll();
+        var offset = _scrollTarget + (_scrollFrom - _scrollTarget) * t * t * t;
+        // Uno 会忽略几乎相等的两次偏移。末帧前直接贴到精确终点，否则边界还会吞下一格滚轮。
+        if (Math.Abs(offset - _scrollTarget) < .001)
+        {
+            offset = _scrollTarget;
+            StopScroll();
+        }
         _applyingFrame = true;
-        try { ChangeView(_scrollTarget + (_scrollFrom - _scrollTarget) * t * t * t, null, null, disableAnimation: true); }
+        try { ChangeView(offset, null, null, disableAnimation: true); }
         finally { _applyingFrame = false; }
     }
 
