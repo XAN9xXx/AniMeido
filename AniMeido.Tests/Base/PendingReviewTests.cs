@@ -58,7 +58,7 @@ public sealed class PendingReviewTests : DbTestBase
         Assert.Equal("档案标题", items.Single(item => item.AnimeId == 10).MergedIntoTitle);
         foreach (var item in items)
         {
-            foreach (var table in PublicIdMigrationService.WorkTables)
+            foreach (var table in PersonalRecordReader.WorkTables)
             {
                 var expected = snapshot.Rows(table).Count(row => MigrationInput.Id(row["AnimeId"]) == item.AnimeId);
                 Assert.Equal(expected, item.RecordCounts.GetValueOrDefault(table));
@@ -86,11 +86,12 @@ public sealed class PendingReviewTests : DbTestBase
         $"INSERT INTO legacy_anime_refs VALUES({-id},{id},'{reason}','来源','2026-10-20',{(kept is null ? "NULL" : "'" + kept + "'")})");
 
     [Fact]
-    public async Task Rebind_ChangesAllFourteenTablesAndRemovesIssueAtomically()
+    public async Task Rebind_ChangesAllWorkTablesAndRemovesIssueAtomically()
     {
         await RunProductionMigrationAsync(); await SeedAsync(-1); await AddLegacyAsync(1);
+        await new PreferenceService(DbFactory).SetWorkAsync(-1, new(WorkAttitude.Neutral));
         var service = Remap(); await service.RebindAsync(-1, 2, false);
-        foreach (var table in PublicIdMigrationService.WorkTables)
+        foreach (var table in PersonalRecordReader.WorkTables)
         {
             Assert.Equal(1L, await ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE AnimeId=2"));
             Assert.Equal(0L, await ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE AnimeId=-1"));
@@ -136,7 +137,7 @@ public sealed class PendingReviewTests : DbTestBase
         foreach (var table in new[] { "tracking_events", "watch_sessions", "manual_watch_events", "screenshots", "archive_entries" })
             Assert.Equal(2L, await ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE AnimeId=2"));
         Assert.Equal("目标", await ScalarAsync("SELECT TitleSnapshot FROM recommendation_hidden_anime WHERE AnimeId=2"));
-        foreach (var table in PublicIdMigrationService.WorkTables) Assert.Equal(0L, await ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE AnimeId=-1"));
+        foreach (var table in PersonalRecordReader.WorkTables) Assert.Equal(0L, await ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE AnimeId=-1"));
         await AssertForeignKeysAsync();
     }
 
@@ -279,8 +280,9 @@ public sealed class PendingReviewTests : DbTestBase
         using var handler = new CheckHandler { Fail = true }; using var http = handler.Client();
         await new DatabaseService(DbFactory, Paths).InitializeAsync();
         await new PublicIdMigrationService(DbFactory, http, NullLogger<PublicIdMigrationService>.Instance).MigrateAsync();
-        Assert.Equal(10L, await ScalarAsync("PRAGMA user_version")); Assert.Empty(handler.Paths);
-        Assert.Single(Directory.GetFiles(Path.Combine(Paths.BackupDirectory, "update"), "AniMeido-before-v9-to-v10-*.db"));
+        Assert.Equal((long)DatabaseSchema.CurrentVersion, await ScalarAsync("PRAGMA user_version")); Assert.Empty(handler.Paths);
+        Assert.Single(Directory.GetFiles(Path.Combine(Paths.BackupDirectory, "update"),
+            $"AniMeido-before-v9-to-v{DatabaseSchema.CurrentVersion}-*.db"));
         await SeedAsync(-1); await AddLegacyAsync(1, kept: "2026-10-20");
         var export = new ExportService(DbFactory);
         var json = await export.ExportAsync(); var data = ExportService.Preview(json)!;
@@ -303,7 +305,7 @@ public sealed class PendingReviewTests : DbTestBase
         command.CommandText = "SELECT COUNT(*) FROM legacy_anime_refs UNION ALL SELECT COUNT(*) FROM public_id_issues";
         using var reader = await command.ExecuteReaderAsync(); Assert.True(await reader.ReadAsync()); Assert.Equal(3, reader.GetInt32(0));
         Assert.True(await reader.ReadAsync()); Assert.Equal(2, reader.GetInt32(0));
-        Assert.Equal(10, await DatabaseSchema.GetSchemaVersionAsync(connection));
+        Assert.Equal(DatabaseSchema.CurrentVersion, await DatabaseSchema.GetSchemaVersionAsync(connection));
     }
 
     [Theory]

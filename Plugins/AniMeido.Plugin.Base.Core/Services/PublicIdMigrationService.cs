@@ -92,8 +92,7 @@ public sealed partial class PublicIdMigrationService
                 var plan = await PrepareAsync(input, ct).ConfigureAwait(false);
                 await ApplyAsync(connection, plan, ct).ConfigureAwait(false);
             }
-            else if (version != PersonalDatabaseSchema.CurrentVersion
-                && version != PersonalDatabaseSchema.PublicIdVersion)
+            else if (version is < PersonalDatabaseSchema.PublicIdVersion or > PersonalDatabaseSchema.CurrentVersion)
             {
                 throw new InvalidDataException($"无法从数据库版本 {version} 进行公共 ID 迁移。");
             }

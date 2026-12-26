@@ -15,7 +15,7 @@ public sealed partial class PersonalIdRemapService
         PersonalIdRemapLog log,
         CancellationToken ct)
     {
-        var changes = PublicIdMigrationService.WorkTables.ToDictionary(t => t, _ => (Moved: 0, Discarded: 0));
+        var changes = PersonalRecordReader.WorkTables.ToDictionary(t => t, _ => (Moved: 0, Discarded: 0));
         var sourceTitle = PersonalRecordReader.GetTitle(records, from);
         await KeepNewer("tracking", "UpdatedAt").ConfigureAwait(false);
         await KeepNewer("anime_progress", "LastWatchedAt").ConfigureAwait(false);
@@ -83,6 +83,22 @@ public sealed partial class PersonalIdRemapService
             await Move(table).ConfigureAwait(false);
         if (archive is not null && targetArchive is not null)
             await Execute("DELETE FROM anime_archives WHERE AnimeId=@from").ConfigureAwait(false);
+
+        if (Row("work_preferences", from) is { } preference && Row("work_preferences", to) is not null)
+        {
+            // 与评分一样优先保留目标的明确态度；任一方选择不参与，都不能借合并重新开启。
+            await Execute("""
+                UPDATE work_preferences SET Attitude=COALESCE(Attitude,@attitude),
+                    ExcludeFromLearning=MAX(ExcludeFromLearning,@exclude) WHERE AnimeId=@to
+                """, ("@attitude", preference["Attitude"]), ("@exclude", preference["ExcludeFromLearning"] == "1"))
+                .ConfigureAwait(false);
+            await Execute("DELETE FROM work_preferences WHERE AnimeId=@from").ConfigureAwait(false);
+            Add("work_preferences", 1, 0);
+        }
+        else
+        {
+            await Move("work_preferences").ConfigureAwait(false);
+        }
 
         if (Row("recommendation_hidden_anime", to) is null)
         {

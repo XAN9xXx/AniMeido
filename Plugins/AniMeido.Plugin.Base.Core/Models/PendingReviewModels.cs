@@ -14,6 +14,7 @@ public sealed record PendingReviewItem(int AnimeId, int? LegacyBangumiId, string
         ("感想", ["archive_entries"], "条"),
         ("截图", ["screenshots"], "张"),
         ("个人标签", ["anime_personal_tags"], null),
+        ("作品偏好", ["work_preferences"], null),
     ];
 
     private string TargetTitle => MergedIntoTitle ?? "另一部作品";

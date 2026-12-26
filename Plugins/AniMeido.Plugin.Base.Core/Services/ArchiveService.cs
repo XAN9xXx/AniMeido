@@ -8,12 +8,14 @@ public sealed class ArchiveService
 {
     private readonly SqliteConnectionFactory _dbFactory;
     private readonly ArchiveScreenshotStore _screenshots;
+    public PreferenceService Preferences { get; }
     internal PersonalDataAccess Access => _dbFactory.Access;
 
     public ArchiveService(SqliteConnectionFactory dbFactory)
     {
         _dbFactory = dbFactory;
         _screenshots = new ArchiveScreenshotStore(dbFactory);
+        Preferences = new PreferenceService(dbFactory);
     }
 
     public Task<AnimeArchive?> GetArchiveAsync(

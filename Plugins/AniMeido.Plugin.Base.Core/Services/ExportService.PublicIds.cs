@@ -13,7 +13,7 @@ public partial class ExportService
         CancellationToken ct = default)
     {
         var export = ParseAndValidate(json);
-        if (export.SchemaVersion == SchemaVersion) return new PreparedImport(export, new Dictionary<int, int>());
+        if (export.SchemaVersion >= PublicIdSchemaVersion) return new PreparedImport(export, new Dictionary<int, int>());
         var input = new MigrationInput();
         input.Tables["tracking"] = export.Tracking.Select(t => new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         { ["AnimeId"] = t.AnimeId.ToString(CultureInfo.InvariantCulture) }).ToList();

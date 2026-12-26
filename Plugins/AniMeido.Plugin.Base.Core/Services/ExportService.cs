@@ -25,7 +25,8 @@ namespace AniMeido.Plugin.Base.Services
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         };
 
-        public const int SchemaVersion = 6;
+        private const int PublicIdSchemaVersion = 6;
+        public const int SchemaVersion = 7;
         private static readonly IReadOnlyDictionary<string, string[]> PersonalDataTableColumns =
             new Dictionary<string, string[]>(StringComparer.Ordinal)
             {
@@ -99,6 +100,8 @@ namespace AniMeido.Plugin.Base.Services
                 [
                     "AnimeId", "TitleSnapshot", "HiddenAt",
                 ],
+                ["preference_habits"] = ["Id", "Completion", "LikeFrom", "DislikeThrough"],
+                ["work_preferences"] = ["AnimeId", "Attitude", "ExcludeFromLearning"],
             };
 
 
@@ -338,8 +341,8 @@ namespace AniMeido.Plugin.Base.Services
             if (export.SchemaVersion <= 0 || export.SchemaVersion > SchemaVersion)
                 throw new InvalidDataException(
                     $"不支持的导出文件版本：{export.SchemaVersion}。当前版本：{SchemaVersion}。");
-            if (export.SchemaVersion == SchemaVersion && export.IdSpace != "animeido-public")
-                throw new InvalidDataException("v6 导出文件必须声明 animeido-public ID 空间。");
+            if (export.SchemaVersion >= PublicIdSchemaVersion && export.IdSpace != "animeido-public")
+                throw new InvalidDataException("v6 及以后的导出文件必须声明 animeido-public ID 空间。");
             foreach (var reference in export.LegacyAnimeRefs ?? [])
                 if (reference.LegacyBangumiId <= 0 || reference.LocalId != -reference.LegacyBangumiId
                     || reference.Reason is not ("not_found" or "deactivated" or "conflict"))
@@ -347,10 +350,10 @@ namespace AniMeido.Plugin.Base.Services
             var legacyIds = (export.LegacyAnimeRefs ?? []).Select(r => r.LocalId).ToHashSet();
             if (legacyIds.Count != (export.LegacyAnimeRefs?.Count ?? 0))
                 throw new InvalidDataException("旧条目引用登记重复。");
-            if (export.SchemaVersion == SchemaVersion)
+            if (export.SchemaVersion >= PublicIdSchemaVersion)
             {
                 var workIds = export.Tracking.Select(t => t.AnimeId).Concat(
-                    (export.P4Tables ?? []).Where(t => PublicIdMigrationService.WorkTables.Contains(t.Key))
+                    (export.P4Tables ?? []).Where(t => PersonalRecordReader.WorkTables.Contains(t.Key))
                     .SelectMany(t => t.Value).Select(r => r.TryGetValue("AnimeId", out var id) ? MigrationInput.Id(id) : 0));
                 if (workIds.Any(id => id < 0 && !legacyIds.Contains(id)))
                     throw new InvalidDataException("负数作品 ID 缺少旧条目引用登记。");
@@ -366,7 +369,52 @@ namespace AniMeido.Plugin.Base.Services
                 throw new InvalidDataException(
                     $"行动中心记录数量 {p4RecordCount} 超过上限 {MaxP4Records}。");
 
+            ValidatePreferences(export);
             return export;
+        }
+
+        private static void ValidatePreferences(ExportData export)
+        {
+            var habits = export.P4Tables?.GetValueOrDefault("preference_habits");
+            var works = export.P4Tables?.GetValueOrDefault("work_preferences");
+            if (habits is not { Count: > 0 } && works is not { Count: > 0 }) return;
+            if (export.SchemaVersion < 7)
+                throw new InvalidDataException("此版本的备份不应包含作品态度或评分习惯。");
+            if (habits is { Count: > 1 })
+                throw new InvalidDataException("备份包含多份评分习惯。");
+            if (habits is [var row])
+            {
+                if (row.GetValueOrDefault("Id") != "1"
+                    || !int.TryParse(row.GetValueOrDefault("Completion"), NumberStyles.None, CultureInfo.InvariantCulture, out var completion))
+                    throw new InvalidDataException("看完习惯无效。");
+                try
+                {
+                    new PreferenceHabits((CompletionHabit)completion,
+                        Threshold(row.GetValueOrDefault("LikeFrom")),
+                        Threshold(row.GetValueOrDefault("DislikeThrough"))).Validate();
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new InvalidDataException("备份中的评分习惯无效。", ex);
+                }
+            }
+            HashSet<int> ids = [];
+            foreach (var work in works ?? [])
+            {
+                int id = MigrationInput.Id(work.GetValueOrDefault("AnimeId"));
+                string? attitude = work.GetValueOrDefault("Attitude");
+                string? exclude = work.GetValueOrDefault("ExcludeFromLearning");
+                if (id == 0 || !ids.Add(id) || attitude is not (null or "-1" or "0" or "1")
+                    || exclude is not ("0" or "1") || (attitude is null && exclude == "0"))
+                    throw new InvalidDataException("备份中的作品态度或偏好设置无效。");
+            }
+
+            static double? Threshold(string? value)
+            {
+                if (value is null) return null;
+                return double.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var score)
+                    ? score : throw new InvalidDataException("评分分界无效。");
+            }
         }
 
         private static async Task<Dictionary<string, List<Dictionary<string, string?>>>>

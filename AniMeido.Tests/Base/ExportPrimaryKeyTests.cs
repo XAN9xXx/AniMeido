@@ -25,6 +25,8 @@ public sealed class ExportPrimaryKeyTests : DbTestBase
             ["tracking_events"] = ["EventId"],
             ["recommendation_feature_preferences"] = ["FeatureKind", "FeatureKey"],
             ["recommendation_hidden_anime"] = ["AnimeId"],
+            ["preference_habits"] = ["Id"],
+            ["work_preferences"] = ["AnimeId"],
         };
 
     [Fact]

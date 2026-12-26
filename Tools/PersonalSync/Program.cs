@@ -43,6 +43,7 @@ using (var store = Open())
     init.CommandText = """
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS spaces(id INTEGER PRIMARY KEY, publicId TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL DEFAULT 0, works TEXT NOT NULL DEFAULT '{}');
+        CREATE TABLE IF NOT EXISTS space_profiles(space INTEGER PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE, profile TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS devices(key TEXT PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces(id));
         CREATE INDEX IF NOT EXISTS ix_devices_space ON devices(space);
         CREATE TABLE IF NOT EXISTS device_info(id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE REFERENCES devices(key) ON DELETE CASCADE, name TEXT NOT NULL);
@@ -120,17 +121,38 @@ app.MapPost("/disconnect", (HttpContext ctx) => Authorized(ctx, (db, tx, space, 
 app.MapGet("/state", (HttpContext ctx) => Authorized(ctx, (db, tx, space, _) =>
 {
     long revision = Convert.ToInt64(Query(db, tx, "SELECT revision FROM spaces WHERE id=$a", space));
-    string json = (string)Query(db, tx, "SELECT works FROM spaces WHERE id=$a", space)!;
-    return Results.Ok(new { space = (string)Query(db, tx, "SELECT publicId FROM spaces WHERE id=$a", space)!, revision, works = JsonSerializer.Deserialize<JsonElement>(json) });
+    string id = (string)Query(db, tx, "SELECT publicId FROM spaces WHERE id=$a", space)!;
+    var works = JsonSerializer.Deserialize<JsonElement>((string)Query(db, tx, "SELECT works FROM spaces WHERE id=$a", space)!);
+    if (!ctx.Request.Query.TryGetValue("protocol", out var protocol))
+        return Results.Ok(new { space = id, revision, works });
+    if (protocol != "2") return Results.BadRequest();
+    string json = (string?)Query(db, tx, "SELECT profile FROM space_profiles WHERE space=$a", space) ?? SharedProfile.Empty;
+    return Results.Ok(new { space = id, revision, works, protocol = 2, profile = JsonSerializer.Deserialize<JsonElement>(json) });
 }, readOnly: true));
 app.MapPost("/state", (HttpContext ctx, Snapshot state) => Authorized(ctx, (db, tx, space, _) =>
 {
     if (state.Revision is null or < 0 || state.Works is null || state.Works.Count > 10000 ||
         state.Works.Any(p => p.Key < 1 || p.Value is not {} w || (w.Mark == null && w.Rating == null)
-        || w.Mark is < 1 or > 7 || w.Rating is {} r && (r is < .5 or > 10 || r * 2 != Math.Round(r * 2)))) return Results.BadRequest();
-    var revision = Query(db, tx, "UPDATE spaces SET revision=revision+(works<>$a), works=$a WHERE id=$b AND revision=$c AND publicId=$d RETURNING revision",
-        JsonSerializer.Serialize(new SortedDictionary<int, Work?>(state.Works), JsonSerializerOptions.Web), space, state.Revision.Value, state.Space ?? "");
-    return revision is null ? Results.Conflict() : Results.Ok(new { revision });
+        || w.Mark is < 1 or > 7 || !SharedProfile.ValidScore(w.Rating))) return Results.BadRequest();
+    // 旧端只提交标记和评分。偏好单独保存，但与标记和评分共用同一事务和版本号。
+    string? profile = null;
+    if (state.Protocol == 2)
+    {
+        if (state.Profile?.IsValid() != true) return Results.BadRequest();
+        string next = JsonSerializer.Serialize(state.Profile, JsonSerializerOptions.Web);
+        string old = (string?)Query(db, tx, "SELECT profile FROM space_profiles WHERE space=$a", space) ?? SharedProfile.Empty;
+        if (next != old) profile = next;
+    }
+    else if (state.Protocol != null || state.Profile != null) return Results.BadRequest();
+    var revision = Query(db, tx, """
+        UPDATE spaces SET revision=revision+(works<>$a OR $b), works=$a
+        WHERE id=$c AND revision=$d AND publicId=$e RETURNING revision
+        """, JsonSerializer.Serialize(new SortedDictionary<int, Work?>(state.Works), JsonSerializerOptions.Web),
+        profile != null, space, state.Revision.Value, state.Space ?? "");
+    if (revision == null) return Results.Conflict();
+    if (profile != null)
+        Query(db, tx, "INSERT INTO space_profiles VALUES ($a,$b) ON CONFLICT(space) DO UPDATE SET profile=excluded.profile", space, profile);
+    return Results.Ok(new { revision });
 }));
 app.Run();
 
@@ -178,4 +200,22 @@ record Register(string? Name);
 record Revoke(string Id);
 record Invitation(string? Code, string? Name);
 record Work(int? Mark, double? Rating);
-record Snapshot(string? Space, long? Revision, Dictionary<int, Work?>? Works);
+record Snapshot(string? Space, long? Revision, Dictionary<int, Work?>? Works, int? Protocol, SharedProfile? Profile);
+// 空值是用户主动清除；字段缺失则不是一份完整的选择。
+record Habits(int? Completion, [property: JsonRequired] double? LikeFrom, [property: JsonRequired] double? DislikeThrough);
+record Preference([property: JsonRequired] int? Attitude, bool? ExcludeFromLearning);
+record SharedProfile(Habits? Habits, SortedDictionary<int, Preference?>? Works)
+{
+    public static readonly string Empty = JsonSerializer.Serialize(
+        new SharedProfile(new Habits(0, null, null), new()), JsonSerializerOptions.Web);
+
+    public static bool ValidScore(double? score) =>
+        score is null || score is >= .5 and <= 10 && score * 2 == Math.Round(score.Value * 2);
+
+    public bool IsValid() =>
+        Habits?.Completion is >= 0 and <= 2 && ValidScore(Habits.LikeFrom) && ValidScore(Habits.DislikeThrough)
+        && !(Habits.DislikeThrough >= Habits.LikeFrom)
+        && Works is { Count: <= 10000 } && Works.All(p => p.Key > 0 &&
+            p.Value is { ExcludeFromLearning: not null, Attitude: null or >= -1 and <= 1 } w &&
+            (w.Attitude != null || w.ExcludeFromLearning == true));
+}

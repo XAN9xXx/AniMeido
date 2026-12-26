@@ -103,7 +103,7 @@ dotnet build Tools/PersonalSync
 python -B Tools/PersonalSync/test_local.py (Resolve-Path Tools/PersonalSync/bin/x64/Debug/net10.0/PersonalSync.dll)
 ```
 
-脚本检查单次配对、半分评分、取消标记、冲突选择、旧预览、服务重启和断开。
+脚本检查单次配对、半分评分、取消标记、冲突选择、旧预览、服务重启和断开，也检查协议 2 的偏好校验，以及旧客户端更新或清空标记后服务端是否保留偏好。
 
 **两个客户端默认走公网 HTTPS。** 手动连接本地服务时按平台设置：
 
@@ -114,13 +114,16 @@ python -B Tools/PersonalSync/test_local.py (Resolve-Path Tools/PersonalSync/bin/
 
 ### 公网同步后端
 
+**偏好同步（开发版）：先升级服务端，再分发客户端。** 公网路径仍用 `/personal-sync/v1/`。新版客户端预览时请求 `GET state?protocol=2`，响应未声明协议 2 就停止预览，不会退回仅同步标记和评分。新版服务端仍接受旧客户端的读写，旧端不会覆盖偏好。升级后用隔离数据验证新旧端交替写入；下面的无凭证检查只能确认入口响应，不能证明协议兼容。
+
 公网入口为 `https://api.animeido.com:38443/personal-sync/v1/`。同步和资料服务共用 nginx 与 TLS 证书。nginx 将同步请求转发到本机 `127.0.0.1:18768`，数据写入独立数据库。手机端从「我的番剧 → 设备同步」进入，Windows 从「设置 → 数据管理 → 配对与同步」进入。
 
 - 程序：`dotnet publish Tools/PersonalSync -c Release -r linux-x64 --self-contained true`；安装到 `/opt/animeido-personal-sync/releases/<版本>`，用 `current` 指向该目录。Windows 上传的程序文件要恢复 Linux 权限：目录 0755、普通文件 0644、入口程序 0755，均由 root 拥有；不要直接使用归档内的权限。
 - 服务：[systemd 单元](PersonalSync/animeido-personal-sync.service) 安装为 `animeido-personal-sync.service`。SQLite 位于 `/var/lib/animeido-personal-sync/sync.sqlite`；目录 0700，禁止对外提供文件。同步只保留当前状态，历史版本需要另行备份。
 - nginx：[限流配置](PersonalSync/deploy/nginx-limits.conf) 放在 `/etc/nginx/conf.d/personal-sync-limits.conf`；[路径配置](PersonalSync/deploy/nginx-location.conf) 放在 `/etc/nginx/snippets/animeido-api.d/personal-sync.conf`。更新或重新下发 metadata 的 nginx 模板时，**在 `api.animeido.com` 的 TLS server 内保留 `include /etc/nginx/snippets/animeido-api.d/*.conf;`**，不加到 img 站点。先 `nginx -t`，再 reload。
 - 无凭证检查：对公网前缀下的 `state` 发 GET，应返回 `401` 和 `Cache-Control: no-store`；`404` 优先检查 nginx include，`502` 检查回环服务。当前限制为每空间 16 台设备、服务最多 1024 个空间；6 位配对码单次可用，5 分钟失效，服务全局最多同时保留 8 个活跃码，配对校验另有限流。最后一台设备主动断开后删除服务上的空间。
-- 数据限制：「确认同步」和「确认一致」都会提交合并后的整份标记和评分。请求体上限 1 MiB，最多 10,000 部作品，作品 ID 必须为正数。客户端在预览、提交和写回时都跳过未匹配的旧作品，并在预览中显示数量。重新匹配后再预览，这些记录就可以参与同步。
+- 数据范围：「确认同步」和「确认一致」都提交合并后的完整状态。Windows 3.0.1 和 Android 0.1.1 只传标记和评分；协议 2 另传看完习惯、评分分界、作品整体态度和是否参与口味推断，不传推断结果。见[数据与隐私](../docs-public/data-and-privacy.md#设备同步)。
+- 数据限制：标记和评分合计最多 10,000 部，协议 2 的作品偏好另限 10,000 部，**整份请求共用 1 MiB 上限**。作品 ID 必须为正数。未匹配的旧作品留在本机，预览显示跳过数量。重新匹配后再预览即可参与同步。
 - 公网联调测试只在明确需要时运行：在一个新的 PowerShell 进程设置 `ANIMEIDO_TEST_PUBLIC_SYNC=1`，运行 `dotnet test AniMeido.Plugin.Base.Core.Tests --filter FullyQualifiedName~PublicDeviceSyncTests`。它会在公网创建临时空间、确认测试用的标记和评分、撤销设备并断开清理，默认测试不会触网。
 
 ## 独立桌面窗口性能验收

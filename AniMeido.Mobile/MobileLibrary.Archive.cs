@@ -46,7 +46,8 @@ internal sealed partial class MobileLibrary
         catch { File.Delete(path); throw; }
     }
     internal const long MaxPortableBytes = 1024L << 20;
-    internal sealed record PortableSummary(int Marks, int Archives, int Entries, int Plans, int Reminders, int Images);
+    internal sealed record PortableSummary(int Marks, int Archives, int Entries, int Plans, int Reminders, int Images,
+        int WorkPreferences, bool HasHabits);
 
     private ArchiveBundleService PortableBundle() => new(new ExportService(Database), Archive,
         new BackupService(Database, paths), NullLogger<ArchiveBundleService>.Instance, PictureRoot);
@@ -80,7 +81,8 @@ internal sealed partial class MobileLibrary
             ?? throw new InvalidDataException("不支持此备份格式。");
         int Rows(string name) => model.P4Tables?.GetValueOrDefault(name)?.Count ?? 0;
         return new PortableSummary(model.Tracking.Count, Rows("anime_archives"), Rows("archive_entries"), Rows("anime_plans"),
-            Rows("plan_reminders"), zip.Entries.Count(e => e.FullName.StartsWith("screenshots/", StringComparison.Ordinal)));
+            Rows("plan_reminders"), zip.Entries.Count(e => e.FullName.StartsWith("screenshots/", StringComparison.Ordinal)),
+            Rows("work_preferences"), Rows("preference_habits") > 0);
     });
 
     internal async Task RestorePortableAsync(string file)

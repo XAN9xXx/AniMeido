@@ -239,7 +239,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     }
 
     [Fact]
-    public async Task ExportV6AndLegacyV5Import_UsePublicIdsAndCarryUnresolvedReferences()
+    public async Task ExportAndLegacyV5Import_UsePublicIdsAndCarryUnresolvedReferences()
     {
         await RunProductionMigrationAsync();
         using var handler = new MappingHandler { Work = id => id == 1 ? (10, "active") : (null, "not_found") };
@@ -250,7 +250,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
         Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM tracking WHERE AnimeId=-2"));
         var json = await export.ExportAsync();
         var data = Assert.IsType<ExportData>(ExportService.Preview(json));
-        Assert.Equal(6, data.SchemaVersion); Assert.Equal("animeido-public", data.IdSpace);
+        Assert.Equal(ExportService.SchemaVersion, data.SchemaVersion); Assert.Equal("animeido-public", data.IdSpace);
         var reference = Assert.Single(data.LegacyAnimeRefs!); Assert.Equal(2, reference.LegacyBangumiId);
         var count = handler.Paths.Count;
         await export.ImportAsync(json);

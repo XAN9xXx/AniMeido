@@ -1,3 +1,4 @@
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -102,7 +103,7 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
     private void Recover(string message)
     {
         Reset(message);
-        Action("移除本机连接", () => Show(() => Confirm("只移除本机凭证，不删除追番标记和评分。", "移除", () =>
+        Action("移除本机连接", () => Show(() => Confirm("只移除本机凭证，保留追番标记、评分和个人偏好。", "移除", () =>
         {
             _secret.Clear(); _pairing = new(_http, _secret); Home(); return Task.CompletedTask;
         }, () => Recover(message))));
@@ -117,14 +118,14 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
     {
         _preview = null; _choices.Clear();
         Reset(message);
-        _body.Children.Add(Text("配对时，同步服务会登记设备名。确认后才会上传标记和评分，服务端能读取这些记录。"));
+        _body.Children.Add(Text("配对时，同步服务会登记设备名。确认同步后会上传标记、评分及手动设置的个人偏好。服务端能读取这些记录。"));
         if (_pairing!.Connected)
         {
             _body.Children.Add(Text("已配对"));
-            Action("预览标记和评分", PreviewAsync);
+            Action("预览同步内容", PreviewAsync);
             Action("连接新设备", ShowInviteAsync);
             Action("管理设备", DevicesAsync);
-            Action("断开本机", () => Show(() => Confirm("断开这台设备？本机书架和评分会保留。如果这是最后一台已配对设备，服务器会删除同步空间和其中的记录。", "断开连接",
+            Action("断开本机", () => Show(() => Confirm("断开这台设备？本机书架、评分和个人偏好会保留。如果这是最后一台已配对设备，服务器会删除同步空间和其中的记录。", "断开连接",
                 async () => { await _pairing.DisconnectAsync(); Home("已断开。"); }, () => Home())));
         }
         else
@@ -189,7 +190,7 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
         var preview = _preview!;
         const int size = 8;
         var rows = preview.Rows.Skip(page * size).Take(size).ToArray();
-        var missing = rows.Select(x => x.AnimeId).Distinct().Where(id => !_titles.ContainsKey(id)).ToArray();
+        var missing = rows.Where(x => !x.IsHabit).Select(x => x.AnimeId).Distinct().Where(id => !_titles.ContainsKey(id)).ToArray();
         if (_catalog != null && missing.Length != 0)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
@@ -202,16 +203,26 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
             { /* 查不到作品名也可以继续同步。 */ }
         }
         int total = preview.Rows.Count, conflicts = preview.Rows.Count(x => x.Conflict);
-        var summary = total == 0 ? "可同步的标记和评分已一致。" : $"共 {total} 项变化，{conflicts} 项需要选择。";
+        var summary = total == 0 ? "可同步的标记、评分和个人偏好已一致。" : $"共 {total} 项变化，{conflicts} 项需要选择。";
         if (preview.LocalOnlyCount > 0)
-            summary += $"有 {preview.LocalOnlyCount} 部旧作品尚未匹配，标记和评分只保留在本机。";
+            summary += $"有 {preview.LocalOnlyCount} 部旧作品尚未匹配，相关记录只保留在本机。";
         Reset(summary);
         var confirm = new Button { Content = total == 0 ? "确认一致" : "确认同步", MinHeight = 44, IsEnabled = _choices.Count == conflicts };
         foreach (var row in rows)
         {
-            var title = Text(_titles.GetValueOrDefault(row.AnimeId) ?? $"作品 {row.AnimeId}");
+            var title = Text(row.IsHabit ? "个人习惯" : _titles.GetValueOrDefault(row.AnimeId) ?? $"作品 {row.AnimeId}");
             title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; _body.Children.Add(title);
-            string field = row.Field == SyncField.Mark ? "标记" : "评分";
+            string field = row.Field switch
+            {
+                SyncField.Mark => "标记",
+                SyncField.Rating => "评分",
+                SyncField.Attitude => "整体态度",
+                SyncField.ExcludeFromLearning => "用这部推测口味",
+                SyncField.Completion => "看完习惯",
+                SyncField.LikeFrom => "喜欢的最低分",
+                SyncField.DislikeThrough => "不喜欢的最高分",
+                _ => throw new InvalidOperationException("请升级应用后重新预览。")
+            };
             string Local() => Value(row.Field, row.Local);
             string Remote() => Value(row.Field, row.Remote);
             _body.Children.Add(Text($"{field}　　本机：{Local()}　　同步空间：{Remote()}"));
@@ -233,12 +244,13 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
         }
         if (page > 0) Action("上一页", () => PageAsync(page - 1));
         if ((page + 1) * size < total) Action("下一页", () => PageAsync(page + 1));
-        _body.Children.Add(Text("确认后会上传全部可同步的标记和评分，包括没有变化的作品。"));
+        _body.Children.Add(Text("确认后会上传全部可同步的标记、评分和个人偏好（看完习惯、评分分界、整体态度和是否用于推测口味），包括没有变化的作品。不上传推断出的画像。"));
         _body.Children.Add(confirm);
         confirm.Click += async (_, _) => await (PendingAction = RunAsync(async () =>
         {
             // 写入开始后，无论结果如何都不重用这份预览。
             var decisions = new Dictionary<(int, SyncField), bool>(_choices);
+            preview.ValidateHabitChoices(decisions);
             Home();
             await DeviceSyncClient.ConfirmAsync(_http, _db, preview, decisions);
             Applied = true; Home("同步完成。");
@@ -247,8 +259,20 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
 
     }
 
-    private static string Value(SyncField field, double? value) => value == null ? "无" : field == SyncField.Rating ? $"{value:0.#} 分"
-        : (int)value switch { 1 => "追番", 2 => "补番", 3 => "不感兴趣", 4 => "关注", 5 => "完结", 6 => "弃坑", 7 => "屏蔽", _ => "未知标记" };
+    private static string Value(SyncField field, double? value) => value == null ? "未设置" : field switch
+    {
+        SyncField.Rating or SyncField.LikeFrom or SyncField.DislikeThrough => $"{value:0.#} 分",
+        SyncField.Attitude => (WorkAttitude)(int)value switch
+        {
+            WorkAttitude.Like => "喜欢", WorkAttitude.Dislike => "不喜欢", _ => "无感"
+        },
+        SyncField.ExcludeFromLearning => value == 1 ? "否" : "是",
+        SyncField.Completion => (CompletionHabit)(int)value switch
+        {
+            CompletionHabit.UsuallyLike => "看完通常代表喜欢", CompletionHabit.Ignore => "不据此推测", _ => "仅作参考"
+        },
+        _ => (int)value switch { 1 => "追番", 2 => "补番", 3 => "不感兴趣", 4 => "关注", 5 => "看完", 6 => "弃坑", 7 => "屏蔽", _ => "未知标记" }
+    };
 
     public new void Dispose() { _disposed = true; _http.Dispose(); base.Dispose(); }
 }

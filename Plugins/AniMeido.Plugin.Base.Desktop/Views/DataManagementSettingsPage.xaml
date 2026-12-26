@@ -50,7 +50,7 @@
             <TextBlock Text="导入与导出" Style="{StaticResource DesktopSettingHeadingStyle}"/>
             <Border Style="{StaticResource DesktopSettingRowStyle}">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                    <StackPanel Spacing="6"><TextBlock Text="追番数据 JSON" Style="{StaticResource DesktopControlTextStyle}"/><TextBlock Text="追番、标签、计划与拖放设置" TextWrapping="Wrap" Style="{StaticResource DesktopDataTextStyle}"/></StackPanel>
+                    <StackPanel Spacing="6"><TextBlock Text="追番数据 JSON" Style="{StaticResource DesktopControlTextStyle}"/><TextBlock Text="追番、评分、看番习惯、作品偏好、标签、计划与拖放设置" TextWrapping="Wrap" Style="{StaticResource DesktopDataTextStyle}"/></StackPanel>
                     <Button x:Name="ExportButton" Grid.Column="1" Content="导出" Click="OnExportClick" VerticalAlignment="Center"/>
                     <Button x:Name="ImportButton" Grid.Column="2" Content="导入" Click="OnImportClick" VerticalAlignment="Center"/>
                 </Grid>

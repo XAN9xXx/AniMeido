@@ -74,6 +74,43 @@ def exercise(dll, directory):
         proc = start()
         code, snapshot = call("/state", token=b["token"])
         assert code == 200 and snapshot == dict(state, revision=1)
+        modern = "/state?protocol=2"
+        default_profile = {"habits":{"completion":0,"likeFrom":None,"dislikeThrough":None},"works":{}}
+        legacy = call(modern, token=token)[1]
+        assert legacy == dict(snapshot, protocol=2, profile=default_profile)
+        habits = {"completion":1,"likeFrom":7.5,"dislikeThrough":5}
+        prefs = {"8":{"attitude":0,"excludeFromLearning":False},"12":{"attitude":None,"excludeFromLearning":True}}
+        profile = {"habits":habits,"works":prefs}
+        v2 = dict(legacy, profile=profile)
+        for invalid in [dict(profile, habits=dict(habits, completion=3)),
+                        dict(profile, habits={"completion":1,"likeFrom":7.5}),
+                        dict(profile, habits={"completion":1,"dislikeThrough":5}),
+                        dict(profile, works={"8":{"excludeFromLearning":True}}),
+                        dict(profile, works={"8":{"attitude":0}}),
+                        dict(profile, habits=dict(habits, dislikeThrough=7.5)),
+                        dict(profile, habits=dict(habits, likeFrom=7.4)),
+                        dict(profile, habits=dict(habits, likeFrom=10.5)),
+                        dict(profile, works={"8":{"attitude":2,"excludeFromLearning":False}}),
+                        dict(profile, works={"8":{"attitude":None,"excludeFromLearning":False}}),
+                        dict(profile, works={"-1":prefs["8"]}), dict(profile, works={"0":prefs["8"]}),
+                        dict(profile, works={"8":dict(prefs["8"], title="not a sync field")}),
+                        None]:
+            assert call("/state", dict(v2, profile=invalid), token)[0] == 400
+        assert call("/state", dict(legacy, protocol=3), token)[0] == 400
+        assert call("/state", dict(snapshot, profile=profile), token)[0] == 400
+        assert call("/state", v2, token) == (200, {"revision":2})
+        assert call("/state", snapshot, token)[0] == 409
+        assert call("/state", dict(v2, revision=2), token) == (200, {"revision":2})
+        # v1 updates and removals must not erase v2 preferences.
+        assert call("/state", token=token)[1] == dict(snapshot, revision=2)
+        assert call("/state", dict(snapshot, revision=2, works={}), token) == (200, {"revision":3})
+        proc.terminate()
+        proc.wait()
+        proc = start()
+        assert call(modern, token=b["token"])[1] == dict(v2, revision=3, works={})
+        assert call("/state", dict(legacy, revision=3), token) == (200, {"revision":4})
+        assert call(modern, token=token)[1] == dict(legacy, revision=4)
+        snapshot = dict(snapshot, revision=4)
         _, other = call("/spaces", {})
         ephemeral = call("/state", token=other["token"])[1]
         assert ephemeral["works"] == {}

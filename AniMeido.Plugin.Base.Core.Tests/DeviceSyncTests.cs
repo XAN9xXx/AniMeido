@@ -1,10 +1,155 @@
 using AniMeido.Contracts.Models;
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
+using System.Net;
+using System.Net.Http.Json;
 
 namespace AniMeido.Tests;
 
 public class DeviceSyncTests
 {
+    [Theory]
+    [InlineData(9, 8, 8, 4, SyncField.DislikeThrough, 9)]
+    [InlineData(8, 4, 9, 8, SyncField.DislikeThrough, 9)]
+    [InlineData(3, 2, 7, 3, SyncField.LikeFrom, 2)]
+    [InlineData(7, 3, 3, 2, SyncField.LikeFrom, 2)]
+    public void Preview_OnlyFlagsTheThresholdThatCanChangeAfterThreeWayMerge(
+        double localLike, double localDislike, double remoteLike, double remoteDislike, SyncField conflict, double automatic)
+    {
+        static SyncLibrary Library(double like, double dislike) => new(
+            new(), new(new(CompletionHabit.Reference, like, dislike), new Dictionary<int, WorkPreference>()));
+        var local = Library(localLike, localDislike);
+        var rows = DeviceSync.PreviewLibrary(Library(8, 3), local, Library(remoteLike, remoteDislike));
+        Assert.Equal(conflict, Assert.Single(rows, row => row.Conflict).Field);
+        Assert.Equal(automatic, Assert.Single(rows, row => !row.Conflict).Proposed);
+        foreach (bool remote in new[] { false, true })
+            DeviceSync.ResolveLibrary(local, rows, new() { [(0, conflict)] = remote }).Profile.Habits.Validate();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingRemoteHabits_AreNotTreatedAsAClear(bool sendEmptyObject)
+    {
+        using var paths = new MockAppDataPaths();
+        var db = (await Mobile.MobileLibrary.OpenAsync(paths)).Database;
+        await new PreferenceService(db).SetHabitsAsync(new(CompletionHabit.UsuallyLike, 8, 3));
+        var profile = new Dictionary<string, object> { ["works"] = new { } };
+        if (sendEmptyObject) profile["habits"] = new { };
+        var handler = new Receiver(new { space = Guid.NewGuid().ToString("N"), revision = 1, protocol = 2, works = new { }, profile });
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1/") };
+        await Assert.ThrowsAsync<InvalidDataException>(() => DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory));
+        Assert.Equal([HttpMethod.Get], handler.Requests);
+    }
+
+    [Fact]
+    public async Task MissingEitherWorkChoiceCannotMeanResetTheOtherDevice()
+    {
+        using var paths = new MockAppDataPaths();
+        var db = (await Mobile.MobileLibrary.OpenAsync(paths)).Database;
+        var preferences = new PreferenceService(db);
+        await preferences.SetWorkAsync(7, new(WorkAttitude.Dislike, true));
+        foreach (var incomplete in new object[] { new { attitude = 1 }, new { excludeFromLearning = true } })
+        {
+            var profile = new { habits = new PreferenceHabits(), works = new Dictionary<int, object> { [7] = incomplete } };
+            var handler = new Receiver(new { space = Guid.NewGuid().ToString("N"), revision = 1, protocol = 2, works = new { }, profile });
+            using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1/") };
+            await Assert.ThrowsAsync<InvalidDataException>(() => DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory));
+            Assert.Equal([HttpMethod.Get], handler.Requests);
+            Assert.Equal(new WorkPreference(WorkAttitude.Dislike, true), await preferences.GetWorkAsync(7));
+        }
+    }
+
+    [Fact]
+    public async Task ReceiverBodyLimit_ReportsCapacityWithoutApplyingThePreview()
+    {
+        using var paths = new MockAppDataPaths();
+        var db = (await Mobile.MobileLibrary.OpenAsync(paths)).Database;
+        var handler = new Receiver(new
+        {
+            space = Guid.NewGuid().ToString("N"), revision = 1, protocol = 2, works = new { },
+            profile = new PreferenceSnapshot(new(CompletionHabit.Ignore), new Dictionary<int, WorkPreference>())
+        }, HttpStatusCode.RequestEntityTooLarge);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1/") };
+        var preview = await DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DeviceSyncClient.ConfirmAsync(client, db, preview, new()));
+        Assert.Contains("1 MiB", ex.Message);
+        Assert.Equal(default, await new PreferenceService(db).GetHabitsAsync());
+        Assert.Equal([HttpMethod.Get, HttpMethod.Post], handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MergedStateOverLimit_StopsBeforePosting(bool preferences)
+    {
+        using var paths = new MockAppDataPaths();
+        var db = (await Mobile.MobileLibrary.OpenAsync(paths)).Database;
+        var ids = Enumerable.Range(1, 10000);
+        if (preferences) await new PreferenceService(db).SetWorkAsync(10001, new(WorkAttitude.Like));
+        else await new ArchiveService(db).SetPersonalRatingAsync(10001, "本机作品", 8);
+        var handler = new Receiver(new
+        {
+            space = Guid.NewGuid().ToString("N"), revision = 1, protocol = 2,
+            works = preferences ? new Dictionary<int, SyncWork>() : ids.ToDictionary(id => id, _ => new SyncWork(1, null)),
+            profile = new PreferenceSnapshot(default, preferences
+                ? ids.ToDictionary(id => id, _ => new WorkPreference(WorkAttitude.Neutral)) : new Dictionary<int, WorkPreference>())
+        }, HttpStatusCode.BadRequest);
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1/") };
+        var preview = await DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DeviceSyncClient.ConfirmAsync(client, db, preview, new()));
+        Assert.Contains("10000", ex.Message);
+        Assert.Equal([HttpMethod.Get], handler.Requests);
+    }
+
+    [Fact]
+    public async Task LegacyReceiver_DoesNotAcceptAnInvisiblePreferenceUpload()
+    {
+        using var paths = new MockAppDataPaths();
+        var db = (await Mobile.MobileLibrary.OpenAsync(paths)).Database;
+        await new PreferenceService(db).SetWorkAsync(1, new(WorkAttitude.Neutral));
+        var handler = new Receiver(new { space = Guid.NewGuid().ToString("N"), revision = 0, works = new { } });
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1/") };
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory));
+        Assert.Contains("升级", ex.Message);
+        Assert.Equal([HttpMethod.Get], handler.Requests);
+    }
+
+    [Fact]
+    public async Task FirstPreferenceSync_UsesLegacyBaselineAndDetectsHabitChangesBeforePosting()
+    {
+        using var paths = new MockAppDataPaths();
+        var db = (await Mobile.MobileLibrary.OpenAsync(paths)).Database;
+        var space = Guid.NewGuid().ToString("N");
+        var baseline = Path.Combine(paths.RootDirectory, space + ".json");
+        await File.WriteAllTextAsync(baseline, """{"7":{"Mark":null,"Rating":8.5}}""");
+        var handler = new Receiver(new
+        {
+            space, revision = 1, protocol = 2, works = new Dictionary<int, SyncWork> { [7] = new(null, 8.5) },
+            profile = new PreferenceSnapshot(default, new Dictionary<int, WorkPreference>())
+        });
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1/") };
+        var preview = await DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory);
+        Assert.Null(Assert.Single(preview.Rows).Proposed);
+        await new PreferenceService(db).SetHabitsAsync(new(CompletionHabit.Ignore));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DeviceSyncClient.ConfirmAsync(client, db, preview, new()));
+        Assert.Equal([HttpMethod.Get], handler.Requests);
+    }
+
+    private sealed class Receiver(object response, HttpStatusCode postStatus = HttpStatusCode.OK) : HttpMessageHandler
+    {
+        public List<HttpMethod> Requests { get; } = [];
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add(request.Method);
+            var status = request.Method == HttpMethod.Post ? postStatus : HttpStatusCode.OK;
+            return Task.FromResult(new HttpResponseMessage(status) { Content = JsonContent.Create(response) });
+        }
+    }
+
     [Fact]
     public async Task TwoLibraries_MergeSeparateFieldsAndRetainHalfPointsWithoutSharingNotes()
     {

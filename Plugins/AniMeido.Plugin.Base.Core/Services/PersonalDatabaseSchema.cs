@@ -9,7 +9,7 @@ namespace AniMeido.Plugin.Base.Services;
 /// </summary>
 public static class PersonalDatabaseSchema
 {
-    public const int CurrentVersion = 10;
+    public const int CurrentVersion = 11;
     public const int PublicIdVersion = 9;
     public const int OfflineVersion = 8;
 
@@ -354,6 +354,25 @@ public static class PersonalDatabaseSchema
                         AnimeId INTEGER PRIMARY KEY, Kind TEXT NOT NULL, MergedInto INTEGER NULL,
                         TitleSnapshot TEXT, DetectedAt TEXT NOT NULL, KeptAt TEXT NULL);
                     PRAGMA user_version = 10;
+                    """;
+                await cmd.ExecuteNonQueryAsync();
+            }
+            if (version >= PublicIdVersion && version < 11)
+            {
+                cmd.Parameters.Clear();
+                cmd.CommandText = """
+                    CREATE TABLE preference_habits(
+                        Id INTEGER PRIMARY KEY CHECK(Id = 1),
+                        Completion INTEGER NOT NULL CHECK(Completion IN (0, 1, 2)),
+                        LikeFrom REAL CHECK(LikeFrom BETWEEN 0.5 AND 10 AND LikeFrom * 2 = CAST(LikeFrom * 2 AS INTEGER)),
+                        DislikeThrough REAL CHECK(DislikeThrough BETWEEN 0.5 AND 10 AND DislikeThrough * 2 = CAST(DislikeThrough * 2 AS INTEGER)),
+                        CHECK(DislikeThrough < LikeFrom));
+                    CREATE TABLE work_preferences(
+                        AnimeId INTEGER PRIMARY KEY CHECK(AnimeId <> 0),
+                        Attitude INTEGER CHECK(Attitude IN (-1, 0, 1)),
+                        ExcludeFromLearning INTEGER NOT NULL CHECK(ExcludeFromLearning IN (0, 1)),
+                        CHECK(Attitude IS NOT NULL OR ExcludeFromLearning = 1));
+                    PRAGMA user_version = 11;
                     """;
                 await cmd.ExecuteNonQueryAsync();
             }

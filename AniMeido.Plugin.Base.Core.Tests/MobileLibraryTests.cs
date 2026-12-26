@@ -1,5 +1,6 @@
 using AniMeido.Contracts.Models;
 using AniMeido.Mobile;
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Net;
@@ -50,6 +51,34 @@ public sealed class MobileLibraryTests
         var image = Assert.Single(await to.Archive.GetScreenshotsAsync());
         Assert.True(to.IsPrivatePicture(image.FilePath));
         Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(image.FilePath));
+    }
+
+    [Fact]
+    public async Task PortableBackup_PreviewsWorkPreferencesAndHabitsBeforeMergingThem()
+    {
+        using var source = new MockAppDataPaths();
+        using var target = new MockAppDataPaths();
+        var from = await MobileLibrary.OpenAsync(source);
+        var habits = new PreferenceHabits(CompletionHabit.Ignore, 8, 5.5);
+        var preference = new WorkPreference(WorkAttitude.Neutral, true);
+        await from.Archive.Preferences.SetHabitsAsync(habits);
+        await from.Archive.Preferences.SetWorkAsync(8, preference);
+        var path = Path.Combine(Path.GetDirectoryName(source.DatabasePath)!, "preferences.zip");
+        await from.ExportPortableAsync(path);
+
+        var to = await MobileLibrary.OpenAsync(target);
+        var existing = new WorkPreference(WorkAttitude.Like);
+        await to.Archive.Preferences.SetWorkAsync(8, existing);
+        await to.Archive.Preferences.SetWorkAsync(9, existing);
+        var preview = await MobileLibrary.PreviewPortableAsync(path);
+        Assert.Equal(1, preview.WorkPreferences);
+        Assert.True(preview.HasHabits);
+        Assert.Equal(existing, await to.Archive.Preferences.GetWorkAsync(8));
+
+        await to.RestorePortableAsync(path);
+        Assert.Equal(habits, await to.Archive.Preferences.GetHabitsAsync());
+        Assert.Equal(preference, await to.Archive.Preferences.GetWorkAsync(8));
+        Assert.Equal(existing, await to.Archive.Preferences.GetWorkAsync(9));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Shared;
 using Microsoft.UI.Xaml.Controls;
@@ -34,10 +35,13 @@ public class PersonalSyncDialogTests
                 Button Button(string text) => body.Children.OfType<Button>().Single(b => Equals(b.Content, text));
                 async Task Click(string label) { Invoke(Button(label)); await dialog.PendingAction; }
                 Assert.Empty(transport.Methods);
-                await Click("预览标记和评分");
+                await Click("预览同步内容");
                 var message = ((StackPanel)dialog.Content).Children.OfType<TextBlock>().Single();
                 Assert.Contains("1 部旧作品", message.Text);
-                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("上传全部") && t.Text.Contains("标记和评分"));
+                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("上传全部") && t.Text.Contains("偏好"));
+                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("看完通常代表喜欢"));
+                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("无感"));
+                Assert.DoesNotContain(body.Children.OfType<TextBlock>(), t => t.Text == "作品 0");
                 Assert.DoesNotContain(body.Children.OfType<TextBlock>(), t => t.Text == "作品 -1");
                 Assert.False(Button("确认同步").IsEnabled);
                 var choice = Assert.Single(body.Children.OfType<ComboBox>());
@@ -51,9 +55,12 @@ public class PersonalSyncDialogTests
                 Assert.Equal(["GET", "POST"], transport.Methods);
                 Assert.Equal(8.5, (await scores.GetArchiveAsync(1))!.PersonalRating);
                 Assert.Equal(7, (await scores.GetArchiveAsync(-1))!.PersonalRating);
-                await Click("预览标记和评分");
+                var profile = await new PreferenceService(db).ReadAsync();
+                Assert.Equal(CompletionHabit.UsuallyLike, profile.Habits.Completion);
+                Assert.Equal(WorkAttitude.Neutral, profile.Works[1].Attitude);
+                await Click("预览同步内容");
                 Assert.Contains("1 部旧作品", message.Text);
-                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("上传全部") && t.Text.Contains("标记和评分"));
+                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("上传全部") && t.Text.Contains("偏好"));
                 Assert.True(Button("确认一致").IsEnabled);
             }
             finally { dialog.Hide(); await shown; }
@@ -88,7 +95,7 @@ public class PersonalSyncDialogTests
                     await dialog.PendingAction;
                 }
                 Assert.Empty(transport.Methods);
-                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("同步服务") && t.Text.Contains("标记和评分"));
+                Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text.Contains("同步服务") && t.Text.Contains("偏好"));
                 await Click("连接新设备");
                 Assert.Contains(body.Children.OfType<TextBlock>(), t => t.Text == "001 234");
                 Assert.Equal(alreadyPaired ? ["/invites"] : new[] { "/spaces", "/invites" }, transport.Paths);
@@ -175,8 +182,10 @@ public class PersonalSyncDialogTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = Paths.Last() == "/spaces"
                     ? JsonContent.Create(new { token = new string('B', 64) }) : JsonContent.Create(new { code = "001234" }) });
             var works = Enumerable.Range(1, 9).ToDictionary(i => i, _ => new SyncWork(null, 8.5));
+            var profile = new PreferenceSnapshot(new(CompletionHabit.UsuallyLike),
+                new Dictionary<int, WorkPreference> { [1] = new(WorkAttitude.Neutral) });
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                { Content = JsonContent.Create(new { space = new string('1',32), revision=1, works }) });
+                { Content = JsonContent.Create(new { space = new string('1',32), revision = 1, protocol = 2, works, profile }) });
         }
     }
 }

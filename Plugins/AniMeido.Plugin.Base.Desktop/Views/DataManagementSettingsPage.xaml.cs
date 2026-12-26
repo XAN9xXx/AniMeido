@@ -176,13 +176,14 @@ public sealed partial class DataManagementSettingsPage : Page
             if (preview is null) { Feedback("文件格式无效，请选择 AniMeido 导出的数据。", true); return; }
             summary = $"将导入 {preview.Tracking.Count} 条追番记录、{preview.DragZones?.Count ?? 0} 项拖放配置。导入前会自动备份当前数据。";
         }
+        summary += "如有看番习惯或同一部作品的偏好，以导入文件为准。";
         if (await ConfirmAsync(bundle ? "导入完整档案" : "确认导入", summary, "开始导入", visit) != ContentDialogResult.Primary) return;
         string result;
         if (bundle) result = $"档案已导入，新增 {await _transfer.ImportBundleAsync(path, CancellationToken.None)} 张截图。";
         else
         {
             var (tracking, config, tags, actions) = await _transfer.ImportJsonAsync(json!, CancellationToken.None);
-            result = $"已导入 {tracking} 条追番记录、{config} 项拖放配置、{tags} 个标签和 {actions} 条行动记录。";
+            result = $"已导入 {tracking} 条追番记录、{config} 项拖放配置、{tags} 个标签和 {actions} 条其他记录。";
         }
         if (Current(visit)) { await UpdateCacheAsync(visit); if (Current(visit)) Feedback(result); }
     });

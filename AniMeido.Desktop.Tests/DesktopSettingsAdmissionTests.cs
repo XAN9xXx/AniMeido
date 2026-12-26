@@ -36,6 +36,9 @@ public sealed class DesktopSettingsAdmissionTests
                 Assert.Contains("确认", text);
                 Assert.Contains("上传", text);
                 Assert.Contains("标记和评分", text);
+                Assert.Contains("看番习惯", text);
+                Assert.Contains("作品偏好", text);
+                Assert.Contains("推断的画像", text);
                 Assert.DoesNotContain("不提供", text);
             }
             finally

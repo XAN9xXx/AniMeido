@@ -18,7 +18,7 @@ public sealed partial class MobileShell
         try
         {
             var choice = await new ContentDialog { XamlRoot = XamlRoot, Title = "数据管理",
-                Content = "备份本机追番、评分、档案、图片和补番计划。设备配对凭证不在备份中。",
+                Content = "备份本机追番、评分、看番习惯、作品偏好、档案、图片和补番计划。设备配对凭证不在备份中。",
                 PrimaryButtonText = "导出备份", SecondaryButtonText = "从备份恢复", CloseButtonText = "取消" }.ShowAsync();
             if (choice == ContentDialogResult.None) return;
             bool create = choice == ContentDialogResult.Primary;
@@ -54,7 +54,9 @@ public sealed partial class MobileShell
                 var info = await MobileLibrary.PreviewPortableAsync(file);
                 SetBusy(PageBusy, false);
                 var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "确认合并到本机？",
-                    Content = $"标记 {info.Marks}　档案 {info.Archives}　感想 {info.Entries}　图片 {info.Images}\n计划 {info.Plans}　提醒 {info.Reminders}\n\n同一条标记、评分、笔记或计划以备份为准。本机独有的记录保留，设备配对不变。",
+                    Content = $"标记 {info.Marks}　档案 {info.Archives}　感想 {info.Entries}　图片 {info.Images}\n计划 {info.Plans}　提醒 {info.Reminders}　作品偏好 {info.WorkPreferences}\n\n"
+                        + (info.HasHabits ? "将使用备份中的看番习惯。" : "")
+                        + "同一条记录以备份为准。本机独有的记录保留，设备配对不变。",
                     PrimaryButtonText = "确认恢复", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
                 if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
                 SetBusy(PageBusy, true);
