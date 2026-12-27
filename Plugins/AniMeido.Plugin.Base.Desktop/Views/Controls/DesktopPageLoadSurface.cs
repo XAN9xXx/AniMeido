@@ -81,31 +81,37 @@ public sealed class DesktopPageLoadSurface
         if (next == _state) return;
         var shown = _placeholder.Visibility == Visibility.Visible;
         var from = shown ? _placeholder.Opacity : 0;
+        // 首屏已经交给用户时，迟到的正文只需从加载层下显现，包括暖纸。
+        // 尚未交接的页面沿用整页转场，不再叠一轮。
+        var reveal = !visible && shown && _state == State.Loading && ReadyTarget is not null;
         _state = next;
         StopFade();
         _placeholder.IsHitTestVisible = visible && (_acceptsInput || error);
         var resources = Application.Current.Resources;
+        var motionKey = reveal ? "DesktopMotionEnabled" : "DesktopFluentPageMotionEnabled";
         if (error || !shown && !visible
-            || !resources.TryGetValue("DesktopFluentPageMotionEnabled", out var motion) || motion is not true)
+            || !resources.TryGetValue(motionKey, out var motion) || motion is not true)
         {
             Settle();
             return;
         }
 
         DesktopPresentationPreferences.AppearanceChanged += OnAppearanceChanged;
-        if (visible && !shown)
+        if (visible && !shown || reveal)
         {
             // 同一轮内命中缓存时直接显示正文，不先闪出一个加载环。
+            // 撤下已显示的加载层也等正文的首次排版，避免卡片创建吃掉淡出的前半段。
             var revision = _revision;
+            if (reveal) _placeholder.Opacity = from;
             if (!_placeholder.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
-                if (revision == _revision) Fade(0, 1);
+                if (revision == _revision) Fade(from, visible ? 1 : 0, reveal);
             })) Settle();
         }
         else Fade(from, visible ? 1 : 0);
     }
 
-    private void Fade(double from, double to)
+    private void Fade(double from, double to, bool reveal = false)
     {
         if (_placeholder == null) return;
         if (to == 1) SetRing(true);
@@ -113,8 +119,8 @@ public sealed class DesktopPageLoadSurface
         _placeholder.Opacity = from;
         var animation = new DoubleAnimation
         {
-            From = from, To = to, Duration = TimeSpan.FromMilliseconds(120),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            From = from, To = to, Duration = TimeSpan.FromMilliseconds(reveal ? 165 : 120),
+            EasingFunction = new CubicEase { EasingMode = reveal ? EasingMode.EaseInOut : EasingMode.EaseOut },
         };
         var fade = new Storyboard();
         Storyboard.SetTarget(animation, _placeholder);

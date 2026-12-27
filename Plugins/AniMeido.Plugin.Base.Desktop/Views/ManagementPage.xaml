@@ -55,7 +55,7 @@
                   CornerRadius="{ThemeResource DesktopSectionRadius}">
                 <Border Width="44" Height="60"
                         CornerRadius="{ThemeResource DesktopCoverRadius}"
-                        Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}">
+                        Background="{ThemeResource DesktopPlaceholderBrush}">
                     <Image x:Name="RowCover" Tag="{x:Bind Anime}" Stretch="UniformToFill"
                            Loaded="OnManagedCoverLoaded"
                            DataContextChanged="OnManagedCoverDataContextChanged" Unloaded="OnManagedCoverUnloaded"/>

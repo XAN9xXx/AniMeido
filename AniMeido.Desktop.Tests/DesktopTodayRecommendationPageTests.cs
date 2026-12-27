@@ -150,6 +150,57 @@ public sealed class DesktopTodayRecommendationPageTests
         });
 
     [Fact]
+    public Task TodayRefreshKeepsScrollingDuringTheReadAndRestoresOnlyOnReturn()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var tracking = new TrackingService(fixture.Factory);
+            var items = Enumerable.Range(1, 6).Select(Item).ToList();
+            foreach (var item in items) await tracking.SetStatusAsync(item.ID, AnimeTrackingStatus.Watching);
+            var delayed = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var source = new Source { Schedule = (call, _) => call == 2 ? delayed.Task : Task.FromResult(items) };
+            var page = fixture.Today(source);
+            page.Width = 880;
+            page.Height = 490;
+            var scroll = (ScrollViewer)page.FindName("PageScroll");
+            async Task ScrollTo(double y)
+            {
+                scroll.ChangeView(null, y, null, true);
+                root.UpdateLayout();
+                await UnoVisualEvidence.WaitForAsync(() => Math.Abs(scroll.VerticalOffset - y) < 1);
+            }
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.ViewModel.Theme.PendingLoad;
+                root.UpdateLayout();
+                Assert.True(scroll.ScrollableHeight >= 160);
+                await ScrollTo(64);
+                var refresh = page.RefreshAsync();
+                await ScrollTo(160);
+                delayed.SetResult(items);
+                await refresh;
+                await page.ViewModel.Theme.PendingLoad;
+                root.UpdateLayout();
+                Assert.InRange(scroll.VerticalOffset, 159, 161);
+
+                await DetachAsync(root, page);
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                root.UpdateLayout();
+                Assert.InRange(scroll.VerticalOffset, 159, 161);
+            }
+            finally
+            {
+                delayed.TrySetResult(items);
+                await DetachAsync(root, page);
+                await page.PendingActivation;
+                await page.ViewModel.Theme.PendingLoad;
+            }
+        });
+
+    [Fact]
     public Task PlanOverlayMovesOneSurfaceAndRestoresItOnLeaveAndReturn()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
@@ -861,7 +912,7 @@ public sealed class DesktopTodayRecommendationPageTests
             CancellationToken ct) => KeywordSearch(keyword, offset, ct);
     }
 
-    private sealed class Playback : IAnimePlaybackLauncher
+    internal sealed class Playback : IAnimePlaybackLauncher
     {
         public bool IsAvailable => false;
         public event EventHandler? AvailabilityChanged { add { } remove { } }
@@ -918,7 +969,7 @@ public sealed class DesktopTodayRecommendationPageTests
         }
     }
 
-    private sealed class Notifications : IAppNotificationService, IDisposable
+    internal sealed class Notifications : IAppNotificationService, IDisposable
     {
         public bool IsSupported => true;
         public bool NotificationsEnabled => true;

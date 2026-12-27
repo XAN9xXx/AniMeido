@@ -5,47 +5,12 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Diagnostics;
-using System.Runtime.InteropServices.WindowsRuntime;
-using Windows.Foundation;
-using SkiaSharp;
-using Uno.WinUI.Graphics2DSK;
 
 namespace AniMeido.Plugin.Base.Views.Controls;
 
 /// <summary>换一整批结果时，用上一帧接住本地图片解码的空档。只保留可见区域，不保留卡片或单张封面。</summary>
 internal sealed class DesktopImageHandoff
 {
-    // Uno 的 Image 即使用 RenderTargetBitmap 当作 Source，也要在下一次调度后才能显示。
-    // 这里用已经画好的像素直接合成第一帧。
-    private sealed class PreviousFrame(SKImage image, SKRect original) : SKCanvasElement
-    {
-        private SKImage? _image = image;
-        private readonly SKPaint _paint = new();
-
-        public void SetOpacity(double value)
-        {
-            // SKCanvasElement 的自绘像素不随祖先的 XAML Opacity 变化。
-            _paint.Color = SKColors.White.WithAlpha((byte)Math.Round(255 * value));
-            Invalidate();
-        }
-
-        protected override void RenderOverride(SKCanvas canvas, Size area)
-        {
-            if (_image == null) return;
-            // 日历从单行切到网格会改变可用高度。只裁剪旧画面，不能把它拉到新尺寸。
-            using var saved = new SKAutoCanvasRestore(canvas);
-            canvas.ClipRect(new SKRect(0, 0, (float)area.Width, (float)area.Height));
-            canvas.DrawImage(_image, original, new SKSamplingOptions(SKFilterMode.Linear), _paint);
-        }
-
-        public void Release()
-        {
-            _image?.Dispose();
-            _image = null;
-            _paint.Dispose();
-        }
-    }
-
     private Border? _layer;
     private FrameworkElement? _results;
     private UIElement[] _paused = [];
@@ -74,8 +39,8 @@ internal sealed class DesktopImageHandoff
         // 推荐区只有一张大图：即使显示的是缺图插画，也要接上下一张封面。
         // 整个列表只有占位图时则不拦截交互，也不做快照。
         var singlePoster = results is Border { Child: Image { Source: BitmapImage { PixelWidth: > 0 } } };
-        if (!SKCanvasElement.IsSupportedOnCurrentPlatform() || (!singlePoster && !HasLocalImage(results, pending: false))
-            || Capture(results, background, inset) is not { } previous) return;
+        if ((!singlePoster && !HasLocalImage(results, pending: false))
+            || DesktopStillFrame.Capture(results, background, inset) is not { } previous) return;
 
         _results = results;
         // 只覆盖换图的部分，工具栏、筛选器及滚动条仍可再次操作。
@@ -136,33 +101,6 @@ internal sealed class DesktopImageHandoff
         return true;
     }
 
-    private static PreviousFrame? Capture(FrameworkElement results, Brush? background, Thickness inset)
-    {
-        // 桌面 Skia 在本次调用内完成离屏绘制。若没有现成的帧，不能阻塞界面等待或事后盖住新结果。
-        using var frame = new RenderTargetBitmap();
-        var scale = Math.Min(results.XamlRoot?.RasterizationScale ?? 1,
-            Math.Sqrt(1_600_000 / (results.ActualWidth * results.ActualHeight)));
-        var render = frame.RenderAsync(results, (int)Math.Ceiling(results.ActualWidth * scale), (int)Math.Ceiling(results.ActualHeight * scale));
-        if (render.Status != AsyncStatus.Completed || frame.PixelWidth == 0) return null;
-
-        var read = frame.GetPixelsAsync();
-        if (read.Status != AsyncStatus.Completed) return null;
-        using var pixels = read.GetResults().AsStream();
-        using var bitmap = new SKBitmap(frame.PixelWidth, frame.PixelHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
-        pixels.ReadExactly(bitmap.GetPixelSpan());
-        // 让正文和旧底色一次合成后共同淡出，不让透明间隙先露出新标题。
-        if ((background ?? Application.Current.Resources["ApplicationPageBackgroundThemeBrush"]) is SolidColorBrush fill)
-        {
-            var color = fill.Color;
-            using var canvas = new SKCanvas(bitmap);
-            canvas.DrawColor(new SKColor(color.R, color.G, color.B), SKBlendMode.DstOver);
-        }
-        bitmap.SetImmutable();
-        var image = SKImage.FromBitmap(bitmap);
-        var original = SKRect.Create((float)-inset.Left, (float)-inset.Top, (float)results.ActualWidth, (float)results.ActualHeight);
-        return image == null ? null : new PreviousFrame(image, original);
-    }
-
     private static bool HasLocalImage(DependencyObject root, bool pending)
     {
         if (root is UIElement { Visibility: Visibility.Collapsed }) return false;
@@ -212,7 +150,7 @@ internal sealed class DesktopImageHandoff
         _fadeSample = now;
         var t = _fadeMs / 100;
         if (t >= 1) Stop();
-        else ((PreviousFrame)_layer.Child).SetOpacity(1 - t * t * (3 - 2 * t));
+        else ((DesktopStillFrame)_layer.Child).SetOpacity(1 - t * t * (3 - 2 * t));
     }
 
     // 旧图层接住指针；键盘用户转入新正文时，应立即显示真正将要操作的项。
@@ -265,7 +203,7 @@ internal sealed class DesktopImageHandoff
         _results.RemoveHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnWheel));
         _results.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnKeyDown));
         if (_layer.Parent is Grid host) host.Children.Remove(_layer);
-        ((PreviousFrame)_layer.Child).Release();
+        ((DesktopStillFrame)_layer.Child).Release();
         _results = null;
         _layer = null;
     }

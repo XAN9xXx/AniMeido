@@ -2,7 +2,10 @@
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using AniMeido.Contracts.Models;
+using AniMeido.App.Services;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using System.Reflection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
@@ -12,6 +15,183 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopRecommendationReturnTests
 {
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent11, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, false)]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    [InlineData(DesktopVisualStyle.Paper, false)]
+    public Task ColdRecommendationsShowProgressWithoutMovingTheTabsOrCoveringOtherSections(DesktopVisualStyle style, bool motion)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = style.ToString() });
+            await using var theme = new ThemeService(settings, null, () => motion);
+            await theme.InitializeThemeAsync(root);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reply = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var page = fixture.Recommendation(new Source
+            {
+                Seasonal = token => { started.TrySetResult(); return reply.Task.WaitAsync(token); },
+                Search = (_, from, _) => Task.FromResult((from is null ? new List<Anime>() : [Item(1)], from is null ? 0 : 1)),
+            }, new());
+            page.Width = motion ? 1080 : 760;
+            page.Height = 680;
+            var tabs = (FrameworkElement)page.FindName("RecommendationsSectionButton");
+            var bar = (InfoBar)page.FindName("StatusInfoBar");
+            var empty = (FrameworkElement)page.FindName("EmptyRecommendations");
+            bool opened = false;
+            bar.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => opened |= bar.IsOpen);
+            try
+            {
+                await AttachAsync(root, page);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                root.UpdateLayout();
+                Assert.Same(page.FindName("SectionBody"), page.LoadSurface.ReadyTarget);
+                var y = tabs.TransformToVisual(page).TransformPoint(default).Y;
+                var loader = page.FindName("LoadingOverlay") as FrameworkElement;
+                bool waiting = loader is { IsLoaded: true, Visibility: Visibility.Visible, ActualHeight: > 0 }
+                    && empty.Visibility == Visibility.Collapsed && !((ProgressRing)page.FindName("RecommendationBusyRing")).IsActive;
+                page.ShowSection("profile");
+                root.UpdateLayout();
+                Assert.Equal(Visibility.Visible, ((Grid)page.FindName("ProfilePanel")).Visibility);
+                if (loader != null)
+                    Assert.Contains(loader, UnoVisualEvidence.Descendants((Grid)page.FindName("RecommendationsPanel")));
+                page.ShowSection("recommendations");
+                // 首批作品比画像先发布。此刻“选择偏好标签”还可能消失，不能提前露出正文。
+                bool? holding = null;
+                page.ViewModel.PropertyChanged += (_, args) =>
+                {
+                    if (args.PropertyName == nameof(page.ViewModel.HasItems) && page.ViewModel.HasItems)
+                        holding ??= loader?.Visibility == Visibility.Visible;
+                };
+                await UnoVisualEvidence.WaitForAsync(() => loader is { Visibility: Visibility.Visible, Opacity: > .99 });
+                bool fading = false;
+                void Observe(object? sender, object args)
+                    => fading |= !page.ViewModel.IsBusy && loader is { Visibility: Visibility.Visible, Opacity: > .01 and < .99 };
+                CompositionTarget.Rendering += Observe;
+                try
+                {
+                    reply.SetResult([Item(1)]);
+                    await page.PendingActivation;
+                    await UnoVisualEvidence.WaitForAsync(() => loader!.Visibility == Visibility.Collapsed);
+                }
+                finally { CompositionTarget.Rendering -= Observe; }
+                Assert.Equal(motion, fading);
+                root.UpdateLayout();
+                Assert.NotNull(page.ViewModel.SelectedItem);
+                double after = tabs.TransformToVisual(page).TransformPoint(default).Y;
+                Assert.True(waiting && !opened && Math.Abs(y - after) < 1,
+                    $"正文有加载提示={waiting}，顶部信息栏曾弹出={opened}，标签栏 Y={y} → {after}");
+                Assert.True(holding, "画像尚未发布就已露出正文");
+                Assert.Equal(Visibility.Collapsed, empty.Visibility);
+                Assert.Equal(page.ViewModel.Message, ((TextBlock)page.FindName("InitialNotice")).Text);
+                page.ViewModel.ReportError("请重试。");
+                Assert.True(bar.IsOpen);
+                Assert.Equal(InfoBarSeverity.Error, bar.Severity);
+            }
+            finally
+            {
+                reply.TrySetResult([]);
+                await DetachAsync(root, page);
+                await page.PendingActivation;
+                await page.PendingPrefetch;
+            }
+        });
+
+    [Fact]
+    public Task RefreshingCachedRecommendationsRestoresSelectionAndPositionBeforeTheNetworkReturns()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reply = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var state = State(12);
+            state.Snapshot = state.Snapshot! with { GeneratedAt = DateTimeOffset.UtcNow.AddDays(-7) };
+            state.SelectedAnimeId = 4;
+            state.VerticalOffset = 205;
+            var page = fixture.Recommendation(new Source
+            {
+                Seasonal = ct => { started.TrySetResult(); return reply.Task.WaitAsync(ct); }
+            }, state);
+            page.Width = 810;
+            page.Height = 680;
+            try
+            {
+                await AttachAsync(root, page);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var shelf = (ScrollViewer)page.FindName("CandidateScroll");
+                await UnoVisualEvidence.WaitForAsync(() => shelf.ScrollableWidth > 205
+                    && ((Grid)page.FindName("LoadingOverlay")).Visibility == Visibility.Collapsed);
+                Assert.True(page.ViewModel.IsRefreshing);
+                Assert.Equal(4, page.ViewModel.SelectedItem?.Anime.ID);
+                Assert.Same(page.FindName("SectionBody"), page.LoadSurface.ReadyTarget);
+                Assert.InRange(shelf.HorizontalOffset, 204, 206);
+            }
+            finally
+            {
+                reply.TrySetResult([]);
+                await page.PendingActivation;
+                await DetachAsync(root, page);
+                await page.PendingPrefetch;
+            }
+        });
+
+    [Fact]
+    public Task RecommendationDefersSecondarySectionsUntilFirstOpenAndKeepsThemOnReturn()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.Recommendation(new Source(), State());
+            var host = (Grid)page.FindName("SectionBody");
+            string[] Panels() => host.Children.OfType<Grid>().Select(child => child.Name).ToArray();
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                Assert.Equal(["RecommendationsPanel"], Panels());
+                page.ShowSection("hidden");
+                root.UpdateLayout();
+                Assert.Equal(["RecommendationsPanel", "HiddenPanel"], Panels());
+                var hidden = Assert.IsType<Grid>(page.FindName("HiddenPanel"));
+                Assert.Equal(Visibility.Visible, hidden.Visibility);
+                page.ShowSection("profile");
+                root.UpdateLayout();
+                Assert.Equal(Visibility.Collapsed, hidden.Visibility);
+                Assert.True(((Button)page.FindName("PreferenceHabitsButton")).ActualWidth > 0);
+                page.ShowSection("hidden");
+                Assert.Same(hidden, page.FindName("HiddenPanel"));
+                Assert.Equal(Visibility.Visible, hidden.Visibility);
+            }
+            finally { await DetachAsync(root, page); await page.PendingTags; }
+        });
+
+    [Fact]
+    public Task ReopeningVisibleRecommendationsDoesNotPutTheLoaderOverTheSavedSelection()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var state = State(10);
+            state.SelectedAnimeId = 3;
+            var page = fixture.Recommendation(new Source(), state);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await DetachAsync(root, page);
+                var loader = (FrameworkElement)page.FindName("LoadingOverlay");
+                bool covered = false;
+                loader.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => covered |= loader.Visibility == Visibility.Visible);
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                Assert.Equal(3, page.ViewModel.SelectedItem?.Anime.ID);
+                Assert.False(covered);
+                Assert.Equal(Visibility.Collapsed, loader.Visibility);
+            }
+            finally { await DetachAsync(root, page); await page.PendingTags; }
+        });
+
     [Fact]
     public Task RefreshAfterEditingATagReconsidersVisibleCandidatesBeforeRotating()
         => UnoHeadlessTestHost.RunAsync(async _ =>

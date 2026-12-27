@@ -11,6 +11,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System.Runtime.InteropServices.WindowsRuntime;
 using VirtualKey = Windows.System.VirtualKey;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
@@ -101,6 +103,49 @@ public sealed class DesktopCatalogDragTests
         }, [new() { Id = "middle", Action = DragAction.Following, XPercent = .40, YPercent = .1, WidthPercent = .22, HeightPercent = .2 }]);
 
     [Theory]
+    [InlineData("Catalog", false)]
+    [InlineData("Catalog", true)]
+    [InlineData("Calendar", false)]
+    [InlineData("Search", false)]
+    [InlineData("Person", false)]
+    [InlineData("Tag", false)]
+    public Task MarkingInPlaceKeepsTheOriginalDecodedCoverOnScreen(string surface, bool detailed)
+        => WithCatalogAsync("Paper", false, async scene =>
+        {
+            var card = scene.Card;
+            var id = card.Anime!.ID;
+            var image = Assert.IsType<Image>(card.FindName("CoverImage"));
+            await WaitForAsync(() => ManagedImageLoader.DisplayedCoverId(image) == id);
+            var decoded = image.Source;
+            var detached = false;
+            var replaced = false;
+            void OnUnloaded(object sender, RoutedEventArgs args) => detached = true;
+            card.Unloaded += OnUnloaded;
+            var token = image.RegisterPropertyChangedCallback(Image.SourceProperty, (_, _) => replaced = true);
+            try
+            {
+                scene.Begin(card, .42, .36, .83, .14);
+                try { await WaitForAsync(() => card.Opacity < .39 && scene.Labels.Contains("松开关注")); }
+                finally { scene.Mouse.Release(); }
+                await WaitForAsync(() => scene.Feedback.Children.Count == 0);
+                Assert.Equal(AnimeTrackingStatus.Following, await scene.Tracking.GetStatusAsync(id));
+                if (scene.Page is PastSeasonPage or CurrentSeasonPage or GlobalSearchPage)
+                    await WaitForAsync(() => Descendants(scene.Page).OfType<AnimeCard>()
+                        .Any(c => c.Anime?.ID == id && c.TrackingStatus == AnimeTrackingStatus.Following));
+                Assert.False(detached, "只更新标记，不应卸载原卡片。");
+                Assert.False(replaced, "只更新标记，不应重新解码封面。");
+                Assert.Same(card, Assert.Single(Descendants(scene.Page).OfType<AnimeCard>(), c => c.Anime?.ID == id));
+                Assert.Same(decoded, card.DisplayedCover);
+                Assert.Equal(1, card.Opacity);
+            }
+            finally
+            {
+                image.UnregisterPropertyChangedCallback(Image.SourceProperty, token);
+                card.Unloaded -= OnUnloaded;
+            }
+        }, [new() { Action = DragAction.Following, XPercent = .72, WidthPercent = .24 }], detailed, surface);
+
+    [Theory]
     [InlineData("Paper", .03, .63)]
     [InlineData("Fluent11", .78, .23)]
     [InlineData("Fluent10", .52, .46)]
@@ -184,6 +229,50 @@ public sealed class DesktopCatalogDragTests
                 CompositionTarget.Rendering -= Observe;
                 carry.Stop();
             }
+        });
+
+    [Theory]
+    [InlineData("Paper", false)]
+    [InlineData("Fluent11", true)]
+    [InlineData("Fluent10", false)]
+    public Task ReturnedCoverDoesNotFlashBetweenLandingAndHandoff(string style, bool escape)
+        => WithCatalogAsync(style, false, async scene =>
+        {
+            var card = scene.Card;
+            var cover = Assert.IsType<Image>(card.FindName("CoverImage"));
+            await WaitForAsync(() => cover.Source is BitmapSource { PixelWidth: > 0 });
+            var center = cover.TransformToVisual(scene.Page).TransformPoint(new(cover.ActualWidth / 2, cover.ActualHeight / 2));
+            // 夹具封面是纯深蓝。归位后若有浅色底板从两张相同的图之间透出，红通道会短暂抬高。
+            async Task<int> ReadRedAsync()
+            {
+                using var frame = new RenderTargetBitmap();
+                await frame.RenderAsync(scene.Page, 240, 180);
+                var data = (await frame.GetPixelsAsync()).ToArray();
+                var x = (int)(center.X * frame.PixelWidth / scene.Page.ActualWidth);
+                var y = (int)(center.Y * frame.PixelHeight / scene.Page.ActualHeight);
+                return data[(y * frame.PixelWidth + x) * 4 + 2];
+            }
+
+            var original = await ReadRedAsync();
+            Assert.InRange(original, 0, 8);
+            scene.Begin(card, .46, .4, .62, .51);
+            try
+            {
+                await WaitForAsync(() => card.Opacity < .39);
+                if (escape) scene.Mouse.Key(VirtualKey.Escape);
+            }
+            finally { scene.Mouse.Release(); }
+            await WaitForAsync(() => card.Opacity >= .995);
+            var samples = new List<int>();
+            for (var i = 0; i < 20; ++i)
+            {
+                samples.Add(await ReadRedAsync());
+                if (scene.Feedback.Children.Count == 0) break;
+                await Task.Delay(4);
+            }
+            Assert.Empty(scene.Feedback.Children);
+            Assert.True(samples.Max() <= original + 6, $"归位后红通道：{string.Join(", ", samples)}");
+            Assert.Null(await scene.Tracking.GetStatusAsync(card.Anime!.ID));
         });
 
     [Theory]

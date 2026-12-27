@@ -136,6 +136,8 @@ public sealed class PreferenceEditorTests
                 else await ((AnimeDetailPage)page).PendingActivation;
                 root.UpdateLayout();
                 var button = (Button)page.FindName(name);
+                // 延迟创建的面板已测量并不代表按钮已 Loaded。等到可交互再模拟键盘调用。
+                await UnoVisualEvidence.WaitForAsync(() => button.IsLoaded);
                 Assert.True(button.ActualWidth > 0);
                 var center = button.TransformToVisual(root).TransformPoint(new(button.ActualWidth / 2, button.ActualHeight / 2));
                 // Invoke 只发出按钮动作，不依赖仍存在的 PointerReleased 或最新的光标。

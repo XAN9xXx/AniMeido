@@ -23,6 +23,7 @@ internal sealed class CatalogDragPreview
     private readonly CatalogDropPocket[] _pockets;
     private readonly List<(FrameworkElement Element, double Opacity)> _clipped = [];
     private readonly Grid _poster;
+    private readonly Border? _shadow;
     private readonly Border _rim;
     private readonly CompositeTransform _pose = new();
     private readonly Rect _origin;
@@ -80,11 +81,13 @@ internal sealed class CatalogDragPreview
         _pose.CenterX = _grip.X;
         _pose.CenterY = _grip.Y;
         var radius = (CornerRadius)resources["DesktopCoverRadius"];
+        // Uno 会分别混合底色与图像。归位时两张相同的封面之间不能再透出一层占位色。
+        var image = source.DisplayedCover;
         var frame = new Border
         {
             CornerRadius = radius,
-            Background = (Brush)resources["DesktopPlaceholderBrush"],
-            Child = source.DisplayedCover is { } image
+            Background = image == null ? (Brush)resources["DesktopPlaceholderBrush"] : null,
+            Child = image != null
                 ? new Image { Source = image, Stretch = Stretch.UniformToFill }
                 : new TextBlock { Text = source.Anime?.Title, TextWrapping = TextWrapping.Wrap, MaxLines = 3,
                     TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12, Margin = new Thickness(4),
@@ -92,8 +95,15 @@ internal sealed class CatalogDragPreview
         };
         _poster = new Grid { Width = width, Height = height, RenderTransform = _pose };
         if (style != "Fluent10")
-            _poster.Children.Add(new Border { CornerRadius = radius, Background = new SolidColorBrush(Color.FromArgb(48, 0, 0, 0)),
-                RenderTransform = new TranslateTransform { X = 1, Y = 3 } });
+        {
+            _shadow = new Border
+            {
+                CornerRadius = radius,
+                Background = new SolidColorBrush(Color.FromArgb(48, 0, 0, 0)),
+                RenderTransform = new TranslateTransform { X = 1, Y = 3 },
+            };
+            _poster.Children.Add(_shadow);
+        }
         _poster.Children.Add(frame);
         // 描边叠在海报上，不挤占图像尺寸，否则落回时封面上的字会缩一下。
         _rim = new Border
@@ -271,6 +281,7 @@ internal sealed class CatalogDragPreview
         _pose.TranslateX = x - _grip.X;
         _pose.TranslateY = y - _grip.Y;
         _rim.Opacity = opacity;
+        if (_shadow != null) _shadow.Opacity = opacity;
         _poster.Opacity = returning ? 1 - fade : 1 - exit;
         SetLift(opacity);
         if (more && _sample == 0)

@@ -295,6 +295,30 @@ public sealed partial class DesktopFluentPageTransitionTests
     }
 
     [Theory]
+    [InlineData(1000d / 60, .27)]
+    [InlineData(20, .31)]
+    public void FluentBothSidesOfTheHandoffShareTheFrameBudget(double step, double limit)
+    {
+        // 旧字要在新字可读之前退开，但不能靠某一帧突然抹掉半页来做到。
+        var travel = default(FluentTravel);
+        foreach (bool opening in new[] { true, false })
+        {
+            for (int i = 0; i < 24; i++)
+            {
+                var before = travel.Blend;
+                travel = travel.Advance(step, opening);
+                var after = travel.Blend;
+                Assert.InRange(Math.Abs(after.Foreground - before.Foreground), 0, limit);
+                Assert.InRange(Math.Abs(OldInk(after) - OldInk(before)), 0, limit);
+                if (after.Foreground >= .4) Assert.InRange(OldInk(after), 0, .2);
+            }
+            Assert.InRange(opening ? travel.Blend.Foreground : OldInk(travel.Blend), .995, 1);
+        }
+
+        static double OldInk((double Foreground, double Veil) mix) => (1 - mix.Foreground) * (1 - mix.Veil);
+    }
+
+    [Theory]
     [InlineData(DesktopVisualStyle.Fluent10)]
     [InlineData(DesktopVisualStyle.Fluent11)]
     public Task FluentRetiresThePreviousInkBeforeNewTextBecomesLegible(DesktopVisualStyle style)
@@ -475,12 +499,20 @@ public sealed partial class DesktopFluentPageTransitionTests
             scene.ClickSidebar(3);
             await scene.UntilRestAsync();
             var calendar = (CurrentSeasonPage)scene.Frame.Content;
+            await UnoVisualEvidence.WaitForAsync(() => calendar.IsLoaded && calendar.ActualWidth > 0);
             await calendar.PendingActivation;
             scene.Navigation.Navigate(typeof(AnimeDetailPage), 42);
             var detail = (AnimeDetailPage)scene.Frame.Content;
             try
             {
-                Assert.Equal(!reduced, calendar.IsLoaded);
+                Assert.True(calendar.IsLoaded);
+                if (reduced)
+                {
+                    // 只等布局，不等远端详情返回；首次布局之后即可直接操作加载页。
+                    await UnoVisualEvidence.WaitForAsync(() => detail.IsLoaded && detail.ActualWidth > 0);
+                    Assert.False(calendar.IsLoaded);
+                    Assert.True(scene.AtRest);
+                }
                 await UnoVisualEvidence.WaitForAsync(() => !calendar.IsLoaded && scene.AtRest && detail.IsLoaded
                     && ((Grid)detail.FindName("LoadingOverlay")).Visibility == Visibility.Visible);
                 Assert.False(data.Task.IsCompleted);

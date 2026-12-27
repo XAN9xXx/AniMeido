@@ -2,6 +2,7 @@
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace AniMeido.Plugin.Base.ViewModels;
 
@@ -13,8 +14,20 @@ public enum PastSeasonSortKey
     Title,
 }
 
-/// <summary>番剧库网格里的一项：作品与它的追番状态。</summary>
-public sealed record PastSeasonEntry(Anime Anime, AnimeTrackingStatus Status, string? MatchedName = null);
+/// <summary>番剧库和搜索的海报项。只改追番状态时，保留已挂载的封面和拖放动画。</summary>
+public sealed class PastSeasonEntry(Anime anime, AnimeTrackingStatus status, string? matchedName = null)
+    : ObservableObject, IEquatable<PastSeasonEntry>
+{
+    public Anime Anime { get; } = anime;
+    public string? MatchedName { get; init; } = matchedName;
+    public AnimeTrackingStatus Status { get; internal set => SetProperty(ref field, value); } = status;
+
+    // 筛选、排序仍按内容比较；哈希只使用不随标记变化的部分。
+    public bool Equals(PastSeasonEntry? other)
+        => other is not null && Anime == other.Anime && MatchedName == other.MatchedName && Status == other.Status;
+    public override bool Equals(object? obj) => obj is PastSeasonEntry other && Equals(other);
+    public override int GetHashCode() => HashCode.Combine(Anime, MatchedName);
+}
 
 /// <summary>形态筛选标签；<see cref="Format"/> 为空表示“全部”。</summary>
 public sealed record PastSeasonFormatChip(
@@ -39,6 +52,18 @@ public static class PastSeasonBrowse
         AnimeMediaFormat.Ova,
         AnimeMediaFormat.Unknown,
     ];
+
+    // 先通知仍可见的卡片刷新角标。移出筛选范围的作品交给原有的列表同步处理。
+    internal static void UpdateCardStatuses(IEnumerable<PastSeasonEntry> entries,
+        IReadOnlyDictionary<int, AnimeTrackingStatus> statuses, bool hideCompleted = false)
+    {
+        foreach (var entry in entries)
+        {
+            var status = statuses.GetValueOrDefault(entry.Anime.ID);
+            if (status != AnimeTrackingStatus.Blocked && !(hideCompleted && status == AnimeTrackingStatus.Completed))
+                entry.Status = status;
+        }
+    }
 
     /// <summary>形态筛选之前的可见作品：去掉屏蔽、按标题搜索、按需隐藏看过。</summary>
     public static IReadOnlyList<PastSeasonEntry> Visible(

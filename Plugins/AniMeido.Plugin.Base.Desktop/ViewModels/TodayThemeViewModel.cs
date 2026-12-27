@@ -188,7 +188,8 @@ namespace AniMeido.Plugin.Base.ViewModels
         [ObservableProperty]
         private bool _canShowNextBatch;
 
-        public string StatusText => IsLoading
+        // 批次已显示时，后台保存不应把加载提示挤到整排卡片下方。
+        public string StatusText => IsLoading && Items.Count == 0
             ? "正在准备今天的主题…"
             : IsFailed
                 ? _failureMessage

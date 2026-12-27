@@ -30,13 +30,14 @@ public sealed record TodayAnimeEntry(
 
 public sealed record TodayBroadcastDay(string Label, IReadOnlyList<Anime> Items)
 {
+    internal bool Pending { get; init; }
     public bool IsToday { get; init; }
     public string ShortDate { get; init; } = "";
     public bool HasBroadcasts => Items.Count > 0;
     public bool IsEmpty => Items.Count == 0;
     public string DisplayLabel => IsToday ? "今天" : Label;
     public string CountText => IsEmpty ? "" : $"{Items.Count} 部";
-    public string Description => $"{DisplayLabel}，{Items.Count} 部"
+    public string Description => Pending ? $"{DisplayLabel}，{ShortDate}" : $"{DisplayLabel}，{Items.Count} 部"
         + (IsEmpty ? "" : "：" + string.Join("、", Items.Select(item => item.Title)));
     public IReadOnlyList<string> PreviewTitles => Items.Take(2).Select(item => item.Title).ToList();
 }
@@ -110,6 +111,9 @@ public partial class TodayViewModel : ObservableObject
     public bool HasBroadcasts => PersonalBroadcasts.Count > 0;
     public bool HasBroadcastDays => BroadcastDays.Count > 0;
     public bool HasNextBroadcast => NextBroadcastText.Length > 0;
+    // 初始的空集合不是读取结果。两块各自就绪就显示，刷新时保留内容，不等放送日程。
+    public bool PlansReady { get; private set => SetProperty(ref field, value); }
+    public bool BrowseHistoryReady { get; private set => SetProperty(ref field, value); }
     public bool HasNoPlans => Plans.Count == 0;
     public bool ShowWatchSection => IsPlaybackAvailable || RecentActivity.Count > 0;
     public bool HasNoRecentActivity => RecentActivity.Count == 0;
@@ -255,6 +259,9 @@ public partial class TodayViewModel : ObservableObject
             var statusById = trackingRows.ToDictionary(
                 row => row.AnimeId,
                 row => row.Status);
+            // 本地标记已经能确定周历是否占位。慢请求先排真实日期，既不报「0 部」也不挤走计划。
+            if (!scheduleTask.IsCompleted && !HasBroadcastDays && statusById.Values.Any(ShowsInBroadcasts))
+                BroadcastDays = new(BuildBroadcastDays(pending: true));
             var blockedIds = statusById
                 .Where(pair => pair.Value == AnimeTrackingStatus.Blocked)
                 .Select(pair => pair.Key)
@@ -285,6 +292,7 @@ public partial class TodayViewModel : ObservableObject
                 reminderCountByAnime,
                 knownPlanAnime,
                 todayDate));
+            PlansReady = true;
 
             IReadOnlyList<Anime> seasonal;
             try
@@ -390,7 +398,10 @@ public partial class TodayViewModel : ObservableObject
                 .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
 
             if (loadVersion == _loadVersion)
+            {
+                if (BroadcastDays.FirstOrDefault()?.Pending == true) BroadcastDays = [];
                 IsLoading = false;
+            }
         }
     }
 
@@ -545,7 +556,10 @@ public partial class TodayViewModel : ObservableObject
 
         if (IsCurrentLoad(loadVersion, cancellationToken)
             && browseHistoryVersion == _browseHistoryVersion)
+        {
             RecentBrowsed = new(entries);
+            BrowseHistoryReady = true;
+        }
     }
 
     private async Task LoadPlaybackActivityAsync(
@@ -747,14 +761,14 @@ public partial class TodayViewModel : ObservableObject
             UpdatePlanSummary();
     }
 
+    private static bool ShowsInBroadcasts(AnimeTrackingStatus status)
+        => status is AnimeTrackingStatus.Watching or AnimeTrackingStatus.PlanToWatch or AnimeTrackingStatus.Following;
+
     /// <summary>按标记重算今日放送里与你相关的作品和本周放送概况；内容没变时不替换列表。</summary>
     private void ApplyPersonalStatuses(IReadOnlyDictionary<int, AnimeTrackingStatus> statusById)
     {
         var personalIds = statusById
-            .Where(pair => pair.Value is
-                AnimeTrackingStatus.Watching
-                or AnimeTrackingStatus.PlanToWatch
-                or AnimeTrackingStatus.Following)
+            .Where(pair => ShowsInBroadcasts(pair.Value))
             .Select(pair => pair.Key)
             .ToHashSet();
         var weekdayText = DateTime.Today.ToString(
@@ -778,24 +792,30 @@ public partial class TodayViewModel : ObservableObject
     internal static bool HasAiredBy(Anime anime, DateOnly date)
         => anime.AirDate is not { } airDate || airDate <= date;
 
-    private void UpdateBroadcastSummary()
+    private List<TodayBroadcastDay> BuildBroadcastDays(bool pending)
     {
         var todayDateTime = DateTime.Today;
         var today = AnimeListPresentation.ToBangumiWeekday(todayDateTime.DayOfWeek);
-        var days = Enumerable.Range(0, 7).Select(offset =>
+        return Enumerable.Range(0, 7).Select(offset =>
         {
             var weekday = (today - 1 + offset) % 7 + 1;
             var date = todayDateTime.AddDays(offset);
             var label = date.ToString("ddd", System.Globalization.CultureInfo.GetCultureInfo("zh-CN"));
             return new TodayBroadcastDay(label,
-                _seasonal.Where(anime => anime.Weekday == weekday
+                pending ? [] : _seasonal.Where(anime => anime.Weekday == weekday
                     && _personalIds.Contains(anime.ID)
                     && HasAiredBy(anime, DateOnly.FromDateTime(date))).ToList())
             {
+                Pending = pending,
                 IsToday = offset == 0,
                 ShortDate = date.ToString("M'/'d", System.Globalization.CultureInfo.InvariantCulture),
             };
         }).ToList();
+    }
+
+    private void UpdateBroadcastSummary()
+    {
+        var days = BuildBroadcastDays(pending: false);
         BroadcastDays = _scheduleFailed || _personalIds.Count == 0 ? [] : new(days);
         BroadcastMessage = _scheduleFailed ? "放送日程加载失败，请刷新重试。"
             : _personalIds.Count == 0 ? "还没有追番、补番或关注的作品。"

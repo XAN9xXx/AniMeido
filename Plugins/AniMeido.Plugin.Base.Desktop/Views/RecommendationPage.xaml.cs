@@ -43,7 +43,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         _logger = logger;
         ViewModel = new(recommendations, browse, logger);
         InitializeComponent();
-        LoadSurface = new(SectionBody);
+        LoadSurface = new(SectionBody, LoadingOverlay, LoadingRing);
         CandidateScroll.AddHandler(PointerPressedEvent, new PointerEventHandler(OnCandidateInput), true);
         CandidateScroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnCandidateInput), true);
         CandidateScroll.AddHandler(KeyDownEvent, new KeyEventHandler(OnCandidateInput), true);
@@ -94,8 +94,9 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
             UpdatePreview();
             UpdateMoreFooter();
             UpdateOnboardingControls();
-            UpdateStatus();
-            RestoreScroll();
+            UpdateStatus(initial: true);
+            if (_restorePending) RestoreScroll();
+            else PendingPrefetch = PrefetchAsync();
             LoadSurface.PresentAfterLayout();
             PendingTags = LoadTagsAsync(token);
             await PendingTags;
@@ -116,9 +117,20 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     {
         switch (args.PropertyName)
         {
-            case nameof(RecommendationViewModel.IsBusy):
             case nameof(RecommendationViewModel.IsRefreshing):
-                RecommendationBusyRing.IsActive = ViewModel.IsBusy || ViewModel.IsRefreshing;
+                UpdateLoading();
+                // 初次生成前本地资料已读完。用稳定的标签栏和加载提示交接；
+                // 有旧推荐时先恢复原位置，不让后台刷新拦住浏览。
+                if (ViewModel.IsBusy && ViewModel.IsRefreshing)
+                {
+                    if (ViewModel.HasItems) RestoreScroll();
+                    LoadSurface.PresentAfterLayout();
+                }
+                break;
+            case nameof(RecommendationViewModel.IsBusy):
+            // 候选先于画像发布。等“选择偏好标签”是否占位确定后，再露出首批作品。
+            case nameof(RecommendationViewModel.IsColdStart):
+                UpdateLoading();
                 break;
             case nameof(RecommendationViewModel.SelectedItem):
                 if (PreviewCover.Source != null && ViewModel.SelectedItem is { } next && ImageCacheHelper.HasLocalCache(next.Anime.ID))
@@ -138,9 +150,18 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
             case nameof(RecommendationViewModel.Message):
             case nameof(RecommendationViewModel.HasError):
             case nameof(RecommendationViewModel.RefreshNotice):
-                if (_feedbackDepth == 0) UpdateStatus();
+                if (_feedbackDepth == 0 && !ViewModel.IsBusy) UpdateStatus();
                 break;
         }
+    }
+
+    private void UpdateLoading()
+    {
+        // 已经有缓存结果时保持可读，只在页头提示后台刷新。
+        bool waiting = ViewModel.IsBusy && !ViewModel.HasItems && RecommendationsPanel.Visibility == Visibility.Visible;
+        LoadSurface.SetPlaceholder(waiting);
+        RecommendationBusyRing.IsActive = !waiting && (ViewModel.IsBusy || ViewModel.IsRefreshing);
+        if (waiting) EmptyRecommendations.Visibility = Visibility.Collapsed;
     }
 
     private void UpdatePreview()
@@ -149,7 +170,8 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         PreviewDetails.Visibility = SelectedPreviewContent.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
         NoSelectionText.Visibility = item is null ? Visibility.Visible : Visibility.Collapsed;
         PreviewPanel.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
-        EmptyRecommendations.Visibility = ViewModel.HasItems || ViewModel.HasMoreRecommendations ? Visibility.Collapsed : Visibility.Visible;
+        EmptyRecommendations.Visibility = ViewModel.IsBusy || ViewModel.HasItems || ViewModel.HasMoreRecommendations
+            ? Visibility.Collapsed : Visibility.Visible;
         if (item is not null && IsLoaded) ManagedImageLoader.ConfigureCover(PreviewCover, item.Anime.ID, item.Anime.CoverURL, 210);
         else ManagedImageLoader.Cancel(PreviewCover);
         foreach (var candidate in _candidates) UpdateCandidate(candidate);
@@ -215,12 +237,17 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         SaveScroll();
         ViewModel.BrowseState.Section = section;
         RecommendationsPanel.Visibility = section == "recommendations" ? Visibility.Visible : Visibility.Collapsed;
-        ProfilePanel.Visibility = section == "profile" ? Visibility.Visible : Visibility.Collapsed;
-        HiddenPanel.Visibility = section == "hidden" ? Visibility.Visible : Visibility.Collapsed;
+        if (section == "profile") _ = FindName(nameof(ProfilePanel));
+        if (section == "hidden") _ = FindName(nameof(HiddenPanel));
+        if (ProfilePanel is not null)
+            ProfilePanel.Visibility = section == "profile" ? Visibility.Visible : Visibility.Collapsed;
+        if (HiddenPanel is not null)
+            HiddenPanel.Visibility = section == "hidden" ? Visibility.Visible : Visibility.Collapsed;
         RecommendationsSectionButton.IsChecked = section == "recommendations";
         ProfileSectionButton.IsChecked = section == "profile";
         HiddenSectionButton.IsChecked = section == "hidden";
         if (section == previous) return;
+        UpdateLoading();
         if (section == "recommendations") { _restorePending = true; RestoreScroll(); }
         _sectionMotion.Play(SectionBody, section == "recommendations" || previous == "hidden");
     }
@@ -232,7 +259,8 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     }
     private void RestoreScroll()
     {
-        if (_visit is not { } visit || !_restorePending || ViewModel.IsBusy || RecommendationsPanel.Visibility != Visibility.Visible) return;
+        if (_visit is not { } visit || !_restorePending || RecommendationsPanel.Visibility != Visibility.Visible
+            || ViewModel.IsBusy && !(ViewModel.IsRefreshing && ViewModel.HasItems)) return;
         StopCandidateMotion();
         _restoring = true;
         DispatcherQueue.TryEnqueue(() =>
@@ -463,10 +491,13 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
                 UpdateStatus(transient, showManualRefresh);
         }
     }
-    private void UpdateStatus(bool transient = false, Action<string>? showManualRefresh = null)
+    private void UpdateStatus(bool transient = false, Action<string>? showManualRefresh = null, bool initial = false)
     {
         var message = string.Join(" ", new[] { ViewModel.Message, ViewModel.RefreshNotice }.Where(value => !string.IsNullOrWhiteSpace(value)));
         var error = ViewModel.HasError || !string.IsNullOrWhiteSpace(ViewModel.RefreshNotice);
+        // 首次自动更新的说明放在已有的标题行。错误和用户主动操作仍使用原来的反馈。
+        InitialNotice.Text = initial && !error ? message : string.Empty;
+        if (initial && !error) { StatusInfoBar.IsOpen = false; return; }
         if (!error && message.Length > 0 && showManualRefresh is not null)
         { showManualRefresh(message); StatusInfoBar.IsOpen = false; return; }
         if (transient && message.Length > 0 && DesktopFeedback.TryShow(message, error))

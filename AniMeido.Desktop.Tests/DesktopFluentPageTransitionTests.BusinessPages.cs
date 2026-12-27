@@ -1,5 +1,6 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.Contracts.Desktop;
+using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -11,6 +12,40 @@ namespace AniMeido.Desktop.Tests;
 
 public sealed partial class DesktopFluentPageTransitionTests
 {
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    [InlineData(DesktopVisualStyle.Paper)]
+    public async Task LateBroadcastDoesNotReplayTheAlreadyVisibleTodaySections(DesktopVisualStyle style)
+    {
+        var reply = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await InShellAsync(style, true, async scene =>
+        {
+            scene.Navigation.NavigateTopLevel(typeof(TodayPage));
+            var page = Assert.IsType<TodayPage>(scene.Frame.Content);
+            var body = (Grid)page.FindName("ActivityGrid");
+            try
+            {
+                await scene.UntilRestAsync();
+                await UnoVisualEvidence.WaitForAsync(() => page.ViewModel.PlansReady && body.ActualHeight > 0);
+                Assert.False(page.PendingActivation.IsCompleted);
+                Assert.True(IsAtRest(body));
+                bool replayed = false;
+                var token = body.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (_, _) => replayed |= body.Opacity < 1);
+                try
+                {
+                    reply.SetResult([Item(1)]);
+                    await page.PendingActivation;
+                    await UnoVisualEvidence.WaitForAsync(() => page.LoadSurface.ReadyTarget != null);
+                    Assert.False(replayed);
+                    Assert.True(IsAtRest(body));
+                }
+                finally { body.UnregisterPropertyChangedCallback(UIElement.OpacityProperty, token); }
+            }
+            finally { reply.TrySetResult([]); await page.PendingActivation; await page.ViewModel.Theme.PendingLoad; }
+        }, new Source { Schedule = (_, _) => reply.Task });
+    }
+
     [Theory]
     [InlineData(DesktopVisualStyle.Fluent10)]
     [InlineData(DesktopVisualStyle.Fluent11)]
@@ -105,7 +140,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         }, new Source());
 
     [Fact]
-    public Task BusinessLayerCanBeCancelledBeforeLayoutAndIsNotUsedWithReducedMotion()
+    public Task BusinessLayerCanBeCancelledBeforeLayoutAndReleasesAnUnarrangedPageWhenMotionIsTurnedOff()
         => InShellAsync(DesktopVisualStyle.Fluent11, true, async scene =>
         {
             scene.ClickSidebar(3);
@@ -133,6 +168,97 @@ public sealed partial class DesktopFluentPageTransitionTests
             await calendar.PendingActivation;
         }, CatalogSource());
 
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    [InlineData(DesktopVisualStyle.Paper)]
+    public Task ReducedBusinessSwitchReplacesTheOldPixelsAtLayoutWithoutPlayingAnEntrance(DesktopVisualStyle style)
+        => InShellAsync(style, false, async scene =>
+        {
+            await OpenCatalogAsync(scene);
+            var original = scene.Frame;
+            var catalog = Assert.IsType<PastSeasonPage>(original.Content);
+            scene.Navigation.NavigateTopLevel(typeof(ArchivePage));
+            var next = scene.Frame;
+            var archive = Assert.IsType<ArchivePage>(next.Content);
+            Assert.Same(catalog, original.Content);
+            Assert.True(catalog.IsLoaded && original.IsEnabled);
+            Assert.False(original.IsHitTestVisible || next.IsHitTestVisible);
+            Assert.Equal(1, original.Opacity);
+            Assert.Equal(0, next.Opacity);
+            bool partial = false;
+            void Sample(object? sender, object args) => partial |= next.Opacity is > 0 and < 1
+                || next.RenderTransform != null || next.Clip != null
+                || original.Content == null && (next.Opacity != 1 || archive.ActualWidth <= 0 || !archive.IsLoaded);
+            CompositionTarget.Rendering += Sample;
+            try
+            {
+                await scene.UntilRestAsync();
+                Assert.True(archive.IsLoaded && archive.ActualWidth > 0);
+                Assert.Null(original.Content);
+                Assert.False(catalog.IsLoaded);
+                Assert.False(scene.Navigation.CanGoBack);
+                await archive.PendingActivation;
+                await archive.PendingRead;
+                Assert.False(partial);
+                Assert.Null(next.RenderTransform);
+                Assert.Null(next.Clip);
+                Assert.True(scene.AtRest);
+            }
+            finally { CompositionTarget.Rendering -= Sample; }
+        }, CatalogSource());
+
+    [Fact]
+    public Task ReducedBusinessSwitchCanReturnBeforeLayoutOrRedirectToAThirdPage()
+        => InShellAsync(DesktopVisualStyle.Fluent11, false, async scene =>
+        {
+            await OpenCatalogAsync(scene);
+            var original = scene.Frame;
+            var catalog = (PastSeasonPage)original.Content;
+            scene.Navigation.Navigate(typeof(AnimeDetailPage), 42);
+            var pending = scene.Frame;
+            Assert.NotSame(original, pending);
+            scene.Navigation.GoBack();
+            Assert.Same(original, scene.Frame);
+            Assert.Same(catalog, original.Content);
+            Assert.Null(pending.Content);
+            Assert.True(scene.AtRest);
+            scene.Navigation.NavigateTopLevel(typeof(CurrentSeasonPage));
+            scene.Navigation.NavigateTopLevel(typeof(ArchivePage));
+            Assert.Same(catalog, original.Content);
+            Assert.False(original.IsHitTestVisible);
+            var archive = Assert.IsType<ArchivePage>(scene.Frame.Content);
+            await scene.UntilRestAsync();
+            Assert.Null(original.Content);
+            Assert.False(scene.Navigation.CanGoBack);
+            Assert.True(archive.IsLoaded);
+            await archive.PendingActivation;
+            await archive.PendingRead;
+        }, CatalogSource());
+
+    [Fact]
+    public Task ReducedBusinessSwitchReleasesTheOldPageEvenIfTheDestinationCannotArrange()
+        => InShellAsync(DesktopVisualStyle.Paper, false, async scene =>
+        {
+            await OpenCatalogAsync(scene);
+            var original = scene.Frame;
+            scene.Navigation.NavigateTopLevel(typeof(ArchivePage));
+            var next = scene.Frame;
+            var archive = Assert.IsType<ArchivePage>(next.Content);
+            // 模拟窗口最小化，目标页收不到有效布局。
+            archive.Visibility = Visibility.Collapsed;
+            Assert.NotNull(original.Content);
+            await UnoVisualEvidence.WaitForAsync(() => original.Content == null);
+            Assert.Equal(0, archive.ActualWidth);
+            Assert.True(scene.AtRest);
+            archive.Visibility = Visibility.Visible;
+            await UnoVisualEvidence.WaitForAsync(() => archive.IsLoaded && archive.ActualWidth > 0);
+            await archive.PendingActivation;
+            await archive.PendingRead;
+            Assert.Null(next.RenderTransform);
+            Assert.True(scene.AtRest);
+        }, CatalogSource());
+
     [Fact]
     public Task RapidBusinessDrillDoesNotExtendTheLifetimeOfAnUnlistedSidebarUnderlay()
         => InShellAsync(DesktopVisualStyle.Fluent11, true, async scene =>
@@ -149,19 +275,23 @@ public sealed partial class DesktopFluentPageTransitionTests
             await scene.UntilRestAsync();
         }, CatalogSource());
 
-    [Fact]
-    public Task UnlistedDrillInPagesStillUnmountImmediatelyOnFluent()
-        => InShellAsync(DesktopVisualStyle.Fluent11, true, async scene =>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task UnlistedDrillInPagesStillUnmountImmediatelyOnFluent(bool motion)
+        => InShellAsync(DesktopVisualStyle.Fluent11, motion, async scene =>
         {
             scene.ClickSidebar(3);
             await scene.UntilRestAsync();
             var frame = scene.Frame;
             var calendar = Assert.IsType<CurrentSeasonPage>(frame.Content);
+            await UnoVisualEvidence.WaitForAsync(() => calendar.IsLoaded && calendar.ActualWidth > 0);
             scene.Navigation.Navigate(typeof(VisitPage), 12);
             var other = Assert.IsType<VisitPage>(scene.Frame.Content);
             Assert.Same(frame, scene.Frame);
             Assert.False(calendar.IsLoaded);
             await scene.UntilRestAsync();
+            await UnoVisualEvidence.WaitForAsync(() => other.IsLoaded && other.ActualWidth > 0);
             scene.Navigation.GoBack();
             Assert.Same(frame, scene.Frame);
             Assert.Same(calendar, frame.Content);

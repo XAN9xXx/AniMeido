@@ -34,26 +34,22 @@ internal readonly record struct FluentTravel
     // 海报比正文多走几百像素，把平方曲线中段的一部分路程摊给后半程，折返仍沿用同一条曲线。
     public double PosterProgress => Movement * Movement * (1 - Movement * (1 - Movement));
     public double Opacity => Fade.Value;
-    public (double Foreground, double Veil) Blend
+    public (double Foreground, double Veil) Blend => Mix(Movement, Opacity);
+
+    internal static (double Foreground, double Veil) Mix(double position, double fade)
     {
-        get
-        {
-            // 两层同时改变透明度，直接用快轴会在第一帧抹去约七成旧图。随位移起步，再让两层交接。
-            var incoming = Movement >= .998 ? 1 : Movement * Opacity;
-            return Mix(incoming);
-        }
+        // 旧页实际剩下 (1 - 前景) × (1 - 底纸)。底纸略微领先位移即可，
+        // 不再对前景做三次放大。快轴只带动一小部分新字，折返也不会骤然抹掉整页。
+        var foreground = position * (.8 * position + .2 * fade);
+        var veil = position + .35 * position * (1 - position);
+        return (foreground, veil);
     }
 
-    internal static (double Foreground, double Veil) Mix(double incoming)
-    {
-        var old = 1 - incoming;
-        return (incoming, 1 - old * old * old);
-    }
-
-    public FluentTravel Advance(double ms, bool opening)
+    public FluentTravel Advance(double ms, bool opening, bool carryingPoster = false)
     {
         var target = opening ? 1 : 0;
-        return new() { Move = Move.Advance(ms, target, .030), Fade = Fade.Advance(ms, target, .050) };
+        // 跨栏飞行的封面有自己的行程曲线，保留原来的落点时刻。
+        return new() { Move = Move.Advance(ms, target, carryingPoster ? .030 : .024), Fade = Fade.Advance(ms, target, .050) };
     }
 }
 
@@ -71,6 +67,8 @@ public sealed partial class MainWindow
     private DesktopPosterTravel? _poster;
     private bool _alreadyVisible;
     private Frame? _sidebarLayer;
+    private DesktopStillFrame? _interruptedPage;
+    private double _returnCoverage;
     private long _sidebarStart;
     private long _sidebarSample;
     private PaperTravel _paperTravel;
@@ -80,6 +78,9 @@ public sealed partial class MainWindow
     private bool _opacityOnly;
     private readonly WeakReference<Page?> _lastTopLevel = new(null);
     private bool _sidebarFromTopLevel;
+
+    private static bool PageMotionEnabled
+        => Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) && enabled is true;
 
     // 只在这些内置业务页之间延后卸载，不改变设置页和外部插件的生命周期。
     private static bool IsBusinessPage(object? page) => page is TodayPage or CurrentSeasonPage or PastSeasonPage
@@ -131,6 +132,8 @@ public sealed partial class MainWindow
         {
             // 逻辑目标立即切换，实际上下层不交换。收回期间不能点穿尚未移开的上层。
             CancelSignals();
+            if (_interruptedPage != null && active == layer)
+                _returnCoverage = _fluentTransform == null ? _paperTravel.Coverage : _fluentTravel.Movement;
             _outgoing = active;
             active.IsHitTestVisible = false;
             other.IsHitTestVisible = other == layer && CanHitForeground(layer);
@@ -145,19 +148,24 @@ public sealed partial class MainWindow
             var coversMost = _fluentTransform != null ? sheet.Opacity >= .5 : sheet.Clip.Rect.Width >= sheet.ActualWidth / 2;
             stillCovered = sheet == active ? !coversMost : coversMost;
         }
-        CancelSignals();
-        StopAnimation();
-        _outgoing = null;
         // 快速连跳时，仍占据画面的可能是两跳前的页面；它也要在业务页范围内。
         var source = stillCovered && !ReferenceEquals(other.Content, page) ? other : active;
+        var businessHandoff = businessPair && (source == active || IsBusinessPage(source.Content));
+        var animate = PageMotionEnabled;
         bool retain = active.Content is Page && active.IsLoaded
-            && (_theme.CurrentAppearance.VisualStyle == DesktopVisualStyle.Paper
-                || kind == DesktopNavigationKind.TopLevel
-                || businessPair && (source == active || IsBusinessPage(source.Content)))
-            && Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) && enabled is true;
+            && (animate
+                ? _theme.CurrentAppearance.VisualStyle == DesktopVisualStyle.Paper || kind == DesktopNavigationKind.TopLevel || businessHandoff
+                : businessHandoff && source.Content is Page { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 });
         // 快速返回尚在下层的实例时，直接恢复它，不卸载、重挂。
         _alreadyVisible = ReferenceEquals(other.Content, page) && stillCovered;
         if (_alreadyVisible) retain = false;
+        // 第三页打断展开时，下一帧仍应是眼前两页的合成画面。只接住像素，
+        // 不增加 Frame，也不改变由哪一页承接返回、输入或卸载。
+        var still = retain && kind == DesktopNavigationKind.TopLevel && _layerKind == DesktopNavigationKind.TopLevel
+            && (_sidebarLayer != null || _interruptedPage != null) ? DesktopStillFrame.Capture(PageHost) : null;
+        CancelSignals();
+        StopAnimation();
+        _outgoing = null;
         var sourceIsTopLevel = source == active
             ? _lastTopLevel.TryGetTarget(out var top) && ReferenceEquals(source.Content, top)
             : _sidebarFromTopLevel;
@@ -165,7 +173,7 @@ public sealed partial class MainWindow
         var next = retain ? (ReferenceEquals(source, active) ? other : active)
             : ReferenceEquals(other.Content, page) ? other : active;
         var lower = ReferenceEquals(next, active) ? other : active;
-        if (retain && kind == DesktopNavigationKind.Back && page is PastSeasonPage catalog && lower.Content is AnimeDetailPage)
+        if (retain && animate && kind == DesktopNavigationKind.Back && page is PastSeasonPage catalog && lower.Content is AnimeDetailPage)
             catalog.DeferPaperReturn(true);
         if (!ReferenceEquals(next.Content, page)) next.Content = page;
         next.Visibility = Visibility.Visible;
@@ -181,6 +189,16 @@ public sealed partial class MainWindow
             lower.IsHitTestVisible = false;
             lower.IsEnabled = true;
             _outgoing = lower;
+            if (still != null)
+            {
+                _interruptedPage = still;
+                // 与旧页同为第 0 层，放在它上面、底纸和新页下面。只排这张图，
+                // 不等新页首轮布局，也不迫使整个页面做一次同步布局。
+                PageHost.Children.Add(still);
+                var size = PageHost.RenderSize;
+                still.Measure(size);
+                still.Arrange(new Rect(default, size));
+            }
         }
         else Empty(lower);
         return next;
@@ -205,17 +223,18 @@ public sealed partial class MainWindow
         if (_alreadyVisible || _sidebarLayer != null) return;
         if (_outgoing is not null && CurrentFrame.Content is Page incoming)
         {
-            if (incoming is AnimeDetailPage && _navigation.LastNavigationKind == DesktopNavigationKind.Forward)
+            var animate = PageMotionEnabled;
+            if (animate && incoming is AnimeDetailPage && _navigation.LastNavigationKind == DesktopNavigationKind.Forward)
                 _posterContact = DesktopInvocation.TakeContact(PageHost);
             _arranging = incoming;
             incoming.LayoutUpdated += OnIncomingLayout;
-            if (incoming is IDesktopLoadingPage loading)
+            if (animate && incoming is IDesktopLoadingPage loading)
             {
                 _waitingSurface = loading.LoadSurface;
                 _waitingSurface.Ready += OnPageContentReady;
             }
             // 冷启动首轮模板可能比网络请求还慢。先给布局兜底，排过版后再计正文等待时间。
-            SetDeadline(_waitingSurface != null ? 550 : 180, () => EnterRetainedPage(timedOut: true));
+            SetDeadline(!animate || _waitingSurface != null ? 550 : 180, () => EnterRetainedPage(timedOut: true));
             return;
         }
         if (!_navigation.IsFirstNavigationCompleted || !CurrentFrame.IsLoaded
@@ -238,6 +257,14 @@ public sealed partial class MainWindow
     {
         if (_arranging is not { } page || !ReferenceEquals(page, CurrentFrame.Content)) return;
         if (!timedOut && (!page.IsLoaded || page.ActualWidth <= 0 || page.ActualHeight <= 0)) return;
+        // 减弱动态时只交接已排版的画面。不等数据、不播放入场，也不多留一帧旧页。
+        if (!PageMotionEnabled)
+        {
+            CancelSignals();
+            CurrentFrame.Opacity = 1;
+            FinishRetainedPage();
+            return;
+        }
         var paper = _theme.CurrentAppearance.VisualStyle == DesktopVisualStyle.Paper;
         var card = page as AnimeDetailPage;
         var expanding = paper && card?.IsPaperCardOpening == true && _outgoing?.Content is PastSeasonPage;
@@ -321,7 +348,7 @@ public sealed partial class MainWindow
         }
         else if (!_opacityOnly) PositionPage(transform, _layerKind, 1 - progress);
         // 先用同色底纸收淡旧文字，再让新一页接手。保留下层的真实背景、透明度及控件状态。
-        (frame.Opacity, PageVeil.Opacity) = paper ? FluentTravel.Mix(progress) : _fluentTravel.Blend;
+        (frame.Opacity, PageVeil.Opacity) = paper ? FluentTravel.Mix(progress, progress) : _fluentTravel.Blend;
         if (!paper && frame == CurrentFrame) frame.IsHitTestVisible = CanHitForeground(frame);
     }
 
@@ -346,7 +373,7 @@ public sealed partial class MainWindow
         _sidebarSample = now;
         // 模板或首批封面占住 UI 线程时，不把几帧的路程一次性补完。
         // 只在被限步时延后兜底；没有帧回调的最小化窗口仍能按时释放旧页。
-        var maxStep = _fluentTransform == null ? 32 : 20;
+        const int maxStep = 20;
         if (elapsed > maxStep)
         {
             elapsed = maxStep;
@@ -355,15 +382,17 @@ public sealed partial class MainWindow
         }
         if (_theme.CurrentAppearance.VisualStyle != DesktopVisualStyle.Paper)
         {
-            _fluentTravel = _fluentTravel.Advance(elapsed, opening);
-            // 收回到不足半个透明度色阶就可以交还操作，不必等看不见的位移走完。
-            if (opening ? _fluentTravel.Movement >= .998 : _fluentTravel.Opacity <= .0019)
+            _fluentTravel = _fluentTravel.Advance(elapsed, opening, carryingPoster: _poster != null);
+            FadeInterruptedPage(_fluentTravel.Movement);
+            // 折返也要等底纸退净，不能在快轴到零时直接撤掉仍盖着旧页的底纸。
+            if (opening ? _fluentTravel.Movement >= .998 : _fluentTravel.Movement <= .002)
                 FinishSidebar();
             else ApplyRetainedFrame(frame, _fluentTransform!);
             return;
         }
         _paperTravel = _paperTravel.Advance(elapsed, opening);
         var width = _paperTravel.Coverage;
+        FadeInterruptedPage(width);
         if (opening ? width >= 1 : width <= 0) { FinishSidebar(); return; }
         if (_fluentTransform is { } slide)
         {
@@ -373,8 +402,15 @@ public sealed partial class MainWindow
         var edge = frame.ActualWidth * width;
         frame.Clip.Rect = new Rect(0, 0, edge, frame.ActualHeight);
         PaperEdgeOffset.X = edge;
-        var fade = Math.Min(1, Math.Min(edge, frame.ActualWidth - edge) / PaperEdge.Width);
-        PaperEdge.Opacity = (RootGrid.ActualTheme == ElementTheme.Dark ? .50 : .15) * fade;
+        // 纸边刚掀起和即将放平时都贴近底纸，阴影随行程连续起落。
+        PaperEdge.Opacity = (RootGrid.ActualTheme == ElementTheme.Dark ? .42 : .13) * 4 * width * (1 - width);
+    }
+
+    private void FadeInterruptedPage(double coverage)
+    {
+        // 第三页也被收回时，按原路露出真正保留的底页，避免在终点又切一次画面。
+        if (_interruptedPage != null && _returnCoverage > 0)
+            _interruptedPage.SetOpacity(Math.Clamp(coverage / _returnCoverage, 0, 1));
     }
 
     private void FinishSidebar()
@@ -416,7 +452,9 @@ public sealed partial class MainWindow
             || CurrentFrame.Content is not IDesktopLoadingPage page || !ReferenceEquals(surface, page.LoadSurface)) return;
         if (_arranging is not null) { EnterRetainedPage(timedOut: false); return; }
         StopWaiting();
-        if (_outgoing is not null) return; // 新正文已包含在加载页的淡入中。
+        // 这些页分区发布内容，或在正文内部自行撤下加载层。首屏已经可见时，
+        // 迟到的结果不能把已可读、可点的整块区域重新变透明再入场。
+        if (_outgoing is not null || page is TodayPage or ManagementPage or ArchivePage or RecommendationPage) return;
         PlayPageMotion(target);
     }
 
@@ -426,7 +464,10 @@ public sealed partial class MainWindow
         var kind = _navigation.LastNavigationKind;
         var transform = new CompositeTransform();
         var paper = style == DesktopVisualStyle.Paper;
-        if (!paperHandoff && (!paper || kind != DesktopNavigationKind.TopLevel)) PositionPage(transform, kind, 1);
+        // 页框已经到位时，列表贴着占位淡入。详情只保留轻微的方向感，不再走一遍整页行程。
+        var bodyOnly = !ReferenceEquals(target, CurrentFrame);
+        if (!paperHandoff && (kind != DesktopNavigationKind.TopLevel || !paper && !bodyOnly))
+            PositionPage(transform, kind, bodyOnly ? .25 : 1);
 
         // Uno 在下一个时钟周期才应用第一个关键帧，先设好起点以免新页先闪现在终点。
         _movingContent = target;
@@ -434,7 +475,7 @@ public sealed partial class MainWindow
         target.RenderTransform = transform;
         target.Opacity = 0;
         var slide = new Storyboard();
-        var duration = paperHandoff ? 90 : paper ? 320 : kind == DesktopNavigationKind.TopLevel ? 280 : 260;
+        var duration = paperHandoff ? 90 : bodyOnly ? 180 : paper ? 320 : kind == DesktopNavigationKind.TopLevel ? 280 : 260;
         var end = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(duration));
         Track(transform, nameof(CompositeTransform.TranslateX), transform.TranslateX, 0);
         Track(transform, nameof(CompositeTransform.TranslateY), transform.TranslateY, 0);
@@ -464,8 +505,11 @@ public sealed partial class MainWindow
             track.KeyFrames.Add(new SplineDoubleKeyFrame
             {
                 KeyTime = end, Value = to,
-                KeySpline = new KeySpline { ControlPoint1 = paper ? new Point(.25, .06) : new Point(.12, .68),
-                    ControlPoint2 = paper ? new Point(.15, 1) : new Point(.18, 1) },
+                KeySpline = new KeySpline
+                {
+                    ControlPoint1 = bodyOnly ? new Point(.18, .32) : paper ? new Point(.25, .06) : new Point(.28, .04),
+                    ControlPoint2 = paper ? new Point(.15, 1) : new Point(.22, 1),
+                },
             });
             Storyboard.SetTarget(track, target);
             Storyboard.SetTargetProperty(track, property);
@@ -501,6 +545,13 @@ public sealed partial class MainWindow
 
     private void StopAnimation()
     {
+        if (_interruptedPage != null)
+        {
+            PageHost.Children.Remove(_interruptedPage);
+            _interruptedPage.Release();
+            _interruptedPage = null;
+            _returnCoverage = 0;
+        }
         if (_sidebarLayer is { } frame)
         {
             CompositionTarget.Rendering -= OnSidebarRendering;

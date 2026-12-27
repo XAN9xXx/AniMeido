@@ -1,4 +1,4 @@
-using AniMeido.App.Services;
+﻿using AniMeido.App.Services;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;

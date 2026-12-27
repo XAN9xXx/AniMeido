@@ -12,7 +12,7 @@ using Microsoft.UI.Xaml.Data;
 
 namespace AniMeido.Plugin.Base.Views;
 
-public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManualRefresh
+public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManualRefresh, Controls.IDesktopLoadingPage
 {
     private readonly ArchiveService _archive;
     private readonly ArchiveReviewExporter _reviewExporter;
@@ -44,6 +44,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     private readonly Controls.DesktopSectionMotion _screenshotPagingMotion = new();
     private int _desktopScreenshotPage;
     private int _desktopScreenshotPageCount = 1;
+    public Controls.DesktopPageLoadSurface LoadSurface { get; }
     internal Task PendingActivation { get; private set; } = Task.CompletedTask;
     internal Task PendingOperation => _operations.Pending;
     internal Func<CancellationToken, Task<ScreenshotSettings>> ReadScreenshotSettingsAsync { get; set; }
@@ -74,8 +75,9 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         _details.SelectionChanged += OnArchiveDetailsSelectionChanged;
         _details.TimelinePublished += ApplyTimelineFilter;
         _details.DetailsPublished += OnArchiveDetailsPublished;
-        _details.LoadFailed += ReportReadFailure;
+        _details.LoadFailed += OnArchiveDetailsFailed;
         InitializeComponent();
+        LoadSurface = new(SectionBody, LoadingOverlay, LoadingRing);
         _screenshotGroups = (CollectionViewSource)Resources["ScreenshotGroupsSource"];
         StatusFilter.SelectedIndex = ArchiveTimelineFilter.SelectedIndex = 0;
         ReviewYear.Value = DateTime.Today.Year;
@@ -101,6 +103,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         Leave();
         var lifetime = _pageLifetime = new();
         var version = ++_navigationVersion;
+        LoadSurface.SetPlaceholder(LoadSurface.ReadyTarget is null);
         _idRemap.Changed += OnPendingRecordsChanged;
         await _operations.DrainAsync();
         if (!IsNavigationCurrent(version, lifetime)) return;
@@ -124,6 +127,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     private void Leave()
     {
         ++_navigationVersion;
+        LoadSurface.Unload();
         _animateWhenReady = false;
         EndPanelPreparation(show: false);
         SectionBody.IsHitTestVisible = true;
@@ -188,6 +192,8 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         // 缓存命中没有发布事件，直接在完成时同步预排和交接。
         if (_displayedPanel != panel) PresentPanel(error is null ? panel : null);
         if (error is not null) ReportReadFailure(error);
+        LoadSurface.SetPlaceholder(false);
+        LoadSurface.PresentAfterLayout();
     }
 
     private void OnPanelPublished(ArchivePanelKind panel)
@@ -210,7 +216,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     {
         if (_pageLifetime is null || ArchiveList is null) return;
         var previous = ArchiveList.SelectedItem as ArchiveListItem;
-        var selectedId = previous?.Archive.AnimeId ?? _details.SelectedArchive?.Archive.AnimeId;
+        var selectedId = _requestedAnimeId ?? previous?.Archive.AnimeId ?? _details.SelectedArchive?.Archive.AnimeId;
         AniMeido.Contracts.Models.AnimeTrackingStatus? status = StatusFilter.SelectedIndex switch
         {
             1 => AniMeido.Contracts.Models.AnimeTrackingStatus.Watching,

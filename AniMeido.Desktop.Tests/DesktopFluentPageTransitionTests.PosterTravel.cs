@@ -48,6 +48,10 @@ public sealed partial class DesktopFluentPageTransitionTests
             var center = new Point(card.ActualWidth / 2, card.ActualHeight / 2);
             Assert.Equal(card.TransformToVisual(root.XamlRoot!.Content).TransformPoint(center), contact.Value.Point);
             Assert.Null(DesktopInvocation.TakeContact(root));
+            // 输入响应必须在上面同步断言。清理临时文件前才等后台解码结束。
+            var uri = new Uri(cache.Path);
+            await WaitForAsync(() => card.DisplayedCover is BitmapImage { PixelWidth: > 0 } bitmap && bitmap.UriSource == uri);
+            root.Children.Remove(card);
         });
 
     [Theory]
@@ -106,21 +110,31 @@ public sealed partial class DesktopFluentPageTransitionTests
             var layer = Assert.IsType<Canvas>(scene.Shell.FindName("PosterTravelLayer"));
             await scene.UntilMovingAsync(_ => frame.Opacity > .25);
             var poster = Assert.IsType<Border>(Assert.Single(layer.Children));
-            Assert.True(await CachedImage.BluePixelsAsync(layer) > 400);
-            if (stop)
+            // 最后一帧可能落在两次轮询之间。封面离开动画层后，TransformToVisual 会返回原点。
+            var last = PaperCardPose.Bounds(poster, host);
+            void Observe(object? sender, object args)
             {
-                scene.SystemMotion = false;
-                scene.Theme.RefreshSystemMotionPreference();
-                Assert.Empty(layer.Children);
+                if (layer.Children.Contains(poster)) last = PaperCardPose.Bounds(poster, host);
             }
-            else
+
+            CompositionTarget.Rendering += Observe;
+            try
             {
-                await WaitForAsync(() => frame.Opacity > .98);
-                var approaching = PaperCardPose.Bounds(poster, host);
+                Assert.True(await CachedImage.BluePixelsAsync(layer) > 400);
+                if (stop)
+                {
+                    scene.SystemMotion = false;
+                    scene.Theme.RefreshSystemMotionPreference();
+                    Assert.Empty(layer.Children);
+                }
+                await scene.UntilRestAsync();
+            }
+            finally { CompositionTarget.Rendering -= Observe; }
+            if (!stop)
+            {
                 var target = PaperCardPose.Bounds((Border)detail.FindName("CoverSection"), host);
-                Assert.InRange(Math.Abs(approaching.X - target.X), 0, 38);
+                Assert.InRange(Math.Abs(last.X - target.X), 0, 38);
             }
-            await scene.UntilRestAsync();
             Assert.Empty(layer.Children);
             Assert.Equal(new Point(.5, .5), frame.RenderTransformOrigin);
             Assert.True(await CachedImage.BluePixelsAsync((Border)detail.FindName("CoverSection")) > 9000);
@@ -239,12 +253,12 @@ public sealed partial class DesktopFluentPageTransitionTests
         // 穿过整个工作区时，旧的平方曲线在限步边界会一次跳近两成。
         for (int i = 0; i < 15; i++)
         {
-            var next = travel.Advance(20, true);
+            var next = travel.Advance(20, true, carryingPoster: true);
             Assert.InRange(next.PosterProgress - travel.PosterProgress, 0, .17);
             travel = next;
         }
         Assert.InRange(travel.PosterProgress, .995, 1);
-        for (int i = 0; i < 15 && travel.Opacity > .0019; i++) travel = travel.Advance(20, false);
+        for (int i = 0; i < 15 && travel.Opacity > .0019; i++) travel = travel.Advance(20, false, carryingPoster: true);
         Assert.InRange(travel.PosterProgress, 0, .002);
     }
 

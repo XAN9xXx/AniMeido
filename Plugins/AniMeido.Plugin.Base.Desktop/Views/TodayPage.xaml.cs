@@ -24,6 +24,7 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
     private readonly ILogger<TodayPage> _logger;
     private readonly HashSet<FrameworkElement> _reminderControls = [];
     private readonly DesktopDeckOverlay _plans;
+    private readonly DesktopImageHandoff _themeFrame = new();
     private readonly DesktopPageOperations _operations = new();
     private TodayPlanStackPanel? _planPanel;
     private CancellationTokenSource? _visit;
@@ -32,7 +33,7 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
     private bool _showReminders;
     private int? _requestedPlan;
     private double _width;
-    private double _scrollOffset;
+    private double? _scrollOffset;
 
     public TodayViewModel ViewModel { get; }
     public DesktopPageLoadSurface LoadSurface { get; }
@@ -79,6 +80,8 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
         if (_visit is not null) return;
         _visit = new();
         ViewModel.PropertyChanged += OnViewModelChanged;
+        ViewModel.Theme.PropertyChanging += OnThemeChanging;
+        ViewModel.Theme.PropertyChanged += OnThemeChanged;
         DesktopPresentationPreferences.Changed += OnPreferencesChanged;
         _playback.AvailabilityChanged += OnPlaybackAvailabilityChanged;
         ViewModel.IsPlaybackAvailable = _playback.IsAvailable;
@@ -90,7 +93,7 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
     {
         await _operations.DrainAsync();
         if (token.IsCancellationRequested) return;
-        await ActivateAsync(token, reload: true);
+        await ActivateAsync(token, reload: true, restoreOffset: _scrollOffset);
         if (!token.IsCancellationRequested) LoadSurface.PresentAfterLayout();
     }
 
@@ -107,12 +110,15 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
         ViewModel.SuspendPlanDetails();
         LoadSurface.Unload();
         ViewModel.PropertyChanged -= OnViewModelChanged;
+        ViewModel.Theme.PropertyChanging -= OnThemeChanging;
+        ViewModel.Theme.PropertyChanged -= OnThemeChanged;
+        _themeFrame.Stop();
         DesktopPresentationPreferences.Changed -= OnPreferencesChanged;
         _playback.AvailabilityChanged -= OnPlaybackAvailabilityChanged;
         _reminderControls.Clear();
     }
 
-    private async Task ActivateAsync(CancellationToken token, bool reload)
+    private async Task ActivateAsync(CancellationToken token, bool reload, double? restoreOffset = null)
     {
         try
         {
@@ -125,7 +131,8 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
             if (token.IsCancellationRequested) return;
             UpdateError();
             ApplyLayout();
-            PageScroll.ChangeView(null, _scrollOffset, null, true);
+            // 只有重新挂载才恢复离页位置。页内刷新期间用户可能已继续滚动。
+            if (restoreOffset is { } offset) PageScroll.ChangeView(null, offset, null, true);
             await RevealPlanAsync();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -161,10 +168,28 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args)
     {
+        // 周历位置和本地计划已确定。放送请求、封面与提醒核对可继续，不挡住首屏交接。
+        if (args.PropertyName == nameof(TodayViewModel.PlansReady) && ViewModel.PlansReady && _requestedPlan is null)
+            LoadSurface.PresentAfterLayout();
         if (args.PropertyName == nameof(TodayViewModel.ErrorMessage)) UpdateError();
         if (args.PropertyName == nameof(TodayViewModel.Plans)) _plans.Close();
         if (args.PropertyName == nameof(TodayViewModel.HasNoPlans)) ApplyLayout();
+        if (args.PropertyName == nameof(TodayViewModel.HasBroadcastDays))
+            TodayContent.MinHeight = ViewModel.HasBroadcastDays ? ((UniformGridLayout)PersonalBroadcastList.Layout).MinItemHeight : 0;
         if (args.PropertyName == nameof(TodayViewModel.PersonalBroadcasts)) ApplyBroadcastWidth(TodayContent.ActualWidth);
+    }
+
+    private void OnThemeChanging(object? sender, PropertyChangingEventArgs args)
+    {
+        // 换一批会替换整个集合。等 ItemsRepeater 回收旧卡后再接图已经晚了。
+        if (args.PropertyName == nameof(TodayThemeViewModel.Items) && ViewModel.Theme.Items.Count > 0)
+            _themeFrame.Hold(ThemeRows);
+    }
+
+    private void OnThemeChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(TodayThemeViewModel.Items) && ViewModel.Theme.Items.Count == 0)
+            _themeFrame.Stop();
     }
 
     private void UpdateError()
@@ -251,6 +276,10 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
 
     public static string DesktopBrowseInitial(string title)
         => string.IsNullOrWhiteSpace(title) ? "?" : System.Globalization.StringInfo.GetNextTextElement(title.TrimStart());
+
+    // 计划栏位置确定前，不在它的位置闪一下主题加载提示。已有内容和错误照常显示。
+    public static Visibility ThemeSectionVisibility(bool plansReady, bool loading, int count)
+        => !plansReady && loading && count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
     private void OnThemeCardSizeChanged(object sender, SizeChangedEventArgs args)
     {

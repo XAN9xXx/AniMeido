@@ -394,7 +394,7 @@ public sealed class DesktopScreenshotPagingMotionTests
             await using var fixture = await Fixture.CreateAsync();
             var enabled = true;
             var store = new DesktopSettingsStore(fixture);
-            await store.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString() });
+            await store.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Dark" });
             await using var theme = new ThemeService(store, null, () => enabled);
             await theme.InitializeThemeAsync(root);
             var archive = new ArchiveService(fixture.Factory);
@@ -467,6 +467,19 @@ public sealed class DesktopScreenshotPagingMotionTests
                     return 0;
                 }
 
+                static async Task AssertNoWhiteGapsAsync(Grid gallery)
+                {
+                    // 深色底、纯青色缩略图，只有少量文字会接近白色。旧帧不能把透明的图间空隙涂白。
+                    using var frame = new RenderTargetBitmap();
+                    await frame.RenderAsync(gallery);
+                    var pixels = (await frame.GetPixelsAsync()).ToArray();
+                    int white = 0;
+                    for (int i = 0; i < pixels.Length; i += 4)
+                        if (pixels[i] > 230 && pixels[i + 1] > 230 && pixels[i + 2] > 230) white++;
+                    var ratio = (double)white / (frame.PixelWidth * frame.PixelHeight);
+                    Assert.True(ratio < .05, $"深色截图库翻页首帧出现大面积白底：{ratio:P1}");
+                }
+
                 async Task TurnAsync(Button button, int number, string firstId, bool interrupt = false)
                 {
                     viewer.ChangeView(null, viewer.ScrollableHeight, null, disableAnimation: true);
@@ -478,6 +491,7 @@ public sealed class DesktopScreenshotPagingMotionTests
                     var preview = await VisibleBeforeClickAsync(details);
                     Assert.True(thumbnails > 5_000 && preview > 5_000, $"翻页前尚未显示图片：缩略图 {thumbnails}，预览 {preview}。");
                     mouse.Click(button);
+                    await AssertNoWhiteGapsAsync(gallery);
                     var edges = await CountGridEdgesAsync(grid);
                     var firstThumbnails = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(gallery);
                     var firstPreview = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(details);

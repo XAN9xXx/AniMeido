@@ -89,10 +89,10 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         _seasonTimer = Timer(250, () => _ = LoadAsync());
         _skeletonTimer = Timer(150, () =>
         {
-            if (_active && !_holdingSeason && (_seasonPending || ViewModel.IsLoading))
-                LoadSurface.SetPlaceholder(true);
+            if (!_active || _holdingSeason || (!_seasonPending && !ViewModel.IsLoading)) return;
+            ArrangeSkeleton();
+            LoadSurface.SetPlaceholder(true);
         });
-        SkeletonRepeater.ItemsSource = Enumerable.Range(0, 12).ToArray();
         foreach (var (key, label) in new[] { (PastSeasonSortKey.Score, "评分"), (PastSeasonSortKey.AirDate, "开播日期"), (PastSeasonSortKey.Title, "标题") })
             SortComboBox.Items.Add(new ComboBoxItem { Content = label, Tag = key });
         SortComboBox.SelectedIndex = 0;
@@ -434,6 +434,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     private void OnPreferencesChanged(object? sender, EventArgs args)
     {
         StopFilterMotion();
+        if (SkeletonRepeater.Visibility == Visibility.Visible) ArrangeSkeleton();
         QueueLayout();
     }
     private void OnSecondaryToolsSizeChanged(object sender, SizeChangedEventArgs args)
@@ -449,7 +450,33 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         SecondaryTools.RowSpacing = wrap ? 10 : 0;
     }
 
-    private void OnCatalogSizeChanged(object sender, SizeChangedEventArgs args) => QueueLayout();
+    private void OnCatalogSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (SkeletonRepeater.Visibility == Visibility.Visible) ArrangeSkeleton();
+        QueueLayout();
+    }
+
+    // 首屏、虚拟行和占位共用两行标题的高度，避免短标题整排到位时下一排向上跳。
+    private static double PosterRowHeight(double width) => DesktopPosterCells.HeightFor(width) + 20;
+
+    private void ArrangeSkeleton()
+    {
+        // 首次 UpdateRows 可能早于季度请求，不能靠它给占位排版。只有慢加载才生成一屏。
+        var width = CatalogScroller.ActualWidth;
+        if (width <= 0) return;
+        var detailed = DesktopPresentationPreferences.UseDetailedCatalogCards;
+        var gap = SkeletonLayout.MinColumnSpacing;
+        var (columns, itemWidth) = AnimeCard.PosterColumns(width, gap, XamlRoot?.RasterizationScale ?? 1);
+        if (detailed) columns = width >= 640 ? 2 : 1;
+        SkeletonRepeater.ItemTemplate = (DataTemplate)Resources[detailed ? "DetailedSkeleton" : "PosterSkeleton"];
+        SkeletonLayout.MaximumRowsOrColumns = columns;
+        // UniformGridLayout 估算能排几列时会算上末列后的间距，再由 Fill 分回余量。
+        SkeletonLayout.MinItemWidth = Math.Max(1, Math.Floor(width / columns - gap));
+        SkeletonLayout.MinItemHeight = detailed ? 216 : PosterRowHeight(itemWidth);
+        var count = columns * Math.Max(1, (int)Math.Ceiling(CatalogScroller.ActualHeight / SkeletonLayout.MinItemHeight));
+        if (SkeletonRepeater.ItemsSource is not int[] items || items.Length != count)
+            SkeletonRepeater.ItemsSource = Enumerable.Range(0, count).ToArray();
+    }
 
     private void QueueLayout()
     {
@@ -502,26 +529,16 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
             var twoColumns = width >= 640;
             DesktopCatalogRow.SyncRows(_detailedRows, ViewModel.Entries, twoColumns);
             CatalogRows.ItemsSource = _detailedRows;
-            SkeletonLayout.MinColumnSpacing = 0;
-            SkeletonLayout.MaximumRowsOrColumns = twoColumns ? 2 : 1;
-            SkeletonLayout.MinItemWidth = twoColumns ? width / 2 : width;
-            SkeletonLayout.MinItemHeight = 216;
         }
         else
         {
-            const double gap = 16;
-            var (columns, posterWidth) = AnimeCard.PosterColumns(width, gap, XamlRoot?.RasterizationScale ?? 1);
+            var (columns, posterWidth) = AnimeCard.PosterColumns(width, 16, XamlRoot?.RasterizationScale ?? 1);
             _posterWidth = posterWidth;
             // 异步模板尚无子控件时也给外层虚拟布局一个行高下限，避免从零开始不断实现离屏行。
-            DesktopCatalogPosterRow.SyncRows(_posterRows, ViewModel.Entries, columns,
-                Math.Round(_posterWidth * 1.5) + 20);
+            DesktopCatalogPosterRow.SyncRows(_posterRows, ViewModel.Entries, columns, PosterRowHeight(_posterWidth));
             CatalogRows.ItemsSource = _posterRows;
             foreach (var card in _realizedCards)
                 if (card.DisplayMode != AnimeCardDisplayMode.Detailed) card.FitPosterToColumn(_posterWidth);
-            SkeletonLayout.MinColumnSpacing = gap;
-            SkeletonLayout.MaximumRowsOrColumns = columns;
-            SkeletonLayout.MinItemWidth = _posterWidth;
-            SkeletonLayout.MinItemHeight = Math.Round(_posterWidth * 1.5) + 90;
         }
     }
 
@@ -698,6 +715,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
             var count = loading ? chip.Count
                 : ViewModel.FormatChips.FirstOrDefault(item => item.Format == chip.Format)?.Count ?? 0;
             slot.Chip = chip with { Count = count, IsSelected = ViewModel.SelectedFormat == chip.Format };
+            if (!loading) slot.HasCount = !ViewModel.IsError && (ViewModel.HasData || ViewModel.HasNoResults);
         }
     }
     private void OnHideCompletedToggled(object sender, RoutedEventArgs args)

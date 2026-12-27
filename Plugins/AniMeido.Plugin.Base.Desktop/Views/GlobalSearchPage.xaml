@@ -71,7 +71,7 @@
                 <Grid ColumnDefinitions="40,*" ColumnSpacing="10">
                     <Border Width="40" Height="60"
                             CornerRadius="{ThemeResource DesktopCoverRadius}"
-                            Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}">
+                            Background="{ThemeResource DesktopPlaceholderBrush}">
                         <Image x:Name="LocalMatchCover" Stretch="UniformToFill"
                                Loaded="OnLocalCoverLoaded"
                                DataContextChanged="OnLocalCoverChanged"/>
@@ -81,7 +81,7 @@
                                    MaxLines="2"
                                    TextWrapping="Wrap"
                                    TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind vm:MineBrowse.StatusLabel(Status)}"
+                        <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind vm:MineBrowse.StatusLabel(Status), Mode=OneWay}"
                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
                     </StackPanel>
                 </Grid>
@@ -92,7 +92,7 @@
             <StackPanel VerticalAlignment="Top">
                 <controls:AnimeCard x:Name="ResultPoster" Anime="{x:Bind Anime}"
                                     DisplayMode="Poster" Loading="OnPosterLoading"
-                                    TrackingStatus="{x:Bind Status}"
+                                    TrackingStatus="{x:Bind Status, Mode=OneWay}"
                                     ShowMediaFormatBadge="True"
                                     CardClicked="OnAnimeCardClicked"/>
                 <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind MatchedName}"

@@ -432,8 +432,10 @@ public sealed partial class ArchivePage
         if (changed)
         {
             ArchiveScreenshotStrip.ItemsSource = null;
-            ArchiveScreenshotSection.Visibility = Visibility.Collapsed;
-            ArchiveScreenshotCount.Text = string.Empty;
+            // 列表已有截图总数。先预留缩略图的位置，实际可读的张数以详情为准。
+            ArchiveScreenshotSection.Visibility = selectedArchive.ScreenshotCount > 0
+                ? Visibility.Visible : Visibility.Collapsed;
+            ArchiveScreenshotCount.Text = "正在读取…";
             ManagedImageLoader.Cancel(ArchiveHeroCover);
             QueueArchiveTitleReset();
         }
@@ -441,6 +443,13 @@ public sealed partial class ArchivePage
         {
             _ = ConfigureHeroCoverAsync(selectedArchive.Archive.AnimeId, selectionVersion, lifetime.Token);
         }
+    }
+
+    private void OnArchiveDetailsFailed(Exception error)
+    {
+        // 读取失败也要结束占位；刷新失败时则继续使用上一轮已有的预览。
+        OnArchiveDetailsPublished();
+        ReportReadFailure(error);
     }
 
     private void OnArchiveDetailsPublished()

@@ -109,6 +109,74 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
         });
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task SlowLibraryPaintsCoverSlotsWhereTheCardsWillLand(bool detailed, bool wide)
+        => RunRouteAsync(typeof(PastSeasonPage), true, async (host, source) =>
+        {
+            var page = Assert.IsType<PastSeasonPage>(host.Frame.Content);
+            var skeleton = Find<ItemsRepeater>(page, "SkeletonRepeater");
+            await WaitAsync(() => skeleton.Visibility == Visibility.Visible && skeleton.Opacity >= .99
+                && skeleton.TryGetElement(1) is FrameworkElement { ActualWidth: > 0 });
+            var first = Assert.IsAssignableFrom<FrameworkElement>(skeleton.TryGetElement(0));
+            var origin = first.TransformToVisual(page).TransformPoint(default);
+            var image = new RenderTargetBitmap();
+            await image.RenderAsync(page);
+            var pixels = (await image.GetPixelsAsync()).ToArray();
+            int Green(double x, double y) => pixels[1 + 4 * ((int)(y * image.PixelHeight / page.ActualHeight)
+                * image.PixelWidth + (int)(x * image.PixelWidth / page.ActualWidth))];
+            var background = Green(6, origin.Y + 45);
+            var cover = Green(origin.X + 45, origin.Y + 45);
+            // 可见的 ItemsRepeater 不代表卡片有颜色。直接检查窗口合成后的封面和栏间空隙。
+            Assert.InRange(Math.Abs(cover - background), 10, 50);
+            var box = Descendants(first).OfType<Border>().MaxBy(item => item.ActualHeight)!;
+            var slot = (box.ActualWidth, box.ActualHeight);
+            var second = skeleton.TryGetElement(1).TransformToVisual(page).TransformPoint(default);
+            var layout = Assert.IsType<UniformGridLayout>(skeleton.Layout);
+            var nextRow = skeleton.TryGetElement(layout.MaximumRowsOrColumns) is FrameworkElement next
+                ? next.TransformToVisual(page).TransformPoint(default).Y
+                : origin.Y + layout.MinItemHeight;
+            Assert.InRange(Math.Abs(Green(second.X - 8, second.Y + 45) - background), 0, 2);
+
+            source.Release();
+            await WaitAsync(() => page.LoadSurface.ReadyTarget != null && skeleton.Visibility == Visibility.Collapsed);
+            var covers = Descendants(page).OfType<AnimeCard>().Where(card => card.IsLoaded && card.ActualWidth > 0)
+                .Select(card => Find<Grid>(card, "CoverHost")).OrderBy(c => c.TransformToVisual(page).TransformPoint(default).Y)
+                .ThenBy(c => c.TransformToVisual(page).TransformPoint(default).X).ToArray();
+            Assert.True(covers.Length >= 2);
+            var actual = covers[1].TransformToVisual(page).TransformPoint(default);
+            output.WriteLine($"占位 {slot}，第二格 {second}；实卡 {covers[0].ActualWidth} × {covers[0].ActualHeight}，第二格 {actual}");
+            Assert.InRange(Math.Abs(covers[0].ActualWidth - slot.ActualWidth), 0, 2);
+            Assert.InRange(Math.Abs(covers[0].ActualHeight - slot.ActualHeight), 0, 2);
+            Assert.InRange(Math.Abs(second.X - actual.X), 0, 2);
+            Assert.InRange(Math.Abs(second.Y - actual.Y), 0, 2);
+            var actualNextRow = covers.Select(c => c.TransformToVisual(page).TransformPoint(default).Y)
+                .First(y => y > origin.Y + 5);
+            output.WriteLine($"第二排占位 {nextRow}，实卡 {actualNextRow}");
+            Assert.InRange(Math.Abs(nextRow - actualNextRow), 0, 2);
+        }, detailed, wide);
+
+    [Fact]
+    public Task LibraryCountsStayUnknownUntilTheFirstSeasonIsLoaded()
+        => RunRouteAsync(typeof(PastSeasonPage), true, async (host, source) =>
+        {
+            var page = Assert.IsType<PastSeasonPage>(host.Frame.Content);
+            var skeleton = Find<ItemsRepeater>(page, "SkeletonRepeater");
+            await WaitAsync(() => skeleton.Visibility == Visibility.Visible && skeleton.ActualWidth > 0);
+            var chips = Descendants(page).OfType<ToggleButton>().Where(button => button.Tag is PastSeasonFormatChip).ToArray();
+            Assert.NotEmpty(chips);
+            var positions = chips.Select(c => c.ActualWidth).ToArray();
+            Assert.All(chips, c => Assert.DoesNotContain(Descendants(c).OfType<TextBlock>(), label => label.Text == "0"));
+            source.Release();
+            await WaitAsync(() => page.LoadSurface.ReadyTarget != null);
+            var total = chips.Single(c => c.Tag is PastSeasonFormatChip { Format: null });
+            Assert.Contains(Descendants(total).OfType<TextBlock>(), label => label.Text == "8");
+            Assert.Equal(positions, chips.Select(c => c.ActualWidth).ToArray());
+        });
+
+    [Theory]
     [InlineData(false, true)]
     [InlineData(true, true)]
     [InlineData(false, false)]

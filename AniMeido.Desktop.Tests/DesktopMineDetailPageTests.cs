@@ -744,6 +744,73 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });
 
+    [Theory]
+    [InlineData(760, 210)]
+    [InlineData(1024, 330)]
+    public Task DetailHasItsFinalCoverSlotBeforeTheBodyAppears(int width, int expectedHeight)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.Details(new Source());
+            page.Width = width;
+            await page.OnNavigatedToAsync(1);
+            var slot = (Border)page.FindName("CoverSection");
+            var image = (Image)page.FindName("DetailCoverImage");
+            var title = (TextBlock)page.FindName("DetailTitle");
+            var archive = (Border)page.FindName("ArchiveSection");
+            double? readyHeight = null;
+            page.LoadSurface.Ready += (_, _) => readyHeight = slot.ActualHeight;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await UnoVisualEvidence.WaitForAsync(() => readyHeight.HasValue);
+                Assert.InRange(readyHeight!.Value, expectedHeight - 1, expectedHeight + 1);
+                var before = Positions();
+                // 图片迟到或比例不同都不能挤走标题和下面已经可以点的按钮。
+                image.Source = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(160, 240);
+                root.UpdateLayout();
+                Assert.Equal(before, Positions());
+                image.Source = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(200, 120);
+                root.UpdateLayout();
+                Assert.Equal(before, Positions());
+            }
+            finally { await DetachAsync(root, page); await page.PendingActivation; }
+
+            (double Title, double Archive) Positions() => (title.TransformToVisual(page).TransformPoint(default).Y,
+                archive.TransformToVisual(page).TransformPoint(default).Y);
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    [InlineData(DesktopVisualStyle.Paper)]
+    public Task LateDetailTagsDoNotPushTheFollowingSectionsDown(DesktopVisualStyle visual)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString() });
+            await using var theme = new ThemeService(settings);
+            await theme.InitializeThemeAsync(root);
+            var tags = new TaskCompletionSource<List<Tag>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var page = fixture.Details(new Source { Tags = (_, _) => tags.Task });
+            await page.OnNavigatedToAsync(1);
+            var section = (StackPanel)page.FindName("TagsSection");
+            try
+            {
+                await AttachAsync(root, page);
+                await UnoVisualEvidence.WaitForAsync(() => page.LoadSurface.ReadyTarget != null && section.ActualHeight > 0);
+                var before = section.ActualHeight;
+                tags.SetResult([new("旅行"), new("青春")]);
+                await page.PendingActivation;
+                root.UpdateLayout();
+                Assert.Equal(2, ((Panel)page.FindName("TagContainer")).Children.Count);
+                Assert.InRange(Math.Abs(section.ActualHeight - before), 0, 1);
+            }
+            finally { tags.TrySetResult([]); await DetachAsync(root, page); await page.PendingActivation; }
+        });
+
     [Fact]
     public Task DetailReleasesItsReadingSurfaceBeforeSupplementaryDataFinishes()
         => UnoHeadlessTestHost.RunAsync(async root =>

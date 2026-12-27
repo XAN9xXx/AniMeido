@@ -13,6 +13,7 @@ using AniMeido.Plugin.Base.Views.Controls;
 using SkiaSharp;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Xunit;
+using CachedImage = AniMeido.Desktop.Tests.DesktopManagedImageLifetimeTests.CachedImage;
 using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
 
 namespace AniMeido.Desktop.Tests;
@@ -192,6 +193,49 @@ public sealed class DesktopTodayRecommendationRenderTests
         });
 
     [Theory]
+    [InlineData(440, true)]
+    [InlineData(900, true)]
+    [InlineData(900, false)]
+    public Task LateBroadcastKeepsPlansInPlaceWithoutInventingCounts(int width, bool tracking)
+        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent11, true, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            if (tracking) await new TrackingService(fixture.Factory).SetStatusAsync(1, AnimeTrackingStatus.Watching);
+            var schedule = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var page = fixture.Today(new Source { Schedule = (_, _) => schedule.Task });
+            page.Width = width;
+            var plan = (Grid)page.FindName("PlanCard");
+            try
+            {
+                await AttachAsync(root, page);
+                await UnoVisualEvidence.WaitForAsync(() => page.ViewModel.PlansReady && plan.ActualHeight > 0);
+                root.UpdateLayout();
+                Assert.False(page.PendingActivation.IsCompleted);
+                Assert.Same(page.FindName("ActivityGrid"), page.LoadSurface.ReadyTarget);
+                double before = plan.TransformToVisual(page).TransformPoint(default).Y;
+                Assert.Equal(tracking ? 7 : 0, page.ViewModel.BroadcastDays.Count);
+                Assert.All(page.ViewModel.BroadcastDays, day =>
+                {
+                    Assert.Empty(day.CountText);
+                    Assert.DoesNotContain("0 部", day.Description);
+                });
+                schedule.SetResult([Item(1)]);
+                await page.PendingActivation;
+                root.UpdateLayout();
+                Assert.Equal(tracking, page.ViewModel.HasBroadcastDays);
+                if (tracking) Assert.Equal("1 部", page.ViewModel.BroadcastDays[0].CountText);
+                Assert.InRange(Math.Abs(plan.TransformToVisual(page).TransformPoint(default).Y - before), 0, 1);
+            }
+            finally
+            {
+                schedule.TrySetResult([]);
+                await page.PendingActivation;
+                await page.ViewModel.Theme.PendingLoad;
+                await DetachAsync(root, page);
+            }
+        });
+
+    [Theory]
     [InlineData(440, false)]
     [InlineData(860, true)]
     public Task TodayBroadcastStacksOnlyTheMarkedTitlesWhenSpaceIsTight(int width, bool twoColumns)
@@ -226,6 +270,153 @@ public sealed class DesktopTodayRecommendationRenderTests
                 Assert.Equal(2, Assert.Single(VisualChildren<TextBlock>(first), title => title.Text.StartsWith("作品", StringComparison.Ordinal)).MaxLines);
             }
             finally { await DetachAsync(root, today); await today.PendingActivation; await today.ViewModel.Theme.PendingLoad; }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent11, 1280, true)]
+    [InlineData(DesktopVisualStyle.Paper, 900, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, 1280, false)]
+    public Task TodayDoesNotFlashEmptySectionsBeforeTheirLocalReads(DesktopVisualStyle visual, int width, bool seeded)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Light" });
+            await using var theme = new ThemeService(settings, null, () => false);
+            await theme.InitializeThemeAsync(root);
+            if (seeded)
+            {
+                await new ActionCenterService(fixture.Factory).UpsertPlanAsync(2, "计划", AnimePlanPriority.Normal, null, 0);
+                await new BrowseHistoryService(fixture.Factory).RecordAsync(3, "浏览过的作品");
+            }
+            var schedule = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var detail = new TaskCompletionSource<Anime?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var initial = new TaskCompletionSource<(bool Plan, bool Browse, bool PreparingTheme)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var source = new Source { Detail = (id, _) => id == 3 ? detail.Task : Task.FromResult<Anime?>(Item(id)) };
+            var page = fixture.Today(source);
+            bool Showing(string text) => VisualChildren<TextBlock>(page).Any(label =>
+            {
+                if (label.Text != text) return false;
+                for (DependencyObject? current = label; current != null; current = VisualTreeHelper.GetParent(current))
+                    if (current is UIElement { Visibility: Visibility.Collapsed }) return false;
+                return true;
+            });
+            source.Schedule = (_, _) =>
+            {
+                var loading = page.ViewModel.Theme.IsLoading && page.ViewModel.Theme.Items.Count == 0;
+                initial.TrySetResult((Showing("补番计划"), Showing("最近浏览"), loading && Showing("今日主题")));
+                return schedule.Task;
+            };
+            page.Width = width;
+            try
+            {
+                await AttachAsync(root, page);
+                Assert.Equal((false, false, false), await initial.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+                await UnoVisualEvidence.WaitForAsync(() => Showing("补番计划"));
+                var plans = (Grid)page.FindName("PlanCard");
+                Assert.Equal(seeded && width > 1100 ? 1 : 0, Grid.GetColumn(plans));
+                Assert.Equal(!seeded, Showing("暂无"));
+                if (seeded) Assert.False(Showing("还没有浏览记录。"));
+                detail.SetResult(Item(3));
+                await UnoVisualEvidence.WaitForAsync(() => Showing("最近浏览"));
+                Assert.Equal(!seeded, Showing("还没有浏览记录。"));
+                Assert.Equal(seeded, page.ViewModel.HasBrowsed);
+                Assert.False(page.PendingActivation.IsCompleted);
+            }
+            finally
+            {
+                detail.TrySetResult(Item(3));
+                schedule.TrySetResult([]);
+                await page.PendingActivation;
+                await page.ViewModel.Theme.PendingLoad;
+                await DetachAsync(root, page);
+            }
+        });
+
+    [Fact]
+    public Task TodayThemeLoadingTextNeverMovesBelowAPublishedBatch()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.Today(new Source());
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var theme = page.ViewModel.Theme;
+                await theme.PendingLoad;
+                var status = (Grid)page.FindName("DesktopThemeStatus");
+                theme.Items = [];
+                theme.IsLoading = true;
+                root.UpdateLayout();
+                Assert.Equal(Visibility.Visible, ((Border)page.FindName("ThemeCard")).Visibility);
+                Assert.Equal(Visibility.Visible, status.Visibility);
+
+                // 已发布卡片，但批次记录还没保存完，IsLoading 仍为 true。
+                theme.Items = [new TodayThemeItem(Item(1), "", "", TodayThemeRowKind.Mark)];
+                root.UpdateLayout();
+                Assert.Equal(Visibility.Collapsed, status.Visibility);
+                Assert.True(theme.IsLoading);
+                theme.IsLoading = false;
+                Assert.Equal(Visibility.Collapsed, status.Visibility);
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent11, 1280, true)]
+    [InlineData(DesktopVisualStyle.Paper, 900, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, 1280, false)]
+    public Task TodayBatchKeepsTheCoverPaintedWhileReplacingItsRows(DesktopVisualStyle visual, int width, bool motion)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Light" });
+            await using var theme = new ThemeService(settings, null, () => motion);
+            await theme.InitializeThemeAsync(root);
+            using var first = new CachedImage(false, 176, 264);
+            using var next = new CachedImage(false, 176, 264);
+            var page = fixture.Today(new Source());
+            page.Width = width;
+            page.Height = 900;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.ViewModel.Theme.PendingLoad;
+                var layout = (Grid)page.FindName("DesktopThemeLayout");
+                var rows = (ItemsRepeater)page.FindName("ThemeRows");
+                var count = layout.Children.Count;
+                void Show(Anime anime)
+                {
+                    page.ViewModel.Theme.Items = [new TodayThemeItem(anime, "", "", TodayThemeRowKind.Mark)];
+                    root.UpdateLayout();
+                }
+                Task ReadyAsync(CachedImage cover) => UnoVisualEvidence.WaitForAsync(() =>
+                    layout.Children.Count == count && rows.IsHitTestVisible &&
+                    VisualChildren<Image>(rows).Any(i => i.Source is BitmapImage { PixelWidth: > 0 } image
+                        && image.UriSource == new Uri(cover.Path)));
+
+                Show(Item(first.Id) with { CoverURL = first.Url });
+                await ReadyAsync(first);
+                var before = await CachedImage.BluePixelsAsync(layout);
+                Assert.True(before > 8_000, $"初始封面未画齐：{before}");
+                Show(Item(next.Id) with { CoverURL = next.Url });
+                var firstFrame = await CachedImage.BluePixelsAsync(layout);
+                Assert.True(firstFrame > before * .75, $"今天换一批的首帧封面：{before} → {firstFrame}");
+                await ReadyAsync(next);
+                var settled = await CachedImage.BluePixelsAsync(layout);
+                Assert.True(settled > before * .75, $"换批完成后的封面：{before} → {settled}");
+                // 用缺图作品打断交接，确认确有旧图层再清空。不在销毁夹具前又发起一次磁盘解码。
+                Show(Item(3));
+                Assert.Equal(count + 1, layout.Children.Count);
+                page.ViewModel.Theme.Items = [];
+                root.UpdateLayout();
+                Assert.Equal(count, layout.Children.Count);
+                Assert.True(rows.IsHitTestVisible);
+            }
+            finally { await DetachAsync(root, page); }
         });
 
     private static Anime VisualItem(int id) => Item(id) with

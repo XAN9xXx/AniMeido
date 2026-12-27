@@ -32,7 +32,7 @@
                     </StackPanel>
                 </StackPanel>
                 <Border x:Name="CoverSection" Grid.Column="1" Grid.RowSpan="3" VerticalAlignment="Top" Width="220" MaxHeight="330"
-                        CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}">
+                        CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource DesktopPlaceholderBrush}">
                     <Image x:Name="DetailCoverImage" Stretch="Uniform"/>
                 </Border>
                 <StackPanel x:Name="SynopsisSection" Grid.Row="1" Spacing="12">
@@ -74,7 +74,7 @@
                 </Border>
                 <StackPanel x:Name="TagsSection" Grid.Row="4" Grid.ColumnSpan="2" Spacing="12">
                     <TextBlock Text="作品标签" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
-                    <controls:DesktopWheelShelf HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled">
+                    <controls:DesktopWheelShelf MinHeight="38" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled">
                         <StackPanel x:Name="TagContainer" Orientation="Horizontal" Visibility="Collapsed"/>
                     </controls:DesktopWheelShelf>
                 </StackPanel>

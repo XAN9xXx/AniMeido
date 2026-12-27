@@ -36,7 +36,7 @@
                     BorderThickness="1" BorderBrush="Transparent" Padding="6"
                     AutomationProperties.Name="{x:Bind Anime.Title}">
                 <Grid ColumnDefinitions="56,*" ColumnSpacing="11">
-                    <Border Width="56" Height="84" CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}">
+                    <Border Width="56" Height="84" CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource DesktopPlaceholderBrush}">
                         <Image Tag="{x:Bind Anime}" Stretch="UniformToFill" Loaded="OnCoverLoaded" DataContextChanged="OnCoverDataContextChanged" Unloaded="OnCoverUnloaded"/>
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
@@ -81,7 +81,7 @@
             <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,8">
                 <Button Tag="{x:Bind Anime}" Click="OnAnimeButtonClick" Style="{StaticResource TodayTileButtonStyle}" Padding="10" AutomationProperties.Name="{x:Bind Anime.Title}">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
-                        <Border Width="48" Height="68" CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}">
+                        <Border Width="48" Height="68" CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource DesktopPlaceholderBrush}">
                             <Image Tag="{x:Bind Anime}" Stretch="UniformToFill" Loaded="OnCoverLoaded" DataContextChanged="OnCoverDataContextChanged" Unloaded="OnCoverUnloaded"/>
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
@@ -241,7 +241,8 @@
                             <ItemsControl ItemsSource="{x:Bind ViewModel.ContinueWatching, Mode=OneWay}" ItemTemplate="{StaticResource PlaybackEntryTemplate}"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="ThemeCard" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource TodaySectionCardStyle}" BorderThickness="0,1,0,0" Padding="0,14,0,0" VerticalAlignment="Stretch">
+                    <Border x:Name="ThemeCard" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource TodaySectionCardStyle}" BorderThickness="0,1,0,0" Padding="0,14,0,0" VerticalAlignment="Stretch"
+                            Visibility="{x:Bind views:TodayPage.ThemeSectionVisibility(ViewModel.PlansReady, ViewModel.Theme.IsLoading, ViewModel.Theme.Items.Count), Mode=OneWay}">
                         <StackPanel Spacing="12">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                 <TextBlock Text="今日主题" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
@@ -262,7 +263,8 @@
                         </StackPanel>
                     </Border>
                     <!-- 计划保留同一实例，展开时由现有浮层接管。 -->
-                    <Grid x:Name="PlanCard" Grid.Column="1" VerticalAlignment="Stretch">
+                    <Grid x:Name="PlanCard" Grid.Column="1" VerticalAlignment="Stretch"
+                          Visibility="{x:Bind ViewModel.PlansReady, Mode=OneWay}">
                         <Grid x:Name="PlanVisual">
                             <Border x:Name="PlanBackdrop" Style="{StaticResource TodaySectionCardStyle}"
                                     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" IsHitTestVisible="False"/>
@@ -305,7 +307,8 @@
                     </Grid>
                 </Grid>
 
-                <Border Style="{StaticResource TodaySectionCardStyle}" BorderThickness="0,1,0,0" Padding="0,14,0,0">
+                <Border Style="{StaticResource TodaySectionCardStyle}" BorderThickness="0,1,0,0" Padding="0,14,0,0"
+                        Visibility="{x:Bind ViewModel.BrowseHistoryReady, Mode=OneWay}">
                     <StackPanel Spacing="12">
                         <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Text="最近浏览" Style="{StaticResource AniMeidoSectionTitleStyle}"/>

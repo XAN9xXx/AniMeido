@@ -55,7 +55,16 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
                 var cover = (Border)detail.FindName("CoverSection");
                 var loader = (Grid)detail.FindName("LoadingOverlay");
                 var synopsis = (StackPanel)detail.FindName("SynopsisSection");
-                await UnoVisualEvidence.WaitForAsync(() => layer.Children.FirstOrDefault()?.RenderTransform is CompositeTransform { ScaleX: > .98 });
+                // 纸面铺满后会立即清掉缩放。按渲染帧捕获交接点，避免轮询跨过最后一帧。
+                var expanded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Observe(object? sender, object args)
+                {
+                    if (layer.Children.FirstOrDefault()?.RenderTransform is CompositeTransform { ScaleX: > .98 })
+                        expanded.TrySetResult();
+                }
+                CompositionTarget.Rendering += Observe;
+                try { await expanded.Task.WaitAsync(TimeSpan.FromSeconds(3)); }
+                finally { CompositionTarget.Rendering -= Observe; }
                 var backdrop = ((SolidColorBrush)((Border)detail.FindName("DetailBackdrop")).Background).Color;
                 var samples = new List<(int B, int G, int R)>();
                 var elapsed = Stopwatch.StartNew();
@@ -176,7 +185,11 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
             PaintWhite();
             scene.ClickSidebar(1);
             PaintWhite();
+            await UnoVisualEvidence.WaitForAsync(() => scene.Frame.Clip is { } edge && scene.Frame.ActualWidth > 0
+                && edge.Rect.Width / scene.Frame.ActualWidth is > .035 and < .18);
+            var rising = shadow.Opacity;
             await scene.UntilPaperRevealAsync();
+            Assert.InRange(rising, .001, shadow.Opacity - .001);
             var sheet = scene.Frame;
             var offset = Assert.IsType<TranslateTransform>(shadow.RenderTransform);
             Assert.Equal(sheet.Clip.Rect.Width, offset.X, 2);
@@ -345,6 +358,88 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
             Assert.Equal(topLevel, ReferenceEquals(first, result));
             Assert.Equal(topLevel ? "回到原页" : "", result.Query.Text);
             Assert.False(scene.Navigation.CanGoBack);
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper, .25)]
+    [InlineData(DesktopVisualStyle.Paper, .61)]
+    [InlineData(DesktopVisualStyle.Fluent11, .28)]
+    [InlineData(DesktopVisualStyle.Fluent10, .56)]
+    public Task ThirdSidebarDestinationStartsWithTheVisibleFrameInsteadOfFlashingOnePage(DesktopVisualStyle style, double fraction)
+        => InShellAsync(style, true, async scene =>
+        {
+            var host = (Grid)scene.Shell.FindName("PageHost");
+            Paint(Microsoft.UI.Colors.Red);
+            scene.ClickSidebar(1);
+            Paint(Microsoft.UI.Colors.Blue);
+            await UnoVisualEvidence.WaitForAsync(() => scene.Frame.Clip is { } clip
+                ? clip.Rect.Width > scene.Frame.ActualWidth * fraction
+                : style != DesktopVisualStyle.Paper && scene.Frame.Opacity > fraction && scene.Frame.Opacity < .95);
+            var before = await SampleAsync();
+            Assert.True(before.Left.B > 20 && before.Right.R > 10);
+            scene.Navigation.NavigateTopLevel(typeof(VisitPage));
+            Paint(Microsoft.UI.Colors.Lime);
+            var still = Assert.Single(host.Children.OfType<DesktopStillFrame>());
+            Assert.False(still.IsHitTestVisible);
+            Assert.Equal(host.ActualWidth, still.ActualWidth);
+            Assert.Equal(host.ActualHeight, still.ActualHeight);
+            var first = await SampleAsync();
+            Assert.Equal(before, first);
+            Assert.False(scene.Navigation.CanGoBack);
+            await scene.UntilRestAsync();
+            var last = await SampleAsync();
+            Assert.Equal(Microsoft.UI.Colors.Lime, last.Left);
+            Assert.Equal(Microsoft.UI.Colors.Lime, last.Right);
+            Assert.Single(host.Children.OfType<Frame>(), f => f.Content != null);
+            Assert.Empty(host.Children.OfType<DesktopStillFrame>());
+
+            void Paint(Windows.UI.Color color)
+            {
+                ((Page)scene.Frame.Content).Content = new Border { Background = new SolidColorBrush(color) };
+                scene.Shell.UpdateLayout();
+            }
+
+            async Task<(Windows.UI.Color Left, Windows.UI.Color Right)> SampleAsync()
+            {
+                using var frame = new RenderTargetBitmap();
+                await frame.RenderAsync(host);
+                var pixels = (await frame.GetPixelsAsync()).ToArray();
+                var row = frame.PixelWidth * (frame.PixelHeight / 2);
+                return (Read(row + frame.PixelWidth / 10), Read(row + frame.PixelWidth * 9 / 10));
+                Windows.UI.Color Read(int i)
+                    => Windows.UI.Color.FromArgb(pixels[i * 4 + 3], pixels[i * 4 + 2], pixels[i * 4 + 1], pixels[i * 4]);
+            }
+        });
+
+    [Fact]
+    public Task InterruptingTheThirdSheetReusesTheRealPageAndNeverStacksStillFrames()
+        => InShellAsync(DesktopVisualStyle.Paper, true, async scene =>
+        {
+            var host = (Grid)scene.Shell.FindName("PageHost");
+            scene.ClickSidebar(1);
+            await scene.UntilPaperRevealAsync();
+            var middle = scene.Frame;
+            var original = middle.Clip.Rect.Width >= middle.ActualWidth / 2
+                ? middle.Content : host.Children.OfType<Frame>().Single(f => f != middle).Content;
+            scene.Navigation.NavigateTopLevel(typeof(VisitPage));
+            await scene.UntilPaperRevealAsync();
+            Assert.Single(host.Children.OfType<DesktopStillFrame>());
+            scene.Navigation.NavigateTopLevel(original.GetType());
+            Assert.Same(original, scene.Frame.Content);
+            await UnoVisualEvidence.WaitForAsync(() => !host.Children.OfType<DesktopStillFrame>().Any());
+            Assert.True(scene.AtRest);
+            Assert.False(scene.Navigation.CanGoBack);
+
+            scene.Navigation.NavigateTopLevel(typeof(VisitPage));
+            await scene.UntilPaperRevealAsync();
+            scene.Navigation.NavigateTopLevel(original is SearchStatePage ? typeof(DetailStatePage) : typeof(SearchStatePage));
+            await scene.UntilPaperRevealAsync();
+            Assert.Single(host.Children.OfType<DesktopStillFrame>());
+            scene.SystemMotion = false;
+            scene.Theme.RefreshSystemMotionPreference();
+            Assert.Empty(host.Children.OfType<DesktopStillFrame>());
+            Assert.True(scene.AtRest);
+            Assert.Single(host.Children.OfType<Frame>(), f => f.Content != null);
         });
 
     [Fact]
@@ -983,6 +1078,32 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
     [Theory]
     [InlineData(DesktopVisualStyle.Fluent10)]
     [InlineData(DesktopVisualStyle.Fluent11)]
+    [InlineData(DesktopVisualStyle.Paper)]
+    public async Task LateLibraryCardsFadeIntoTheSlotsWithoutSlidingOffTheSkeleton(DesktopVisualStyle style)
+    {
+        var data = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await InShellAsync(style, true, async scene =>
+        {
+            scene.ClickSidebar(2);
+            var catalog = Assert.IsType<PastSeasonPage>(scene.Frame.Content);
+            var body = (ScrollViewer)catalog.FindName("CatalogScroller");
+            var skeleton = (ItemsRepeater)catalog.FindName("SkeletonRepeater");
+            try
+            {
+                await scene.UntilRestAsync();
+                await UnoVisualEvidence.WaitForAsync(() => skeleton.Visibility == Visibility.Visible && skeleton.Opacity >= .99);
+                data.SetResult([Item(42)]);
+                await UnoVisualEvidence.WaitForAsync(() => body.Opacity is > 0 and < 1);
+                Assert.True(body.RenderTransform is null or CompositeTransform { ScaleX: 1, ScaleY: 1, TranslateX: 0, TranslateY: 0 });
+                await UnoVisualEvidence.WaitForAsync(() => skeleton.Visibility == Visibility.Collapsed && IsAtRest(body));
+            }
+            finally { data.TrySetResult([]); }
+        }, new Source { Seasonal = _ => data.Task });
+    }
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
     public Task SlowDetailsKeepTheFrameStillAndAnimateTheBodyWhenItsDataArrives(DesktopVisualStyle style)
         => WithSlowDetailsAsync(style, true, async (scene, page, reply) =>
         {
@@ -1010,6 +1131,8 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
                     && body.RenderTransform is CompositeTransform t)
                 {
                     Assert.True(scene.AtRest);
+                    Assert.InRange(Math.Abs(t.TranslateX), 0, 15);
+                    Assert.InRange(Math.Abs(1 - t.ScaleX), 0, .016);
                     sawEntry |= style == DesktopVisualStyle.Fluent10
                         ? t.ScaleX is > .94 and < 1 && t.ScaleY == t.ScaleX && t.TranslateX == 0
                         : t.TranslateX is > 0 and < 58 && t.ScaleX == 1;
@@ -1104,6 +1227,9 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
                 services.AddSingleton<ILogger<PastSeasonPage>>(NullLogger<PastSeasonPage>.Instance);
                 services.AddSingleton(new PersonalFeatureStateStore(fixture.Factory));
                 services.AddSingleton<ILogger<CurrentSeasonPage>>(NullLogger<CurrentSeasonPage>.Instance);
+                services.AddSingleton<ILogger<TodayPage>>(NullLogger<TodayPage>.Instance);
+                services.AddSingleton<AniMeido.Contracts.Playback.IAnimePlaybackLauncher, Playback>();
+                services.AddSingleton<AniMeido.Contracts.Notifications.IAppNotificationService, Notifications>();
             }
             await using var provider = services.BuildServiceProvider();
             navigation = new NavigationService(new PageFactory(provider), NullLogger<NavigationService>.Instance);

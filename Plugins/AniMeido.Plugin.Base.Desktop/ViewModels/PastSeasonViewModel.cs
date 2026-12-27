@@ -173,6 +173,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             }
 
             // 从详情页返回时也会走到这里：原地同步网格，不替换集合，滚动位置得以保留。
+            PastSeasonBrowse.UpdateCardStatuses(Entries, _statuses, HideCompleted);
             Refresh(keepList: true);
             return true;
         }

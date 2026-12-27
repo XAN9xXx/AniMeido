@@ -7,6 +7,21 @@ public sealed class DesktopVisualResourceWiringTests
 {
     [Theory]
     [Trait("Category", "Mechanism")]
+    [InlineData("TodayPage.xaml")]
+    [InlineData("GlobalSearchPage.xaml")]
+    [InlineData("ManagementPage.xaml")]
+    [InlineData("ArchivePage.xaml")]
+    [InlineData("AnimeDetailPage.xaml")]
+    public void CoverPlaceholdersUseTheDesktopPalette(string file)
+    {
+        var brushes = ReadDesktopPage(file).Descendants().Attributes("Background")
+            .Where(attribute => attribute.Value.Contains("Placeholder", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(brushes);
+        Assert.All(brushes, brush => Assert.Equal("{ThemeResource DesktopPlaceholderBrush}", brush.Value));
+    }
+
+    [Theory]
+    [Trait("Category", "Mechanism")]
     [InlineData("TodayPage.xaml", "56", "84")]
     [InlineData("TodayPage.xaml", "32", "44")]
     [InlineData("TodayPage.xaml", "48", "68")]

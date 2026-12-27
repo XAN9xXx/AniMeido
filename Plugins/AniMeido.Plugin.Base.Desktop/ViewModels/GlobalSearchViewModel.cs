@@ -151,14 +151,15 @@ namespace AniMeido.Plugin.Base.ViewModels
                 return;
 
             _statuses = statuses;
+            PastSeasonBrowse.UpdateCardStatuses(Results, _statuses);
             for (var index = LocalMatches.Count - 1; index >= 0; index--)
             {
                 var entry = LocalMatches[index];
                 var status = _statuses.GetValueOrDefault(entry.Anime.ID);
                 if (status is AnimeTrackingStatus.None or AnimeTrackingStatus.Blocked)
                     LocalMatches.RemoveAt(index);
-                else if (status != entry.Status)
-                    LocalMatches[index] = entry with { Status = status };
+                else
+                    entry.Status = status;
             }
             UpdateLocalSummary();
 
@@ -357,7 +358,7 @@ namespace AniMeido.Plugin.Base.ViewModels
                 candidates = candidates.Where(e => e.Anime.Score.HasValue);
             var ordered = SearchBrowse.Sort(candidates, SortKey);
             var shown = (_searchPage?.Complete == true ? ordered.Take(_visibleLimit) : ordered)
-                .Select(e => e with { MatchedName = _matchedNames.GetValueOrDefault(e.Anime.ID) }).ToList();
+                .Select(e => new PastSeasonEntry(e.Anime, e.Status, _matchedNames.GetValueOrDefault(e.Anime.ID))).ToList();
             // 只在用户切换排序时整批发布最终顺序；追加、筛选和返回仍按 ID 增量同步。
             if (explicitSort)
                 _results.ApplyOrder(shown);

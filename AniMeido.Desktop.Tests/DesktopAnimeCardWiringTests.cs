@@ -61,7 +61,7 @@ public sealed class DesktopAnimeCardWiringTests
             Assert.Equal(presentation, (string?)card.Attribute("DisplayMode"));
             Assert.Equal(presentation == "Detailed" ? "{Binding Anime, Mode=OneWay}" : "{x:Bind Anime}", (string?)card.Attribute("Anime"));
             Assert.Null(card.Attribute("DataContext"));
-            Assert.Equal(presentation == "Detailed" ? "{Binding Status, Mode=OneWay}" : "{x:Bind Status}", (string?)card.Attribute("TrackingStatus"));
+            Assert.Equal(presentation == "Detailed" ? "{Binding Status, Mode=OneWay}" : "{x:Bind Status, Mode=OneWay}", (string?)card.Attribute("TrackingStatus"));
             Assert.Equal("False", (string?)card.Attribute("ShowQuickActions"));
             Assert.Equal("OnAnimeCardClicked", (string?)card.Attribute("CardClicked"));
         }

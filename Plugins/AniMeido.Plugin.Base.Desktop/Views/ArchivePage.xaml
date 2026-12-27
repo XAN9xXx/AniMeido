@@ -185,7 +185,7 @@
                     </Grid>
                 </Border>
                 <Grid x:Name="DesktopArchiveDetailPane" Grid.Column="1">
-                    <Border x:Name="ArchiveSelectionEmptyState" Background="Transparent">
+                    <Border x:Name="ArchiveSelectionEmptyState" Background="Transparent" Visibility="Collapsed">
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
                             <FontIcon Glyph="&#xE8F1;" Style="{StaticResource AniMeidoEmptyStateIconStyle}"/>
                             <TextBlock Text="选择一部番剧开始整理"
@@ -241,7 +241,7 @@
                                                 <TextBlock x:Name="ArchiveScreenshotCount" Grid.Column="1"
                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                             </Grid>
-                                            <ItemsControl x:Name="ArchiveScreenshotStrip">
+                                            <ItemsControl x:Name="ArchiveScreenshotStrip" MinHeight="104">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
                                                     <StackPanel Orientation="Horizontal" Spacing="8"/>
@@ -429,7 +429,7 @@
                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Width="102" Height="150" CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource AniMeidoPlaceholderBackgroundBrush}">
+                                            <Border Width="102" Height="150" CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource DesktopPlaceholderBrush}">
                                                 <Image Stretch="UniformToFill" Loaded="OnReviewCoverLoaded" Unloaded="OnArchiveImageUnloaded" DataContextChanged="OnReviewCoverDataContextChanged"/>
                                             </Border>
                                         </DataTemplate>
@@ -715,6 +715,13 @@
                     </Grid>
                 </Border>
             </Grid>
+        </Grid>
+        <Grid x:Name="LoadingOverlay" Grid.Row="3" Visibility="Collapsed"
+              Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12">
+                <ProgressRing x:Name="LoadingRing" Width="32" Height="32" HorizontalAlignment="Center"/>
+                <TextBlock Text="正在读取档案…" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
         </Grid>
     </Grid>
 </Page>

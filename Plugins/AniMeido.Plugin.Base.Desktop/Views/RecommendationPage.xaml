@@ -14,7 +14,12 @@
           RowDefinitions="Auto,Auto,Auto,*"
           RowSpacing="16" SizeChanged="OnDesktopRecommendationSizeChanged">
         <ContentControl x:Name="PageHeading" Style="{StaticResource DesktopPageHeadingStyle}">
-            <TextBlock Text="推荐" Style="{StaticResource AniMeidoPageTitleStyle}" VerticalAlignment="Center"/>
+            <StackPanel Orientation="Horizontal" Spacing="14">
+                <TextBlock Text="推荐" Style="{StaticResource AniMeidoPageTitleStyle}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="InitialNotice" Style="{StaticResource DesktopDataTextStyle}" VerticalAlignment="Bottom"
+                           Margin="0,0,0,4" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           MaxWidth="400" MaxLines="1" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
         </ContentControl>
 
         <InfoBar x:Name="StatusInfoBar"
@@ -255,9 +260,17 @@
                 </Grid>
                 </StackPanel>
                 </ScrollViewer>
+                <Grid x:Name="LoadingOverlay" Grid.RowSpan="2" Visibility="Collapsed"
+                      Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12">
+                        <ProgressRing x:Name="LoadingRing" Width="32" Height="32" HorizontalAlignment="Center"/>
+                        <TextBlock Text="正在准备推荐…" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                </Grid>
             </Grid>
 
             <Grid x:Name="ProfilePanel"
+                  x:Load="False"
                   Visibility="Collapsed"
                   RowDefinitions="Auto,*"
                   RowSpacing="16"
@@ -308,6 +321,7 @@
             </Grid>
 
             <Grid x:Name="HiddenPanel"
+                  x:Load="False"
                   Visibility="Collapsed"
                   RowDefinitions="Auto,*"
                   RowSpacing="16"

@@ -24,6 +24,76 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopArchiveReadinessTests
 {
     [Theory]
+    [InlineData("Fluent10", false, false)]
+    [InlineData("Fluent11", true, false)]
+    [InlineData("Paper", true, true)]
+    public Task ColdArchiveWaitsForTheListBeforePublishingSelectionOrAnEmptyState(string style, bool enabled, bool empty)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            await store.SaveAsync(new DesktopSettings { VisualStyle = style });
+            await using var theme = new ThemeService(store, null, () => enabled);
+            await theme.InitializeThemeAsync(root);
+            var archive = new ArchiveService(fixture.Factory);
+            if (!empty)
+            {
+                await archive.SaveArchiveWithTagsAsync(1, "作品一", 8, "笔记", []);
+                await archive.SaveArchiveWithTagsAsync(2, "作品二", 9, "笔记", []);
+            }
+            var target = (await archive.GetArchiveListAsync()).LastOrDefault();
+            var page = fixture.Archives(new Source());
+            await page.OnNavigatedToAsync(target?.Archive.AnimeId);
+            var emptyHint = (FrameworkElement)page.FindName("ArchiveSelectionEmptyState");
+            var listHint = (FrameworkElement)page.FindName("ArchiveListEmptyState");
+            var title = (TextBlock)page.FindName("ArchiveTitle");
+            var titles = new List<string>();
+            title.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => titles.Add(title.Text));
+            try
+            {
+                bool waiting;
+                var loader = page.FindName("LoadingOverlay") as FrameworkElement;
+                using (await LockDatabaseAsync(fixture))
+                {
+                    await AttachAsync(root, page);
+                    await NextFrameAsync();
+                    root.UpdateLayout();
+                    waiting = emptyHint.Visibility == Visibility.Collapsed && listHint.Visibility == Visibility.Collapsed
+                        && loader is { Visibility: Visibility.Visible, ActualHeight: > 0 };
+                }
+                await page.PendingActivation;
+                await page.PendingRead;
+                var expected = empty ? Visibility.Visible : Visibility.Collapsed;
+                Assert.Equal(expected, emptyHint.Visibility);
+                Assert.Equal(expected, listHint.Visibility);
+                Assert.True(waiting && (empty ? titles.Count == 0 : titles.SequenceEqual([target!.Title])),
+                    $"首次等待未露空态={waiting}，显示过的标题：{string.Join(" → ", titles)}");
+                await WaitForAsync(() => loader!.Visibility == Visibility.Collapsed);
+            }
+            finally { await DetachAsync(root, page); await page.PendingRead; }
+        });
+
+    [Fact]
+    public Task ArchiveTimelineDoesNotJumpWhenExistingScreenshotsArrive()
+        => WithPageAsync(async (root, _, page) =>
+        {
+            var list = (ListView)page.FindName("ArchiveList");
+            var timeline = (TextBlock)page.FindName("ArchiveTimelineTitle");
+            var strip = (ItemsControl)page.FindName("ArchiveScreenshotStrip");
+            var selected = Assert.IsType<ArchiveListItem>(list.SelectedItem);
+            Assert.Equal(2, selected.ScreenshotCount);
+            list.SelectedItem = null;
+            list.SelectedItem = selected;
+            root.UpdateLayout();
+            double y = timeline.TransformToVisual(page).TransformPoint(default).Y;
+            await page.PendingRead;
+            root.UpdateLayout();
+            Assert.Equal(2, strip.Items.Count);
+            double after = timeline.TransformToVisual(page).TransformPoint(default).Y;
+            Assert.True(Math.Abs(y - after) < 1, $"截图到达前后，档案时间线 Y={y} → {after}");
+        }, "Fluent10", false, 2, localScreenshots: true);
+
+    [Theory]
     [InlineData("Paper", true, false)]
     [InlineData("Fluent10", true, false)]
     [InlineData("Fluent11", false, false)]

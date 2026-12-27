@@ -241,7 +241,8 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
         }
         else if (current)
         {
-            LoadSurface.Present();
+            // 主资料先于封面和附加信息到达。等首轮排版，不等图片解码。
+            LoadSurface.PresentAfterLayout();
             if (_paperOpening) _paperMotion.PreviewBody(DetailBackdrop, DetailTitle, CoverSection);
             else if (_paperMotion.Active) _paperMotion.RevealBody(PaperBody);
         }
@@ -448,7 +449,7 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
             _paperOpening = true;
             DetailBackdrop.Opacity = 0;
             DetailTitle.Text = trip.Title;
-            ReservePaperCoverSpace();
+            ReserveCoverSpace(trip);
             _paperMotion.Hold(trip, trip.Origin, suspendInput: true);
             ContentScrollViewer.Visibility = Visibility.Visible;
         }
@@ -504,9 +505,19 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
         UpdateState();
     }
 
-    private void ReservePaperCoverSpace()
+    private void ReserveCoverSpace(PaperCardTrip? trip)
     {
-        if (_paperTrip is not { } trip || !double.IsNaN(CoverSection.Height)) return;
+        if (!double.IsNaN(CoverSection.Height))
+        {
+            CoverSection.ClearValue(FrameworkElement.MinHeightProperty);
+            return;
+        }
+        // 普通详情在首帧就占好竖版封面的高度；纸卡展开沿用起点图片的比例。
+        if (trip is null || !PaperCardTrip.Enabled)
+        {
+            CoverSection.MinHeight = CoverSection.MaxHeight;
+            return;
+        }
         var ratio = trip.Image is Microsoft.UI.Xaml.Media.Imaging.BitmapSource { PixelWidth: > 0, PixelHeight: > 0 } image
             ? (double)image.PixelHeight / image.PixelWidth : trip.Origin.Cover.Height / trip.Origin.Cover.Width;
         CoverSection.MinHeight = Math.Min(CoverSection.MaxHeight, CoverSection.Width * ratio);
@@ -538,7 +549,7 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
         ContentScrollViewer.ViewChanged -= OnPaperViewChanged;
         ContentScrollViewer.LayoutUpdated -= OnPaperLayoutUpdated;
         _paperMotion.Stop();
-        CoverSection.ClearValue(FrameworkElement.MinHeightProperty);
+        ReserveCoverSpace(null);
     }
     private void OnCharactersChanged(object? sender, NotifyCollectionChangedEventArgs args)
         => CharacterSection.Visibility = ViewModel.Characters.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
