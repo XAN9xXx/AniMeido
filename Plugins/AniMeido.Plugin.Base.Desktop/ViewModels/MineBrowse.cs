@@ -20,9 +20,13 @@ public sealed record MineEntry(
     double? MyRating,
     string MarkedText)
 {
+    public bool IsPending { get; init; }
+    public bool CanOpen => !IsPending;
+    public Anime? DisplayAnime => IsPending ? null : Anime;
+
     public string StatusLabel => MineBrowse.StatusLabel(Status);
 
-    public string MetaText => MineBrowse.MetaText(Anime);
+    public string MetaText => IsPending ? "" : MineBrowse.MetaText(Anime);
 
     public bool HasMyRating => MyRating is not null;
 
@@ -106,23 +110,27 @@ public static class MineBrowse
     }
 
     /// <summary>
-    /// 组装列表行：按 <paramref name="rows"/> 的顺序，跳过取不到详情的作品。
+    /// 组装列表行。仅在按标记时间分批展示时保留未就绪的位置，完成后不保留空行。
     /// </summary>
     public static IReadOnlyList<MineEntry> BuildEntries(
         IEnumerable<(int AnimeId, AnimeTrackingStatus Status, DateTimeOffset? MarkedAt)> rows,
         IReadOnlyDictionary<int, Anime> animeById,
         IReadOnlyDictionary<int, double> myRatings,
-        DateOnly today)
+        DateOnly today,
+        bool keepSlots = false)
         => rows
-            .Where(row => animeById.ContainsKey(row.AnimeId))
-            .Select(row => new MineEntry(
-                animeById[row.AnimeId],
-                row.Status,
-                row.MarkedAt,
-                myRatings.TryGetValue(row.AnimeId, out var rating) ? rating : null,
-                MarkedText(
-                    row.MarkedAt is { } at ? DateOnly.FromDateTime(at.LocalDateTime) : null,
-                    today)))
+            .Where(row => keepSlots || animeById.ContainsKey(row.AnimeId))
+            .Select(row => !animeById.TryGetValue(row.AnimeId, out var anime)
+                ? new MineEntry(new Anime(row.AnimeId, "", null, [], null, null, "", 0, 0),
+                    row.Status, row.MarkedAt, null, "") { IsPending = true }
+                : new MineEntry(
+                    anime,
+                    row.Status,
+                    row.MarkedAt,
+                    myRatings.TryGetValue(row.AnimeId, out var rating) ? rating : null,
+                    MarkedText(
+                        row.MarkedAt is { } at ? DateOnly.FromDateTime(at.LocalDateTime) : null,
+                        today)))
             .ToList();
 
     /// <summary>最近标记在前；标题按中英拼音混排，同标题按 ID 升序；评分从高到低。缺时间或评分的排在最后，同值保持原顺序。</summary>

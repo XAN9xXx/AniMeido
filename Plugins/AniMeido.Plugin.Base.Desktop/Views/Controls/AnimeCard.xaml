@@ -10,7 +10,7 @@
         <Border x:Name="CardSurface" BorderBrush="{ThemeResource DesktopLineBrush}" RenderTransformOrigin="0.5,0.5">
             <Grid x:Name="ContentLayout" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*">
                 <Grid x:Name="CoverHost" Grid.ColumnSpan="2" Height="258" VerticalAlignment="Top">
-                    <Border x:Name="CoverFrame" Background="{ThemeResource DesktopPlaceholderBrush}">
+                    <Border x:Name="CoverFrame" Background="{ThemeResource DesktopLineBrush}">
                         <Border.Clip><RectangleGeometry x:Name="CoverClip"/></Border.Clip>
                         <Image x:Name="CoverImage" Stretch="UniformToFill"
                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>

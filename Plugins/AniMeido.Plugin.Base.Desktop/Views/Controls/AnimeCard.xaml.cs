@@ -224,6 +224,7 @@ public sealed partial class AnimeCard : UserControl
 
     private bool _hasQuickActions;
     private bool _hasRetryOverlay;
+    private int? _retryingCover;
     private bool _hasDetails;
 
     private void OnLoaded(object sender, RoutedEventArgs args)
@@ -238,6 +239,7 @@ public sealed partial class AnimeCard : UserControl
     {
         DesktopPresentationPreferences.AppearanceChanged -= OnThemeChanged;
         ClearInteraction();
+        _retryingCover = null;
         if (_hasRetryOverlay) RetryRing.IsActive = false;
     }
 
@@ -453,10 +455,11 @@ public sealed partial class AnimeCard : UserControl
     private void ConfigureCover()
     {
         if (Anime is { } anime)
-            ManagedImageLoader.ConfigureCover(CoverImage, anime.ID, anime.CoverURL, CoverWidth, OnCoverStateChanged);
+            ManagedImageLoader.ConfigureCover(CoverImage, anime.ID, anime.CoverURL, CoverWidth, OnCoverStateChanged, cardPresentation: true);
         else
         {
             ManagedImageLoader.Cancel(CoverImage);
+            _retryingCover = null;
             if (_hasRetryOverlay)
             {
                 RetryRing.IsActive = false;
@@ -469,14 +472,18 @@ public sealed partial class AnimeCard : UserControl
     {
         if (!_hasRetryOverlay)
         {
-            if (state == ManagedImageLoadState.Loaded) return;
+            // 整屏第一次取图时不为每张卡片生成进度环。失败后才需要重试按钮和重试反馈。
+            if (state != ManagedImageLoadState.Failed) return;
             _hasRetryOverlay = FindName(nameof(RetryOverlay)) is Grid;
             ApplyRetryAccent();
         }
-        RetryOverlay.Visibility = Visible(state != ManagedImageLoadState.Loaded);
-        RetryRing.IsActive = state == ManagedImageLoadState.Loading && IsLoaded;
-        RetryRing.Visibility = Visible(state == ManagedImageLoadState.Loading);
-        RetryButton.Visibility = Visible(state == ManagedImageLoadState.Failed);
+        var retrying = state == ManagedImageLoadState.Loading && _retryingCover is int id && Anime?.ID == id;
+        if (!retrying) _retryingCover = null;
+        var failed = state == ManagedImageLoadState.Failed;
+        RetryOverlay.Visibility = Visible(retrying || failed);
+        RetryRing.IsActive = retrying && IsLoaded;
+        RetryRing.Visibility = Visible(retrying);
+        RetryButton.Visibility = Visible(failed);
     }
 
     private void ApplyRetryAccent() => RetryRing.Foreground = (Brush)Application.Current.Resources["DesktopAccentBrush"];
@@ -484,6 +491,7 @@ public sealed partial class AnimeCard : UserControl
     private void OnRetryClick(object sender, RoutedEventArgs args)
     {
         ResetPress();
+        _retryingCover = Anime?.ID;
         ManagedImageLoader.Retry(CoverImage);
     }
 

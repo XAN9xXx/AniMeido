@@ -43,6 +43,8 @@ namespace AniMeido.Plugin.Base.ViewModels
         private IReadOnlyDictionary<int, double> _myRatings = new Dictionary<int, double>();
         private CancellationTokenSource? _viewCancellation;
         private int _viewVersion;
+        private Task _activation = Task.CompletedTask;
+        private bool _readingIndex;
         // 切换筛选只更换读取；开始新加载或离页才使旧写入的展示回写失效。
         private int _loadVersion;
         private Task _statusChangeTail = Task.CompletedTask;
@@ -82,6 +84,13 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         [ObservableProperty]
         private bool _isLoading;
+
+        // 两个分组都可能还有未完成的卡片。首批结果发布时必须区分分组，不能只比较忙闲。
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasPendingCards))]
+        private TrackingStatusSection? _pendingSection;
+
+        public bool HasPendingCards => PendingSection is not null;
 
         [ObservableProperty]
         private bool _isError;
@@ -145,10 +154,14 @@ namespace AniMeido.Plugin.Base.ViewModels
         /// 读取全部标记、个人评分与收藏的标签，再刷新当前内容（状态、搜索或标签）。
         /// 返回页面时也调用，因此只同步变化，不清空已显示的列表。
         /// </summary>
-        public async Task LoadAsync(CancellationToken cancellationToken = default)
+        public Task LoadAsync(CancellationToken cancellationToken = default)
+            => _activation = LoadIndexAndViewAsync(cancellationToken);
+
+        private async Task LoadIndexAndViewAsync(CancellationToken cancellationToken)
         {
             _loadVersion++;
             var version = BeginView(cancellationToken, out var token);
+            _readingIndex = true;
             IsLoading = true;
             ClearError();
             try
@@ -168,6 +181,7 @@ namespace AniMeido.Plugin.Base.ViewModels
                 ApplyCounts();
                 SyncTagList(tags);
 
+                _readingIndex = false;
                 await RefreshViewAsync(version, token);
             }
             catch (Exception ex) when (HandleLoadException(ex, version, token))
@@ -175,8 +189,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             }
             finally
             {
-                if (version == _viewVersion)
-                    IsLoading = false;
+                FinishRead(version);
             }
         }
 
@@ -233,7 +246,7 @@ namespace AniMeido.Plugin.Base.ViewModels
                 return;
 
             SortKey = key;
-            if (View != MineView.Tags)
+            if (View != MineView.Tags && !HasPendingCards)
                 _entries.ApplyOrder(MineBrowse.Sort(Entries, key));
         }
 
@@ -246,7 +259,8 @@ namespace AniMeido.Plugin.Base.ViewModels
             AnimeTrackingStatus? target)
         {
             var loadVersion = _loadVersion;
-            var requested = entries.ToArray();
+            var requested = entries.Where(entry => entry.CanOpen).ToArray();
+            if (requested.Length == 0) return default;
             var previous = _statusChangeTail;
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _statusChangeTail = completion.Task;
@@ -351,8 +365,22 @@ namespace AniMeido.Plugin.Base.ViewModels
             _viewCancellation?.Cancel();
             _viewCancellation?.Dispose();
             _viewCancellation = null;
-            IsLoading = false;
+            FinishRead(_viewVersion);
             IsTagLoading = false;
+        }
+
+        private void FinishRead(int version)
+        {
+            if (version != _viewVersion) return;
+            _readingIndex = false;
+            if (HasPendingCards)
+            {
+                // 中途取消、切去搜索或读取失败时也要解除尚未填入资料的空位。
+                for (var i = Entries.Count - 1; i >= 0; --i)
+                    if (Entries[i].IsPending) Entries.RemoveAt(i);
+                PendingSection = null;
+            }
+            IsLoading = false;
         }
 
         private void SelectSectionOnly(TrackingStatusSection section)
@@ -366,6 +394,13 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         private async Task RunViewAsync()
         {
+            // 分组和搜索共用本地标记、评分与标签。它们还没读完时只更新选择，
+            // 由本次加载按最后一次选择取卡片；开始取卡后再切换则仍取消旧请求。
+            if (_readingIndex)
+            {
+                await _activation;
+                return;
+            }
             var version = BeginView(default, out var token);
             IsLoading = true;
             ClearError();
@@ -378,8 +413,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             }
             finally
             {
-                if (version == _viewVersion)
-                    IsLoading = false;
+                FinishRead(version);
             }
         }
 
@@ -406,14 +440,55 @@ namespace AniMeido.Plugin.Base.ViewModels
                 .Where(pair => pair.Value.Status == section.Status)
                 .Select(pair => (pair.Key, pair.Value.Status, pair.Value.MarkedAt))
                 .ToList();
-            await EnsureDetailsAsync(rows.Select(row => row.Key), token);
+            var missing = rows.Select(row => row.Key).Where(id => !_animeCache.ContainsKey(id)).ToArray();
+            MetadataDataSource? remote = null;
+            if (missing.Length > 0 && _animeDataSource is PersonalAnimeDataSource personal)
+            {
+                var local = await personal.ReadLocalCardsAsync(missing, token);
+                if (!IsCurrent(version, token)) return;
+                foreach (var anime in local.Values) _animeCache[anime.ID] = anime;
+                missing = missing.Where(id => id > 0 && !local.ContainsKey(id)).ToArray();
+                remote = PersonalAnimeDataSource.GetMetadataSource(personal);
+            }
+            if (missing.Length > 0)
+            {
+                // 本地命中立即可用。完全没命中时先让快速请求完成，不闪一下空占位。
+                if (missing.Length < rows.Count) PresentPartial();
+                var load = remote != null && missing.Length > 1
+                    ? LoadBatchesAsync(remote, missing, version, token, PresentPartial)
+                    : EnsureDetailsAsync(missing, token);
+                if (missing.Length == rows.Count && !load.IsCompleted && SortKey == MineSortKey.RecentlyMarked)
+                {
+                    await Task.WhenAny(load, Task.Delay(100, token));
+                    if (!load.IsCompleted) PresentPartial();
+                }
+                await load;
+            }
             if (!IsCurrent(version, token))
                 return;
 
-            SyncEntries(MineBrowse.Sort(Build(rows), SortKey));
+            var sorted = MineBrowse.Sort(Build(rows), SortKey);
+            if (HasPendingCards && SortKey != MineSortKey.RecentlyMarked)
+                _entries.ApplyOrder(sorted);
+            else
+                SyncEntries(sorted);
+            PendingSection = null;
             HeaderText = section.Label;
             EmptyText = section.EmptyMessage;
             HasNoEntries = Entries.Count == 0;
+
+            void PresentPartial()
+            {
+                // 只有标记时间不依赖远端资料。标题和评分未知时不猜顺序，也不挤动旧分组。
+                if (!IsCurrent(version, token) || SortKey != MineSortKey.RecentlyMarked) return;
+                if (Entries.Count > 0 && !rows.Any(row => _animeCache.ContainsKey(row.Key))) return;
+                HeaderText = section.Label;
+                HasNoEntries = false;
+                var slots = MineBrowse.BuildEntries(rows, _animeCache, _myRatings,
+                    DateOnly.FromDateTime(DateTime.Now), keepSlots: true);
+                SyncEntries(MineBrowse.Sort(slots, SortKey));
+                PendingSection = section;
+            }
         }
 
         private async Task ShowSearchAsync(int version, CancellationToken token)
@@ -496,6 +571,11 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         private void SyncEntries(IReadOnlyList<MineEntry> target)
         {
+            if (Entries.Count == 0)
+            {
+                _entries.ApplyOrder(target);
+                return;
+            }
             if (CollectionSync.SyncInPlace(Entries, target, entry => entry.Anime.ID))
                 return;
 
@@ -543,6 +623,34 @@ namespace AniMeido.Plugin.Base.ViewModels
             }
         }
 
+        private async Task LoadBatchesAsync(MetadataDataSource remote, int[] ids, int version, CancellationToken token,
+            Action presentPartial)
+        {
+            try
+            {
+                var read = 0;
+                foreach (var batch in ids.Chunk(100))
+                {
+                    var cards = await remote.GetTrackedCardsAsync(batch, token);
+                    if (!IsCurrent(version, token)) return;
+                    foreach (var card in cards) _animeCache[card.ID] = card;
+                    read += batch.Length;
+                    if (read < ids.Length || cards.Count < batch.Length) presentPartial();
+                    // 批量响应不跟随合并；只对漏项走原详情链路，保留个人记录 ID。
+                    await EnsureDetailsAsync(batch, token);
+                }
+            }
+            catch (MetadataServiceException ex) when (!token.IsCancellationRequested)
+            {
+                // 服务不可达时复用本地旧详情，不把一次失败放大为几百个重试。
+                var missing = ids.Where(id => !_animeCache.ContainsKey(id)).ToArray();
+                var stale = await Task.Run(() => remote.ReadCachedCardsAsync(missing, token, allowExpired: true), token);
+                if (!IsCurrent(version, token)) return;
+                foreach (var card in stale) _animeCache[card.ID] = card;
+                if (stale.Count < missing.Length) HandleLoadException(ex, version, token);
+            }
+        }
+
         /// <summary>补齐缺少的作品详情，已缓存的不再请求；单部失败时跳过该部。</summary>
         private async Task EnsureDetailsAsync(IEnumerable<int> ids, CancellationToken cancellationToken)
         {
@@ -562,7 +670,7 @@ namespace AniMeido.Plugin.Base.ViewModels
                     try
                     {
                         var anime = await _animeDataSource.GetAnimeDetailAsync(id, token);
-                        if (anime is not null)
+                        if (anime is not null && !token.IsCancellationRequested)
                             _animeCache[id] = anime;
                     }
                     catch (OperationCanceledException)

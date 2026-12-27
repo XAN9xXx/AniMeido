@@ -55,6 +55,36 @@ internal sealed class PersonalAnimeDataSource(
 
     internal static bool IsUnavailable(Anime anime) => anime.ID < 0 || anime is UnavailableAnime;
 
+    // 先查本地身份，再查详情缓存。停用标记优先于缓存里的旧资料，负数 ID 即使没有快照也不出本机。
+    internal Task<Dictionary<int, Anime>> ReadLocalCardsAsync(IReadOnlyList<int> ids, CancellationToken ct)
+        => Task.Run(async () =>
+        {
+            var cards = new Dictionary<int, Anime>();
+            using (var connection = await db.OpenAsync(ct).ConfigureAwait(false))
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    SELECT ids.value, COALESCE(l.TitleSnapshot, p.TitleSnapshot)
+                    FROM json_each(@ids) ids
+                    LEFT JOIN legacy_anime_refs l ON ids.value < 0 AND l.LocalId = ids.value
+                    LEFT JOIN public_id_issues p ON p.AnimeId = ids.value AND p.Kind = 'deactivated'
+                    WHERE ids.value < 0 OR p.AnimeId IS NOT NULL
+                    """;
+                command.Parameters.AddWithValue("@ids", System.Text.Json.JsonSerializer.Serialize(ids));
+                using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    var id = reader.GetInt32(0);
+                    cards[id] = new UnavailableAnime(id, reader.IsDBNull(1) ? AnimeTitleFallback.Untitled : reader.GetString(1));
+                }
+            }
+
+            var available = ids.Where(id => id > 0 && !cards.ContainsKey(id)).ToArray();
+            foreach (var item in await remote.ReadCachedCardsAsync(available, ct).ConfigureAwait(false))
+                cards[item.ID] = item;
+            return cards;
+        }, ct);
+
     private Task<bool> IsUnavailableAsync(int id, CancellationToken ct)
     {
         if (id <= 0)

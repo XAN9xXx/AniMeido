@@ -11,6 +11,40 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopAnimeCardBehaviorTests
 {
     [Fact]
+    public Task RecycledCardShowsTheProgressRingOnlyForAnExplicitRetry()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            // 两个地址都由图片下载器在本地拒绝，首次取图和手动重试都会回到可重试状态。
+            using var first = new DesktopManagedImageLifetimeTests.CachedImage(false, ready: false);
+            using var next = new DesktopManagedImageLifetimeTests.CachedImage(false, ready: false);
+            var card = new AnimeCard { Anime = Example(first.Id, "上一部") with { CoverURL = first.Url }, Width = 180 };
+            root.Children.Add(card);
+            try
+            {
+                await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(card)
+                    .OfType<Button>().Any(button => button.Name == "RetryButton" && button.Visibility == Visibility.Visible));
+                var ring = (ProgressRing)card.FindName("RetryRing");
+                var retry = (Button)card.FindName("RetryButton");
+                var started = 0;
+                var token = ring.RegisterPropertyChangedCallback(ProgressRing.IsActiveProperty, (_, _) =>
+                {
+                    if (ring.IsActive) started++;
+                });
+                try
+                {
+                    card.Anime = Example(next.Id, "下一部") with { CoverURL = next.Url };
+                    await UnoVisualEvidence.WaitForAsync(() => retry.Visibility == Visibility.Visible && retry.ActualWidth > 0);
+                    Assert.Equal(0, started);
+                    new DesktopTestMouse(root).Click(retry);
+                    await UnoVisualEvidence.WaitForAsync(() => started == 1 && retry.Visibility == Visibility.Visible);
+                    Assert.False(ring.IsActive);
+                }
+                finally { ring.UnregisterPropertyChangedCallback(ProgressRing.IsActiveProperty, token); }
+            }
+            finally { root.Children.Remove(card); }
+        });
+
+    [Fact]
     public Task CachedCatalogCardBuildsNeitherRetryNorDisabledQuickActions()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {

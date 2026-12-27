@@ -241,8 +241,13 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     private Anime Summary(MetadataWork work, bool includeLowVotes = false)
         => MapAnime(work, includeLowVotes: includeLowVotes) with { AirDate = StartDate(work.FirstDate) };
 
+    private static string WorksKey(string query) => $"metadata:works:{query}";
+
+    private static bool HasPublicCard(MetadataWork work)
+        => work.Id > 0 && work.Status is not ("merged" or "deactivated" or "not_found");
+
     private async Task<List<T>> ReadWorkBatchesAsync<T>(IEnumerable<int> ids, Func<MetadataWork, T> map,
-        CancellationToken ct, ServiceReadBudget? budget, string? expectedVersion = null)
+        CancellationToken ct, ServiceReadBudget? budget, string? expectedVersion = null, bool probeVersion = true)
     {
         budget ??= new();
         var requested = ids.Where(id => id > 0).Distinct().ToList();
@@ -252,12 +257,13 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         foreach (var batch in requested.Order().Chunk(100))
         {
             var query = string.Join(',', batch);
-            var response = await CachedAsync($"metadata:works:{query}", TimeSpan.FromHours(12), true,
-                readBudget => SendJsonAsync<MetadataPage<MetadataWork>>($"/v1/works?ids={query}", ct, readBudget), ct, budget)
+            var response = await CachedAsync(WorksKey(query), TimeSpan.FromHours(12), true,
+                readBudget => SendJsonAsync<MetadataPage<MetadataWork>>($"/v1/works?ids={query}", ct, readBudget),
+                ct, budget, probeVersion)
                 .ConfigureAwait(false);
             if (expectedVersion is not null && response.DataVersion != expectedVersion)
                 throw MetadataServiceException.SearchFailure("search_context_changed", "搜索结果已更新，请重新搜索。");
-            foreach (var work in response.Items.Where(w => w.Id > 0 && w.Status is not ("merged" or "deactivated" or "not_found")))
+            foreach (var work in response.Items.Where(HasPublicCard))
                 items[work.Id] = map(work);
         }
         // 批量响应按服务顺序返回，必须还原搜索/本地排序选出的页内顺序。

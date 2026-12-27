@@ -153,9 +153,9 @@ namespace AniMeido.Plugin.Base.Services
             return GetFromSqliteAsync(key, onlyValid: true);
         }
 
-        // 画像会查许多已有详情。用一次索引查询按行投影，避免逐条开连接或用大批详情挤掉热缓存。
-        internal async Task<Dictionary<string, T>> ReadFreshAsync<T>(IEnumerable<string> keys,
-            Func<string, string, T?> project, CancellationToken ct) where T : class
+        // 画像和个人列表会查许多已有详情。按行投影，不让批量读取挤掉热缓存。
+        internal async Task<Dictionary<string, T>> ReadEntriesAsync<T>(IEnumerable<string> keys,
+            Func<string, string, T?> project, CancellationToken ct, bool allowExpired = false) where T : class
         {
             ct.ThrowIfCancellationRequested();
             var generation = CaptureGeneration();
@@ -164,10 +164,11 @@ namespace AniMeido.Plugin.Base.Services
             using var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT CacheKey, Data FROM cache
-                WHERE CacheKey IN (SELECT value FROM json_each(@keys)) AND ExpiresAt > @now
+                WHERE CacheKey IN (SELECT value FROM json_each(@keys)) AND ExpiresAt > @cutoff
                 """;
             command.Parameters.AddWithValue("@keys", System.Text.Json.JsonSerializer.Serialize(keys));
-            command.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("O"));
+            var cutoff = allowExpired ? DateTime.UtcNow - ExpiredRetention : DateTime.UtcNow;
+            command.Parameters.AddWithValue("@cutoff", cutoff.ToString("O"));
             using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
@@ -176,6 +177,25 @@ namespace AniMeido.Plugin.Base.Services
                 if (project(key, reader.GetString(1)) is { } item) result[key] = item;
             }
             return generation == CaptureGeneration() ? result : [];
+        }
+
+        // 按前缀走 CacheKey 索引。外部数据版本用精确的后缀比较，不作为通配符。
+        internal async Task<List<string>> FindFreshKeysAsync(string prefix, string suffix, CancellationToken ct)
+        {
+            using var connection = await _dbFactory.OpenAsync(ct).ConfigureAwait(false);
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT CacheKey FROM cache
+                WHERE CacheKey GLOB @pattern AND substr(CacheKey, -length(@suffix)) = @suffix AND ExpiresAt > @now
+                ORDER BY ExpiresAt DESC
+                """;
+            command.Parameters.AddWithValue("@pattern", prefix + "*");
+            command.Parameters.AddWithValue("@suffix", suffix);
+            command.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("O"));
+            var keys = new List<string>();
+            using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false)) keys.Add(reader.GetString(0));
+            return keys;
         }
 
         /// <summary>

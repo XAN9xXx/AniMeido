@@ -1,6 +1,7 @@
 ﻿using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace AniMeido.Plugin.Base.Services;
@@ -28,13 +29,15 @@ internal static class ManagedImageLoader
         int animeId,
         string? url,
         double logicalWidth,
-        Action<ManagedImageLoadState>? stateChanged = null)
+        Action<ManagedImageLoadState>? stateChanged = null,
+        bool cardPresentation = false)
         => GetState(image).Configure(new ImageRequest(
             ImageRequestKind.Cover,
             animeId,
             url,
             logicalWidth,
-            stateChanged));
+            stateChanged,
+            CardPresentation: cardPresentation));
 
     public static void ConfigureAvatar(
         Image image,
@@ -99,7 +102,8 @@ internal static class ManagedImageLoader
         string? Source,
         double LogicalWidth,
         Action<ManagedImageLoadState>? StateChanged,
-        bool ReleaseOffscreenPixels = false);
+        bool ReleaseOffscreenPixels = false,
+        bool CardPresentation = false);
 
     private sealed class ImageState
     {
@@ -111,6 +115,8 @@ internal static class ManagedImageLoader
         private bool _showingManagedImage;
         private bool _decodeRetryUsed;
         private BitmapImage? _managedBitmap;
+        private Storyboard? _coverFade;
+        private bool _revealOnOpen;
         private bool _imageOpened;
         private bool _resizeQueued;
         private XamlRoot? _xamlRoot;
@@ -152,7 +158,10 @@ internal static class ManagedImageLoader
                 Report(request, ManagedImageLoadState.Loaded);
                 return;
             }
-            ShowPlaceholder();
+            if (request.CardPresentation && !string.IsNullOrWhiteSpace(request.Source))
+                ClearImage();
+            else
+                ShowPlaceholder();
             if (_image.IsLoaded)
                 Start();
         }
@@ -212,11 +221,14 @@ internal static class ManagedImageLoader
 
         private void OnImageOpened(object sender, RoutedEventArgs e)
         {
-            // 图片始终先赋给 Image.Source；此事件只记录能否复用，不作为显示的前置条件。
+            // 图片始终先赋给 Image.Source。未收到事件也能显示，只是不复用或播放入场。
             if (_showingManagedImage && ReferenceEquals(sender, _managedBitmap)
                 && _managedBitmap is { PixelWidth: > 0, PixelHeight: > 0 }
                 && ReferenceEquals(_image.Source, _managedBitmap))
+            {
                 _imageOpened = true;
+                if (_revealOnOpen) RevealDownloadedCover();
+            }
         }
 
         private void OnSizeChanged(object sender, SizeChangedEventArgs e)
@@ -321,9 +333,11 @@ internal static class ManagedImageLoader
                 }
 
                 string? localPath = GetExistingLocalPath(request);
-                if (localPath is null && request.Kind != ImageRequestKind.Local)
+                var download = localPath is null && request.Kind != ImageRequestKind.Local;
+                if (download)
                 {
-                    if (_image.Source is null) ShowPlaceholder();
+                    // 卡片已经有与空位衔接的底色。不要为每个正在下载的封面解码一遍缺图插画。
+                    if (_image.Source is null && !request.CardPresentation) ShowPlaceholder();
                     Report(request, ManagedImageLoadState.Loading);
                     var succeeded = request.Kind == ImageRequestKind.Cover
                         ? await ImageCacheHelper.CacheImageAsync(request.AnimeId, request.Source, cancellationToken)
@@ -342,7 +356,7 @@ internal static class ManagedImageLoader
                     return;
                 }
 
-                ShowLocalImage(localPath, request);
+                ShowLocalImage(localPath, request, reveal: download && request.CardPresentation);
                 Report(request, ManagedImageLoadState.Loaded);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -395,7 +409,7 @@ internal static class ManagedImageLoader
             Report(_request, ManagedImageLoadState.Failed);
         }
 
-        private void ShowLocalImage(string path, ImageRequest request)
+        private void ShowLocalImage(string path, ImageRequest request, bool reveal = false)
         {
             _decodePixelWidth = GetDecodePixelWidth(request);
             _showingManagedImage = true;
@@ -405,12 +419,14 @@ internal static class ManagedImageLoader
             if (request.Kind is ImageRequestKind.Cover or ImageRequestKind.Avatar || request.ReleaseOffscreenPixels)
                 bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
             SetManagedBitmap(bitmap);
+            _revealOnOpen = reveal;
             _image.Source = bitmap;
             bitmap.UriSource = new Uri(path);
         }
 
         private void SetManagedBitmap(BitmapImage? bitmap)
         {
+            StopCoverFade();
             if (_managedBitmap is not null)
             {
                 _managedBitmap.ImageOpened -= OnImageOpened;
@@ -423,6 +439,40 @@ internal static class ManagedImageLoader
                 bitmap.ImageOpened += OnImageOpened;
                 bitmap.ImageFailed += OnImageFailed;
             }
+        }
+
+        private void RevealDownloadedCover()
+        {
+            _revealOnOpen = false;
+            if (!_image.IsLoaded
+                || !Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var motion) || motion is not true)
+                return;
+
+            // 标题、徽标和已缓存的图不等下载。只让这张刚画得出来的图从原底色显现。
+            var opacity = new DoubleAnimation
+            {
+                From = .06, To = 1, Duration = TimeSpan.FromMilliseconds(175),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+            };
+            Storyboard.SetTarget(opacity, _image);
+            Storyboard.SetTargetProperty(opacity, nameof(UIElement.Opacity));
+            var fade = new Storyboard();
+            fade.Children.Add(opacity);
+            fade.Completed += (_, _) => { if (_coverFade == fade) StopCoverFade(); };
+            _coverFade = fade;
+            DesktopPresentationPreferences.AppearanceChanged += OnAppearanceChanged;
+            fade.Begin();
+        }
+
+        private void OnAppearanceChanged(object? sender, EventArgs args) => StopCoverFade();
+
+        private void StopCoverFade()
+        {
+            _revealOnOpen = false;
+            if (_coverFade is not { } fade) return;
+            _coverFade = null;
+            DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
+            fade.Stop();
         }
 
         private void ShowPlaceholder()
@@ -473,6 +523,7 @@ internal static class ManagedImageLoader
 
         private void CancelCurrent()
         {
+            StopCoverFade();
             _version++;
             var cancellation = _cancellation;
             _cancellation = null;

@@ -34,6 +34,14 @@ public sealed partial class MetadataDataSource
 
     private static string VersionedKey(string key, string version) => $"{key}:data:{version}";
 
+    private async Task RestoreVersionAsync()
+    {
+        if (_dataVersion is not null) return;
+        var stored = await _cacheService.GetCacheAllowExpiredAsync(VersionCacheKey).ConfigureAwait(false);
+        // 读取本地版本时，别的请求可能已经收到新的响应头。
+        Interlocked.CompareExchange(ref _dataVersion, stored, null);
+    }
+
     // HEAD 只核对响应头，最多每五分钟一次；持久化版本供重启后离线定位同一组缓存。
     private async Task EnsureVersionAsync(CancellationToken ct, ServiceReadBudget? budget = null)
     {
@@ -41,7 +49,7 @@ public sealed partial class MetadataDataSource
         try
         {
             if (_dataVersion is not null && _time.GetUtcNow() < _nextVersionCheck) return;
-            _dataVersion ??= await _cacheService.GetCacheAllowExpiredAsync(VersionCacheKey).ConfigureAwait(false);
+            await RestoreVersionAsync().ConfigureAwait(false);
             try
             {
                 var generation = _cacheService.CaptureGeneration();
@@ -112,8 +120,9 @@ public sealed partial class MetadataDataSource
     private static bool IsServiceFailure(Exception ex) => ex is MetadataServiceException
         or HttpRequestException or OperationCanceledException or IOException or JsonException;
 
-    private async Task<T?> ReadCacheAsync<T>(string key, bool expired = false) where T : class
+    private async Task<T?> ReadCacheAsync<T>(string? key, bool expired = false) where T : class
     {
+        if (key is null) return null;
         var json = expired ? await _cacheService.GetCacheAllowExpiredAsync(key).ConfigureAwait(false)
             : await _cacheService.GetCacheAsync(key).ConfigureAwait(false);
         if (json is null) return null;
@@ -127,12 +136,18 @@ public sealed partial class MetadataDataSource
     }
 
     private async Task<T> CachedAsync<T>(string key, TimeSpan expiration, bool versioned,
-        Func<ServiceReadBudget, Task<T>> fetch, CancellationToken ct, ServiceReadBudget? budget = null) where T : MetadataResponse
+        Func<ServiceReadBudget, Task<T>> fetch, CancellationToken ct, ServiceReadBudget? budget = null,
+        bool probeVersion = true) where T : MetadataResponse
     {
         ct.ThrowIfCancellationRequested();
         budget ??= new();
-        if (versioned) await EnsureVersionAsync(ct, budget).ConfigureAwait(false);
-        string CacheKey() => versioned ? VersionedKey(key, _dataVersion!) : key;
+        if (versioned)
+        {
+            if (probeVersion) await EnsureVersionAsync(ct, budget).ConfigureAwait(false);
+            else await RestoreVersionAsync().ConfigureAwait(false);
+        }
+        // 首次补缺可能没有任何已知版本。此时不猜缓存键，等同批请求结束后按实际版本复查。
+        string? CacheKey() => !versioned ? key : _dataVersion is { } version ? VersionedKey(key, version) : null;
         var cached = await ReadCacheAsync<T>(CacheKey()).ConfigureAwait(false);
         if (cached is not null) return cached;
 

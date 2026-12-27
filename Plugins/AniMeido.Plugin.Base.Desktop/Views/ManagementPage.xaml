@@ -46,7 +46,8 @@
 
         <!-- 列表行：封面、标题、开播与评分、标记时间；右侧状态按钮可直接改状态 -->
         <DataTemplate x:Key="MineRowTemplate" x:DataType="vm:MineEntry">
-            <Grid Padding="8"
+            <Grid Padding="8" MinHeight="84"
+                  IsHitTestVisible="{x:Bind CanOpen}"
                   ColumnDefinitions="44,*,Auto"
                   ColumnSpacing="12"
                   Background="{ThemeResource DesktopCardBrush}"
@@ -56,11 +57,11 @@
                 <Border Width="44" Height="60"
                         CornerRadius="{ThemeResource DesktopCoverRadius}"
                         Background="{ThemeResource DesktopPlaceholderBrush}">
-                    <Image x:Name="RowCover" Tag="{x:Bind Anime}" Stretch="UniformToFill"
+                    <Image x:Name="RowCover" Tag="{x:Bind DisplayAnime}" Stretch="UniformToFill"
                            Loaded="OnManagedCoverLoaded"
                            DataContextChanged="OnManagedCoverDataContextChanged" Unloaded="OnManagedCoverUnloaded"/>
                 </Border>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                <StackPanel x:Name="RowCaption" Grid.Column="1" VerticalAlignment="Center" Spacing="3">
                     <TextBlock Style="{StaticResource DesktopEmphasisTextStyle}" Text="{x:Bind Anime.Title}"
                                MaxLines="1"
                                TextTrimming="CharacterEllipsis"/>
@@ -77,6 +78,7 @@
                     </StackPanel>
                 </StackPanel>
                 <DropDownButton Grid.Column="2"
+                                IsEnabled="{x:Bind CanOpen}"
                                 VerticalAlignment="Center"
                                 Content="{x:Bind StatusLabel}"
                                 Tag="{x:Bind}"
@@ -88,14 +90,29 @@
             </Grid>
         </DataTemplate>
 
+        <DataTemplate x:Key="PendingCardTemplate" x:DataType="vm:MineEntry">
+            <Grid RowDefinitions="*,62" RowSpacing="10" VerticalAlignment="Top" Loading="OnPosterLoading"
+                  IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                <Border CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource DesktopLineBrush}" Opacity="0.72"/>
+                <StackPanel Grid.Row="1" Spacing="6" Padding="4,0" Opacity="0.72">
+                    <Border Height="12" CornerRadius="4" Background="{ThemeResource DesktopLineBrush}"/>
+                    <Border Height="10" Width="72" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource DesktopLineBrush}"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
         <DataTemplate x:Key="MineCardTemplate" x:DataType="vm:MineEntry">
-            <controls:AnimeCard Anime="{x:Bind Anime}"
-                                DisplayMode="Poster"
-                                Loading="OnPosterLoading"
-                                VerticalAlignment="Top"
-                                TrackingStatus="{x:Bind Status}"
-                                ShowMediaFormatBadge="True"
-                                CardClicked="OnAnimeCardClicked"/>
+            <Grid VerticalAlignment="Top" Loading="OnPosterSlotLoading">
+                <Border x:Name="ArrivalBackdrop" Visibility="Collapsed" Margin="0,0,0,72" IsHitTestVisible="False"
+                        CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource DesktopLineBrush}" Opacity="0.72"/>
+                <controls:AnimeCard x:Name="PosterContent" x:Load="False" Anime="{x:Bind Anime}"
+                                    DisplayMode="Poster"
+                                    Loading="OnPosterLoading"
+                                    VerticalAlignment="Top"
+                                    TrackingStatus="{x:Bind Status}"
+                                    ShowMediaFormatBadge="True"
+                                    CardClicked="OnAnimeCardClicked"/>
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="TagCardTemplate" x:DataType="vm:PastSeasonEntry">
@@ -317,7 +334,6 @@
                           SizeChanged="OnPosterGridSizeChanged" Margin="0,0,-16,0"
                           Padding="0,0,0,24"
                           ItemsSource="{x:Bind ViewModel.Entries}"
-                          ItemTemplate="{StaticResource MineCardTemplate}"
                           SelectionMode="None"
                           Visibility="Collapsed">
                     <GridView.ItemContainerStyle>

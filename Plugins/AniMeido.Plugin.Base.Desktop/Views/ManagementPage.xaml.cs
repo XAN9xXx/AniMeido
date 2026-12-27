@@ -38,6 +38,8 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         _logger = logger;
         ViewModel = new(trackingService, dataSource, savedTagService, searchService, archiveService, logger);
         InitializeComponent();
+        MineGrid.ItemTemplateSelector = new MineCardSelector(
+            (DataTemplate)Resources["MineCardTemplate"], (DataTemplate)Resources["PendingCardTemplate"]);
         LoadSurface = new(SectionBody);
         foreach (var (key, label) in new[] { (MineSortKey.RecentlyMarked, "最近标记"), (MineSortKey.Title, "标题"), (MineSortKey.Score, "评分") })
             SortComboBox.Items.Add(new ComboBoxItem { Content = label, Tag = key });
@@ -45,6 +47,14 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         SortComboBox.SelectionChanged += (_, _) =>
         {
             if (SortComboBox.SelectedItem is not ComboBoxItem { Tag: MineSortKey sort } || sort == ViewModel.SortKey) return;
+            if (ViewModel.HasPendingCards)
+            {
+                // 等标题、评分齐了再一次交接到正确顺序。改回最近标记则只填空位。
+                _beforeRead ??= (ViewModel.View, ViewModel.SelectedSection, Filter, ViewModel.SortKey);
+                _showOnLoad = _holdOnChange = sort != _beforeRead.Value.Sort;
+                ViewModel.SetSortKey(sort);
+                return;
+            }
             var selected = _batch ? MineList.SelectedItems.Cast<MineEntry>().Select(item => item.Anime.ID).ToHashSet() : null;
             _holdOnChange = true;
             ViewModel.SetSortKey(sort);
@@ -76,6 +86,7 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         if (_visit is not null) return;
         _visit = new();
         ViewModel.PropertyChanged += OnViewModelChanged;
+        ViewModel.Entries.CollectionChanged += OnCardsChanged;
         ((INotifyPropertyChanged)ViewModel.Entries).PropertyChanged += OnEntriesPropertyChanged;
         PendingActivation = ActivateAsync(_visit.Token);
     }
@@ -87,6 +98,10 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         _beforeRead = null;
         _showOnLoad = false;
         _holdOnChange = false;
+        ViewModel.Entries.CollectionChanged -= OnCardsChanged;
+        CompositionTarget.Rendering -= PrepareNextPoster;
+        _nearbyPosters.Clear();
+        StopCardArrivals();
         ((INotifyPropertyChanged)ViewModel.Entries).PropertyChanged -= OnEntriesPropertyChanged;
         _resultsFrame.Stop();
         if (_listWait != null)
@@ -195,7 +210,14 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(ManagementViewModel.IsLoading) && !ViewModel.IsLoading)
+        if (args.PropertyName == nameof(ManagementViewModel.PendingSection))
+        {
+            BatchButton.IsEnabled = _batch || !ViewModel.HasPendingCards;
+            if (!ViewModel.HasPendingCards) return;
+            OnResultsLoaded();
+            LoadSurface.PresentAfterLayout();
+        }
+        else if (args.PropertyName == nameof(ManagementViewModel.IsLoading) && !ViewModel.IsLoading)
             OnResultsLoaded();
         else if (args.PropertyName == nameof(ManagementViewModel.View))
         {
@@ -319,7 +341,12 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         SectionBody.IsHitTestVisible = true;
         SectionBody.GettingFocus -= OnWaitingForListFocus;
     }
-    private void OnMineSelectionChanged(object sender, SelectionChangedEventArgs args) => UpdateBatchCount();
+    private void OnMineSelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        foreach (var entry in args.AddedItems.OfType<MineEntry>().Where(item => item.IsPending).ToArray())
+            MineList.SelectedItems.Remove(entry);
+        UpdateBatchCount();
+    }
     private void UpdateBatchCount()
     {
         var count = _batch ? MineList.SelectedItems.Count : 0;
@@ -328,7 +355,7 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
     }
     private void OnSelectAllClick(object sender, RoutedEventArgs args)
     {
-        foreach (var item in MineList.Items)
+        foreach (var item in MineList.Items.OfType<MineEntry>().Where(item => item.CanOpen))
             if (!MineList.SelectedItems.Contains(item)) MineList.SelectedItems.Add(item);
     }
     private void OnBatchMenuOpening(object sender, object args)
@@ -402,7 +429,7 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
     }
     private void OnMineItemClick(object sender, ItemClickEventArgs args)
     {
-        if (!_batch && args.ClickedItem is MineEntry entry) _navigator.Navigate(typeof(AnimeDetailPage), entry.Anime.ID);
+        if (!_batch && args.ClickedItem is MineEntry { CanOpen: true } entry) _navigator.Navigate(typeof(AnimeDetailPage), entry.Anime.ID);
     }
     private void OnAnimeCardClicked(object? sender, AnimeCardClickedEventArgs args) => _navigator.Navigate(typeof(AnimeDetailPage), args.Anime.ID);
     private void OnManagedCoverLoaded(object sender, RoutedEventArgs args) => ConfigureCover(sender);
@@ -414,7 +441,7 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
     private static void ConfigureCover(object sender)
     {
         if (sender is not Image { IsLoaded: true } image) return;
-        if (image.Tag is Anime anime) ManagedImageLoader.ConfigureCover(image, anime.ID, anime.CoverURL, 44);
+        if (image.Tag is Anime anime) ManagedImageLoader.ConfigureCover(image, anime.ID, anime.CoverURL, 44, cardPresentation: true);
         else ManagedImageLoader.Cancel(image);
     }
 }

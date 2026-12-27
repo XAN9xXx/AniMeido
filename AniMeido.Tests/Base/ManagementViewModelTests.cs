@@ -13,6 +13,61 @@ public sealed partial class ManagementViewModelTests : DbTestBase
     private static readonly TimeSpan Budget = TimeSpan.FromSeconds(5);
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangingSectionsBeforeTheLocalIndexArrivesShowsTheLastSelection(bool returning)
+    {
+        await RunProductionMigrationAsync();
+        var tracking = new TrackingService(DbFactory);
+        await tracking.SetStatusAsync(1, AnimeTrackingStatus.Watching);
+        var savedTags = new SavedTagService(DbFactory);
+        var requests = new List<int>();
+        var source = new ManagementSource
+        {
+            Detail = (id, _) =>
+            {
+                requests.Add(id);
+                return Task.FromResult<Anime?>(Item(id));
+            },
+        };
+        var vm = new ManagementViewModel(tracking, source, savedTags,
+            new LocalSearchService(tracking, source, NullLogger<LocalSearchService>.Instance),
+            new ArchiveService(DbFactory), NullLogger.Instance);
+        if (returning)
+        {
+            await vm.LoadAsync().WaitAsync(Budget);
+            vm.CancelPendingLoads();
+            requests.Clear();
+        }
+        await tracking.SetStatusAsync(2, AnimeTrackingStatus.Following);
+        await savedTags.SaveTagAsync("收藏");
+        var context = new PausedUiContext();
+        using var blocker = await LockDatabaseAsync();
+        var loading = BeginPausedAsync(() => vm.LoadAsync(), context);
+        try
+        {
+            blocker.Dispose();
+            await context.FirstPost.WaitAsync(Budget);
+            var first = vm.ShowTagsAsync();
+            var latest = vm.SelectSectionAsync(vm.StatusSections.Single(s => s.Status == AnimeTrackingStatus.Following));
+            context.Resume();
+            await Task.WhenAll(loading, first, latest).WaitAsync(Budget);
+            Assert.Equal(2, Assert.Single(vm.Entries).Anime.ID);
+            Assert.Equal([2], requests);
+            Assert.Equal(1, vm.TagCount);
+            Assert.Equal(1, vm.SelectedSection.Count);
+            Assert.False(vm.IsLoading);
+            Assert.False(vm.IsError, vm.ErrorMessage);
+        }
+        finally
+        {
+            context.Resume();
+            await loading.WaitAsync(Budget);
+            vm.CancelPendingLoads();
+        }
+    }
+
+    [Theory]
     [InlineData(false, "http")]
     [InlineData(false, "json")]
     [InlineData(true, "http")]

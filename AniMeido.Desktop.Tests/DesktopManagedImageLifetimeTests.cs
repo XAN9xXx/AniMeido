@@ -295,6 +295,67 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             }
         });
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public Task DownloadingACardKeepsItsNeutralSlotAndRevealsOnlyTheNewCover(bool motion, bool recycle)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            using var delayed = new CachedImage(false, 96, 144, ready: false);
+            using var local = new CachedImage(false, 96, 144);
+            var image = NewImage();
+            var resources = Application.Current.Resources;
+            var enabled = resources["DesktopMotionEnabled"];
+            var samples = new List<double>();
+            var loading = false;
+            var usedIllustration = false;
+            void Change(ManagedImageLoadState state)
+            {
+                if (state != ManagedImageLoadState.Loading) return;
+                loading = true;
+                usedIllustration = image.Source is BitmapImage bitmap && bitmap.UriSource == ImageCacheHelper.PlaceholderUri;
+                // 模拟另一个合并请求完成。下载器命中新文件，全程不访问网络。
+                delayed.WriteImage();
+            }
+            void Observe(object? sender, object args)
+            {
+                if (image.Source is BitmapImage { PixelWidth: > 0 } bitmap && bitmap.UriSource == new Uri(delayed.Path))
+                    samples.Add(image.Opacity);
+            }
+            try
+            {
+                resources["DesktopMotionEnabled"] = motion;
+                root.Children.Add(image);
+                root.UpdateLayout();
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Observe;
+                ManagedImageLoader.ConfigureCover(image, delayed.Id, delayed.Url, image.Width, Change, cardPresentation: true);
+                await ReadyAsync(image);
+                Assert.True(loading);
+                Assert.False(usedIllustration);
+                if (motion) await UntilAsync(() => samples.Any(value => value is > 0 and < 1), "下载完成的封面没有过渡。");
+                if (recycle)
+                {
+                    ManagedImageLoader.ConfigureCover(image, local.Id, local.Url, image.Width, Change, cardPresentation: true);
+                    Assert.Equal(1, image.Opacity);
+                    await ReadyAsync(image);
+                    Assert.Equal(new Uri(local.Path), Assert.IsType<BitmapImage>(image.Source).UriSource);
+                }
+                else
+                {
+                    await UntilAsync(() => samples.Count > 3 && samples[^1] == 1);
+                    Assert.Equal(motion, samples.Any(value => value is > 0 and < 1));
+                }
+            }
+            finally
+            {
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Observe;
+                root.Children.Remove(image);
+                ManagedImageLoader.Cancel(image);
+                resources["DesktopMotionEnabled"] = enabled;
+            }
+        });
+
     [Fact]
     public Task MissingCoverUsesTheRequestedDecodeWidth()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -842,13 +903,13 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
         internal int Id => _id;
         internal string Url => _url;
         internal string Path { get; }
-        internal CachedImage(bool avatar, int pixelWidth = 1200, int pixelHeight = 1800)
+        internal CachedImage(bool avatar, int pixelWidth = 1200, int pixelHeight = 1800, bool ready = true)
         {
             _avatar = avatar;
             _pixelWidth = pixelWidth;
             _pixelHeight = pixelHeight;
             Path = avatar ? ImageCacheHelper.GetAvatarLocalPath(_url) : ImageCacheHelper.GetLocalPath(_id);
-            WriteImage();
+            if (ready) WriteImage();
         }
         // 用缓存夹具实际绘出的深蓝色面积检查中间帧。Source 和解码宽度都有值时，画面仍可能是空的。
         internal static async Task<int> BluePixelsAsync(FrameworkElement target)

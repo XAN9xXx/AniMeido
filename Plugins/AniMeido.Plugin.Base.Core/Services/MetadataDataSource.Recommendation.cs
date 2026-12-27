@@ -104,7 +104,7 @@ public sealed partial class MetadataDataSource
         IReadOnlyDictionary<string, string> vocabulary, CancellationToken ct)
     {
         var ids = animeIds.ToDictionary(id => $"metadata:detail:{id}");
-        var cached = await _cacheService.ReadFreshAsync(ids.Keys, (key, json) =>
+        var cached = await _cacheService.ReadEntriesAsync(ids.Keys, (key, json) =>
         {
             try
             {

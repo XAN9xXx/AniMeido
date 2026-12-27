@@ -26,8 +26,8 @@ public sealed partial class ManagementViewModelTests
         var vm = await CreateViewModelAsync(source);
         await vm.ShowTagsAsync().WaitAsync(Budget);
         var context = new PausedUiContext();
-        using var blocker = await LockTagWriteDatabaseAsync();
-        var removing = BeginPausedTagWriteAsync(() => vm.RemoveTagAsync("A-old"), context);
+        using var blocker = await LockDatabaseAsync();
+        var removing = BeginPausedAsync(() => vm.RemoveTagAsync("A-old"), context);
         try
         {
             Assert.False(removing.IsCompleted);
@@ -86,7 +86,7 @@ public sealed partial class ManagementViewModelTests
     private static async Task ObserveTagWriteAsync(Task task)
         => await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-    private static Task BeginPausedTagWriteAsync(Func<Task> action, PausedUiContext context)
+    private static Task BeginPausedAsync(Func<Task> action, PausedUiContext context)
     {
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(context);
@@ -100,7 +100,7 @@ public sealed partial class ManagementViewModelTests
         }
     }
 
-    private async Task<SqliteConnection> LockTagWriteDatabaseAsync()
+    private async Task<SqliteConnection> LockDatabaseAsync()
     {
         using (var pooled = DbFactory.CreateConnection())
             SqliteConnection.ClearPool(pooled);

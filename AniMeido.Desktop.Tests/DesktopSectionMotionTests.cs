@@ -17,7 +17,7 @@ public sealed class DesktopSectionMotionTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public Task FirstVisitHoldsTheIncomingSurfaceUntilItsContentIsArranged(bool mine)
+    public Task FirstVisitPresentsTheArrangedLocalContentOnceWhileRemoteDataIsPending(bool mine)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
@@ -36,21 +36,28 @@ public sealed class DesktopSectionMotionTests
             surface.Ready += (_, _) =>
             {
                 calls++;
-                arranged = body.ActualWidth > 0 && (!mine ||
-                    ((GridView)page.FindName("MineGrid")).ContainerFromIndex(0) is GridViewItem { ActualWidth: > 0 });
+                arranged = body.ActualWidth > 0 && body.ActualHeight > 0 && (mine
+                    ? ((GridView)page.FindName("MineGrid")).ContainerFromIndex(0) is GridViewItem { ActualWidth: > 0, ActualHeight: > 0 }
+                    : page.FindName("PlanCard") is Grid { Visibility: Visibility.Visible, ActualHeight: > 0 });
             };
             Task Activation() => page is ManagementPage list ? list.PendingActivation : ((TodayPage)page).PendingActivation;
             try
             {
+                Assert.Null(surface.ReadyTarget);
                 await AttachAsync(root, page);
                 await UnoVisualEvidence.WaitForAsync(() => mine ? source.DetailCalls > 0 : source.ScheduleCalls > 0);
-                root.UpdateLayout();
-                Assert.Null(surface.ReadyTarget);
-                gate.SetResult();
-                await Activation();
                 await UnoVisualEvidence.WaitForAsync(() => surface.ReadyTarget != null);
                 Assert.Same(body, surface.ReadyTarget);
                 Assert.True(arranged);
+                Assert.False(Activation().IsCompleted);
+                if (page is ManagementPage pending)
+                    Assert.True(Assert.Single(pending.ViewModel.Entries).IsPending);
+                else Assert.True(((TodayPage)page).ViewModel.PlansReady);
+                gate.SetResult();
+                await Activation();
+                if (page is ManagementPage loaded)
+                    Assert.Equal(42, Assert.Single(loaded.ViewModel.Entries).DisplayAnime?.ID);
+                Assert.Equal(1, calls);
                 await DetachAsync(root, page);
                 await AttachAsync(root, page);
                 await Activation();

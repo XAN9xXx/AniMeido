@@ -23,6 +23,234 @@ namespace AniMeido.Desktop.Tests;
 [Trait("Category", "Mechanism")]
 public sealed class DesktopManagementResultMotionTests
 {
+    [Theory]
+    [InlineData("Fluent11", true)]
+    [InlineData("Fluent10", false)]
+    [InlineData("Paper", true)]
+    public Task MineGridBuildsNearbyPostersAndFillsTheFirstFrameAfterJumping(string style, bool motion)
+        => WithPageAsync(async (root, page, _) =>
+        {
+            var grid = Results(page, true);
+            var scroll = Scroll(grid);
+            var height = scroll.ScrollableHeight;
+            var entries = page.ViewModel.Entries.ToArray();
+            await CheckViewAsync(0);
+            var distant = grid.ItemsPanelRoot.Children.OfType<GridViewItem>().Where(cell =>
+                cell.TransformToVisual(grid).TransformPoint(default).Y > grid.ActualHeight + cell.ActualHeight + 1).ToArray();
+            Assert.NotEmpty(distant);
+            Assert.All(distant, cell => Assert.Empty(Descendants(cell).OfType<AnimeCard>()));
+            await CheckViewAsync(height);
+            await CheckViewAsync(height / 2);
+            await CheckViewAsync(0);
+            Assert.Equal(entries, page.ViewModel.Entries);
+
+            async Task CheckViewAsync(double offset)
+            {
+                var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void OnFrame(object? sender, object args) => first.TrySetResult();
+                CompositionTarget.Rendering += OnFrame;
+                try
+                {
+                    scroll.ChangeView(null, offset, null, true);
+                    root.UpdateLayout();
+                    await first.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                }
+                finally { CompositionTarget.Rendering -= OnFrame; }
+                Assert.InRange(Math.Abs(scroll.VerticalOffset - offset), 0, 1);
+                Assert.InRange(Math.Abs(scroll.ScrollableHeight - height), 0, 1);
+                var visible = 0;
+                foreach (var cell in grid.ItemsPanelRoot.Children.OfType<GridViewItem>())
+                {
+                    var top = cell.TransformToVisual(grid).TransformPoint(default).Y;
+                    if (top + cell.ActualHeight <= 0 || top >= grid.ActualHeight) continue;
+                    var card = Assert.Single(Descendants(cell).OfType<AnimeCard>());
+                    Assert.True(card.IsLoaded && card.ActualHeight > 0);
+                    Assert.Same(Assert.IsType<MineEntry>(cell.Content).Anime, card.Anime);
+                    visible++;
+                }
+                Assert.True(visible >= 4);
+            }
+        }, style, motion);
+
+    [Theory]
+    [InlineData("Paper", true, true)]
+    [InlineData("Paper", false, true)]
+    [InlineData("Fluent11", true, true)]
+    [InlineData("Fluent11", false, true)]
+    [InlineData("Fluent10", true, true)]
+    [InlineData("Fluent10", false, true)]
+    [InlineData("Fluent11", true, false)]
+    [InlineData("Fluent10", false, false)]
+    public Task LateMineCardFillsItsOwnSlotWithoutReplayingTheSection(string style, bool grid, bool motion)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = style });
+            await using var theme = new ThemeService(settings, null, () => motion);
+            await theme.InitializeThemeAsync(root);
+            var tracking = new TrackingService(fixture.Factory);
+            for (int id = 1; id <= 4; id++) await tracking.SetStatusAsync(id, AnimeTrackingStatus.Watching);
+            var delayed = new TaskCompletionSource<Anime?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var page = fixture.Mine(new Source
+            {
+                Detail = (id, ct) => id == 4 ? delayed.Task.WaitAsync(ct) : Task.FromResult<Anime?>(Item(id)),
+            });
+            page.Width = 1140;
+            page.Height = 705;
+            var body = (Grid)page.FindName("SectionBody");
+            var view = Results(page, grid);
+            var observed = new List<double>();
+            var heldCover = false;
+            var rowFrames = new List<(double Background, double Caption)>();
+            int late = -1;
+            FrameworkElement? Cell(int index) => (view.ContainerFromIndex(index) as ContentControl)?.ContentTemplateRoot as FrameworkElement;
+            void Observe(object? sender, object args)
+            {
+                if (Cell(late) is not { IsLoaded: true } cell) return;
+                if (grid && cell.FindName("PosterContent") is AnimeCard poster)
+                {
+                    observed.Add(poster.Opacity);
+                    if (poster.Opacity is > 0 and < 1
+                        && cell.FindName("ArrivalBackdrop") is Border { Visibility: Visibility.Visible, ActualHeight: > 40 } backdrop)
+                    {
+                        heldCover = ReferenceEquals(Application.Current.Resources["DesktopLineBrush"], backdrop.Background)
+                            && Math.Abs(backdrop.ActualHeight - Find<Grid>(poster, part => part.Name == "CoverHost").ActualHeight) <= 1;
+                    }
+                }
+                else if (cell.FindName("RowCover") is Image cover && cell is Grid row)
+                {
+                    observed.Add(cover.Opacity);
+                    rowFrames.Add((row.Opacity, row.Children.OfType<StackPanel>().Single().Opacity));
+                }
+            }
+            try
+            {
+                await AttachAsync(root, page);
+                if (!grid) new DesktopTestMouse(root).Click((FrameworkElement)page.FindName("ListLayoutButton"));
+                await WaitForAsync(() => page.LoadSurface.ReadyTarget != null && page.ViewModel.Entries.Count == 4);
+                await SettledAsync(page);
+                Assert.True(page.ViewModel.IsLoading);
+                Assert.False(page.ViewModel.HasNoEntries);
+                var entries = page.ViewModel.Entries;
+                var pending = entries.Single(item => item.Anime.ID == 4);
+                var ready = entries.Single(item => item.Anime.ID == 3);
+                Assert.Equal("作品3", ready.Anime.Title);
+                late = entries.IndexOf(pending);
+                var stable = entries.IndexOf(ready);
+                if (grid)
+                {
+                    page.Width = 935;
+                    root.UpdateLayout();
+                }
+                var other = Assert.IsAssignableFrom<FrameworkElement>(Cell(stable));
+                var anchor = other.TransformToVisual(view).TransformPoint(default);
+                var slot = Assert.IsAssignableFrom<FrameworkElement>(Cell(late));
+                var target = slot.TransformToVisual(view).TransformPoint(default);
+                Assert.False(slot.IsHitTestVisible);
+                Assert.True(other.IsHitTestVisible);
+                if (grid)
+                {
+                    // 等待资料时没有可交互的封面，不应先造一整套空卡片。
+                    Assert.IsNotType<AnimeCard>(slot);
+                    Assert.Empty(Descendants(slot).OfType<Image>());
+                    var cover = Find<Grid>(other, part => part.Name == "CoverHost");
+                    var block = Find<Border>(slot, part => part.ActualHeight > 40);
+                    Assert.Same(Application.Current.Resources["DesktopLineBrush"], block.Background);
+                    Assert.InRange(Math.Abs(cover.ActualWidth - block.ActualWidth), 0, 1);
+                    Assert.InRange(Math.Abs(cover.ActualHeight - block.ActualHeight), 0, 1);
+                    Assert.InRange(Math.Abs(other.ActualHeight - slot.ActualHeight), 0, 1);
+                }
+                else Assert.False(Find<DropDownButton>(slot, _ => true).IsEnabled);
+
+                CompositionTarget.Rendering += Observe;
+                delayed.SetResult(Item(4));
+                await page.PendingActivation;
+                root.UpdateLayout();
+                await WaitForAsync(() => observed.Count > 3 && observed[^1] == 1);
+                if (!grid)
+                {
+                    Assert.Equal(1, rowFrames.Min(frame => frame.Background));
+                    Assert.Equal(observed, rowFrames.Select(frame => frame.Caption));
+                }
+                Assert.Equal(motion, observed.Any(value => value is > 0 and < 1));
+                Assert.Null(body.RenderTransform);
+                Assert.Same(other, Cell(stable));
+                Assert.Same(ready, entries[stable]);
+                Assert.Equal(anchor, other.TransformToVisual(view).TransformPoint(default));
+                Assert.Equal(1, other.Opacity);
+                var filled = Assert.IsAssignableFrom<FrameworkElement>(Cell(late));
+                Assert.Equal(target, filled.TransformToVisual(view).TransformPoint(default));
+                Assert.True(filled.IsHitTestVisible);
+                Assert.Equal("作品4", entries[late].Anime.Title);
+                if (grid)
+                {
+                    Assert.Equal(motion, heldCover);
+                    Assert.False(filled.FindName("ArrivalBackdrop") is Border { Visibility: Visibility.Visible });
+                    Assert.Equal(4, Find<AnimeCard>(filled, _ => true).Anime?.ID);
+                }
+                else Assert.True(Find<DropDownButton>(filled, _ => true).IsEnabled);
+            }
+            finally
+            {
+                CompositionTarget.Rendering -= Observe;
+                delayed.TrySetResult(null);
+                await DetachAsync(root, page);
+                await page.PendingActivation;
+            }
+        });
+
+    [Fact]
+    public Task SwitchingBetweenTwoPartialSectionsDoesNotReplayTheSwitchWhenTheLastCardArrives()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = "Fluent11" });
+            await using var theme = new ThemeService(settings, null, () => true);
+            await theme.InitializeThemeAsync(root);
+            var tracking = new TrackingService(fixture.Factory);
+            for (var id = 1; id <= 60; ++id)
+                await tracking.SetStatusAsync(id, id <= 30 ? AnimeTrackingStatus.Watching : AnimeTrackingStatus.Following);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var page = fixture.Mine(new Source
+            {
+                Detail = async (id, token) =>
+                {
+                    if (id is 30 or 60) await gate.Task.WaitAsync(token);
+                    return Item(id);
+                }
+            });
+            page.Width = 1120;
+            page.Height = 715;
+            var results = Results(page, true);
+            try
+            {
+                await AttachAsync(root, page);
+                await WaitForAsync(() => page.ViewModel.HasPendingCards && page.LoadSurface.ReadyTarget is not null);
+                Assert.False(page.PendingActivation.IsCompleted);
+                Invoke(Section(page, AnimeTrackingStatus.Following));
+                await WaitForAsync(() => page.ViewModel.Entries.Any(e => e.IsPending && e.Anime.ID == 60)
+                    && Scroll(results).ScrollableHeight > 500);
+                await SettledAsync(page);
+                Assert.False(page.PendingRead.IsCompleted);
+                End(root, results);
+                gate.SetResult();
+                await page.PendingRead;
+                root.UpdateLayout();
+                Assert.False(page.ViewModel.HasPendingCards);
+                Assert.Equal(30, page.ViewModel.Entries.Count);
+                Assert.True(Scroll(results).VerticalOffset > 500, $"补卡后滚动位置 {Scroll(results).VerticalOffset}");
+                Assert.Null(((Grid)page.FindName("SectionBody")).RenderTransform);
+            }
+            finally
+            {
+                gate.TrySetResult();
+                await DetachAsync(root, page);
+                await Task.WhenAll(page.PendingActivation, page.PendingRead);
+            }
+        });
+
     [Fact]
     public Task ListGroupSwitchAfterEmptyGridNeverRendersAnEmptyFrame()
         => WithCachedPageAsync("Paper", true, 6, async (root, page, source) =>
@@ -229,6 +457,28 @@ public sealed class DesktopManagementResultMotionTests
             static Task ReadyAsync(ListViewBase list)
                 => WaitForAsync(() => Descendants(list).OfType<Image>().Count(i => i.Source is BitmapImage { PixelWidth: > 0 }) >= 4);
         }, grouped: true);
+
+    [Fact]
+    public Task MineGridPreparesNearbyCachedCoversBeforeAJumpAndKeyboardActivation()
+        => WithCachedPageAsync("Fluent11", true, 30, async (root, page, source) =>
+        {
+            var grid = Results(page, true);
+            var calls = source.DetailCalls;
+            AnimeCard? LastCard() => grid.ContainerFromIndex(29) is GridViewItem last
+                ? Descendants(last).OfType<AnimeCard>().SingleOrDefault() : null;
+
+            // 等首屏稳定，有磁盘缓存的后几排也应陆续准备好。跳到底时不能先露出一整屏灰块。
+            await WaitForAsync(() => LastCard()?.DisplayedCover is BitmapImage { PixelWidth: > 0 });
+            End(root, grid);
+            Assert.True(await CachedImage.BluePixelsAsync(grid) > 50_000);
+            var card = Assert.IsType<AnimeCard>(LastCard());
+            Assert.True(card.Focus(FocusState.Keyboard));
+            var opened = 0;
+            card.CardClicked += (_, e) => opened = e.Anime.ID;
+            new DesktopTestMouse(root).Key(VirtualKey.Enter);
+            Assert.Equal(page.ViewModel.Entries[29].Anime.ID, opened);
+            Assert.Equal(calls, source.DetailCalls);
+        });
 
     [Theory]
     [InlineData("Paper", true, 6)]
