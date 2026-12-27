@@ -377,7 +377,26 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         _ = LoadAsync(refresh: true);
     }
 
-    private void OnSeasonFlyoutOpening(object sender, object args) => ShowFlyoutYear(_selected.Year);
+    private void OnSeasonFlyoutOpening(object sender, object args)
+    {
+        ((FrameworkElement)SeasonFlyout.Content).FindName(nameof(SeasonOptions));
+        if (FlyoutSeasonGrid.Children.Count == 0)
+        {
+            foreach (var season in Enum.GetValues<Season>())
+            {
+                var button = new ToggleButton
+                {
+                    Content = PastSeasonBrowse.SeasonName(season), Tag = season,
+                    HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0, 8, 0, 8),
+                };
+                button.Click += (_, _) => SelectSeason(new(_flyoutYear, season), false);
+                Grid.SetColumn(button, (int)season - 1);
+                FlyoutSeasonGrid.Children.Add(button);
+            }
+        }
+        ShowFlyoutYear(_selected.Year);
+    }
+
     private void OnFlyoutPrevYearClick(object sender, RoutedEventArgs args) => ShowFlyoutYear(_flyoutYear - 1);
     private void OnFlyoutNextYearClick(object sender, RoutedEventArgs args) => ShowFlyoutYear(_flyoutYear + 1);
     private void OnFlyoutYearChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
@@ -396,19 +415,11 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         _syncingControls = false;
         FlyoutPrevYearButton.IsEnabled = _flyoutYear > FirstSeason.Year;
         FlyoutNextYearButton.IsEnabled = _flyoutYear < latest.Year;
-        FlyoutSeasonGrid.Children.Clear();
-        foreach (var season in new[] { Season.Winter, Season.Spring, Season.Summer, Season.Fall })
+        foreach (ToggleButton button in FlyoutSeasonGrid.Children)
         {
-            var target = new PastSeasonTarget(_flyoutYear, season);
-            var button = new ToggleButton
-            {
-                Content = PastSeasonBrowse.SeasonName(season), IsChecked = target == _selected,
-                HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0, 8, 0, 8),
-                IsEnabled = PastSeasonBrowse.IsWithin(target, FirstSeason, latest),
-            };
-            button.Click += (_, _) => SelectSeason(target, false);
-            Grid.SetColumn(button, (int)season - 1);
-            FlyoutSeasonGrid.Children.Add(button);
+            var target = new PastSeasonTarget(_flyoutYear, (Season)button.Tag);
+            button.IsChecked = target == _selected;
+            button.IsEnabled = PastSeasonBrowse.IsWithin(target, FirstSeason, latest);
         }
     }
 

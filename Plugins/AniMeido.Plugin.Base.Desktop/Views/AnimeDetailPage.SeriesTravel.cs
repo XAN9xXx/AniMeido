@@ -16,14 +16,19 @@ public sealed partial class AnimeDetailPage
     private sealed partial class PosterSlot : Border { }
     private sealed record PosterPose(StackPanel Body, Rect Bounds, PosterSlot? Slot)
     {
+        public double Alpha { get; } = Body.Opacity;
         public AnimeCard Card => (AnimeCard)Body.Children[1];
         public PosterKey Key => (PosterKey)Body.Tag;
         public int Id => Key.Id;
     }
 
-    private sealed record MovingPoster(StackPanel Body, PosterSlot Target, bool Stays, TranslateTransform Position);
-    private DispatcherTimer? _seriesTravel;
+    private sealed record MovingPoster(StackPanel Body, PosterSlot Target, bool Stays, TranslateTransform Position)
+    {
+        public double StartAlpha { get; } = Body.Opacity;
+    }
     private long _lastSeriesFrame;
+    private bool SeriesMoving => _lastSeriesFrame != 0;
+    private double _seriesPhase;
     private double _shownSeriesHeight;
     private TranslateTransform? _musicOffset;
     private readonly Dictionary<PosterSlot, Point> _frameGoals = [];
@@ -31,27 +36,28 @@ public sealed partial class AnimeDetailPage
 
     private void MoveSeriesToLayout()
     {
-        if (!IsLoaded || !Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled)
-            || enabled is not true) { DrawRelations(); return; }
+        if (!IsLoaded) { DrawRelations(); return; }
+        var animate = Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) && enabled is true;
 
         var viewport = PaperCardPose.Bounds(ContentScrollViewer, SeriesTravelLayer);
         bool Visible(Rect r) => r.Width > 0 && r.Height > 0 && r.Right > 0 && r.Left < SeriesStage.ActualWidth
             && r.Bottom > viewport.Top && r.Top < viewport.Bottom;
         var before = SlotPoses(RelationTree).Concat(_travellers.Select(t =>
             new PosterPose(t.Body, PaperCardPose.Bounds(t.Body, SeriesTravelLayer), null))).ToList();
-        var oldHeight = _seriesTravel == null ? SeriesStage.ActualHeight : _shownSeriesHeight;
+        var oldHeight = SeriesMoving ? _shownSeriesHeight : SeriesStage.ActualHeight;
         if (oldHeight <= 0 || !before.Any(p => Visible(p.Bounds))) { DrawRelations(); return; }
 
-        // 新布局用原卡测量；不先创建、加载一套相同的封面，再立即把它们换掉。
+        // 关动效也要让虚拟列带着原卡排好再交接，否则旧树卸下后会空出一帧。
         _reuseForLayout = before.GroupBy(p => p.Key).Where(g => g.Count() == 1)
             .ToDictionary(g => g.Key, g => g.First().Body);
         try
         {
             DrawRelations();
-            SeriesStage.Height = oldHeight;
+            if (animate) SeriesStage.Height = oldHeight;
             SeriesStage.UpdateLayout();
         }
         finally { _reuseForLayout = null; }
+        if (!animate) return;
         var after = SlotPoses(RelationTree).ToList();
         if (after.Count == 0 || RelationTree.ActualHeight <= 0) { SeriesStage.ClearValue(HeightProperty); return; }
         var unused = before.ToList();
@@ -66,7 +72,7 @@ public sealed partial class AnimeDetailPage
             if (source == null && uniqueNew.Contains(dest.Id)) source = uniqueOld.GetValueOrDefault(dest.Id);
             if (source != null) unused.Remove(source);
             // 已在终点的原卡留在树里，横向扩展无需把静止的分支再借到移动层。
-            if (ReferenceEquals(source?.Body, dest.Body) && Distance(source.Bounds, dest.Bounds) < .5) continue;
+            if (ReferenceEquals(source?.Body, dest.Body) && source.Alpha == 1 && Distance(source.Bounds, dest.Bounds) < .5) continue;
             if (!Visible(dest.Bounds) && (source == null || !Visible(source.Bounds))) continue;
             var start = source ?? NearestKin(dest, before);
             if (start == null) continue;
@@ -79,13 +85,13 @@ public sealed partial class AnimeDetailPage
                 ((TextBlock)source.Body.Children[0]).Text = ((TextBlock)dest.Body.Children[0]).Text;
                 AutomationProperties.SetName(source.Card, AutomationProperties.GetName(dest.Card));
             }
-            Travel(source?.Body ?? dest.Body, start.Bounds, slot, stays: true, source == null ? 1 : 2);
+            Travel(source?.Body ?? dest.Body, start.Bounds, slot, source?.Alpha ?? 0, stays: true, source == null ? 1 : 2);
         }
         foreach (var source in unused.Where(p => Visible(p.Bounds)))
         {
             // 收起的分支退回真实存在的关联卡位。没有可测卡位时，不向假定的坐标飞行。
             if (NearestKin(source, after)?.Slot is { } anchor)
-                Travel(source.Body, source.Bounds, anchor, stays: false, 0);
+                Travel(source.Body, source.Bounds, anchor, source.Alpha, stays: false, 0);
         }
 
         _shownSeriesHeight = oldHeight;
@@ -95,33 +101,41 @@ public sealed partial class AnimeDetailPage
         SeriesStage.Clip = new RectangleGeometry();
         SeriesStage.SizeChanged += OnTravelSizeChanged;
         ClipSeriesStage();
+        _seriesPhase = 0;
         _lastSeriesFrame = Stopwatch.GetTimestamp();
-        _seriesTravel = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-        _seriesTravel.Tick += FollowSeriesSlots;
-        _seriesTravel.Start();
+        CompositionTarget.Rendering += FollowSeriesSlots;
 
-        void Travel(StackPanel body, Rect from, PosterSlot target, bool stays, int z)
+        void Travel(StackPanel body, Rect from, PosterSlot target, double alpha, bool stays, int z)
         {
             if (VisualTreeHelper.GetParent(body) is PosterSlot prior) prior.Child = null;
             SeriesTravelLayer.Children.Add(body);
             Canvas.SetZIndex(body, z);
             var position = new TranslateTransform { X = from.X, Y = from.Y };
             body.RenderTransform = position;
+            // 飞行中的题注也要挡住背后经过的分支和连线。
+            body.Background = DetailBackdrop.Background;
+            body.Opacity = alpha;
             _travellers.Add(new(body, target, stays, position));
         }
     }
 
     private void FollowSeriesSlots(object? sender, object args)
     {
-        if (!ReferenceEquals(sender, _seriesTravel)) return;
+        if (!SeriesMoving) return;
         var now = Stopwatch.GetTimestamp();
-        // 只决定追随的速度。终点每帧取自真实布局，距离足够小时才归位。
-        var step = 1 - Math.Exp(-Stopwatch.GetElapsedTime(_lastSeriesFrame, now).TotalMilliseconds / 63);
+        // 用缓入缓出曲线算「剩余路程中本帧走多少」。这样起步不会跳过一截，
+        // 而窗口变宽、卡位移动时，仍然从眼前的位置追向实际终点。
+        static double Remaining(double t) => (1 - t) * (1 - t) * (1 + 2 * t);
+        var elapsed = Math.Min(32, Stopwatch.GetElapsedTime(_lastSeriesFrame, now).TotalMilliseconds);
         _lastSeriesFrame = now;
+        var previous = Remaining(_seriesPhase);
+        _seriesPhase = Math.Min(1, _seriesPhase + elapsed / 300);
+        var remaining = Remaining(_seriesPhase);
+        var step = 1 - remaining / previous;
         bool settled = true;
         double Follow(double value, double target)
         {
-            if (Math.Abs(target - value) < .5) return target;
+            if (_seriesPhase == 1 || Math.Abs(target - value) < .5) return target;
             settled = false;
             return value + (target - value) * step;
         }
@@ -133,6 +147,14 @@ public sealed partial class AnimeDetailPage
                 _frameGoals[t.Target] = goal = t.Target.TransformToVisual(SeriesTravelLayer).TransformPoint(default);
             if (t.Position.X != goal.X) t.Position.X = Follow(t.Position.X, goal.X);
             if (t.Position.Y != goal.Y) t.Position.Y = Follow(t.Position.Y, goal.Y);
+            // 分支在彼此靠拢前退下，分开后再显出；中途反向沿用眼前的透明度。
+            if (!t.Stays || t.StartAlpha != 1)
+            {
+                var a = t.Stays ? 1 - remaining : remaining;
+                var visible = a * a * a;
+                t.Body.Opacity = t.Stays ? t.StartAlpha + (1 - t.StartAlpha) * visible : t.StartAlpha * visible;
+                if (_seriesPhase < 1) settled = false;
+            }
         }
         // 变的是可见高度，不是布局高度。避免每帧重排 ScrollViewer 和横向虚拟列表。
         var targetHeight = RelationTree.ActualHeight;
@@ -143,6 +165,14 @@ public sealed partial class AnimeDetailPage
             ClipSeriesStage();
         }
         if (_musicOffset != null) _musicOffset.Y = _shownSeriesHeight - SeriesStage.Height;
+        if (targetHeight < SeriesStage.Height)
+        {
+            // 收起时布局仍占满旧高度。只修正已经越过可见页底的部分，
+            // 避免最后解除占位时整页跳动，也不把已向上滚动的用户拉回页底。
+            var bottom = Math.Max(0, ContentScrollViewer.ScrollableHeight - (SeriesStage.ActualHeight - _shownSeriesHeight));
+            if (ContentScrollViewer.VerticalOffset > bottom + .1)
+                ContentScrollViewer.ChangeView(null, bottom, null, disableAnimation: true);
+        }
         if (settled) StopSeriesTravel();
     }
 
@@ -183,15 +213,16 @@ public sealed partial class AnimeDetailPage
 
     private void StopSeriesTravel()
     {
-        if (_seriesTravel is not { } timer) return;
-        _seriesTravel = null;
+        if (!SeriesMoving) return;
+        _lastSeriesFrame = 0;
         SeriesStage.SizeChanged -= OnTravelSizeChanged;
-        timer.Stop();
-        timer.Tick -= FollowSeriesSlots;
+        CompositionTarget.Rendering -= FollowSeriesSlots;
         SeriesTravelLayer.Children.Clear();
         foreach (var (body, slot, stays, _) in _travellers)
         {
             body.RenderTransform = null;
+            body.ClearValue(Panel.BackgroundProperty);
+            body.ClearValue(OpacityProperty);
             if (!stays) continue;
             slot.Child = body;
             slot.ClearValue(HeightProperty);

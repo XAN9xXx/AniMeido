@@ -137,7 +137,7 @@
                         </controls:DesktopWheelShelf>
                     </StackPanel>
                     <StackPanel x:Name="RelatedSection" Spacing="8" Visibility="Collapsed">
-                        <Grid ColumnDefinitions="*,Auto">
+                        <Grid ColumnDefinitions="*,Auto" MinHeight="34">
                             <TextBlock Text="关联作品" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
                             <Button x:Name="SeriesToggle" Grid.Column="1" Visibility="Collapsed"
                                     Style="{StaticResource DesktopButtonStyle}" Click="OnSeriesToggle"/>

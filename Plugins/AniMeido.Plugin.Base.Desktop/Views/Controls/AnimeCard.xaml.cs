@@ -330,15 +330,6 @@ public sealed partial class AnimeCard : UserControl
         var format = ShowMediaFormatBadge && anime is not null ? AnimeReleaseClassifier.GetMediaFormatBadgeText(anime.MediaFormat) : null;
         MediaFormatText.Text = format ?? string.Empty;
         MediaFormatBadge.Visibility = Visible(!string.IsNullOrEmpty(format));
-        if (ShowQuickActions)
-        {
-            if (!_hasQuickActions) _hasQuickActions = FindName(nameof(QuickActions)) is Grid;
-            WatchActionButton.Content = TrackingStatus == AnimeTrackingStatus.Watching ? "追番中 ✓" : "追番";
-            FollowActionButton.Content = TrackingStatus == AnimeTrackingStatus.Following ? "关注中 ✓" : "关注";
-            WatchActionButton.Visibility = Visible(ShowWatchAction);
-            Grid.SetColumn(FollowActionButton, ShowWatchAction ? 1 : 0);
-            Grid.SetColumnSpan(FollowActionButton, ShowWatchAction ? 1 : 2);
-        }
         if (IsLoaded) UpdateBadgeColors();
         RefreshInteraction();
     }
@@ -368,8 +359,7 @@ public sealed partial class AnimeCard : UserControl
         StatusText.Foreground = TrackingStatus == AnimeTrackingStatus.Watching ? (Brush)resources["DesktopOnAccentBrush"]
             : TrackingStatus == AnimeTrackingStatus.Following ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 29, 0))
             : new SolidColorBrush(Colors.White);
-        if (_hasQuickActions) WatchActionButton.Style = (Style)resources[TrackingStatus == AnimeTrackingStatus.Watching
-            ? "DesktopButtonStyle" : "DesktopAccentButtonStyle"];
+        if (_hasQuickActions) UpdateActionButtons();
     }
 
     private void RefreshInteraction()

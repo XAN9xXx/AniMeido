@@ -45,11 +45,14 @@ public sealed class DesktopAnimeCardBehaviorTests
         });
 
     [Fact]
-    public Task CachedCatalogCardBuildsNeitherRetryNorDisabledQuickActions()
+    [Trait("Category", "Mechanism")]
+    public Task CachedCardBuildsActionsWithTheCurrentStatusOnlyOnFirstInteraction()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             using var entry = new DesktopManagedImageLifetimeTests.CachedImage(false, 180, 270);
-            var card = new AnimeCard { Anime = Example(entry.Id, "已缓存") with { CoverURL = entry.Url } };
+            var card = new AnimeCard { Anime = Example(entry.Id, "已缓存") with { CoverURL = entry.Url }, Width = 180, Height = 338 };
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 5, 5);
             root.Children.Add(card);
             try
             {
@@ -59,11 +62,26 @@ public sealed class DesktopAnimeCardBehaviorTests
                 Assert.False(Has("RetryRing"));
                 Assert.False(Has("WatchActionButton"));
                 card.ShowQuickActions = true;
-                await UnoVisualEvidence.WaitForAsync(() => Has("WatchActionButton"));
                 card.TrackingStatus = AnimeTrackingStatus.Watching;
-                Assert.Equal("追番中 ✓", ((Button)card.FindName("WatchActionButton")).Content);
+                Assert.False(Has("WatchActionButton"));
+                mouse.MoveTo(card, 72, 32);
+                await UnoVisualEvidence.WaitForAsync(() => Has("WatchActionButton"));
+                var watch = (Button)card.FindName("WatchActionButton");
+                Assert.Equal("追番中 ✓", watch.Content);
+                Assert.Same(Application.Current.Resources["DesktopButtonStyle"], watch.Style);
                 card.ShowQuickActions = false;
                 Assert.Equal(Visibility.Collapsed, ((Grid)card.FindName("QuickActions")).Visibility);
+                mouse.MoveTo(root, 5, 5);
+                card.ShowWatchAction = false;
+                card.TrackingStatus = AnimeTrackingStatus.Following;
+                card.ShowQuickActions = true;
+                Assert.True(card.Focus(FocusState.Keyboard));
+                await UnoVisualEvidence.WaitForAsync(() => ((Grid)card.FindName("QuickActions")).IsHitTestVisible);
+                Assert.Same(watch, card.FindName("WatchActionButton"));
+                Assert.Equal(Visibility.Collapsed, watch.Visibility);
+                var follow = (Button)card.FindName("FollowActionButton");
+                Assert.Equal("关注中 ✓", follow.Content);
+                Assert.Equal(2, Grid.GetColumnSpan(follow));
             }
             finally { root.Children.Remove(card); }
         });
@@ -134,7 +152,10 @@ public sealed class DesktopAnimeCardBehaviorTests
         {
             var card = new AnimeCard { Anime = Example(1, "番剧"), ShowQuickActions = true };
             root.Children.Add(card);
-            await Task.Delay(30);
+            await UnoVisualEvidence.WaitForAsync(() => card.IsLoaded);
+            Assert.True(card.Focus(FocusState.Keyboard));
+            await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(card)
+                .OfType<Grid>().Any(grid => grid.Name == "QuickActions" && grid.IsHitTestVisible));
             var watch = (Button)card.FindName("WatchActionButton");
             var follow = (Button)card.FindName("FollowActionButton");
             card.IsTrackingActionPending = true;

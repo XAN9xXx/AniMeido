@@ -440,6 +440,115 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });
 
+    [Theory]
+    [InlineData("Paper")]
+    [InlineData("Fluent10")]
+    [InlineData("Fluent11")]
+    public Task FoldingSeriesAtTheBottomMovesTheViewportWithTheCardsInsteadOfJumpingAtTheEnd(string style)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = style });
+            await using var theme = new ThemeService(settings, null, () => true);
+            await theme.InitializeThemeAsync(root);
+            using var client = new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            page.Width = 920;
+            await page.OnNavigatedToAsync(800);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation; await page.PendingSeries;
+                var layer = (Canvas)page.FindName("SeriesTravelLayer");
+                var toggle = (Button)page.FindName("SeriesToggle");
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                root.UpdateLayout();
+                scroll.ChangeView(null, scroll.ScrollableHeight - 24, null, true);
+                root.UpdateLayout();
+                double Top() => toggle.TransformToVisual(scroll).TransformPoint(default).Y;
+                var before = Top();
+                Invoke(toggle);
+                root.UpdateLayout();
+                // 在裁剪区域每次变化时取样，不依赖测试轮询恰好赶上动画的最后一帧。
+                var clip = ((Grid)page.FindName("SeriesStage")).Clip;
+                var branch = layer.Children.OfType<StackPanel>().Single(row => row.Children[1] is AnimeCard { Anime.ID: 803 });
+                var frames = new List<(double Height, double Alpha, double Top)> { (clip.Rect.Height, branch.Opacity, Top()) };
+                var property = Microsoft.UI.Xaml.Media.RectangleGeometry.RectProperty;
+                var token = clip.RegisterPropertyChangedCallback(property, (_, _) => frames.Add((clip.Rect.Height, branch.Opacity, Top())));
+                try { await UnoVisualEvidence.WaitForAsync(() => layer.Children.Count == 0); }
+                finally { clip.UnregisterPropertyChangedCallback(property, token); }
+                root.UpdateLayout();
+                var after = Top();
+                Assert.True(after - before > 80, $"未触发页底收缩：{before}→{after}");
+                Assert.True(frames.Any(f => f.Top > before + 10 && f.Top < after - 10)
+                    && Math.Abs(frames[^1].Top - after) < 10,
+                    $"页底在收尾时跳动：{before} → {string.Join(", ", frames.Select(f => Math.Round(f.Top, 1)))} → {after}");
+
+                var distance = frames[0].Height - frames[^1].Height;
+                var steps = frames.Zip(frames.Skip(1), (a, b) => (a.Height - b.Height) / distance).ToArray();
+                Assert.True(steps[0] < .10 && steps.Max() < .20,
+                    $"收起时起步过急：首帧 {steps[0]:P0}，最大一步 {steps.Max():P0}");
+                // 分支靠拢到一半时题注已经相遇，不能等卡片完全堆叠才消失。
+                var halfway = frames.First(f => frames[0].Height - f.Height >= distance / 2);
+                Assert.InRange(halfway.Alpha, 0, .15);
+
+                // 再展开不能恢复到上一次被页底截掉的滚动目标，更不能抢走用户的新滚动。
+                Invoke(toggle);
+                root.UpdateLayout();
+                Assert.InRange(Math.Abs(Top() - after), 0, 2);
+                await UnoVisualEvidence.WaitForAsync(() => layer.Children.Count == 0);
+                Assert.InRange(Math.Abs(Top() - after), 0, 2);
+                Invoke(toggle);
+                scroll.ChangeView(null, 0, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => layer.Children.Count == 0);
+                Assert.Equal(0, scroll.VerticalOffset);
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
+    public Task DepartingSeriesLabelsFadeBeforeStackingAndReverseFromTheirPaintedOpacity()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await using var theme = new ThemeService(settings, null, () => true);
+            await theme.InitializeThemeAsync(root);
+            using var client = new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            page.Width = 920;
+            await page.OnNavigatedToAsync(800);
+            try
+            {
+                await AttachAsync(root, page); await page.PendingActivation; await page.PendingSeries;
+                var layer = (Canvas)page.FindName("SeriesTravelLayer");
+                var tree = (Grid)page.FindName("RelationTree");
+                var toggle = (Button)page.FindName("SeriesToggle");
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                root.UpdateLayout();
+                scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+                root.UpdateLayout();
+                var card = UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().Single(c => c.Anime?.ID == 803);
+                var body = Assert.IsType<StackPanel>(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(card));
+                Invoke(toggle);
+                root.UpdateLayout();
+                Assert.Contains(body, layer.Children);
+                var backdrop = (Border)page.FindName("DetailBackdrop");
+                Assert.All(layer.Children.OfType<StackPanel>(), row => Assert.Same(backdrop.Background, row.Background));
+                await UnoVisualEvidence.WaitForAsync(() => body.Opacity < .6 || layer.Children.Count == 0);
+                var alpha = body.Opacity;
+                Assert.InRange(alpha, .001, .6);
+                Invoke(toggle);
+                root.UpdateLayout();
+                Assert.InRange(Math.Abs(body.Opacity - alpha), 0, .01);
+                await UnoVisualEvidence.WaitForAsync(() => layer.Children.Count == 0);
+                Assert.Contains(card, UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>());
+                Assert.Equal(1, body.Opacity);
+                Assert.Null(body.Background);
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
     [Fact]
     public Task TravellingSequelFollowsTheActualSlotWhenTheWindowChangesColumns()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -644,10 +753,86 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });
 
-    private sealed class MusicResponses(bool longSeries = false) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    [Theory]
+    [InlineData("Fluent11", true, 800)]
+    [InlineData("Fluent10", true, 800)]
+    [InlineData("Paper", true, 800)]
+    [InlineData("Paper", false, 800)]
+    [InlineData("Fluent11", true, 15634)]
+    public Task LateSeriesPreservesVisiblePostersAndLeavesUnchangedRelationsAlone(string style, bool motion, int id)
+        => UnoHeadlessTestHost.RunAsync(async root =>
         {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = style });
+            await using var theme = new ThemeService(settings, null, () => motion);
+            await theme.InitializeThemeAsync(root);
+            var reply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var client = new HttpClient(new MusicResponses(holdSeries: reply.Task)) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            page.Width = 410;
+            await page.OnNavigatedToAsync(id);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                Assert.False(page.PendingSeries.IsCompleted);
+                if (id == 800) page.ViewModel.RelatedWorks = [new(801, "续作", "暂定名")];
+                var tree = (Grid)page.FindName("RelationTree");
+                var layer = (Canvas)page.FindName("SeriesTravelLayer");
+                var scroll = (ScrollViewer)page.FindName("ContentScrollViewer");
+                root.UpdateLayout();
+                scroll.ChangeView(null, tree.TransformToVisual((UIElement)scroll.Content).TransformPoint(default).Y - 80, null, true);
+                root.UpdateLayout();
+                var card = UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().First(c => c.Anime?.ID != id);
+                var first = card.TransformToVisual(scroll).TransformPoint(default);
+                Assert.InRange(first.Y, 0, scroll.ViewportHeight);
+                if (id == 15634) Assert.True(card.Focus(FocusState.Keyboard));
+
+                reply.SetResult();
+                await page.PendingSeries;
+                root.UpdateLayout();
+                if (id == 15634)
+                {
+                    Assert.Empty(layer.Children);
+                    Assert.Contains(card, UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>());
+                    Assert.Equal(FocusState.Keyboard, card.FocusState);
+                    return;
+                }
+
+                Assert.Equal(Visibility.Visible, ((Button)page.FindName("SeriesToggle")).Visibility);
+                if (motion)
+                {
+                    Assert.Contains(card, UnoVisualEvidence.Descendants(layer).OfType<AnimeCard>());
+                    var next = card.TransformToVisual(scroll).TransformPoint(default);
+                    Assert.InRange(Math.Abs(next.X - first.X) + Math.Abs(next.Y - first.Y), 0, 12);
+                    await UnoVisualEvidence.WaitForAsync(() => layer.Children.Count == 0);
+                    Assert.Contains(card, UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>());
+                }
+                else Assert.Empty(layer.Children);
+                var final = UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>().Single(c => c.Anime?.ID == 801);
+                Assert.Same(card, final);
+                Assert.True(final.TransformToVisual(tree).TransformPoint(default).X > 100);
+                Assert.Equal("剧场版", final.Anime!.Title);
+                // 两路读取的顺序也可能相反。完整系列已显示时，直接关系不改变当前布局。
+                page.ViewModel.RelatedWorks = [new(801, "续作", "剧场版")];
+                root.UpdateLayout();
+                Assert.Contains(final, UnoVisualEvidence.Descendants(tree).OfType<AnimeCard>());
+            }
+            finally
+            {
+                reply.TrySetResult();
+                await DetachAsync(root, page);
+                await Task.WhenAll(page.PendingOperation, page.PendingSeries);
+            }
+        });
+
+    private sealed class MusicResponses(bool longSeries = false, Task? holdSeries = null) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (holdSeries != null && request.RequestUri!.AbsolutePath.EndsWith("/series", StringComparison.Ordinal))
+                await holdSeries.WaitAsync(ct);
             var body = request.RequestUri!.AbsolutePath.EndsWith("/15634", StringComparison.Ordinal)
                 ? """{"data":{"id":15634,"relatedWorks":[{"id":2,"relation":"sequel","title":"第二季"},{"id":3,"relation":"prequel","title":"前篇"},{"id":4,"relation":"side-story","title":"番外一"},{"id":5,"relation":"side-story","title":"番外二"}],"musicReleases":[{"relation":"opening","title":"勇者","releaseDate":"2023-12"},{"relation":"ending","title":"Anytime Anywhere","credits":[{"role":"artist","label":"演唱","names":["甲","乙"]}]},{"relation":"soundtrack","title":"器乐集","tracks":[{"title":"Instrumental"}]},{"relation":"soundtrack","title":"原声专辑","credits":[{"role":"composer","label":"作曲","names":["丙"]}],"tracks":[{"title":"Blue whistle","disc":1,"position":2}],"listenLinks":[{"platform":"spotify","url":"https://open.spotify.com/album/4jNxD5LWmUuwF72qG8Ekfx"},{"platform":"spotify","url":"https://example.org/not-music"}]}]}}"""
                 : """{"data":{"id":1}}""";
@@ -673,7 +858,7 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
                 body = """{"data":{"id":900,"musicReleases":[{"relation":"opening","title":"主题曲","credits":[{"label":"演唱","names":["甲"]}]}]}}""";
             var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) };
             response.Headers.Add("X-Data-Version", "fixture-v1");
-            return Task.FromResult(response);
+            return response;
         }
     }
 

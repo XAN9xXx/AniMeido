@@ -63,6 +63,47 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             finally { await DetachAsync(root, page); }
         });
 
+    [Fact]
+    [Trait("Category", "Mechanism")]
+    public Task SeasonPickerBuildsOnFirstOpeningAndPreservesButtonsAcrossYearChanges()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var source = new SeasonSource((year, _, _) => Task.FromResult(SeasonItems(year)));
+            var tracking = new TrackingService(fixture.Factory);
+            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
+                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
+                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            var picker = (Button)page.FindName("SeasonPickerButton");
+            var flyout = Assert.IsType<Flyout>(picker.Flyout);
+            var content = (FrameworkElement)flyout.Content;
+            try
+            {
+                await page.OnNavigatedToAsync(new PastSeasonTarget(2023, Season.Spring));
+                await AttachAsync(root, page);
+                await WaitAsync(root, () => page.ViewModel.Entries.Count == 2);
+                Assert.Empty(Children<NumberBox>(content));
+                flyout.ShowAt(picker);
+                var year = Assert.Single(Children<NumberBox>(content));
+                Assert.Equal(2023, year.Value);
+                ToggleButton[] Choices() => Children<ToggleButton>(content).Where(b => b.Content is string).ToArray();
+                var choices = Choices();
+                Assert.Equal(4, choices.Length);
+                Assert.True(choices[1].IsChecked);
+                year.Value = 2024;
+                Assert.Equal(choices, Choices());
+                Assert.All(choices, button => Assert.False(button.IsChecked));
+                typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(choices[2], null);
+                await WaitAsync(root, () => page.ViewModel.Entries.FirstOrDefault()?.Anime.SeasonYear == 2024 && !flyout.IsOpen);
+                flyout.ShowAt(picker);
+                Assert.Same(year, Assert.Single(Children<NumberBox>(content)));
+                Assert.Equal(2024, year.Value);
+                Assert.Equal(choices, Choices());
+                Assert.True(choices[2].IsChecked);
+            }
+            finally { flyout.Hide(); await DetachAsync(root, page); }
+        });
+
     [Theory]
     [InlineData(960, 5)]
     [InlineData(900, 5)]
@@ -637,6 +678,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 var viewer = (ScrollViewer)page.FindName("CatalogScroller");
                 await WaitAsync(root, () => page.ViewModel.Entries.Count == 600 && VisibleCards(rows).Length > 0);
                 await Task.Delay(420);
+                var itemTemplate = Assert.IsType<ItemsControl>(rows.TryGetElement(0)).ItemTemplate;
                 output.WriteLine($"poster-scroll initial={VisibleCards(rows).Length}; viewport={viewer.ViewportWidth:F0}x{viewer.ViewportHeight:F0}; extent={viewer.ExtentHeight:F0}; scrollable={viewer.ScrollableHeight:F0}");
                 var workTimes = new List<double>();
                 var peak = 0;
@@ -654,6 +696,8 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 output.WriteLine($"poster-scroll cache={rows.VerticalCacheLength}; peakRealized={peak}; offset={viewer.VerticalOffset:F0}; p50LayoutMs={workTimes[14]:F2}; p95LayoutMs={workTimes[28]:F2}; {work}");
                 Assert.InRange(peak, 8, 32);
                 Assert.True(viewer.VerticalOffset > 2700);
+                // 每行直接生成海报，避免滚动时为每张卡再创建一层带绑定的容器。
+                Assert.Same(page.Resources["DesktopPosterTemplate"], itemTemplate);
             }
             finally
             {

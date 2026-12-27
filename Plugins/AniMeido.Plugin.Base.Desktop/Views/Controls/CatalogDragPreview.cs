@@ -21,7 +21,7 @@ internal sealed class CatalogDragPreview
     private TextBlock? _cancelHint;
     private readonly Action _closed;
     private readonly CatalogDropPocket[] _pockets;
-    private readonly List<(FrameworkElement Element, double Opacity)> _clipped = [];
+    private readonly List<(FrameworkElement Element, double Opacity, AnimeCard? Card)> _clipped = [];
     private readonly Grid _poster;
     private readonly Border? _shadow;
     private readonly Border _rim;
@@ -61,14 +61,17 @@ internal sealed class CatalogDragPreview
         };
 
         // 落区可能只遮住筛选栏或角标的半行字。拿起时测一次，整组淡出，不移动列表。
-        var cards = feedback.Cards ?? RealizedCards(feedback.Body);
-        foreach (var item in (feedback.FilterGroups ?? []).Concat(cards.SelectMany(card => card.CoverBadges())))
+        foreach (var group in feedback.FilterGroups ?? []) Clip(group, null);
+        foreach (var card in feedback.Cards ?? RealizedCards(feedback.Body))
+            foreach (var badge in card.CoverBadges()) Clip(badge, card);
+
+        void Clip(FrameworkElement item, AnimeCard? card)
         {
-            if (!item.IsLoaded || item.Visibility != Visibility.Visible || item.ActualWidth <= 0) continue;
+            if (!item.IsLoaded || item.Visibility != Visibility.Visible || item.ActualWidth <= 0) return;
             var box = PaperCardPose.Bounds(item, _layer);
             if (targets.Any(t => t.Bounds.Left < box.Right && t.Bounds.Right > box.Left
                 && t.Bounds.Top < box.Bottom && t.Bounds.Bottom > box.Top))
-                _clipped.Add((item, item.Opacity));
+                _clipped.Add((item, item.Opacity, card?.ShowQuickActions == true ? card : null));
         }
         _header = MakeHeader(feedback.Body, targets);
         _pockets = targets.Select(target => new CatalogDropPocket(_layer, target, style)).ToArray();
@@ -283,7 +286,7 @@ internal sealed class CatalogDragPreview
         _rim.Opacity = opacity;
         if (_shadow != null) _shadow.Opacity = opacity;
         _poster.Opacity = returning ? 1 - fade : 1 - exit;
-        SetLift(opacity);
+        SetLift(opacity, exit);
         if (more && _sample == 0)
         {
             _sample = Stopwatch.GetTimestamp();
@@ -292,10 +295,16 @@ internal sealed class CatalogDragPreview
         else if (!more) Pause();
     }
 
-    private void SetLift(double progress)
+    private void SetLift(double progress, double exit)
     {
         _source.Opacity = _sourceOpacity * (_source.Anime?.ID == _animeId ? 1 - .62 * progress : 1);
-        foreach (var (item, opacity) in _clipped) item.Opacity = opacity * (1 - progress);
+        foreach (var (item, opacity, card) in _clipped)
+        {
+            // 拾取从当前亮度继续淡出，不让正要复现的评分闪一下。归还时逐步解除上限。
+            var dimmed = opacity * (1 - progress);
+            if (card?.TrySetDropExposure(item, dimmed + (1 - opacity) * exit) != true)
+                item.Opacity = dimmed;
+        }
     }
 
     private void UpdateHeader(Rect poster, double opacity)
@@ -340,7 +349,7 @@ internal sealed class CatalogDragPreview
         _closedOut = true;
         Pause();
         DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
-        SetLift(0);
+        SetLift(0, 1);
         _layer.Children.Clear();
         _closed();
     }

@@ -22,16 +22,22 @@ public sealed partial class AnimeDetailPage
     private void OnRelationTreeSizeChanged(object sender, SizeChangedEventArgs args)
     {
         if ((args.NewSize.Width < WideRelationWidth) == _compactRelations) return;
-        if (_seriesTravel == null) { DrawRelations(); return; }
+        if (!SeriesMoving) { DrawRelations(); return; }
         // 在本轮布局结束后改列，此时能采到卡片在移动层上的真实位置。
         if (_seriesReflowQueued) return;
         _seriesReflowQueued = DispatcherQueue.TryEnqueue(() =>
         {
             _seriesReflowQueued = false;
             if (!IsLoaded || (RelationTree.ActualWidth < WideRelationWidth) == _compactRelations) return;
-            if (_seriesTravel != null) MoveSeriesToLayout();
+            if (SeriesMoving) MoveSeriesToLayout();
             else DrawRelations();
         });
+    }
+
+    private void UpdateSeriesToggle()
+    {
+        SeriesToggle.Visibility = BooleanToVisibility(HasIndirectWorks || _seriesFailed);
+        SeriesToggle.Content = _seriesFailed ? "重试系列关系" : _seriesExpanded ? "收起系列关系" : "展开系列关系";
     }
 
     private void DrawRelations()
@@ -44,11 +50,9 @@ public sealed partial class AnimeDetailPage
         var anime = ViewModel.AnimeDetail;
         var direct = anime is null ? [] : DirectRelations(anime.ID);
         RelatedSection.Visibility = BooleanToVisibility(direct.Count != 0 || _series.Count != 0);
-        var hasMore = anime != null && _series.Any(e => e.FromId != anime.ID && e.ToId != anime.ID);
-        SeriesToggle.Visibility = BooleanToVisibility(hasMore || _seriesFailed);
-        SeriesToggle.Content = _seriesFailed ? "重试系列关系" : _seriesExpanded ? "收起系列关系" : "展开系列关系";
+        UpdateSeriesToggle();
         if (anime == null) return;
-        if (hasMore && _seriesExpanded)
+        if (ShowingWholeSeries)
         {
             DrawSeries(anime);
             return;
@@ -145,7 +149,9 @@ public sealed partial class AnimeDetailPage
         {
             if (VisualTreeHelper.GetParent(body) is PosterSlot prior) prior.Child = null;
             ((TextBlock)body.Children[0]).Text = role;
-            AutomationProperties.SetName((AnimeCard)body.Children[1], $"{role}：{anime.Title}");
+            var reused = (AnimeCard)body.Children[1];
+            if (reused.Anime?.Title != anime.Title) reused.Anime = anime;
+            AutomationProperties.SetName(reused, $"{role}：{anime.Title}");
             return Slot(body);
         }
         var node = new StackPanel { Width = RelationPosterWidth, Spacing = 4 };

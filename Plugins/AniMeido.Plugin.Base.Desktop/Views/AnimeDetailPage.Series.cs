@@ -18,6 +18,9 @@ public sealed partial class AnimeDetailPage
     private CancellationTokenSource? _seriesLoad;
     private bool _seriesExpanded = true;
     private bool _seriesFailed;
+    private bool HasIndirectWorks => ViewModel.AnimeDetail is { } anime
+        && _series.Any(e => e.FromId != anime.ID && e.ToId != anime.ID);
+    private bool ShowingWholeSeries => _seriesExpanded && HasIndirectWorks;
     internal Task PendingSeries { get; private set; } = Task.CompletedTask;
 
     private void ResetSeries()
@@ -58,7 +61,11 @@ public sealed partial class AnimeDetailPage
             if (ReferenceEquals(_seriesLoad, load))
             {
                 _seriesLoad = null;
-                DrawRelations();
+                // 独立请求可能晚于用户滚到这里。相同的直接关系保留原卡和焦点，只有布局改变才交接。
+                if (_series.Count == 0 || (!ShowingWholeSeries && DirectRelations(id).SequenceEqual(ViewModel.RelatedWorks)))
+                    UpdateSeriesToggle();
+                else
+                    MoveSeriesToLayout();
             }
             load.Dispose();
         }
@@ -69,8 +76,8 @@ public sealed partial class AnimeDetailPage
         if (_seriesFailed && ViewModel.AnimeDetail is { } anime)
         {
             _seriesFailed = false;
+            UpdateSeriesToggle();
             StartSeries(anime.ID);
-            DrawRelations();
             return;
         }
 

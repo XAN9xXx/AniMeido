@@ -349,7 +349,7 @@ internal static class ManagedImageLoader
                 if (!IsCurrent(request, version, cancellationToken))
                     return;
 
-                if (localPath is null || !File.Exists(localPath))
+                if (localPath is null)
                 {
                     ShowPlaceholder();
                     Report(request, ManagedImageLoadState.Failed);
@@ -488,19 +488,17 @@ internal static class ManagedImageLoader
                 };
         }
 
-        private string? GetExistingLocalPath(ImageRequest request)
-        {
-            var path = request.Kind switch
+        // 缓存命中已经验证过文件非空。避免在 UI 线程重复探测；之后发生的变化由解码失败路径处理。
+        private static string? GetExistingLocalPath(ImageRequest request)
+            => request.Kind switch
             {
                 ImageRequestKind.Cover when ImageCacheHelper.HasLocalCache(request.AnimeId)
                     => ImageCacheHelper.GetLocalPath(request.AnimeId),
                 ImageRequestKind.Avatar when ImageCacheHelper.HasAvatarCache(request.Source!)
                     => ImageCacheHelper.GetAvatarLocalPath(request.Source!),
-                ImageRequestKind.Local => request.Source,
+                ImageRequestKind.Local when File.Exists(request.Source) => request.Source,
                 _ => null,
             };
-            return !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? path : null;
-        }
 
         private int GetDecodePixelWidth(ImageRequest request)
         {

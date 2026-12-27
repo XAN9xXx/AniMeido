@@ -211,8 +211,14 @@ public sealed partial class AnimeDetailPage : Page, INavigationAware, IDesktopLo
         {
             ResetSeries();
             if (ViewModel.AnimeDetail is { ID: > 0 } anime) StartSeries(anime.ID);
+            DrawRelations();
         }
-        if (args.PropertyName is nameof(AnimeDetailViewModel.RelatedWorks) or nameof(AnimeDetailViewModel.AnimeDetail)) DrawRelations();
+        // 完整系列使用自己的边和标题，直接关系稍晚返回不应拆掉正在看的卡片。
+        else if (args.PropertyName == nameof(AnimeDetailViewModel.RelatedWorks) && !ShowingWholeSeries)
+        {
+            if (_series.Count == 0) DrawRelations();
+            else MoveSeriesToLayout();
+        }
         // IsLoading 先于旧正文清空；同一作品重新加载时要等新的 HasData。
         if (args.PropertyName == nameof(AnimeDetailViewModel.HasData)
             || args.PropertyName == nameof(AnimeDetailViewModel.IsLoading) && !ViewModel.IsLoading

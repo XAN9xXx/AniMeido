@@ -87,7 +87,8 @@ internal sealed class DesktopImageHandoff(Func<bool>? awaitingResults = null)
             _layer.Loaded += OnLayerLoaded;
         }
         _awaitingLayout = true;
-        _start = Stopwatch.GetTimestamp();
+        // 异步换批从请求开始计时；同步重排要到第一个渲染帧才有机会交付本地封面。
+        _start = awaitingResults is null ? 0 : Stopwatch.GetTimestamp();
         _fadeSample = 0;
         results.GettingFocus += OnGettingFocus;
         results.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnKeyDown), handledEventsToo: true);
@@ -130,6 +131,7 @@ internal sealed class DesktopImageHandoff(Func<bool>? awaitingResults = null)
         var now = Stopwatch.GetTimestamp();
         if (_fadeSample == 0)
         {
+            if (_start == 0) _start = now;
             // 如时光机切年份：旧列表先清空，异步读取完才有新行。读取与解码共用上限。
             var waiting = awaitingResults?.Invoke() == true;
             // 重复器在下一轮布局才挂入新的 Image，不能拿旧控件的已解码状态判断。

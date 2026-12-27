@@ -1,4 +1,5 @@
-﻿using Microsoft.UI.Xaml;
+﻿using AniMeido.Contracts.Models;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using System.Diagnostics;
 
@@ -9,12 +10,31 @@ public sealed partial class AnimeCard
     private bool _showActions;
     private double _actionSide;
     private double _actionsProgress;
+    private double _scoreExposure = 1;
+    private double _upcomingExposure = 1;
     private long _actionsSample;
     private int _framesUntilActionHitTest;
+
+    private void UpdateActionButtons()
+    {
+        WatchActionButton.Content = TrackingStatus == AnimeTrackingStatus.Watching ? "追番中 ✓" : "追番";
+        WatchActionButton.Style = (Style)Application.Current.Resources[TrackingStatus == AnimeTrackingStatus.Watching
+            ? "DesktopButtonStyle" : "DesktopAccentButtonStyle"];
+        FollowActionButton.Content = TrackingStatus == AnimeTrackingStatus.Following ? "关注中 ✓" : "关注";
+        WatchActionButton.Visibility = Visible(ShowWatchAction);
+        Grid.SetColumn(FollowActionButton, ShowWatchAction ? 1 : 0);
+        Grid.SetColumnSpan(FollowActionButton, ShowWatchAction ? 1 : 2);
+    }
 
     private void UpdateQuickActions()
     {
         var show = ShowQuickActions && IsLoaded && Anime is not null && (_pointerOver || _keyboardFocus);
+        // 只有真正悬停或键盘聚焦才需要操作条，不能在每张海报绑定数据时展开 x:Load。
+        if (show && !_hasQuickActions && FindName(nameof(QuickActions)) is Grid)
+        {
+            _hasQuickActions = true;
+            UpdateActionButtons();
+        }
         if (_hasQuickActions && (show != _showActions || _actionsSample != 0))
         {
             _showActions = show;
@@ -89,14 +109,32 @@ public sealed partial class AnimeCard
         ScoreBadge.Visibility = Visible(!ready && DisplayMode == AnimeCardDisplayMode.Poster && Anime?.Score is > 0);
     }
 
+    // 邻卡的操作条可能还在收起。落区只改变自己遮住的角标，不能把悬停的中间帧当作原值。
+    internal bool TrySetDropExposure(FrameworkElement badge, double exposure)
+    {
+        if (badge == ScoreBadge) _scoreExposure = exposure;
+        else if (badge == NotYetAiredBadge) _upcomingExposure = exposure;
+        else return false;
+        ApplyBottomBadges();
+        return true;
+    }
+
+    private void ApplyBottomBadges()
+    {
+        // 先让底部文字退下，避免和操作名称叠成两行重影。
+        var remaining = _hasQuickActions ? 1 - QuickActions.Opacity : 1;
+        var opacity = remaining * remaining;
+        ScoreBadge.Opacity = Math.Min(opacity, _scoreExposure);
+        NotYetAiredBadge.Opacity = Math.Min(opacity, _upcomingExposure);
+    }
+
     private void ApplyActionOpacity()
     {
         // 评分与渐变操作条共用同一相位，快速反向时沿原曲线返回。
         var t = _actionsProgress;
         var alpha = t * t * (3 - 2 * t);
         QuickActions.Opacity = alpha;
-        // 先让底部文字退下，避免和操作名称叠成两行重影。
-        ScoreBadge.Opacity = NotYetAiredBadge.Opacity = (1 - alpha) * (1 - alpha);
+        ApplyBottomBadges();
 
         // 入场和中途反向共用同一条曲线。靠近来向的按钮先抵达，单按钮不偏向任一侧。
         var lead = ShowWatchAction ? _actionSide * t * (1 - t) : 0;

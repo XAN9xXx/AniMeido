@@ -313,6 +313,8 @@ public sealed class DesktopTagPagingMotionTests
                 Assert.True(coversBefore > 30_000 && firstPaint > coversBefore / 3,
                     $"标签首帧封面面积 {coversBefore} → {firstPaint}");
                 Assert.Equal(items[sort ? 64 : 20].ID, vm.Items[0].ID);
+                // 重排或忙碌的 UI 线程可能在第一帧前就用完 150ms。此时新封面还没有一次绘制机会。
+                if (sort) Thread.Sleep(180);
                 var covers = new List<Task<int>>();
                 var delayedFrame = -1;
                 void Record(object? sender, object args)

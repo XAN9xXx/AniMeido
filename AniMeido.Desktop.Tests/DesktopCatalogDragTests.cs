@@ -741,6 +741,50 @@ public sealed class DesktopCatalogDragTests
             YPercent = below ? .84 : 0, HeightPercent = below ? .14 : .46
         }], surface: surface);
 
+    [Fact]
+    public Task DraggingAnotherPosterWhileActionsCloseHidesBothBadgesUntilTheDragReturns()
+        => WithCatalogAsync("Paper", false, async scene =>
+        {
+            var other = Assert.Single(Descendants(scene.Page).OfType<AnimeCard>(),
+                card => card != scene.Card && card.ActualWidth > 0 && card.Anime != null);
+            other.ShowNotYetAiredBadge = true;
+            var score = (Border)other.FindName("ScoreBadge");
+            var upcoming = (Border)other.FindName("NotYetAiredBadge");
+            scene.Mouse.MoveTo(other, 12, 62);
+            var actions = (Grid)other.FindName("QuickActions");
+            await WaitForAsync(() => actions.IsHitTestVisible);
+
+            // 邻卡刚让出操作条，角标还没完全显现就被新落区盖住。
+            scene.Mouse.MoveTo(scene.Card, 12, 62);
+            scene.Page.UpdateLayout();
+            Assert.Equal(Visibility.Visible, score.Visibility);
+            Assert.Equal(0, score.Opacity);
+            // 固定在退场首帧接管。真实拖放开始还需读取落区，首轮读取有时比整段动画还长。
+            var overlay = scene.Feedback;
+            var target = new DragTarget("area", DragAction.Following, new(0, 0, overlay.ActualWidth, overlay.ActualHeight));
+            var preview = new CatalogDragPreview(new(overlay, scene.Page, _ => Task.CompletedTask, [scene.Card, other]),
+                scene.Card, [target], () => { });
+            var peak = 0d;
+            void Sample(object? sender, object args) => peak = Math.Max(peak, Math.Max(score.Opacity, upcoming.Opacity));
+            try
+            {
+                preview.Move(new(100, 60), target);
+                CompositionTarget.Rendering += Sample;
+                await WaitForAsync(() => scene.Card.Opacity < .39 && actions.Visibility == Visibility.Collapsed);
+                CompositionTarget.Rendering -= Sample;
+                Assert.InRange(peak, 0, .001);
+                preview.Finish(saved: false);
+                await WaitForAsync(() => overlay.Children.Count == 0);
+                Assert.Equal(1, score.Opacity);
+                Assert.Equal(1, upcoming.Opacity);
+            }
+            finally
+            {
+                CompositionTarget.Rendering -= Sample;
+                preview.Stop();
+            }
+        }, surface: "Calendar", adjacent: true);
+
     [Theory]
     [InlineData("Calendar")]
     [InlineData("Search")]
@@ -812,7 +856,7 @@ public sealed class DesktopCatalogDragTests
     }
 
     private static Task WithCatalogAsync(string style, bool dark, Func<Scene, Task> verify,
-        List<DragZoneConfig>? zones = null, bool detailed = false, string surface = "Catalog")
+        List<DragZoneConfig>? zones = null, bool detailed = false, string surface = "Catalog", bool adjacent = false)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
@@ -827,6 +871,7 @@ public sealed class DesktopCatalogDragTests
             await using var theme = new ThemeService(store, null, () => motion);
             await theme.InitializeThemeAsync(root);
             using var image = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252);
+            using var second = adjacent ? new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252) : null;
             var work = Item(image.Id) with
             {
                 CoverURL = image.Url, Score = 8.4, MediaFormat = AnimeMediaFormat.Television,
@@ -836,7 +881,8 @@ public sealed class DesktopCatalogDragTests
             var source = new Source
             {
                 Seasonal = _ => Task.FromResult(new List<Anime> { work }),
-                Schedule = (_, _) => Task.FromResult(new List<Anime> { work }),
+                Schedule = (_, _) => Task.FromResult<List<Anime>>(second is null
+                    ? [work] : [work, work with { ID = second.Id, CoverURL = second.Url }]),
                 KeywordSearch = (_, _, _) => Task.FromResult((new List<Anime> { work }, 1, 1)),
                 Works = (_, _) => Task.FromResult(new List<PersonWork> { new(work.ID, work.Title, "配音") }),
                 Detail = (_, _) => Task.FromResult<Anime?>(work),

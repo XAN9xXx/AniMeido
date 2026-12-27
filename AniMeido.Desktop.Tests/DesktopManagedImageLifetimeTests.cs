@@ -273,6 +273,38 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             }
         });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task EmptyCacheOnMountWaitsForTheReplacementInsteadOfDecodingAnEmptyFile(bool avatar)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            using var entry = new CachedImage(avatar, 96, 144);
+            var image = NewImage();
+            var states = new List<ManagedImageLoadState>();
+            void Changed(ManagedImageLoadState state)
+            {
+                states.Add(state);
+                // 另一份请求在下载器接手前完成，测试只读本地夹具。
+                if (state == ManagedImageLoadState.Loading) entry.WriteImage();
+            }
+            if (avatar) ManagedImageLoader.ConfigureAvatar(image, entry.Url, image.Width, Changed);
+            else ManagedImageLoader.ConfigureCover(image, entry.Id, entry.Url, image.Width, Changed);
+            File.WriteAllBytes(entry.Path, []);
+            root.Children.Add(image);
+            try
+            {
+                await ReadyAsync(image);
+                Assert.Equal([ManagedImageLoadState.Loading, ManagedImageLoadState.Loaded], states);
+                Assert.Equal(new Uri(entry.Path), Assert.IsType<BitmapImage>(image.Source).UriSource);
+            }
+            finally
+            {
+                root.Children.Remove(image);
+                ManagedImageLoader.Cancel(image);
+            }
+        });
+
     [Fact]
     public Task BindingACachedCoverBeforeMountingDoesNotStartTheDownloadIndicator()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -893,7 +925,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
         return (int)subscriptions.GetType().GetProperty("Count", Flags)!.GetValue(subscriptions)!;
     }
 
-    internal sealed class CachedImage : IDisposable
+    internal sealed class CachedImage : IDisposable, IAsyncDisposable
     {
         private readonly bool _avatar;
         private readonly int _id = Interlocked.Increment(ref _nextId);
@@ -937,6 +969,22 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             else ManagedImageLoader.ConfigureCover(image, _id, _url, image.Width);
         }
         public void Dispose() => File.Delete(Path);
+
+        // 有些场景刻意在解码中撤下图片。只在 Windows 读句柄尚未释放时让出 UI 线程，持续占用仍报错。
+        public async ValueTask DisposeAsync()
+        {
+            const int sharingViolation = unchecked((int)0x80070020);
+            var start = Stopwatch.GetTimestamp();
+            while (true)
+            {
+                try { Dispose(); return; }
+                catch (IOException error) when (error.HResult == sharingViolation
+                    && Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(1))
+                {
+                    await Task.Delay(16);
+                }
+            }
+        }
     }
 
     private sealed class MemorySample : IDisposable

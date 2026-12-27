@@ -167,8 +167,8 @@ public sealed class DesktopRecommendationMotionTests
         => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            using var first = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 264);
-            using var second = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 264);
+            await using var first = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 264);
+            await using var second = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 264);
             var state = State(2);
             state.Snapshot = state.Snapshot! with
             {
@@ -192,7 +192,8 @@ public sealed class DesktopRecommendationMotionTests
                 var after = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(feature);
                 Assert.True(after > before * .75, $"推荐切换首帧封面 {before} → {after}");
                 await WaitForAsync(() => feature.Children.Count == original
-                    && image.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 });
+                    && image.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 } bitmap
+                    && bitmap.UriSource == new Uri(second.Path));
                 Invoke((Button)page.FindName("DesktopPreviousRecommendationButton"));
                 page.ViewModel.SelectedItem = null;
                 Assert.Equal(Visibility.Collapsed, ((Border)page.FindName("PreviewPanel")).Visibility);
