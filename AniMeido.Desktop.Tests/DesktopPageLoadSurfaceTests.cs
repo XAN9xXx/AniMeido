@@ -79,7 +79,7 @@ public sealed class DesktopPageLoadSurfaceTests
             finally { surface.Unload(); }
         });
 
-    private static Task AfterQueuedShowsAsync(FrameworkElement element)
+    internal static Task AfterQueuedShowsAsync(FrameworkElement element)
     {
         var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Assert.True(element.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => turn.SetResult()));

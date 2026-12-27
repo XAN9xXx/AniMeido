@@ -46,11 +46,7 @@ public sealed class DesktopScreenshotPagingMotionTests
             try
             {
                 SetScale(root.XamlRoot!, 1.25f);
-                await page.OnNavigatedToAsync("shot1");
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
-                root.UpdateLayout();
+                await OpenGalleryAsync(root, page, "shot1");
                 var grid = (GridView)page.FindName("ScreenshotList");
                 var gallery = (Grid)VisualTreeHelper.GetParent(grid);
                 var details = (Grid)VisualTreeHelper.GetParent((Grid)page.FindName("ScreenshotDetailsPanel"));
@@ -132,10 +128,7 @@ public sealed class DesktopScreenshotPagingMotionTests
             var page = fixture.Archives(new Source());
             try
             {
-                await page.OnNavigatedToAsync("shot0");
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await OpenGalleryAsync(root, page, "shot0");
                 var grid = (GridView)page.FindName("ScreenshotList");
                 foreach (var width in new[] { 1120, 620 })
                 {
@@ -175,10 +168,7 @@ public sealed class DesktopScreenshotPagingMotionTests
             var page = fixture.Archives(new Source());
             try
             {
-                await page.OnNavigatedToAsync("shot1");
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await OpenGalleryAsync(root, page, "shot1");
                 var grid = (GridView)page.FindName("ScreenshotList");
                 var gallery = (Grid)VisualTreeHelper.GetParent(grid);
                 var details = (Grid)VisualTreeHelper.GetParent((Grid)page.FindName("ScreenshotDetailsPanel"));
@@ -240,6 +230,118 @@ public sealed class DesktopScreenshotPagingMotionTests
                 await page.PendingRead;
             }
         });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent11, 1120)]
+    [InlineData(DesktopVisualStyle.Fluent10, 620)]
+    [InlineData(DesktopVisualStyle.Paper, 970)]
+    public Task ScreenshotToolbarStaysUnderThePointerAsCountsAndBatchModeChange(DesktopVisualStyle visual, int width)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString() });
+            await using var theme = new ThemeService(settings, null, () => true);
+            await theme.InitializeThemeAsync(root);
+            var start = new DateTimeOffset(2026, 5, 8, 12, 0, 0, TimeSpan.Zero);
+            var shots = Enumerable.Range(1, 481).Select(id => new AnimeScreenshot(
+                $"shot{id}", Path.Combine(fixture.BackupDirectory, $"missing{id}.png"), "synthetic",
+                start.AddMinutes(-id), "合成窗口", "demo", 145, 82, id % 9 == 0 ? null : 1, null, null, null, "", false)).ToArray();
+            await new ArchiveService(fixture.Factory).ImportScreenshotsAsync(shots);
+            var page = fixture.Archives(new Source());
+            page.Width = width;
+            page.Height = 678;
+            try
+            {
+                await OpenGalleryAsync(root, page, "shot433");
+                var mouse = new DesktopTestMouse(root);
+                var grid = (GridView)page.FindName("ScreenshotList");
+                var pager = (TextBlock)page.FindName("ScreenshotPageText");
+                var batch = (Button)page.FindName("ScreenshotBatchButton");
+                var unassigned = (CheckBox)page.FindName("ScreenshotUnassignedOnly");
+                var previous = (Button)page.FindName("ScreenshotPreviousButton");
+                var next = (Button)page.FindName("ScreenshotNextButton");
+                var year = (NumberBox)page.FindName("ScreenshotYearFilter");
+                var tag = (Button)page.FindName("ScreenshotBatchTagButton");
+                var controls = new FrameworkElement[] { previous, next, unassigned, batch, year };
+                var anchors = controls.ToDictionary(item => item, Bounds);
+                var moved = new List<string>();
+                Assert.Equal("10 / 11", pager.Text);
+                mouse.Click(previous);
+                Check("9 / 11");
+                mouse.Click(unassigned);
+                Check("1 / 2");
+                var actions = (FrameworkElement)page.FindName("ScreenshotBatchActions");
+                double GalleryTop() => grid.TransformToVisual(page).TransformPoint(default).Y;
+                var startY = GalleryTop();
+                mouse.Click(batch);
+                Check("1 / 2");
+                Assert.Equal(ListViewSelectionMode.Multiple, grid.SelectionMode);
+                Assert.InRange(Math.Abs(GalleryTop() - startY), 0, 1);
+                Assert.False(actions.IsHitTestVisible);
+                if (Grid.GetRow(actions) == 1)
+                {
+                    await WaitForAsync(() => GalleryTop() > startY + 1);
+                    Assert.True(GalleryTop() < startY + batch.ActualHeight - 1);
+                }
+                await WaitForAsync(() => actions.IsHitTestVisible);
+                root.UpdateLayout();
+                var openY = GalleryTop();
+                if (Grid.GetRow(actions) == 1) Assert.True(openY > startY + 24);
+                else Assert.InRange(Math.Abs(openY - startY), 0, 2);
+                var before = Bounds(tag);
+                var groups = (CollectionViewSource)page.Resources["ScreenshotGroupsSource"];
+                grid.SelectedItems.Clear();
+                foreach (var item in ((ScreenshotDayGroup[])groups.Source).SelectMany(day => day).Take(12))
+                    grid.SelectedItems.Add(item);
+                root.UpdateLayout();
+                Assert.Equal(12, grid.SelectedItems.Count);
+                Compare(tag, before);
+                mouse.Click(batch);
+                Check("1 / 2");
+                Assert.Equal(ListViewSelectionMode.Single, grid.SelectionMode);
+                Assert.InRange(Math.Abs(GalleryTop() - openY), 0, 1);
+                Assert.False(actions.IsHitTestVisible);
+                await WaitForAsync(() => actions.Visibility == Visibility.Collapsed);
+                root.UpdateLayout();
+                Assert.InRange(Math.Abs(GalleryTop() - startY), 0, 1);
+                mouse.Click(unassigned);
+                Check("1 / 11");
+                Assert.Empty(moved);
+
+                (int Left, int Width) Bounds(FrameworkElement control)
+                    => ((int)Math.Round(control.TransformToVisual(page).TransformPoint(default).X),
+                        (int)Math.Round(control.ActualWidth));
+
+                void Check(string expected)
+                {
+                    root.UpdateLayout();
+                    Assert.Equal(expected, pager.Text);
+                    foreach (var control in controls) Compare(control, anchors[control]);
+                }
+
+                void Compare(FrameworkElement control, (int Left, int Width) origin)
+                {
+                    var now = Bounds(control);
+                    if (Math.Abs(now.Left - origin.Left) > 1 || Math.Abs(now.Width - origin.Width) > 1)
+                        moved.Add($"{control.Name}: {origin} → {now}");
+                }
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                await page.PendingRead;
+            }
+        });
+
+    private static async Task OpenGalleryAsync(Grid root, ArchivePage page, string screenshotId)
+    {
+        await page.OnNavigatedToAsync(screenshotId);
+        await AttachAsync(root, page);
+        await page.PendingActivation;
+        await page.PendingRead;
+        await WaitForArchiveInputAsync(page);
+    }
 
     private static void CreateScreenshotFiles(string directory, AnimeScreenshot[] shots)
     {
@@ -315,11 +417,7 @@ public sealed class DesktopScreenshotPagingMotionTests
             var page = fixture.Archives(new Source());
             try
             {
-                await page.OnNavigatedToAsync("shot7");
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
-                root.UpdateLayout();
+                await OpenGalleryAsync(root, page, "shot7");
                 var grid = (GridView)page.FindName("ScreenshotList");
                 var viewer = Find<ScrollViewer>(grid, _ => true);
                 var count = (TextBlock)page.FindName("ScreenshotCountText");
@@ -407,11 +505,7 @@ public sealed class DesktopScreenshotPagingMotionTests
             var page = fixture.Archives(new Source());
             try
             {
-                await page.OnNavigatedToAsync("shot7");
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
-                root.UpdateLayout();
+                await OpenGalleryAsync(root, page, "shot7");
                 var grid = (GridView)page.FindName("ScreenshotList");
                 var viewer = Find<ScrollViewer>(grid, _ => true);
                 var details = (Border)page.FindName("DesktopScreenshotDetailPane");

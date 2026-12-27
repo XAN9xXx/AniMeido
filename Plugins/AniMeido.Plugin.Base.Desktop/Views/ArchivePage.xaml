@@ -327,7 +327,7 @@
                     </ScrollViewer>
                 </Grid>
             </Grid>
-            <ScrollViewer x:Name="StatisticsPanel" Visibility="Collapsed">
+            <ScrollViewer x:Name="StatisticsPanel" x:Load="False" Visibility="Collapsed">
                 <StackPanel Spacing="24" Padding="0,12,4,4">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <TextBlock Text="个人统计" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
@@ -405,7 +405,7 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <ScrollViewer x:Name="ReviewPanel" Visibility="Collapsed">
+            <ScrollViewer x:Name="ReviewPanel" x:Load="False" Visibility="Collapsed">
                 <StackPanel x:Name="DesktopReviewContent" Spacing="24" MaxWidth="850" HorizontalAlignment="Left" Padding="0,12,4,4">
                     <Grid x:Name="DesktopReviewToolbar" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16">
                         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -503,7 +503,7 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <Grid x:Name="ScreenshotsPanel" Visibility="Collapsed"
+            <Grid x:Name="ScreenshotsPanel" x:Load="False" Visibility="Collapsed"
                   ColumnDefinitions="*,360" RowDefinitions="*,0" ColumnSpacing="20" RowSpacing="16">
                 <Border x:Name="DesktopScreenshotGridPane" Style="{StaticResource DesktopArchiveSectionStyle}" Padding="0,12,0,0">
                     <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
@@ -524,29 +524,39 @@
                                     Click="OnShowScreenshotMoreActionsClick"/>
                         </Grid>
                         <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="16">
-                            <TextBlock x:Name="ScreenshotCountText"
+                            <TextBlock x:Name="ScreenshotCountReserve" FontSize="16" FontWeight="SemiBold"
+                                       Opacity="0" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+                            <TextBlock x:Name="ScreenshotCountText" VerticalAlignment="Center"
                                        FontSize="16" FontWeight="SemiBold"/>
                             <CheckBox x:Name="ScreenshotUnassignedOnly" Grid.Column="1"
                                       Content="未关联作品" Checked="OnScreenshotUnassignedChanged"
                                       Unchecked="OnScreenshotUnassignedChanged"/>
-                            <StackPanel x:Name="ScreenshotBatchActions" Grid.Column="2"
-                                        Orientation="Horizontal" Spacing="8"
-                                        Visibility="Collapsed">
-                                <TextBlock x:Name="ScreenshotSelectedCountText"
-                                           VerticalAlignment="Center"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                <Button x:Name="ScreenshotBatchTagButton"
-                                        Content="加标签" Click="OnTagScreenshotsClick"/>
-                                <Button x:Name="ScreenshotBatchExportButton"
-                                        Content="复制所选原图…"
-                                        Click="OnExportScreenshotsClick"/>
-                            </StackPanel>
+                            <controls:DesktopExpanderSurface x:Name="ScreenshotBatchActions" Grid.Column="2"
+                                                              HorizontalAlignment="Left" VerticalAlignment="Top">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Grid VerticalAlignment="Center">
+                                        <TextBlock Text="已选 88 张" Opacity="0"
+                                                   IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+                                        <TextBlock x:Name="ScreenshotSelectedCountText"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    </Grid>
+                                    <Button x:Name="ScreenshotBatchTagButton"
+                                            Content="加标签" Click="OnTagScreenshotsClick"/>
+                                    <Button x:Name="ScreenshotBatchExportButton"
+                                            Content="复制所选原图…"
+                                            Click="OnExportScreenshotsClick"/>
+                                </StackPanel>
+                            </controls:DesktopExpanderSurface>
                         </Grid>
                         <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="12"
                                     HorizontalAlignment="Center" Margin="0,8,0,0">
                             <Button x:Name="ScreenshotPreviousButton" Content="上一页"
                                     Click="OnPreviousScreenshotPage"/>
-                            <TextBlock x:Name="ScreenshotPageText" VerticalAlignment="Center"/>
+                            <Grid VerticalAlignment="Center">
+                                <TextBlock x:Name="ScreenshotPageReserve" Opacity="0"
+                                           IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+                                <TextBlock x:Name="ScreenshotPageText" HorizontalAlignment="Center"/>
+                            </Grid>
                             <Button x:Name="ScreenshotNextButton" Content="下一页"
                                     Click="OnNextScreenshotPage"/>
                         </StackPanel>

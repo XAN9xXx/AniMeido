@@ -51,7 +51,12 @@ public sealed class DesktopCardSelectionTests
             try
             {
                 await AttachAsync(root, page);
-                if (page is ArchivePage archive) { await archive.PendingActivation; await archive.PendingRead; }
+                if (page is ArchivePage archive)
+                {
+                    await archive.PendingActivation;
+                    await archive.PendingRead;
+                    await WaitForArchiveInputAsync(archive);
+                }
                 else await ((ManagementPage)page).PendingActivation;
                 var mouse = new DesktopTestMouse(root);
                 var list = (ListViewBase)page.FindName(screenshots ? "ScreenshotList" : "MineList");

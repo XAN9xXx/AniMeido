@@ -49,6 +49,51 @@ public sealed class DesktopArchivePageTests
         });
 
     [Fact]
+    public Task OpeningArchivesBuildsOnlyTheRequestedPanelAndKeepsVisitedPanels()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.Archives(new Source());
+            page.Width = 1120;
+            page.Height = 720;
+            var host = (Grid)page.FindName("SectionBody");
+            string[] LoadedPanels() => host.Children.OfType<FrameworkElement>()
+                .Where(child => child is Grid or ScrollViewer).Select(child => child.Name).ToArray();
+            async Task Select(string section)
+            {
+                Invoke(ButtonBase(page, section + "SectionButton"));
+                await page.PendingRead;
+                root.UpdateLayout();
+                await UnoVisualEvidence.WaitForAsync(() => host.IsHitTestVisible && host.RenderTransform is null);
+                Assert.Equal(section + "Panel", Assert.Single(host.Children.OfType<FrameworkElement>(),
+                    child => child is Grid or ScrollViewer && child.Visibility == Visibility.Visible).Name);
+            }
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                Assert.Equal(["ArchivesPanel"], LoadedPanels());
+                page.Width = 685;
+                root.UpdateLayout();
+                Assert.Equal(["ArchivesPanel"], LoadedPanels());
+                await Select("Review");
+                var year = (NumberBox)page.FindName("ReviewYear");
+                Assert.Equal(DateTime.Today.Year, year.Value);
+                year.Value--;
+                await page.PendingRead;
+                Assert.Equal(["ArchivesPanel", "ReviewPanel"], LoadedPanels());
+                await Select("Screenshots");
+                Assert.Equal(188, ((Grid)page.FindName("ScreenshotsPanel")).RowDefinitions[1].Height.Value);
+                Assert.Equal(["ArchivesPanel", "ReviewPanel", "ScreenshotsPanel"], LoadedPanels());
+                await Select("Statistics");
+                await Select("Review");
+                Assert.Same(year, page.FindName("ReviewYear"));
+                Assert.Equal(DateTime.Today.Year - 1, year.Value);
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
+    [Fact]
     public Task ArchiveTabMovesItsBodyOnlyOnAChangedSelection()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {

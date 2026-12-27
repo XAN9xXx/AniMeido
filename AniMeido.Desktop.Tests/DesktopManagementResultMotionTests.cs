@@ -786,6 +786,78 @@ public sealed class DesktopManagementResultMotionTests
         }, style, enabled);
 
     [Theory]
+    [InlineData("Fluent10", true)]
+    [InlineData("Fluent11", true)]
+    [InlineData("Paper", true)]
+    [InlineData("Paper", false)]
+    public Task BatchToolsKeepTheToggleInPlaceAndMoveTheListContinuously(string style, bool enabled)
+        => WithPageAsync(async (root, page, _) =>
+        {
+            page.Width = 923;
+            root.UpdateLayout();
+            var mouse = new DesktopTestMouse(root);
+            var toggle = (FrameworkElement)page.FindName("BatchButton");
+            var tray = (Border)page.FindName("BatchBar");
+            var body = (Grid)page.FindName("SectionBody");
+            var grid = Results(page, true);
+            var list = Results(page, false);
+            var left = toggle.TransformToVisual(page).TransformPoint(default).X;
+            var width = toggle.ActualWidth;
+            double Top(FrameworkElement item) => item.TransformToVisual(body).TransformPoint(default).Y;
+            var top = Top(grid);
+            Click();
+            if (!body.IsHitTestVisible)
+            {
+                // 冷开列表还未交接时，旧海报不能先被批量工具条推走一次。
+                Assert.Equal(Visibility.Visible, grid.Visibility);
+                Assert.Equal(top, Top(grid), 1);
+            }
+            await SettledAsync(page);
+            await WaitForAsync(() => tray.Visibility == Visibility.Visible && tray.IsHitTestVisible);
+            root.UpdateLayout();
+            Assert.Equal(Visibility.Collapsed, grid.Visibility);
+            var opened = Top(list);
+            Assert.True(opened > top + 40);
+            Click();
+            await SettledAsync(page);
+            await WaitForAsync(() => tray.Visibility == Visibility.Collapsed);
+            await ShowLayoutAsync(root, page, false);
+            Assert.Equal(top, Top(list), 1);
+
+            Click();
+            if (enabled)
+            {
+                Assert.Equal(top, Top(list), 1);
+                Assert.False(tray.IsHitTestVisible);
+                await WaitForAsync(() => Top(list) > top + 1);
+                var mid = Top(list);
+                Assert.True(mid < opened - 1);
+                Click();
+                Assert.InRange(Math.Abs(Top(list) - mid), 0, 1);
+                Assert.False(tray.IsHitTestVisible);
+                await WaitForAsync(() => tray.Visibility == Visibility.Collapsed);
+                root.UpdateLayout();
+            }
+            else
+            {
+                Assert.Equal(opened, Top(list), 1);
+                Assert.True(tray.IsHitTestVisible);
+                Click();
+                Assert.Equal(Visibility.Collapsed, tray.Visibility);
+            }
+            Assert.Equal(top, Top(list), 1);
+            Assert.Equal(ListViewSelectionMode.None, list.SelectionMode);
+
+            void Click()
+            {
+                mouse.Click(toggle);
+                root.UpdateLayout();
+                Assert.Equal(left, toggle.TransformToVisual(page).TransformPoint(default).X, 1);
+                Assert.Equal(width, toggle.ActualWidth, 1);
+            }
+        }, style, enabled);
+
+    [Theory]
     [InlineData("reverse")]
     [InlineData("section")]
     [InlineData("leave")]

@@ -4,9 +4,12 @@
 >
     <ScrollViewer HorizontalScrollBarVisibility="Disabled">
         <StackPanel Padding="0,0,4,28" Spacing="0" MaxWidth="940" HorizontalAlignment="Stretch">
-            <TextBlock Text="数据管理" Style="{StaticResource AniMeidoSectionTitleStyle}"/>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" MinHeight="28">
+                <TextBlock Text="数据管理" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
+                <ProgressRing x:Name="DataProgress" Grid.Column="1" HorizontalAlignment="Left" Width="28" Height="28"
+                              IsActive="False" Visibility="Collapsed" AutomationProperties.Name="正在处理"/>
+            </Grid>
             <InfoBar x:Name="DataStatus" IsClosable="True"/>
-            <ProgressRing x:Name="DataProgress" IsActive="False" Visibility="Collapsed" Height="28"/>
             <TextBlock Text="设备同步" Style="{StaticResource DesktopSettingHeadingStyle}"/>
             <Border Style="{StaticResource DesktopSettingRowStyle}">
                 <Button Content="配对与同步" Click="OpenDeviceSync"/>

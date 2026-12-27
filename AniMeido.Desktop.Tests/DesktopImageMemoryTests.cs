@@ -169,7 +169,14 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
             await using var fixture = await Fixture.CreateAsync();
             var archive = fixture.Archives(new Source());
             await AttachAsync(root, archive);
-            var template = ((ItemsControl)archive.FindName("ReviewScreenshots")).ItemTemplate;
+            await archive.PendingActivation;
+            // 回顾面板首次选择时才创建。先经真实入口挂载，复用带有卸载处理的截图模板。
+            var review = (Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)archive.FindName("ReviewSectionButton");
+            Assert.True(review.Focus(FocusState.Keyboard));
+            new DesktopTestMouse(root).Key(Windows.System.VirtualKey.Space);
+            Assert.True(review.IsChecked);
+            await archive.PendingRead;
+            var template = Assert.IsType<ItemsControl>(archive.FindName("ReviewScreenshots")).ItemTemplate;
             var directory = Directory.CreateTempSubdirectory("AniMeido-gallery-memory-");
             using var pixels = new SKBitmap(1200, 1800);
             pixels.Erase(SKColors.DarkBlue);

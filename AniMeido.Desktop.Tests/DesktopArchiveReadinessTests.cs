@@ -24,10 +24,15 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopArchiveReadinessTests
 {
     [Theory]
-    [InlineData("Fluent10", false, false)]
-    [InlineData("Fluent11", true, false)]
-    [InlineData("Paper", true, true)]
-    public Task ColdArchiveWaitsForTheListBeforePublishingSelectionOrAnEmptyState(string style, bool enabled, bool empty)
+    [InlineData("Fluent10", false, false, false)]
+    [InlineData("Fluent10", true, false, false)]
+    [InlineData("Fluent11", true, false, false)]
+    [InlineData("Paper", true, true, false)]
+    [InlineData("Paper", false, false, false)]
+    [InlineData("Paper", true, false, true)]
+    [InlineData("Fluent11", true, false, true)]
+    public Task ColdArchiveWaitsForTheListBeforePublishingSelectionOrAnEmptyState(
+        string style, bool enabled, bool empty, bool covered)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
@@ -43,6 +48,7 @@ public sealed class DesktopArchiveReadinessTests
             }
             var target = (await archive.GetArchiveListAsync()).LastOrDefault();
             var page = fixture.Archives(new Source());
+            if (covered) page.Opacity = 0;
             await page.OnNavigatedToAsync(target?.Archive.AnimeId);
             var emptyHint = (FrameworkElement)page.FindName("ArchiveSelectionEmptyState");
             var listHint = (FrameworkElement)page.FindName("ArchiveListEmptyState");
@@ -51,24 +57,67 @@ public sealed class DesktopArchiveReadinessTests
             title.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => titles.Add(title.Text));
             try
             {
-                bool waiting;
-                var loader = page.FindName("LoadingOverlay") as FrameworkElement;
+                var loader = (Grid)page.FindName("LoadingOverlay");
+                (bool Shown, bool BlocksClicks)? atLayout = null;
+                page.LoadSurface.Ready += (_, _) =>
+                    atLayout = (loader.Visibility == Visibility.Visible, loader.IsHitTestVisible);
+                var prematureEmpty = false;
+                void Observe(object? sender, object args)
+                    => prematureEmpty |= emptyHint.Visibility == Visibility.Visible || listHint.Visibility == Visibility.Visible;
                 using (await LockDatabaseAsync(fixture))
                 {
-                    await AttachAsync(root, page);
-                    await NextFrameAsync();
-                    root.UpdateLayout();
-                    waiting = emptyHint.Visibility == Visibility.Collapsed && listHint.Visibility == Visibility.Collapsed
-                        && loader is { Visibility: Visibility.Visible, ActualHeight: > 0 };
+                    CompositionTarget.Rendering += Observe;
+                    try
+                    {
+                        await AttachAsync(root, page);
+                        // Fluent 把加载提示放在低优先级队列，缓存命中时可以撤销。
+                        // 首帧可能先于该队列；等待期间每帧都不能露出任一空态。
+                        await DesktopPageLoadSurfaceTests.AfterQueuedShowsAsync(page).WaitAsync(TimeSpan.FromSeconds(5));
+                        await NextFrameAsync();
+                        root.UpdateLayout();
+                        Assert.False(page.PendingActivation.IsCompleted);
+                        Assert.False(prematureEmpty);
+                        Assert.Equal(Visibility.Collapsed, emptyHint.Visibility);
+                        Assert.Equal(Visibility.Collapsed, listHint.Visibility);
+                        Assert.Equal(Visibility.Visible, loader.Visibility);
+                        Assert.True(loader.ActualHeight > 0);
+                        await WaitForAsync(() => loader.Opacity > .99);
+                        if (!covered)
+                        {
+                            var tab = (ToggleButton)page.FindName("ArchivesSectionButton");
+                            Assert.True(tab.Focus(FocusState.Keyboard));
+                            AssertKeepsFocusOnTab(root, page, "Archives", (TextBox)page.FindName("ArchiveFilter"));
+                        }
+                    }
+                    finally { CompositionTarget.Rendering -= Observe; }
                 }
-                await page.PendingActivation;
-                await page.PendingRead;
+                var fading = false;
+                void ObserveReveal(object? sender, object args)
+                    => fading |= atLayout is not null && loader is { Visibility: Visibility.Visible, Opacity: > .01 and < .99 };
+                CompositionTarget.Rendering += ObserveReveal;
+                try
+                {
+                    await page.PendingActivation;
+                    await page.PendingRead;
+                    await WaitForAsync(() => atLayout is not null && loader.Visibility == Visibility.Collapsed);
+                }
+                finally { CompositionTarget.Rendering -= ObserveReveal; }
+                // 旧页还盖着档案馆时只做整页交接，不能让加载提示跟着新页闪一下。
+                var reveal = enabled && !covered;
+                Assert.Equal((reveal, reveal), atLayout);
+                Assert.Equal(reveal, fading);
+                Assert.False(loader.IsHitTestVisible);
+                if (!covered)
+                {
+                    var filter = (TextBox)page.FindName("ArchiveFilter");
+                    Assert.True(filter.Focus(FocusState.Keyboard));
+                    Assert.Same(filter, FocusManager.GetFocusedElement(root.XamlRoot!));
+                }
                 var expected = empty ? Visibility.Visible : Visibility.Collapsed;
                 Assert.Equal(expected, emptyHint.Visibility);
                 Assert.Equal(expected, listHint.Visibility);
-                Assert.True(waiting && (empty ? titles.Count == 0 : titles.SequenceEqual([target!.Title])),
-                    $"首次等待未露空态={waiting}，显示过的标题：{string.Join(" → ", titles)}");
-                await WaitForAsync(() => loader!.Visibility == Visibility.Collapsed);
+                if (empty) Assert.Empty(titles);
+                else Assert.Equal([target!.Title], titles);
             }
             finally { await DetachAsync(root, page); await page.PendingRead; }
         });
@@ -152,8 +201,6 @@ public sealed class DesktopArchiveReadinessTests
         {
             var strip = (ItemsControl)page.FindName("ArchiveScreenshotStrip");
             var body = (Grid)page.FindName("SectionBody");
-            var grid = (GridView)page.FindName("ScreenshotList");
-            var preview = (Image)page.FindName("ScreenshotDetailImage");
             await WaitForAsync(() => Descendants(strip).OfType<Image>().Count(i => i.Source is BitmapImage { PixelWidth: > 0 }) == 2);
             var originals = Descendants(strip).OfType<Image>().ToArray();
             var ready = originals[0].Source;
@@ -166,6 +213,8 @@ public sealed class DesktopArchiveReadinessTests
             }
             Choose(root, page, "Screenshots");
             await page.PendingRead;
+            var grid = (GridView)page.FindName("ScreenshotList");
+            var preview = (Image)page.FindName("ScreenshotDetailImage");
             // 预览和其他图片都已就绪，只剩一张在解码。移出视口后不再等它。
             var thumbnail = Find<Image>(grid.ContainerFromIndex(1), _ => true);
             preview.Source = ready;
@@ -620,6 +669,9 @@ public sealed class DesktopArchiveReadinessTests
                 await page.PendingActivation;
                 await page.PendingRead;
                 root.UpdateLayout();
+                // 页内切换从已可见的档案开始，不能让首屏加载层替旧面板挡住测试点击。
+                var loader = (Grid)page.FindName("LoadingOverlay");
+                await WaitForAsync(() => page.LoadSurface.ReadyTarget != null && loader.Visibility == Visibility.Collapsed);
                 await verify(root, fixture, page);
             }
             finally

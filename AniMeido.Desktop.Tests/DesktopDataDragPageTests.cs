@@ -199,17 +199,26 @@ public sealed class DesktopDataDragPageTests
                 await AttachAsync(root, page); await page.PendingActivation;
                 var export = (Button)page.FindName("ExportButton");
                 var progress = (ProgressRing)page.FindName("DataProgress");
+                var clear = (Button)page.FindName("ClearCacheButton");
+                double RowTop()
+                {
+                    root.UpdateLayout();
+                    return clear.TransformToVisual(page).TransformPoint(default).Y;
+                }
+                var before = RowTop();
                 Assert.False(progress.IsActive);
                 Assert.Equal(Visibility.Collapsed, progress.Visibility);
                 Invoke(export);
                 Assert.True(progress.IsActive);
                 Assert.Equal(Visibility.Visible, progress.Visibility);
+                Assert.Equal(before, RowTop());
                 Assert.Throws<Microsoft.UI.Xaml.Automation.ElementNotEnabledException>(() => Invoke(export));
                 typeof(DataManagementSettingsPage).GetMethod("OnExportClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [export, new RoutedEventArgs()]);
                 Assert.False(export.IsEnabled); Assert.Equal(1, calls);
                 choice.SetResult(null); await page.PendingOperation;
                 Assert.False(progress.IsActive);
                 Assert.Equal(Visibility.Collapsed, progress.Visibility);
+                Assert.Equal(before, RowTop());
                 Assert.True(export.IsEnabled); Assert.Empty(Directory.GetFiles(fixture.BackupDirectory));
             }
             finally { choice.TrySetResult(null); await DetachAsync(root, page); await page.PendingOperation; }
@@ -296,6 +305,48 @@ public sealed class DesktopDataDragPageTests
                 Assert.Empty(Directory.GetFiles(fixture.BackupDirectory));
             }
             finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent11, 1.25, 18, 47, 1920)]
+    [InlineData(DesktopVisualStyle.Fluent10, 1.0, 16, 39, 1920)]
+    [InlineData(DesktopVisualStyle.Paper, 2.0, 32, 78, 1920)]
+    [InlineData(DesktopVisualStyle.Fluent11, 2.0, 32, 78, 768)]
+    public Task ScreenshotFeedbackFitsTheClientAreaBeforeShowing(
+        DesktopVisualStyle visual, double scale, int frameWidth, int frameHeight, int workWidth)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        {
+            await using var preview = new DesktopManagedImageLifetimeTests.CachedImage(false, 240, 135);
+            var shot = new AnimeScreenshot("sample", preview.Path, "synthetic", DateTimeOffset.Now,
+                "合成画面", "测试", 240, 135, 1, null, null, null, "", true);
+            var area = new Windows.Graphics.RectInt32(-workWidth, 24, workWidth, 1024);
+            var frame = new Windows.Graphics.SizeInt32(frameWidth, frameHeight);
+            foreach (var error in new string?[] { null, "窗口暂时无法捕获", new string('字', 102) })
+            {
+                var card = CaptureFeedbackWindow.CreateContent(error is null ? shot : null, error, out _);
+                var box = CaptureFeedbackWindow.GetPlacement(card, area, frame, scale);
+                var width = (box.Width - frame.Width) / scale;
+                var height = (box.Height - frame.Height) / scale;
+                card.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+                Assert.True(height >= card.DesiredSize.Height - .01,
+                    $"截图提示可用高度 {height:F1}，实际需要 {card.DesiredSize.Height:F1}，缩放 {scale}");
+                card.Width = width;
+                card.Height = height;
+                root.Children.Add(card);
+                try
+                {
+                    root.UpdateLayout();
+                    var labels = UnoVisualEvidence.Descendants(card).OfType<TextBlock>().ToArray();
+                    Assert.Equal(2, labels.Length);
+                    foreach (var label in labels)
+                    {
+                        var corner = label.TransformToVisual(card).TransformPoint(new(label.ActualWidth, label.ActualHeight));
+                        Assert.InRange(corner.X, 1, width - card.Padding.Right + 1);
+                        Assert.InRange(corner.Y, 1, height - card.Padding.Bottom + 1);
+                    }
+                }
+                finally { root.Children.Remove(card); }
+            }
         });
 
     [Fact]

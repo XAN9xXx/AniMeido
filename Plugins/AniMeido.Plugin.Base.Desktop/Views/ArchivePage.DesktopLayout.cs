@@ -18,7 +18,8 @@ public sealed partial class ArchivePage
         if (args.NewSize.Width <= 0) return;
         _desktopArchiveContentWidth = Math.Max(0,
             args.NewSize.Width - DesktopArchiveRoot.Padding.Left - DesktopArchiveRoot.Padding.Right);
-        ApplyDesktopArchiveSupplementalLayout();
+        ApplyDesktopStatisticsLayout();
+        ApplyDesktopReviewLayout();
         ApplyDesktopScreenshotLayout();
         // 留出列表、栏间距和能并排摆下两张截图及时间线操作的正文。
         var stacked = _desktopArchiveContentWidth < 268 + 22 + 440;
@@ -46,6 +47,7 @@ public sealed partial class ArchivePage
 
     private void ApplyDesktopScreenshotLayout()
     {
+        if (ScreenshotsPanel is null || _desktopArchiveContentWidth <= 0) return;
         var detailWidth = _desktopArchiveContentWidth >= 1000 ? 360
             : _desktopArchiveContentWidth >= 680 ? 260 : 0;
         if (_desktopScreenshotDetailWidth == detailWidth) return;
@@ -100,10 +102,10 @@ public sealed partial class ArchivePage
         Grid.SetColumnSpan(ScreenshotBatchActions, stacked ? 3 : 1);
     }
 
-    private void ApplyDesktopArchiveSupplementalLayout()
+    private void ApplyDesktopStatisticsLayout()
     {
         var width = _desktopArchiveContentWidth;
-        if (width <= 0) return;
+        if (StatisticsPanel is null || width <= 0) return;
         var split = width >= 760;
         var fourMetrics = width >= 720;
         DesktopStatisticsMetrics.ColumnDefinitions[2].Width = fourMetrics ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
@@ -128,8 +130,12 @@ public sealed partial class ArchivePage
         Grid.SetRow(DesktopStatisticsStatus, split ? 0 : 1);
         Grid.SetColumn(DesktopStatisticsStatus, split ? 1 : 0);
         Grid.SetColumnSpan(DesktopStatisticsStatus, split ? 1 : 2);
+    }
 
-        var reviewWidth = Math.Min(850, width);
+    private void ApplyDesktopReviewLayout()
+    {
+        if (ReviewPanel is null || _desktopArchiveContentWidth <= 0) return;
+        var reviewWidth = Math.Min(850, _desktopArchiveContentWidth);
         DesktopReviewContent.Width = reviewWidth;
         var reviewToolbarStacked = reviewWidth < 520;
         DesktopReviewToolbar.RowSpacing = reviewToolbarStacked ? 12 : 0;

@@ -259,13 +259,20 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         if (previous != _grid && !_batch && _listWait == null) _sectionMotion.Play(SectionBody, backward: !_grid);
     }
 
-    private void OnBatchClick(object sender, RoutedEventArgs args) => SetBatchMode(BatchButton.IsChecked == true);
+    private void OnBatchClick(object sender, RoutedEventArgs args)
+    {
+        var previous = MineGrid.Visibility == Visibility.Visible;
+        SetBatchMode(BatchButton.IsChecked == true);
+        if (previous != (MineGrid.Visibility == Visibility.Visible) && _listWait == null)
+            _sectionMotion.Play(SectionBody, backward: previous);
+    }
+
     internal void SetBatchMode(bool enabled)
     {
         _batch = enabled;
         if (!enabled) MineList.SelectedItems.Clear();
         BatchButton.IsChecked = enabled;
-        BatchButtonText.Text = enabled ? "完成" : "批量选择";
+        BatchButtonText.Text = enabled ? "完成选择" : "批量选择";
         UpdateLayoutState();
     }
     private void UpdateLayoutState()
@@ -273,8 +280,8 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         var list = ViewModel.IsStatusOrSearchView;
         var grid = list && _grid && !_batch;
         ListViewBase incoming = grid ? MineGrid : MineList;
-        var batchBar = list && _batch ? Visibility.Visible : Visibility.Collapsed;
-        if (!list || incoming.Visibility == Visibility.Collapsed || batchBar != BatchBar.Visibility)
+        var batchBar = list && _batch;
+        if (!list || incoming.Visibility == Visibility.Collapsed || batchBar != BatchBar.IsOpen)
             _resultsFrame.Stop();
         var switching = IsLoaded && list && incoming.Items.Count > 0 && incoming.Visibility == Visibility.Collapsed
             && (grid ? MineList.Visibility : MineGrid.Visibility) == Visibility.Visible;
@@ -294,7 +301,9 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         GridLayoutButton.IsChecked = _grid;
         ListLayoutButton.IsChecked = !_grid;
         GridLayoutButton.IsEnabled = !_batch;
-        BatchBar.Visibility = batchBar;
+        // 冷开时网格还在画面上。等列表接手再展开工具条，不先把旧海报挤下去。
+        BatchBar.IsOpen = batchBar && _listWait == null;
+        if (!list) BatchBar.Finish();
         MineList.IsItemClickEnabled = !_batch;
         MineList.SelectionMode = _batch ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
         UpdateBatchCount();
@@ -330,7 +339,8 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         if (_listWait.ElapsedMilliseconds < 150 && !ListReady()) return;
         StopWaitingForList();
         MineGrid.Visibility = Visibility.Collapsed;
-        if (!_batch) _sectionMotion.Play(SectionBody, backward: true);
+        BatchBar.IsOpen = _batch;
+        _sectionMotion.Play(SectionBody, backward: true);
     }
 
     private void StopWaitingForList()

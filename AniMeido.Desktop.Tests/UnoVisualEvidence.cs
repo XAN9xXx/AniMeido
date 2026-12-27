@@ -1,6 +1,7 @@
 ﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using AniMeido.Plugin.Base.Views;
 using System.Reflection;
 using System.Runtime.InteropServices.WindowsRuntime;
 using SkiaSharp;
@@ -14,6 +15,15 @@ internal static class UnoVisualEvidence
     {
         for (var i = 0; i < 150 && !done(); ++i) await Task.Delay(16);
         Assert.True(done());
+    }
+
+    internal static async Task WaitForArchiveInputAsync(ArchivePage page)
+    {
+        // 数据和缩略图可以先在加载层下就绪。等正文接收指针和焦点，不必等淡出结束。
+        page.UpdateLayout();
+        var loader = (FrameworkElement)page.FindName("LoadingOverlay");
+        await WaitForAsync(() => page.LoadSurface.ReadyTarget != null && !loader.IsHitTestVisible);
+        Assert.True(loader.Visibility == Visibility.Collapsed || loader.Opacity <= .5);
     }
 
     internal static IEnumerable<DependencyObject> Descendants(DependencyObject element)

@@ -78,10 +78,9 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         _details.LoadFailed += OnArchiveDetailsFailed;
         InitializeComponent();
         LoadSurface = new(SectionBody, LoadingOverlay, LoadingRing);
+        LoadSurface.Ready += (_, _) => LoadSurface.SetPlaceholder(false);
         _screenshotGroups = (CollectionViewSource)Resources["ScreenshotGroupsSource"];
         StatusFilter.SelectedIndex = ArchiveTimelineFilter.SelectedIndex = 0;
-        ReviewYear.Value = DateTime.Today.Year;
-        _suppressReviewYearChanged = false;
         ShowPanel("archives");
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
@@ -181,7 +180,8 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     private Task<bool> EnsureActivePanelAsync()
     {
         if (_pageLifetime is not { } lifetime) return Task.FromResult(false);
-        var year = double.IsNaN(ReviewYear.Value) ? DateTime.Today.Year : (int)ReviewYear.Value;
+        var year = _panels.ActivePanel == ArchivePanelKind.Review && !double.IsNaN(ReviewYear.Value)
+            ? (int)ReviewYear.Value : DateTime.Today.Year;
         var load = _panels.EnsureActiveAsync(year, lifetime.Token);
         if (!load.IsCompleted && _displayedPanel != _panels.ActivePanel) SectionBody.IsHitTestVisible = false;
         return load;
@@ -192,7 +192,8 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         // 缓存命中没有发布事件，直接在完成时同步预排和交接。
         if (_displayedPanel != panel) PresentPanel(error is null ? panel : null);
         if (error is not null) ReportReadFailure(error);
-        LoadSurface.SetPlaceholder(false);
+        // 还没显示的提示直接撤销；已经显示的由 Ready 在列表和选中项排好后接走。
+        if (LoadingOverlay.Visibility == Visibility.Collapsed) LoadSurface.SetPlaceholder(false);
         LoadSurface.PresentAfterLayout();
     }
 
@@ -310,7 +311,11 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         _panels.Invalidate(ArchivePanelKind.Review); _ = ReadAsync(async () => await EnsureActivePanelAsync());
     }
     private void OnReviewMoreScreenshotsClick(object sender, RoutedEventArgs e)
-    { ScreenshotYearFilter.Value = ReviewYear.Value; ShowPanel("screenshots", animate: true); _ = ReadAsync(async () => await EnsureActivePanelAsync()); }
+    {
+        ShowPanel("screenshots", animate: true);
+        ScreenshotYearFilter.Value = ReviewYear.Value;
+        _ = ReadAsync(async () => await EnsureActivePanelAsync());
+    }
     private void OnScreenshotUnassignedChanged(object sender, RoutedEventArgs e) => RestartScreenshotFilter();
     private void OnPreviousScreenshotPage(object sender, RoutedEventArgs e) => TurnScreenshotPage(_desktopScreenshotPage - 1);
     private void OnNextScreenshotPage(object sender, RoutedEventArgs e) => TurnScreenshotPage(_desktopScreenshotPage + 1);

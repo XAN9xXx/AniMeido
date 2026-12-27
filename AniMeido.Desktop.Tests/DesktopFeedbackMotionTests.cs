@@ -78,6 +78,46 @@ public sealed class DesktopFeedbackMotionTests
             }
         });
 
+    [Theory]
+    [InlineData("Fluent11", true)]
+    [InlineData("Fluent10", true)]
+    [InlineData("Paper", true)]
+    [InlineData("Paper", false)]
+    public Task RepeatingThePreviewClickCannotSubmitOrDismissTheDraft(string style, bool motion)
+        => WithPageAsync(style, motion, async (root, page, reply, _) =>
+        {
+            var mouse = new DesktopTestMouse(root);
+            var scroll = (ScrollViewer)page.Content;
+            var preview = (Button)page.FindName("ReviewButton");
+            var send = (Button)page.FindName("SendButton");
+            var review = (StackPanel)page.FindName("ReviewPanel");
+            ((TextBox)page.FindName("DescriptionBox")).Text = string.Join("\n", Enumerable.Repeat("测试反馈", 14));
+            root.UpdateLayout();
+            await WaitForAsync(() => scroll.ScrollableHeight > 0);
+            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+            root.UpdateLayout();
+            var origin = preview.TransformToVisual(scroll).TransformPoint(default);
+            var right = origin.X + preview.ActualWidth;
+            var x = origin.X + preview.ActualWidth / 2;
+            var y = origin.Y + preview.ActualHeight / 2;
+            Assert.InRange(y, 1, scroll.ViewportHeight);
+            mouse.Click(scroll, x, y);
+            root.UpdateLayout();
+            Assert.Equal(Visibility.Visible, review.Visibility);
+            await WaitForAsync(() => send.IsLoaded && send.ActualWidth > 0);
+            mouse.Click(scroll, x, y);
+            Assert.Equal(0, reply.Calls);
+            Assert.Equal(Visibility.Visible, review.Visibility);
+            await WaitForAsync(() => review.RenderTransform == null);
+            var target = send.TransformToVisual(scroll).TransformPoint(default);
+            Assert.True(target.X >= right, $"预览在 {origin}，确认在 {target}");
+            Assert.InRange(target.Y + send.ActualHeight / 2, 1, scroll.ViewportHeight);
+            mouse.Click(send);
+            Assert.Equal(1, reply.Calls);
+            reply.Succeed();
+            await page.PendingOperation;
+        });
+
     [Fact]
     public Task KeyboardPreviewOfManyShortLinesShowsTheHeadingEvenOnTheFirstFrame()
         => WithPageAsync("Fluent10", true, async (root, page, _, _) =>

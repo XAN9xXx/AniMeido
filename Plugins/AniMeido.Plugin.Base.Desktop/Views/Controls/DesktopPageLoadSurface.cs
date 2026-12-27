@@ -2,6 +2,7 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 
 namespace AniMeido.Plugin.Base.Views.Controls;
@@ -86,10 +87,11 @@ public sealed class DesktopPageLoadSurface
         var reveal = !visible && shown && _state == State.Loading && ReadyTarget is not null;
         _state = next;
         StopFade();
-        _placeholder.IsHitTestVisible = visible && (_acceptsInput || error);
+        // 正文刚排好时，画面仍可能全是加载提示。等正文比遮罩更清楚再交出点击。
+        _placeholder.IsHitTestVisible = visible ? _acceptsInput || error : reveal && _acceptsInput && from > .5;
         var resources = Application.Current.Resources;
         var motionKey = reveal ? "DesktopMotionEnabled" : "DesktopFluentPageMotionEnabled";
-        if (error || !shown && !visible
+        if (error || !shown && !visible || reveal && (from == 0 || HasHiddenAncestor(_placeholder))
             || !resources.TryGetValue(motionKey, out var motion) || motion is not true)
         {
             Settle();
@@ -111,6 +113,14 @@ public sealed class DesktopPageLoadSurface
         else Fade(from, visible ? 1 : 0);
     }
 
+    private static bool HasHiddenAncestor(FrameworkElement placeholder)
+    {
+        // 新页仍然透明时，随整页转场直接呈现正文，不把加载提示一起带进来。
+        for (var node = VisualTreeHelper.GetParent(placeholder); node != null; node = VisualTreeHelper.GetParent(node))
+            if (node is UIElement element && (element.Opacity == 0 || element.Visibility == Visibility.Collapsed)) return true;
+        return false;
+    }
+
     private void Fade(double from, double to, bool reveal = false)
     {
         if (_placeholder == null) return;
@@ -127,8 +137,16 @@ public sealed class DesktopPageLoadSurface
         Storyboard.SetTargetProperty(animation, nameof(UIElement.Opacity));
         fade.Children.Add(animation);
         _fade = fade;
+        if (reveal && _placeholder.IsHitTestVisible) CompositionTarget.Rendering += OnRevealFrame;
         fade.Completed += (_, _) => { if (ReferenceEquals(_fade, fade)) Settle(); };
         fade.Begin();
+    }
+
+    private void OnRevealFrame(object? sender, object args)
+    {
+        if (_placeholder is not { Opacity: <= .5 }) return;
+        _placeholder.IsHitTestVisible = false;
+        CompositionTarget.Rendering -= OnRevealFrame;
     }
 
     private void OnAppearanceChanged(object? sender, EventArgs args) => Settle();
@@ -137,6 +155,7 @@ public sealed class DesktopPageLoadSurface
     {
         ++_revision;
         DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
+        CompositionTarget.Rendering -= OnRevealFrame;
         var fade = _fade;
         _fade = null;
         fade?.Stop();

@@ -61,8 +61,10 @@ public sealed class DesktopRefreshRouteTests
             Assert.Equal(24, Assert.IsType<ArchiveListItem>(archives.SelectedItem).Archive.AnimeId);
             await UnoVisualEvidence.CaptureAsync(root, "G-shortcuts", "archive-real-f5");
 
+            await WaitForArchiveInputAsync(page);
             var body = Part<ComboBox>(page, "ArchiveTimelineFilter");
             Assert.True(body.Focus(FocusState.Keyboard));
+            Assert.Same(body, FocusManager.GetFocusedElement(root.XamlRoot!));
             const string bodyNote = "从正文刷新可见的记录";
             await archive.AddEntryAsync(24, DateTimeOffset.Now, 2, bodyNote);
             mouse.Key(VirtualKey.F5);
@@ -70,6 +72,7 @@ public sealed class DesktopRefreshRouteTests
 
             var field = Part<TextBox>(page, "ArchiveFilter");
             Assert.True(field.Focus(FocusState.Keyboard));
+            Assert.Same(field, FocusManager.GetFocusedElement(root.XamlRoot!));
             const string fieldNote = "在输入框也能刷新";
             await archive.AddEntryAsync(24, DateTimeOffset.Now, 3, fieldNote);
             field.Text = "合成";

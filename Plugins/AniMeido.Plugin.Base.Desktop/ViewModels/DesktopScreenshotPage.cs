@@ -11,6 +11,8 @@ internal static class DesktopScreenshotPaging
 {
     private const int PageSize = 48;
 
+    internal static int CountPages(int total) => total == 0 ? 1 : (total - 1) / PageSize + 1;
+
     public static DesktopScreenshotPage<T> SelectContaining<T>(
         IReadOnlyList<T> items, Predicate<T> matches, int fallbackIndex = 0)
     {
@@ -25,7 +27,7 @@ internal static class DesktopScreenshotPaging
     public static DesktopScreenshotPage<T> Select<T>(
         IReadOnlyList<T> items, int index)
     {
-        var pageCount = items.Count == 0 ? 1 : ((items.Count - 1) / PageSize) + 1;
+        var pageCount = CountPages(items.Count);
         var current = Math.Clamp(index, 0, pageCount - 1);
         return new(
             items.Skip(current * PageSize).Take(PageSize).ToArray(),

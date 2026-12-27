@@ -338,11 +338,11 @@
                 </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
             <ToggleButton x:Name="ExpanderHeader" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}" Template="{StaticResource DesktopExpanderHeaderTemplate}" Background="{ThemeResource DesktopFieldBrush}" BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="{ThemeResource DesktopFieldBorderThickness}" Padding="16,12" HorizontalContentAlignment="Stretch" HorizontalAlignment="Stretch"/>
-            <controls:DesktopExpanderSurface x:Name="ExpanderContentClip" Grid.Row="1" IsOpen="{TemplateBinding IsExpanded}">
+            <baseControls:DesktopExpanderSurface x:Name="ExpanderContentClip" Grid.Row="1" IsOpen="{TemplateBinding IsExpanded}">
                 <Border x:Name="ExpanderContent" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
                     <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}" Foreground="{TemplateBinding Foreground}" HorizontalContentAlignment="Stretch"/>
                 </Border>
-            </controls:DesktopExpanderSurface>
+            </baseControls:DesktopExpanderSurface>
         </Grid>
     </ControlTemplate>
     <Style TargetType="Expander">

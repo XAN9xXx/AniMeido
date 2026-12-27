@@ -140,6 +140,11 @@ public sealed partial class ArchivePage
         _requestedScreenshotId = null;
         _desktopScreenshotPage = page.Index;
         _desktopScreenshotPageCount = page.PageCount;
+        // 按未筛选时的总数给同字号的数字留位，筛选和跨十翻页都不移动指针下的按钮。
+        var total = _panels.Screenshots.Count;
+        var lastPage = DesktopScreenshotPaging.CountPages(total);
+        ScreenshotCountReserve.Text = $"截图 {total} 张";
+        ScreenshotPageReserve.Text = $"{lastPage} / {lastPage}";
         ScreenshotPageText.Text = $"{page.Index + 1} / {page.PageCount}";
         ScreenshotPreviousButton.IsEnabled = page.HasPrevious;
         ScreenshotNextButton.IsEnabled = page.HasNext;
@@ -210,9 +215,8 @@ public sealed partial class ArchivePage
             ScreenshotList.SelectionMode = _gallery.IsBatchMode
                 ? ListViewSelectionMode.Multiple : ListViewSelectionMode.Single;
             ScreenshotBatchButton.Content = _gallery.IsBatchMode
-                ? "完成选择" : "批量选择";
-            ScreenshotBatchActions.Visibility = _gallery.IsBatchMode
-                ? Visibility.Visible : Visibility.Collapsed;
+                ? "退出批量选择" : "本页批量选择";
+            ScreenshotBatchActions.IsOpen = _gallery.IsBatchMode;
             ScreenshotDetailMoreButton.Visibility = _gallery.IsBatchMode
                 ? Visibility.Collapsed : Visibility.Visible;
             if (!_gallery.IsBatchMode)
@@ -605,6 +609,27 @@ public sealed partial class ArchivePage
             _previewFrame.Stop();
         }
         if (_panels.ActivePanel != nextPanel) EndPanelPreparation(show: false);
+        // 非首屏面板在第一次选择时才生成。保留访问过的控件，返回时不丢筛选和滚动位置。
+        switch (nextPanel)
+        {
+            case ArchivePanelKind.Statistics:
+                _ = FindName(nameof(StatisticsPanel));
+                ApplyDesktopStatisticsLayout();
+                break;
+            case ArchivePanelKind.Review:
+                _ = FindName(nameof(ReviewPanel));
+                if (_suppressReviewYearChanged)
+                {
+                    ReviewYear.Value = DateTime.Today.Year;
+                    _suppressReviewYearChanged = false;
+                }
+                ApplyDesktopReviewLayout();
+                break;
+            case ArchivePanelKind.Screenshots:
+                _ = FindName(nameof(ScreenshotsPanel));
+                ApplyDesktopScreenshotLayout();
+                break;
+        }
         _panels.SelectPanel(nextPanel);
         ArchivesSectionButton.IsChecked = nextPanel == ArchivePanelKind.Archives;
         StatisticsSectionButton.IsChecked = nextPanel == ArchivePanelKind.Statistics;
@@ -630,8 +655,8 @@ public sealed partial class ArchivePage
 
     private void OnSectionGettingFocus(UIElement sender, GettingFocusEventArgs args)
     {
-        // 只挡住旧正文的输入。禁用控件会让列表和按钮在等待时一起变灰。
-        if (!sender.IsHitTestVisible) args.TryCancel();
+        // 键盘和指针在同一帧交给正文。禁用控件会让列表和按钮在等待时一起变灰。
+        if (!sender.IsHitTestVisible || LoadingOverlay.IsHitTestVisible) args.TryCancel();
     }
 
     private void PreparePanel(ArchivePanelKind panel)
@@ -711,9 +736,12 @@ public sealed partial class ArchivePage
         EndPanelPreparation(show: panel != null);
         _displayedPanel = panel;
         ArchivesPanel.Visibility = panel == ArchivePanelKind.Archives ? Visibility.Visible : Visibility.Collapsed;
-        StatisticsPanel.Visibility = panel == ArchivePanelKind.Statistics ? Visibility.Visible : Visibility.Collapsed;
-        ReviewPanel.Visibility = panel == ArchivePanelKind.Review ? Visibility.Visible : Visibility.Collapsed;
-        ScreenshotsPanel.Visibility = panel == ArchivePanelKind.Screenshots ? Visibility.Visible : Visibility.Collapsed;
+        if (StatisticsPanel is not null)
+            StatisticsPanel.Visibility = panel == ArchivePanelKind.Statistics ? Visibility.Visible : Visibility.Collapsed;
+        if (ReviewPanel is not null)
+            ReviewPanel.Visibility = panel == ArchivePanelKind.Review ? Visibility.Visible : Visibility.Collapsed;
+        if (ScreenshotsPanel is not null)
+            ScreenshotsPanel.Visibility = panel == ArchivePanelKind.Screenshots ? Visibility.Visible : Visibility.Collapsed;
         SectionBody.IsHitTestVisible = true;
         if (_animateWhenReady && previous is { } from && panel is { } to)
             _sectionMotion.Play(SectionBody, to < from);

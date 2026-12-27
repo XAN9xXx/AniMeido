@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using System.Diagnostics;
 using Windows.Foundation;
 
-namespace AniMeido.App.Controls;
+namespace AniMeido.Plugin.Base.Views.Controls;
 
 /// <summary>只改变折叠区占用的高度，内部始终按完整宽高布局，避免正文随动效反复换行。</summary>
 public sealed class DesktopExpanderSurface : Border
@@ -106,7 +106,7 @@ public sealed class DesktopExpanderSurface : Border
 
     private void OnAppearanceChanged(object? sender, EventArgs args) => Finish();
 
-    private void Finish()
+    internal void Finish()
     {
         if (_sample != 0)
         {

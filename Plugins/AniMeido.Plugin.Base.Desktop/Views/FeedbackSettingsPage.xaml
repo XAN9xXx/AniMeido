@@ -36,9 +36,10 @@
                 <TextBlock x:Name="ReviewDescription" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
                 <TextBlock x:Name="ReviewFiles" TextWrapping="Wrap"/>
                 <TextBox x:Name="LogPreview" Header="完整日志预览" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="180"/>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="SendButton" Content="确认提交" Click="OnSend" Style="{StaticResource AccentButtonStyle}"/>
+                <!-- 多行预览的末行可能刚好落在原按钮高度。不要让预览的第二次点击直接提交。 -->
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                     <Button x:Name="EditButton" Content="返回修改" Click="OnEdit"/>
+                    <Button x:Name="SendButton" Content="确认提交" Click="OnSend" Style="{StaticResource AccentButtonStyle}"/>
                 </StackPanel>
             </StackPanel>
             <StackPanel x:Name="SuccessPanel" Spacing="10" Visibility="Collapsed">
