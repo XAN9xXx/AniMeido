@@ -9,7 +9,7 @@ using System.Diagnostics;
 namespace AniMeido.Plugin.Base.Views.Controls;
 
 /// <summary>换一整批结果时，用上一帧接住本地图片解码的空档。只保留可见区域，不保留卡片或单张封面。</summary>
-internal sealed class DesktopImageHandoff
+internal sealed class DesktopImageHandoff(Func<bool>? awaitingResults = null)
 {
     private Border? _layer;
     private FrameworkElement? _results;
@@ -18,6 +18,8 @@ internal sealed class DesktopImageHandoff
     private long _start;
     private long _fadeSample;
     private double _fadeMs;
+
+    public bool IsHolding => _layer is not null;
 
     public void Hold(FrameworkElement results, Brush? background = null, Thickness inset = default,
         params UIElement[] scrollContents)
@@ -128,11 +130,13 @@ internal sealed class DesktopImageHandoff
         var now = Stopwatch.GetTimestamp();
         if (_fadeSample == 0)
         {
+            // 如时光机切年份：旧列表先清空，异步读取完才有新行。读取与解码共用上限。
+            var waiting = awaitingResults?.Invoke() == true;
             // 重复器在下一轮布局才挂入新的 Image，不能拿旧控件的已解码状态判断。
             if (Stopwatch.GetElapsedTime(_start, now).TotalMilliseconds < 150
-                && (_awaitingLayout || HasLocalImage(_results, pending: true)))
+                && (waiting || _awaitingLayout || HasLocalImage(_results, pending: true)))
             {
-                _awaitingLayout = false;
+                _awaitingLayout = waiting;
                 return;
             }
             if (Application.Current.Resources["DesktopMotionEnabled"] is not true)

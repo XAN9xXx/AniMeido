@@ -129,18 +129,16 @@
 
             <!-- 番剧时光机的一行：整行进入详情，悬停时显示标记按钮（叠放，不嵌套） -->
             <DataTemplate x:Key="TimeMachineRowTemplate" x:DataType="vm:TimeMachineEntry">
-                <Grid PointerEntered="OnPickPointerEntered"
-                      PointerExited="OnPickPointerExited"
-                      GotFocus="OnPickFocusChanged"
-                      LostFocus="OnPickFocusChanged">
+                <controls:TimeMachineRow>
                     <Button Tag="{x:Bind Anime}"
                             Click="OnPickClick"
                             Style="{StaticResource CalendarTileButtonStyle}"
                             Padding="8,6,12,6"
                             AutomationProperties.Name="{x:Bind Anime.Title}">
                         <!-- 每次随机翻出，排名没有意义，不显示序号 -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" RowDefinitions="24,28">
                             <Border
+                                    Grid.RowSpan="2"
                                     Width="38"
                                     Height="52"
                                     VerticalAlignment="Center"
@@ -152,49 +150,45 @@
                                        DataContextChanged="OnPickCoverDataContextChanged"
                                        Unloaded="OnPickCoverUnloaded"/>
                             </Border>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                <TextBlock Style="{StaticResource DesktopEmphasisTextStyle}" Text="{x:Bind Anime.Title}"
-                                           MaxLines="1"
-                                           TextTrimming="CharacterEllipsis"/>
-                                <!-- 形态与你的标记：已标记的保留，并标出状态 -->
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind Meta}"
-                                               Foreground="{ThemeResource DesktopMutedBrush}"/>
-                                    <TextBlock Style="{StaticResource DesktopEmphasisDataTextStyle}" Text="{x:Bind StatusText, Mode=OneWay}"
-                                               Visibility="{x:Bind HasStatus, Mode=OneWay}"
-                                               Foreground="{ThemeResource DesktopAccentTextBrush}"/>
-                                </StackPanel>
-                            </StackPanel>
-                            <TextBlock Style="{StaticResource DesktopEmphasisDataTextStyle}" x:Name="PickScore"
+                            <TextBlock Grid.Column="1" Style="{StaticResource DesktopEmphasisTextStyle}"
+                                       Text="{x:Bind Anime.Title}" VerticalAlignment="Center"
+                                       MaxLines="1" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Style="{StaticResource DesktopEmphasisDataTextStyle}"
                                        Grid.Column="2"
                                        Text="{x:Bind ScoreText}"
                                        VerticalAlignment="Center"
                                        Foreground="{ThemeResource DesktopAccentBrush}"/>
+                            <StackPanel x:Name="PickSummary" Grid.Column="1" Grid.ColumnSpan="2" Grid.Row="1"
+                                        VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                                <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind Meta}"
+                                           Foreground="{ThemeResource DesktopMutedBrush}"/>
+                                <TextBlock Style="{StaticResource DesktopEmphasisDataTextStyle}" Text="{x:Bind StatusText, Mode=OneWay}"
+                                           Visibility="{x:Bind HasStatus, Mode=OneWay}"
+                                           Foreground="{ThemeResource DesktopAccentTextBrush}"/>
+                            </StackPanel>
                         </Grid>
                     </Button>
-                    <StackPanel x:Name="PickActions"
-                                Opacity="{x:Bind ActionOpacity, Mode=OneWay}"
-                                Orientation="Horizontal"
-                                Spacing="4"
-                                Margin="0,0,10,0"
-                                HorizontalAlignment="Right"
-                                VerticalAlignment="Center"
-                                Visibility="Collapsed">
-                        <Button Content="{x:Bind PlanLabel, Mode=OneWay}"
-                                Tag="{x:Bind Anime}"
-                                Click="OnTimeMachinePlanClick"
-                                AutomationProperties.Name="切换补番状态"
-                                Style="{StaticResource DesktopAccentButtonStyle}"
-                                Padding="10,2"
-                                FontSize="12"/>
-                        <Button Content="{x:Bind FollowLabel, Mode=OneWay}"
-                                Tag="{x:Bind Anime}"
-                                Click="OnTimeMachineFollowClick"
-                                AutomationProperties.Name="切换关注状态"
-                                Padding="10,2"
-                                FontSize="12"/>
-                    </StackPanel>
-                </Grid>
+                    <Border x:Name="PickActions" x:Load="False" Margin="0,0,10,6" HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom" Visibility="Collapsed">
+                        <StackPanel Opacity="{x:Bind ActionOpacity, Mode=OneWay}" Orientation="Horizontal" Spacing="4">
+                            <Button Content="{x:Bind PlanLabel, Mode=OneWay}"
+                                    MinWidth="74" MinHeight="0" Height="28"
+                                    Tag="{x:Bind Anime}"
+                                    Click="OnTimeMachinePlanClick"
+                                    AutomationProperties.Name="切换补番状态"
+                                    Style="{StaticResource DesktopAccentButtonStyle}"
+                                    Padding="10,2"
+                                    FontSize="12"/>
+                            <Button Content="{x:Bind FollowLabel, Mode=OneWay}"
+                                    MinWidth="74" MinHeight="0" Height="28"
+                                    Tag="{x:Bind Anime}"
+                                    Click="OnTimeMachineFollowClick"
+                                    AutomationProperties.Name="切换关注状态"
+                                    Padding="10,2"
+                                    FontSize="12"/>
+                        </StackPanel>
+                    </Border>
+                </controls:TimeMachineRow>
             </DataTemplate>
         </ResourceDictionary>
     </Page.Resources>
@@ -372,6 +366,7 @@
                 <!-- 下方：并排或上下排列，不因尺寸不足隐藏；最少内容由正文滚动保留 -->
                 <controls:CalendarDiscoveryGrid x:Name="DiscoverHost"
                       Grid.Row="1"
+                      Visibility="Collapsed"
                       Margin="0,14,0,0">
                     <controls:CalendarDiscoveryGrid.RowDefinitions>
                         <RowDefinition/>
@@ -399,15 +394,15 @@
                                         VerticalAlignment="Center"
                                         Command="{x:Bind ViewModel.NextDailyPickCommand}"/>
                             </Grid>
-                            <Grid Grid.Row="1"
+                            <Grid Grid.Row="1" x:Name="DailyPickBody"
+                                  Height="168"
                                   ColumnDefinitions="Auto,*"
                                   ColumnSpacing="14"
                                   VerticalAlignment="Top">
                                 <Button x:Name="DailyPickCoverButton" Style="{StaticResource DesktopCoverButtonStyle}"
                                         Width="120"
-                                        Height="168"
                                         Padding="0"
-                                        VerticalAlignment="Top"
+                                        VerticalAlignment="Stretch"
                                         CornerRadius="{ThemeResource DesktopCoverRadius}"
                                         BorderThickness="0"
                                         Background="{ThemeResource DesktopPlaceholderBrush}"
@@ -431,7 +426,6 @@
                                 <!-- 右侧与封面等高：追番 / 关注贴底，简介占满中间剩余空间，能放几行放几行 -->
                                 <Grid x:Name="DailyPickText"
                                       Grid.Column="1"
-                                      Height="168"
                                       RowDefinitions="Auto,Auto,Auto,*,Auto"
                                       RowSpacing="6">
                                     <!-- 标题只作展示；打开详情由左侧封面负责，不再做成蓝字链接 -->
@@ -489,12 +483,12 @@
                                                 Content="{x:Bind ViewModel.DailyPickWatchLabel, Mode=OneWay}"
                                                 Style="{StaticResource DesktopAccentButtonStyle}"
                                                 AutomationProperties.Name="切换追番状态"
-                                                Padding="12,3"
+                                                MinWidth="78" Padding="9,3"
                                                 FontSize="13"
                                                 Click="OnDailyPickWatchClick"/>
                                         <Button Content="{x:Bind ViewModel.DailyPickFollowLabel, Mode=OneWay}"
                                                 AutomationProperties.Name="切换关注状态"
-                                                Padding="12,3"
+                                                MinWidth="78" Padding="9,3"
                                                 FontSize="13"
                                                 Click="OnDailyPickFollowClick"/>
                                     </StackPanel>
@@ -572,37 +566,38 @@
                                             Click="OnTimeMachineOpenSeasonClick"/>
                                 </StackPanel>
                             </Grid>
-                            <ItemsRepeater x:Name="DesktopTimeMachineRepeater" Grid.Row="1"
-                                           VerticalAlignment="Top"
-                                           ItemsSource="{x:Bind ViewModel.TimeMachinePicks, Mode=OneWay}"
-                                           ItemTemplate="{StaticResource TimeMachineRowTemplate}">
-                                <ItemsRepeater.Layout>
-                                    <UniformGridLayout x:Name="TimeMachineLayout"
-                                                       Orientation="Horizontal"
-                                                       MaximumRowsOrColumns="3"
-                                                       MinItemWidth="260"
-                                                       MinItemHeight="64"
-                                                       MinColumnSpacing="10"
-                                                       MinRowSpacing="8"
-                                                       ItemsStretch="Fill"/>
-                                </ItemsRepeater.Layout>
-                            </ItemsRepeater>
-                            <Grid Grid.Row="1"
-                                  ColumnDefinitions="*,Auto"
-                                  ColumnSpacing="12"
-                                  Padding="2,4,0,0"
-                                  VerticalAlignment="Top"
-                                  Visibility="{x:Bind ViewModel.HasTimeMachineStatusText, Mode=OneWay}">
-                                <TextBlock Text="{x:Bind ViewModel.TimeMachineStatusText, Mode=OneWay}"
-                                           TextWrapping="Wrap"
-                                           VerticalAlignment="Center"
-                                           Foreground="{ThemeResource DesktopMutedBrush}"/>
-                                <Button Grid.Column="1"
-                                        Content="重试"
-                                        Padding="10,2"
-                                        FontSize="12"
-                                        Visibility="{x:Bind ViewModel.IsTimeMachineFailed, Mode=OneWay}"
-                                        Command="{x:Bind ViewModel.RetryTimeMachineCommand}"/>
+                            <Grid x:Name="TimeMachineBody" Grid.Row="1">
+                                <ItemsRepeater x:Name="DesktopTimeMachineRepeater" TabFocusNavigation="Local"
+                                               VerticalAlignment="Top"
+                                               ItemsSource="{x:Bind ViewModel.TimeMachinePicks, Mode=OneWay}"
+                                               ItemTemplate="{StaticResource TimeMachineRowTemplate}">
+                                    <ItemsRepeater.Layout>
+                                        <UniformGridLayout x:Name="TimeMachineLayout"
+                                                           Orientation="Horizontal"
+                                                           MaximumRowsOrColumns="3"
+                                                           MinItemWidth="260"
+                                                           MinItemHeight="64"
+                                                           MinColumnSpacing="10"
+                                                           MinRowSpacing="8"
+                                                           ItemsStretch="Fill"/>
+                                    </ItemsRepeater.Layout>
+                                </ItemsRepeater>
+                                <Grid ColumnDefinitions="*,Auto"
+                                      ColumnSpacing="12"
+                                      Padding="2,4,0,0"
+                                      VerticalAlignment="Top"
+                                      Visibility="{x:Bind ViewModel.HasTimeMachineStatusText, Mode=OneWay}">
+                                    <TextBlock Text="{x:Bind ViewModel.TimeMachineStatusText, Mode=OneWay}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center"
+                                               Foreground="{ThemeResource DesktopMutedBrush}"/>
+                                    <Button Grid.Column="1"
+                                            Content="重试"
+                                            Padding="10,2"
+                                            FontSize="12"
+                                            Visibility="{x:Bind ViewModel.IsTimeMachineFailed, Mode=OneWay}"
+                                            Command="{x:Bind ViewModel.RetryTimeMachineCommand}"/>
+                                </Grid>
                             </Grid>
                         </Grid>
                     </Border>

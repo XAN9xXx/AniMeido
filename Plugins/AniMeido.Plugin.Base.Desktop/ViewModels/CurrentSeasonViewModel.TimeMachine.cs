@@ -362,8 +362,13 @@ namespace AniMeido.Plugin.Base.ViewModels
         /// <summary>按抽到的顺序取前若干部，不按评分重排；显示出来的记为“显示过”。</summary>
         private void RefreshTimeMachine()
         {
-            TimeMachinePicks = new ObservableCollection<TimeMachineEntry>(
-                _timeMachineEntries.Take(_discoverCapacity));
+            var visible = _timeMachineEntries.Take(_discoverCapacity).ToArray();
+            if (TimeMachinePicks.SequenceEqual(visible)) return;
+            // 调整窗口或补齐每日推荐时只增减末尾，别让仍可见的封面卸载再解码。
+            // 进出空状态仍整体通知，确保状态提示随之切换。
+            if (!HasTimeMachinePicks || visible.Length == 0
+                || !CollectionSync.SyncInPlace(TimeMachinePicks, visible, item => item.Anime.ID))
+                TimeMachinePicks = new ObservableCollection<TimeMachineEntry>(visible);
             RememberTimeMachineShown();
         }
 

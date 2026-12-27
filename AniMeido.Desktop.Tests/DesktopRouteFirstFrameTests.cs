@@ -346,6 +346,26 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
             }
         }, wide: wide);
 
+    [Fact]
+    public Task CalendarDoesNotMountHiddenTimeMachineCardsBeforeItsFinalColumnWidthIsKnown()
+        => RunRouteAsync(typeof(CurrentSeasonPage), true, async (host, source) =>
+        {
+            var page = Assert.IsType<CurrentSeasonPage>(host.Frame.Content);
+            await WaitAsync(() => page.ViewModel.IsLoading && page.IsLoaded);
+            await page.ViewModel.PendingTimeMachineLoad.WaitAsync(TimeSpan.FromSeconds(5));
+            host.Root.UpdateLayout();
+            var machine = Find<ItemsRepeater>(page, "DesktopTimeMachineRepeater");
+            Assert.Null(page.LoadSurface.ReadyTarget);
+            Assert.Empty(page.ViewModel.TimeMachinePicks);
+            Assert.Null(machine.TryGetElement(0));
+
+            source.Release();
+            await page.PendingActivation;
+            await WaitAsync(() => page.LoadSurface.ReadyTarget is not null && machine.TryGetElement(0) is not null);
+            Assert.True(page.ViewModel.HasDailyPick);
+            Assert.NotEmpty(page.ViewModel.TimeMachinePicks);
+        }, wide: true, calendarInput: CalendarInput.FastTimeMachine);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -560,7 +580,7 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
             => UnoVisualEvidence.CaptureAsync(Root, "F-navigation", $"{route}-{_kind}-{frame:D2}");
     }
 
-    private enum CalendarInput { Data, Empty, Retry }
+    private enum CalendarInput { Data, Empty, Retry, FastTimeMachine }
 
     private sealed class Source(bool slow, CalendarInput calendarInput) : IAnimeDataSource, IDisposable
     {
@@ -577,7 +597,7 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
 
         public async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
         {
-            if (slow) await _gate.Task.WaitAsync(ct);
+            if (slow && calendarInput != CalendarInput.FastTimeMachine) await _gate.Task.WaitAsync(ct);
             return Items(year, (int)season * 3 - 2);
         }
 

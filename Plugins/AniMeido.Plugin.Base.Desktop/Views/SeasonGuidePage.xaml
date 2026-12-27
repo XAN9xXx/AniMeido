@@ -59,7 +59,7 @@
                     <TextBlock Text="{x:Bind Popularity}" Visibility="{x:Bind HasWishes}" Style="{StaticResource DesktopDataTextStyle}"/>
                 </Grid>
                 <Button Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}" Click="OnFollow"
-                        Style="{StaticResource DesktopAccentButtonStyle}" HorizontalAlignment="Left" Padding="10,3"/>
+                        Style="{StaticResource DesktopAccentButtonStyle}" HorizontalAlignment="Left" MinWidth="80" Padding="10,3"/>
             </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="PaperHero" x:DataType="views:SeasonGuideRow">
@@ -92,7 +92,7 @@
                     <TextBlock Text="{x:Bind Anime.Description}" Visibility="{x:Bind ShowSummary}"
                                Style="{StaticResource DesktopReadingTextStyle}" MaxLines="3" TextTrimming="CharacterEllipsis"/>
                     <Button Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}"
-                            Click="OnFollow" Style="{StaticResource DesktopAccentButtonStyle}" Padding="18,5"/>
+                            Click="OnFollow" Style="{StaticResource DesktopAccentButtonStyle}" MinWidth="96" Padding="18,5"/>
                 </StackPanel>
             </Grid>
         </DataTemplate>
@@ -123,7 +123,7 @@
                 <Grid Grid.Row="1" MinHeight="38" ColumnDefinitions="*,Auto" ColumnSpacing="4" Padding="6,3">
                     <TextBlock Text="{x:Bind TileCount}" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     <Button Grid.Column="1" Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}"
-                            Style="{StaticResource TileFollowStyle}" Click="OnFollow" Padding="6,2" MinHeight="24"/>
+                            Style="{StaticResource TileFollowStyle}" Click="OnFollow" Padding="6,2" MinWidth="74" MinHeight="24"/>
                 </Grid>
             </Grid>
         </DataTemplate>
@@ -141,7 +141,7 @@
                     <TextBlock Text="{x:Bind Anime.Description}" Visibility="{x:Bind ShowSummary}" Foreground="{ThemeResource DesktopOnAccentBrush}"
                                MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
                     <Button Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}"
-                            Style="{StaticResource TileFollowStyle}" Click="OnFollow" Padding="12,4"/>
+                            Style="{StaticResource TileFollowStyle}" Click="OnFollow" MinWidth="86" Padding="12,4"/>
                 </StackPanel>
             </Grid>
         </DataTemplate>
@@ -197,7 +197,8 @@
                 <TextBlock Text="{x:Bind Anime.Description}" Visibility="{x:Bind ShowSummary}" MaxLines="4"
                            TextTrimming="CharacterEllipsis" Style="{StaticResource DesktopReadingTextStyle}"/>
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Button Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}" Click="OnFollow" Style="{StaticResource DesktopAccentButtonStyle}"/>
+                    <Button Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}"
+                            Click="OnFollow" Style="{StaticResource DesktopAccentButtonStyle}" MinWidth="84"/>
                     <Button x:Name="OpenDetail" Content="查看详情" Tag="{x:Bind Anime.ID}" Click="OnDetail" AutomationProperties.Name="{x:Bind Anime.Title}"/>
                 </StackPanel>
             </StackPanel>
@@ -211,7 +212,7 @@
                     <TextBlock Text="{x:Bind Metadata}" TextWrapping="Wrap" Style="{StaticResource DesktopDataTextStyle}"/>
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <Button Content="{x:Bind FollowLabel, Mode=OneWay}" IsEnabled="{x:Bind CanFollow, Mode=OneWay}"
-                                Click="OnFollow" Style="{StaticResource DesktopAccentButtonStyle}"/>
+                                Click="OnFollow" Style="{StaticResource DesktopAccentButtonStyle}" MinWidth="84"/>
                         <Button x:Name="OpenDetail" Content="查看详情" Tag="{x:Bind Anime.ID}" Click="OnDetail"/>
                     </StackPanel>
                 </StackPanel>

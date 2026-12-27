@@ -198,7 +198,9 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         if (ImageCacheHelper.HasLocalCache(row.Anime.ID)) _previewFrame.Hold(InspectorPane);
         else _previewFrame.Stop();
         Inspector.Content = row;
-        _previewMotion.Play(Inspector);
+        // 旧预览在原位淡出时，栏目名和操作按钮必须对齐；没接住旧画面才播放入场位移。
+        if (_previewFrame.IsHolding) _previewMotion.Stop();
+        else _previewMotion.Play(Inspector);
     }
 
     private void OnJump(object sender, RoutedEventArgs args)

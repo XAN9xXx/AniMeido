@@ -22,6 +22,37 @@ public sealed class CurrentSeasonStatusReloadTests : DbTestBase
     }
 
     [Fact]
+    public async Task ReloadStatuses_UpdatesOnlyTheDayWhoseDotsChanged()
+    {
+        await RunProductionMigrationAsync();
+        var tracking = new TrackingService(DbFactory);
+        await tracking.SetStatusAsync(1, AnimeTrackingStatus.Watching);
+        var vm = await LoadAsync(tracking);
+        var today = vm.Days.Single(day => day.IsToday);
+        Assert.True(Assert.Single(today.Dots).IsWatching);
+        var changes = new List<CalendarDay>();
+        foreach (var day in vm.Days)
+            day.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(CalendarDay.Dots)) changes.Add(day);
+            };
+
+        await vm.ReloadStatusesAsync();
+        vm.SelectDay(CalendarDay.OtherKey);
+        vm.SelectDay(today.Weekday);
+        Assert.Empty(changes);
+
+        await tracking.SetStatusAsync(1, AnimeTrackingStatus.Following);
+        await vm.ReloadStatusesAsync();
+        Assert.Same(today, Assert.Single(changes));
+        Assert.True(Assert.Single(today.Dots).IsFollowing);
+        vm.ShowMineOnly = true;
+        Assert.Empty(today.Dots);
+        vm.ShowMineOnly = false;
+        Assert.True(Assert.Single(today.Dots).IsFollowing);
+    }
+
+    [Fact]
     public async Task ReloadStatuses_RestoresAnimeAfterUnblocking()
     {
         // 屏蔽的作品不显示；解除屏蔽后应从原始日程中重新出现，而不是永久丢失。

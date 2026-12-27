@@ -8,17 +8,17 @@
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
     <Grid x:Name="RootGrid" Padding="{StaticResource DesktopPageInset}" RowDefinitions="Auto,*" RowSpacing="19" Loaded="OnPageLoaded" Unloaded="OnPageUnloaded">
         <Border BorderBrush="{ThemeResource DesktopLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,17">
-        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16">
-            <TextBlock Style="{StaticResource AniMeidoPageTitleStyle}" TextWrapping="Wrap">
-                <Run x:Name="TagTitle"/>
-            </TextBlock>
-            <TextBlock x:Name="ResultCount" Grid.Column="1" VerticalAlignment="Bottom" Margin="0,0,0,3"
-                       MaxWidth="320" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            <StackPanel Grid.Column="2" Spacing="6" VerticalAlignment="Center">
-                <Button x:Name="FavoriteTagButton" Content="收藏标签" Click="OnFavoriteClick" IsEnabled="False"/>
-                <TextBlock x:Name="FavoriteMessage" TextWrapping="Wrap" MaxWidth="220" Foreground="{ThemeResource DesktopMutedBrush}"/>
-            </StackPanel>
-        </Grid>
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16" RowDefinitions="Auto,Auto">
+                <TextBlock Style="{StaticResource AniMeidoPageTitleStyle}" TextWrapping="Wrap">
+                    <Run x:Name="TagTitle"/>
+                </TextBlock>
+                <TextBlock x:Name="ResultCount" Grid.Column="1" VerticalAlignment="Bottom" Margin="0,0,0,3"
+                           MaxWidth="320" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <Button Grid.Column="2" x:Name="FavoriteTagButton" Content="收藏标签" Click="OnFavoriteClick"
+                        MinWidth="86" VerticalAlignment="Center" IsEnabled="False"/>
+                <TextBlock Grid.Row="1" Grid.ColumnSpan="3" x:Name="FavoriteMessage" HorizontalAlignment="Right"
+                           TextWrapping="Wrap" Foreground="{ThemeResource DesktopMutedBrush}"/>
+            </Grid>
         </Border>
         <Grid Grid.Row="1" x:Name="TagWorkspace" ColumnDefinitions="270,*" RowDefinitions="Auto,*" ColumnSpacing="24" RowSpacing="16">
             <VisualStateManager.VisualStateGroups>

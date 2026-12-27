@@ -74,6 +74,30 @@ public sealed class CurrentSeasonTimeMachineTests : DbTestBase, IAsyncLifetime
     }
 
     [Fact]
+    public async Task TimeMachine_ResizingKeepsTheVisibleCardsAndOnlyChangesTheTail()
+    {
+        await RunProductionMigrationAsync();
+        var vm = CreateViewModel(new SeasonSource(), new TrackingService(DbFactory));
+        vm.SetDiscoverCapacity(1);
+        await LoadTimeMachineAsync(vm).WaitAsync(Budget);
+        var cards = vm.TimeMachinePicks;
+        var first = Assert.Single(cards);
+        var changed = new List<int>();
+        cards.CollectionChanged += (_, args) => changed.Add(Math.Max(args.OldStartingIndex, args.NewStartingIndex));
+
+        vm.SetDiscoverCapacity(2);
+        Assert.Same(cards, vm.TimeMachinePicks);
+        Assert.Equal(2, cards.Count);
+        vm.SetDiscoverCapacity(4);
+        vm.SetDiscoverCapacity(1);
+        Assert.Same(first, Assert.Single(cards));
+        Assert.Equal([1, 1], changed);
+        vm.SetDiscoverCapacity(0);
+        Assert.False(vm.HasTimeMachinePicks);
+        Assert.True(vm.HasTimeMachineStatusText);
+    }
+
+    [Fact]
     public async Task TimeMachine_CapacityLimitsVisibleRows()
     {
         await RunProductionMigrationAsync();

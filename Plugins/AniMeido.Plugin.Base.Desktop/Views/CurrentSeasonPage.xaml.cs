@@ -19,7 +19,8 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
     private readonly DragDropService _dragDrop;
     private readonly IPluginNavigator _navigator;
     private readonly ILogger<CurrentSeasonPage> _logger;
-    private readonly HashSet<FrameworkElement> _hoveredRows = [];
+    private readonly DesktopImageHandoff _timeMachineFrame;
+    private readonly DesktopImageHandoff _dailyPickFrame = new();
     private IDisposable? _dropHost;
     private int _visit;
     private bool _active;
@@ -39,6 +40,7 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         IPluginNavigator pluginNavigator, ILogger<CurrentSeasonPage> logger)
     {
         ViewModel = new(dataSource, trackingService, featureState, logger);
+        _timeMachineFrame = new(() => ViewModel.IsTimeMachineLoading);
         _dragDrop = dragDropService;
         _navigator = pluginNavigator;
         _logger = logger;
@@ -63,6 +65,7 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         if (_active) return;
         _active = true;
         var visit = ++_visit;
+        ViewModel.PropertyChanging += OnViewModelChanging;
         ViewModel.PropertyChanged += OnViewModelChanged;
         DesktopPresentationPreferences.AppearanceChanged += OnAppearanceChanged;
         var feedback = new CatalogDragFeedback(DragFeedback, BodyScroller,
@@ -76,8 +79,10 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
     {
         try
         {
-            ViewModel.ResumeSupplementaryLoads();
             await ViewModel.ResumeMainLoadCommand.ExecuteAsync(null);
+            if (!IsCurrent(visit)) return;
+            // 主加载会启动时光机。先让它决定是否重读，再恢复仍缺少的内容。
+            ViewModel.ResumeSupplementaryLoads();
             await (ViewModel.LoadSeasonalAnimeCommand.ExecutionTask ?? Task.CompletedTask);
             if (!IsCurrent(visit)) return;
             PresentBodyWhenArranged();
@@ -101,6 +106,7 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         _initialHintDue = false;
         DesktopPresentationPreferences.AppearanceChanged -= OnAppearanceChanged;
         ++_visit;
+        ViewModel.PropertyChanging -= OnViewModelChanging;
         ViewModel.PropertyChanged -= OnViewModelChanged;
         ViewModel.LoadSeasonalAnimeCommand.Cancel();
         ViewModel.CancelSupplementaryLoads();
@@ -108,7 +114,6 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         LoadSurface.Unload();
         _dropHost?.Dispose();
         _dropHost = null;
-        _hoveredRows.Clear();
         ManagedImageLoader.Cancel(DailyPickCover);
     }
 
@@ -126,7 +131,6 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
             ViewModel.CancelSupplementaryLoads();
             await (ViewModel.LoadSeasonalAnimeCommand.ExecutionTask ?? Task.CompletedTask);
             if (!IsCurrent(visit)) return;
-            ViewModel.ResumeSupplementaryLoads();
             await ViewModel.LoadSeasonalAnimeCommand.ExecuteAsync(null);
             if (IsCurrent(visit)) PresentBodyWhenArranged();
         }
@@ -165,6 +169,13 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
 #pragma warning restore CA1031
     }
 
+    private void OnViewModelChanging(object? sender, PropertyChangingEventArgs args)
+    {
+        // 在标题、角标和封面分别更新前接住整块作品信息。“换一个”留在外面，仍能连点。
+        if (args.PropertyName == nameof(CurrentSeasonViewModel.DailyPick) && ViewModel.HasDailyPick && !_refreshing)
+            _dailyPickFrame.Hold(DailyPickBody, DailyPickPanel.Background);
+    }
+
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args)
     {
         switch (args.PropertyName)
@@ -199,6 +210,7 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
                 UpdateTimeMachineYears();
                 break;
             case nameof(CurrentSeasonViewModel.DailyPick):
+                if (!ViewModel.HasDailyPick) _dailyPickFrame.Stop();
                 UpdateDailyPickCover();
                 DiscoverHost.InvalidateMeasure();
                 break;
@@ -247,6 +259,7 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         // 正文仍正常测量；等最终行列落位再一起显示，避免先画出空列表和横跨两列的时光机。
         _awaitingInitialLayout = true;
         BodyScroller.LayoutUpdated += OnInitialBodyLayout;
+        if (!ViewModel.IsFiltering) DiscoverHost.Visibility = Visibility.Visible;
         BodyScroller.InvalidateMeasure();
     }
 
@@ -274,7 +287,10 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         var filtering = ViewModel.IsFiltering;
         CalendarBodyGrid.RowDefinitions[0].Height = filtering ? new(1, GridUnitType.Star) : GridLength.Auto;
         CalendarBodyGrid.RowDefinitions[1].Height = GridLength.Auto;
-        DiscoverHost.Visibility = ShelfHost.Visibility = filtering ? Visibility.Collapsed : Visibility.Visible;
+        ShelfHost.Visibility = filtering ? Visibility.Collapsed : Visibility.Visible;
+        // 今日一抽决定下方是单栏还是双栏。提前排满整行会多加载、并误记一批没显示的时光机作品。
+        DiscoverHost.Visibility = !filtering && (_hasPresentedBody || _awaitingInitialLayout)
+            ? Visibility.Visible : Visibility.Collapsed;
         ResultsScroller.Visibility = filtering ? Visibility.Visible : Visibility.Collapsed;
         BodyScroller.VerticalScrollMode = filtering ? ScrollMode.Disabled : ScrollMode.Enabled;
         BodyScroller.VerticalScrollBarVisibility = filtering ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
@@ -483,8 +499,12 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
 
     private void OnTimeMachineYearClick(object sender, RoutedEventArgs args)
     {
-        if (sender is FrameworkElement { Tag: string text } && int.TryParse(text, out var years))
+        if (sender is FrameworkElement { Tag: string text } && int.TryParse(text, out var years)
+            && years != ViewModel.TimeMachineYearsAgo)
+        {
+            _timeMachineFrame.Hold(TimeMachineBody, DiscoverPanel.Background);
             ViewModel.TimeMachineYearsAgo = years;
+        }
         UpdateTimeMachineYears();
     }
     private void UpdateTimeMachineYears()
@@ -503,35 +523,6 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         ErrorInfoBar.IsOpen = true;
     }
 
-    private void OnPickPointerEntered(object sender, PointerRoutedEventArgs args)
-    {
-        var row = (FrameworkElement)sender;
-        _hoveredRows.Add(row);
-        UpdatePickActions(row);
-    }
-    private void OnPickPointerExited(object sender, PointerRoutedEventArgs args)
-    {
-        var row = (FrameworkElement)sender;
-        _hoveredRows.Remove(row);
-        UpdatePickActions(row);
-    }
-    private void OnPickFocusChanged(object sender, RoutedEventArgs args)
-    {
-        var row = (FrameworkElement)sender;
-        DispatcherQueue.TryEnqueue(() => { if (_active && row.IsLoaded) UpdatePickActions(row); });
-    }
-    private void UpdatePickActions(FrameworkElement row)
-    {
-        var visible = _hoveredRows.Contains(row);
-        if (!visible && row.XamlRoot is { } root
-            && FocusManager.GetFocusedElement(root) is Control { FocusState: FocusState.Keyboard } focused)
-        {
-            for (DependencyObject? current = focused; current is not null; current = VisualTreeHelper.GetParent(current))
-                if (ReferenceEquals(current, row)) { visible = true; break; }
-        }
-        if (row.FindName("PickActions") is UIElement actions) actions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (row.FindName("PickScore") is UIElement score) score.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
-    }
     private void OnPickCoverLoaded(object sender, RoutedEventArgs args) => UpdatePickCover((Image)sender);
     private void OnPickCoverDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {

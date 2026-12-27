@@ -136,6 +136,383 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 return new Rect(start.X, start.Y, cover.ActualWidth, bottom - start.Y);
             }).OrderBy(r => r.Top).ThenBy(r => r.Left).ToArray();
 
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent11, true)]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, false)]
+    public Task ChangingTheYearKeepsTheLastPaintedPicksButNeverAcceptsAnOldClick(DesktopVisualStyle visual, bool motion)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, true, async root =>
+        {
+            Application.Current.Resources["DesktopMotionEnabled"] = motion;
+            await using var fixture = await CalendarFixture.CreateAsync();
+            using var cover = new DesktopManagedImageLifetimeTests.CachedImage(false, 80, 120);
+            var held = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var page = fixture.Page(new CalendarSource
+            {
+                ReadSchedule = _ => Task.FromResult(new List<Anime> { Item(11, "本周作品", 8) }),
+                ReadSeason = (year, ct) => year < DateTime.Today.Year - 15
+                    ? held.Task.WaitAsync(ct)
+                    : Task.FromResult(new List<Anime> { Item(cover.Id, $"往年作品 {year}", 8) with { CoverURL = cover.Url } }),
+            });
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.ViewModel.PendingTimeMachineLoad;
+                var body = (ScrollViewer)page.FindName("BodyScroller");
+                var panel = (Border)page.FindName("DiscoverPanel");
+                var rows = (ItemsRepeater)page.FindName("DesktopTimeMachineRepeater");
+                var host = (Grid)panel.Child;
+                var count = host.Children.Count;
+                var mouse = new DesktopTestMouse(root);
+                var earlier = (FrameworkElement)page.FindName("YearTwentyButton");
+                var later = (FrameworkElement)page.FindName("YearFiveButton");
+                root.UpdateLayout();
+                body.ChangeView(null, body.ScrollableHeight, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => Painted() && !page.ViewModel.IsTimeMachineLoading);
+                var before = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                Assert.True(before > 1400, $"时光机初始封面面积 {before}");
+                var row = (FrameworkElement)rows.TryGetElement(0);
+                var point = row.TransformToVisual(root).TransformPoint(new Point(24, 32));
+
+                mouse.Click(earlier);
+                root.UpdateLayout();
+                Assert.True(page.ViewModel.IsTimeMachineLoading);
+                Assert.Empty(page.ViewModel.TimeMachinePicks);
+                var pending = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                Assert.True(pending > before * .8, $"切年份前 {before}，新一季返回前 {pending}");
+                mouse.Click(root, point.X, point.Y);
+                Assert.Null(fixture.Navigation.Page);
+
+                mouse.Click(later);
+                await page.ViewModel.PendingTimeMachineLoad;
+                Assert.Equal(5, page.ViewModel.TimeMachineYearsAgo);
+                await UnoVisualEvidence.WaitForAsync(() => Painted() && host.Children.Count == count);
+                Assert.Contains(page.ViewModel.TimeMachineTarget.Year.ToString(), Assert.Single(page.ViewModel.TimeMachinePicks).Anime.Title);
+
+                // 请求慢时不能一直显示旧年份。加载说明要露出来，旧图层不能继续挡住重试。
+                mouse.Click(earlier);
+                await UnoVisualEvidence.WaitForAsync(() => host.Children.Count == count && page.ViewModel.IsTimeMachineLoading);
+                Assert.True(await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel) < before * .65);
+                held.SetResult([]);
+                await page.ViewModel.PendingTimeMachineLoad;
+                Assert.Empty(page.ViewModel.TimeMachinePicks);
+                Assert.True(page.ViewModel.HasTimeMachineStatusText);
+
+                bool Painted() => UnoVisualEvidence.Descendants(rows).OfType<Image>().Any(image =>
+                    image.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 } picture
+                    && picture.UriSource == new Uri(cover.Path));
+            }
+            finally
+            {
+                held.TrySetResult([]);
+                await fixture.StopPageAsync(root, page);
+            }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper, false)]
+    [InlineData(DesktopVisualStyle.Fluent10, true)]
+    [InlineData(DesktopVisualStyle.Fluent11, false)]
+    public Task DailyPickKeepsItsCoverAndProtectsTheNewWorkWhileThePreviousOneIsVisible(DesktopVisualStyle visual, bool dark)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        {
+            await using var fixture = await CalendarFixture.CreateAsync();
+            var covers = Enumerable.Range(0, 3).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 120, 168)).ToArray();
+            var page = fixture.Page(new CalendarSource
+            {
+                ReadSchedule = _ => Task.FromResult(covers.Select((entry, index) =>
+                    Item(entry.Id, $"抽选作品 {index}", 8) with { CoverURL = entry.Url }).ToList()),
+            });
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var body = (ScrollViewer)page.FindName("BodyScroller");
+                var panel = (Border)page.FindName("DailyPickPanel");
+                var pick = (Button)page.FindName("DailyPickCoverButton");
+                var next = UnoVisualEvidence.Descendants(panel).OfType<Button>().Single(b => Equals(b.Content, "换一个"));
+                var photo = (Image)page.FindName("DailyPickCover");
+                var host = (Grid)panel.Child;
+                var count = host.Children.Count;
+                var mouse = new DesktopTestMouse(root);
+                root.UpdateLayout();
+                body.ChangeView(null, body.ScrollableHeight, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => photo.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 });
+                var previous = page.ViewModel.DailyPick!.Anime.ID;
+                var before = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                Assert.True(before > 15_000);
+
+                mouse.Click(next);
+                root.UpdateLayout();
+                var current = page.ViewModel.DailyPick!.Anime.ID;
+                Assert.NotEqual(previous, current);
+                var first = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                mouse.Click(pick);
+                Assert.Null(fixture.Navigation.Page);
+                Assert.True(first > before * .8, $"换一抽之前 {before}，交接首帧 {first}");
+                await page.ViewModel.NextDailyPickCommand.ExecutionTask!;
+                mouse.Click(next);
+                Assert.NotEqual(current, page.ViewModel.DailyPick!.Anime.ID);
+                var selected = page.ViewModel.DailyPick.Anime;
+                var url = new Uri(covers.Single(entry => entry.Id == selected.ID).Path);
+                await UnoVisualEvidence.WaitForAsync(() => host.Children.Count == count
+                    && photo.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 } bitmap && bitmap.UriSource == url);
+                Assert.Equal(selected.Title, ((TextBlock)page.FindName("DailyPickTitle")).Text);
+                mouse.Click(pick);
+                Assert.Equal(selected.ID, fixture.Navigation.Parameter);
+            }
+            finally
+            {
+                await fixture.StopPageAsync(root, page);
+                foreach (var cover in covers) cover.Dispose();
+            }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Fluent10, 914)]
+    [InlineData(DesktopVisualStyle.Fluent11, 926)]
+    [InlineData(DesktopVisualStyle.Paper, 740)]
+    public Task DailyPickActionsStayUnderThePointerWhenTheirLabelsChange(DesktopVisualStyle visual, double width)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        {
+            await using var fixture = await CalendarFixture.CreateAsync();
+            var page = fixture.Page(new CalendarSource
+            {
+                ReadSchedule = _ => Task.FromResult(new List<Anime> { Item(11, "本周作品", 8) }),
+            });
+            page.Width = width;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var body = (ScrollViewer)page.FindName("BodyScroller");
+                var panel = (Border)page.FindName("DailyPickPanel");
+                var watch = (Button)page.FindName("DailyPickWatchButton");
+                var follow = UnoVisualEvidence.Descendants(panel).OfType<Button>().Single(b => Equals(b.Content, "关注"));
+                var item = page.ViewModel.DailyPick!;
+                var mouse = new DesktopTestMouse(root);
+                root.UpdateLayout();
+                body.ChangeView(null, body.ScrollableHeight, null, true);
+                root.UpdateLayout();
+                Rect Bounds(Button button) => button.TransformToVisual(panel).TransformBounds(
+                    new Rect(0, 0, button.ActualWidth, button.ActualHeight));
+                mouse.Click(watch);
+                await UnoVisualEvidence.WaitForAsync(() => item.Status == AnimeTrackingStatus.Watching && !item.IsSavingStatus);
+                root.UpdateLayout();
+                var anchor = Bounds(watch);
+                var neighbor = Bounds(follow);
+                Assert.InRange(neighbor.Right, 1, panel.ActualWidth);
+                mouse.Click(panel, anchor.Right - 6, anchor.Y + anchor.Height / 2);
+                await UnoVisualEvidence.WaitForAsync(() => item.Status == AnimeTrackingStatus.None && !item.IsSavingStatus);
+                root.UpdateLayout();
+                var cleared = (Bounds(watch), Bounds(follow));
+                mouse.Click(panel, anchor.Right - 6, anchor.Y + anchor.Height / 2);
+                await UnoVisualEvidence.WaitForAsync(() => !item.IsSavingStatus);
+                Assert.Equal(AnimeTrackingStatus.Watching, item.Status);
+                Assert.Equal((anchor, neighbor), cleared);
+            }
+            finally { await fixture.StopPageAsync(root, page); }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper, true, 926)]
+    [InlineData(DesktopVisualStyle.Fluent11, true, 740)]
+    [InlineData(DesktopVisualStyle.Fluent10, false, 926)]
+    [InlineData(DesktopVisualStyle.Fluent11, false, 740)]
+    [InlineData(DesktopVisualStyle.Paper, false, 926)]
+    public Task TimeMachineActionsLeaveTheTitleInPlaceAndFollowTheActualPointerOrFocus(
+        DesktopVisualStyle visual, bool motion, double width)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, true, async root =>
+        {
+            Application.Current.Resources["DesktopMotionEnabled"] = motion;
+            await using var fixture = await CalendarFixture.CreateAsync();
+            const string name = "雾天和失去钟摆的城市：在海滨列车的终点等你";
+            var page = fixture.Page(new CalendarSource
+            {
+                ReadSchedule = _ => Task.FromResult(new List<Anime> { Item(11, "本周作品", 8) }),
+                ReadSeason = (_, _) => Task.FromResult(new List<Anime> { Item(12, name, 9) }),
+            });
+            page.Width = width;
+            try
+            {
+                await new TrackingService(fixture.Factory).SetStatusAsync(12, AnimeTrackingStatus.Following);
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.ViewModel.PendingTimeMachineLoad;
+                var rows = (ItemsRepeater)page.FindName("DesktopTimeMachineRepeater");
+                var body = (ScrollViewer)page.FindName("BodyScroller");
+                root.UpdateLayout();
+                body.ChangeView(null, body.ScrollableHeight, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => rows.TryGetElement(0) is FrameworkElement { ActualWidth: > 0 });
+                var row = (FrameworkElement)rows.TryGetElement(0);
+                var title = UnoVisualEvidence.Descendants(row).OfType<TextBlock>().Single(t => t.Text == name);
+                var open = UnoVisualEvidence.Descendants(row).OfType<Button>().Single(b => b.Content is Grid);
+                Assert.DoesNotContain(UnoVisualEvidence.Descendants(row), e => e is FrameworkElement { Name: "PickActions" });
+                var mouse = new DesktopTestMouse(root);
+                Rect Bounds(FrameworkElement item) => item.TransformToVisual(row).TransformBounds(
+                    new Rect(0, 0, item.ActualWidth, item.ActualHeight));
+                var original = Bounds(title);
+                mouse.MoveTo(row, 20, 26);
+                var actions = UnoVisualEvidence.Descendants(row).OfType<FrameworkElement>().Single(e => e.Name == "PickActions");
+                bool Ready() => actions.Visibility == Visibility.Visible && actions.Opacity == 1 && actions.IsHitTestVisible;
+                var immediate = actions.Visibility == Visibility.Visible && actions.Opacity == 1;
+                await UnoVisualEvidence.WaitForAsync(Ready);
+                root.UpdateLayout();
+                Assert.True(Bounds(actions).Top >= Bounds(title).Bottom,
+                    $"操作区域 {Bounds(actions)} 压住了片名 {Bounds(title)}");
+                Assert.Equal(original, Bounds(title));
+                Assert.Equal(!motion, immediate);
+                Assert.InRange(Bounds(actions).Right, 1, row.ActualWidth);
+                Assert.InRange(Bounds(actions).Bottom, 1, row.ActualHeight);
+                var selected = Assert.Single(page.ViewModel.TimeMachinePicks);
+                var plan = UnoVisualEvidence.Descendants(actions).OfType<Button>().First();
+                var follow = UnoVisualEvidence.Descendants(actions).OfType<Button>().Last();
+                Assert.Equal(selected.PlanLabel, plan.Content);
+                Assert.Equal(selected.FollowLabel, follow.Content);
+                Assert.Same(selected.Anime, follow.Tag);
+                var anchor = Bounds(follow);
+                var neighbor = Bounds(plan);
+                mouse.Click(row, anchor.X + 6, anchor.Y + anchor.Height / 2);
+                await UnoVisualEvidence.WaitForAsync(() => selected.Status == AnimeTrackingStatus.None && !selected.IsSavingStatus);
+                root.UpdateLayout();
+                var cleared = (Bounds(follow), Bounds(plan));
+                Assert.Equal(selected.FollowLabel, follow.Content);
+                mouse.Click(row, anchor.X + 6, anchor.Y + anchor.Height / 2);
+                await UnoVisualEvidence.WaitForAsync(() => !selected.IsSavingStatus);
+                Assert.Equal(AnimeTrackingStatus.Following, selected.Status);
+                Assert.Equal((anchor, neighbor), cleared);
+                mouse.Click(plan);
+                await UnoVisualEvidence.WaitForAsync(() => selected.Status == AnimeTrackingStatus.PlanToWatch && !selected.IsSavingStatus);
+                Assert.True(Ready());
+                Assert.Null(fixture.Navigation.Page);
+
+                mouse.MoveTo(root, 5, 5);
+                Assert.False(actions.Visibility == Visibility.Visible && actions.IsHitTestVisible);
+                mouse.MoveTo(row, 16, 27);
+                await UnoVisualEvidence.WaitForAsync(Ready);
+                mouse.MoveTo(root, 5, 5);
+                await UnoVisualEvidence.WaitForAsync(() => actions.Visibility == Visibility.Collapsed);
+                Assert.Equal(original, Bounds(title));
+                Assert.True(open.Focus(FocusState.Keyboard));
+                await UnoVisualEvidence.WaitForAsync(Ready);
+                Assert.True(follow.Focus(FocusState.Keyboard));
+                await Task.Yield();
+                Assert.True(Ready());
+                var target = Bounds(follow);
+                Assert.True(((Button)page.FindName("DailyPickCoverButton")).Focus(FocusState.Keyboard));
+                await UnoVisualEvidence.WaitForAsync(() => actions.Visibility == Visibility.Collapsed);
+
+                // 已量过尺寸的按钮也不能接住令它出现的那次按下，用户此时看到的是简介。
+                root.UpdateLayout();
+                var changed = false;
+                follow.Click += (_, _) => changed = true;
+                mouse.Click(row, target.X + target.Width / 2, target.Y + target.Height / 2);
+                await UnoVisualEvidence.WaitForAsync(() => !selected.IsSavingStatus);
+                Assert.False(changed);
+                Assert.Equal(AnimeTrackingStatus.PlanToWatch, selected.Status);
+                Assert.Equal(typeof(AnimeDetailPage), fixture.Navigation.Page);
+            }
+            finally { await fixture.StopPageAsync(root, page); }
+        });
+
+    [Theory]
+    [InlineData(DesktopVisualStyle.Paper, true)]
+    [InlineData(DesktopVisualStyle.Fluent11, true)]
+    [InlineData(DesktopVisualStyle.Fluent10, false)]
+    public Task TimeMachineKeyboardEntersActionsWithoutHoverAndTargetsTheNewYear(DesktopVisualStyle visual, bool motion)
+        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        {
+            Application.Current.Resources["DesktopMotionEnabled"] = motion;
+            await using var fixture = await CalendarFixture.CreateAsync();
+            var page = fixture.Page(new CalendarSource
+            {
+                ReadSchedule = _ => Task.FromResult(new List<Anime> { Item(11, "本周作品", 8) }),
+                ReadSeason = (year, _) => Task.FromResult(new List<Anime> { Item(year, $"旧番 {year}", 9) }),
+            });
+            var input = new DesktopTestMouse(root);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.ViewModel.PendingTimeMachineLoad;
+                var rows = (ItemsRepeater)page.FindName("DesktopTimeMachineRepeater");
+                var tracking = new TrackingService(fixture.Factory);
+                async Task<TimeMachineEntry> EnterAsync()
+                {
+                    var item = Assert.Single(page.ViewModel.TimeMachinePicks);
+                    await UnoVisualEvidence.WaitForAsync(() => rows.TryGetElement(0) is FrameworkElement { ActualWidth: > 0 } current
+                        && ReferenceEquals(current.DataContext, item));
+                    var row = rows.TryGetElement(0);
+                    var open = UnoVisualEvidence.Descendants(row).OfType<Button>().Single(button => button.Content is Grid);
+                    Assert.True(open.Focus(FocusState.Keyboard));
+                    await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(row)
+                        .Any(e => e is Border { Name: "PickActions", Visibility: Visibility.Visible, IsHitTestVisible: true }));
+                    root.UpdateLayout();
+                    input.Key(VirtualKey.Tab);
+                    var plan = Assert.IsType<Button>(FocusManager.GetFocusedElement(root.XamlRoot!));
+                    Assert.Equal(item.PlanLabel, plan.Content);
+                    Assert.Same(item.Anime, plan.Tag);
+                    return item;
+                }
+
+                var first = await EnterAsync();
+                var yearButton = (Control)page.FindName("YearFiveButton");
+                Assert.True(yearButton.Focus(FocusState.Keyboard));
+                input.Key(VirtualKey.Space);
+                await UnoVisualEvidence.WaitForAsync(() => page.ViewModel.TimeMachineYearsAgo == 5);
+                await page.ViewModel.PendingTimeMachineLoad;
+                var next = await EnterAsync();
+                Assert.NotEqual(first.Anime.ID, next.Anime.ID);
+                input.Key(VirtualKey.Space);
+                await UnoVisualEvidence.WaitForAsync(() => !next.IsSavingStatus && next.Status == AnimeTrackingStatus.PlanToWatch);
+                Assert.Null(await tracking.GetStatusAsync(first.Anime.ID));
+                Assert.Equal(AnimeTrackingStatus.PlanToWatch, await tracking.GetStatusAsync(next.Anime.ID));
+                Assert.Null(fixture.Navigation.Page);
+            }
+            finally { await fixture.StopPageAsync(root, page); }
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TabFromCalendarPosterReachesItsOwnTrackingActions(bool filtering)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await CalendarFixture.CreateAsync();
+            using var cover = new DesktopManagedImageLifetimeTests.CachedImage(false, 180, 270);
+            var page = fixture.Page(new CalendarSource
+            {
+                ReadSchedule = _ => Task.FromResult(new List<Anime> { Item(cover.Id, "本周作品", 8) with { CoverURL = cover.Url } }),
+            });
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                if (filtering) page.ViewModel.SearchText = "本周";
+                var rows = (ItemsRepeater)page.FindName(filtering ? "ResultsRepeater" : "ShelfRepeater");
+                await UnoVisualEvidence.WaitForAsync(() => rows.TryGetElement(0) is FrameworkElement { ActualWidth: > 0 });
+                var card = Assert.Single(UnoVisualEvidence.Descendants(rows.TryGetElement(0)).OfType<AnimeCard>());
+                Assert.True(card.Focus(FocusState.Keyboard));
+                await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(card)
+                    .Any(e => e is Grid { Name: "QuickActions", Visibility: Visibility.Visible, IsHitTestVisible: true }));
+                root.UpdateLayout();
+                var input = new DesktopTestMouse(root);
+                foreach (var name in new[] { "WatchActionButton", "FollowActionButton" })
+                {
+                    input.Key(VirtualKey.Tab);
+                    var focused = Assert.IsType<Button>(FocusManager.GetFocusedElement(root.XamlRoot!));
+                    Assert.Equal(name, focused.Name);
+                    Assert.Same(card.FindName(name), focused);
+                }
+                input.Key(VirtualKey.Space);
+                await UnoVisualEvidence.WaitForAsync(() => !card.IsTrackingActionPending && card.TrackingStatus == AnimeTrackingStatus.Following);
+                Assert.Equal(AnimeTrackingStatus.Following, await new TrackingService(fixture.Factory).GetStatusAsync(cover.Id));
+                Assert.Null(fixture.Navigation.Page);
+            }
+            finally { await fixture.StopPageAsync(root, page); }
+        });
+
     [Fact]
     public Task SwitchingDaysKeepsCachedPostersVisibleWhileTheNewRowDecodes()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -490,6 +867,62 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 foreach (var trace in traces.Values) trace.Dispose();
                 await Task.Delay(1500);
                 foreach (var entry in cached) entry.Dispose();
+            }
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task CalendarStartsOneTimeMachineReadPerLoadAndOnlyResumesInterruptedWork(bool slow)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await CalendarFixture.CreateAsync();
+            var replies = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!slow) replies.SetResult([Item(2, "往年作品", 8)]);
+            var reads = new List<CancellationToken>();
+            var source = new CalendarSource
+            {
+                ReadSchedule = _ => Task.FromResult(new List<Anime> { Item(1, "本周作品", 9) }),
+                ReadSeason = (year, ct) =>
+                {
+                    if (year == DateTime.Today.Year) return Task.FromResult(new List<Anime>());
+                    reads.Add(ct);
+                    return replies.Task.WaitAsync(ct);
+                },
+            };
+            var page = fixture.Page(source);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                if (!slow) await page.ViewModel.PendingTimeMachineLoad;
+                Assert.False(Assert.Single(reads).IsCancellationRequested);
+                Assert.True(page.ViewModel.HasDailyPick);
+
+                await page.RefreshAsync();
+                if (!slow) await page.ViewModel.PendingTimeMachineLoad;
+                Assert.Equal(2, reads.Count);
+                Assert.Equal(slow, reads[0].IsCancellationRequested);
+                Assert.False(reads[1].IsCancellationRequested);
+                Assert.True(page.ViewModel.HasDailyPick);
+
+                await DetachAsync(root, page);
+                await page.ViewModel.PendingTimeMachineLoad;
+                Assert.Equal(slow, reads[1].IsCancellationRequested);
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                replies.TrySetResult([Item(2, "往年作品", 8)]);
+                await page.ViewModel.PendingTimeMachineLoad;
+                Assert.Equal(2, source.ScheduleCalls);
+                Assert.Equal(slow ? 3 : 2, reads.Count);
+                Assert.False(reads[^1].IsCancellationRequested);
+                await UnoVisualEvidence.WaitForAsync(() => page.ViewModel.HasTimeMachinePicks);
+                Assert.Equal(2, Assert.Single(page.ViewModel.TimeMachinePicks).Anime.ID);
+            }
+            finally
+            {
+                replies.TrySetResult([]);
+                await fixture.StopPageAsync(root, page);
             }
         });
 
@@ -937,7 +1370,9 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
         internal int ScheduleCalls { get; private set; }
         internal required Func<int, Task<List<Anime>>> ReadSchedule { get; init; }
         public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => ReadSchedule(++ScheduleCalls);
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => Task.FromResult(new List<Anime>());
+        internal Func<int, CancellationToken, Task<List<Anime>>>? ReadSeason { get; init; }
+        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+            => ReadSeason?.Invoke(year, ct) ?? Task.FromResult(new List<Anime>());
         public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Task.FromResult<Anime?>(Item(animeID, "详情", 7));
         public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<Tag>());
         public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();

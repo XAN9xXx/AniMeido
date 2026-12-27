@@ -504,6 +504,8 @@ namespace AniMeido.Plugin.Base.ViewModels
         [RelayCommand]
         private async Task LoadSeasonalAnimeAsync(CancellationToken ct = default)
         {
+            // 首次加载和 F5 都会为新季度启动补充读取，不必先恢复上一轮的请求。
+            _supplementaryLoadsSuspended = false;
             var supplementaryGeneration = _supplementaryLoadGeneration;
             IsLoading = true;
             IsError = false;
@@ -755,13 +757,15 @@ namespace AniMeido.Plugin.Base.ViewModels
                         : IsOthersPending
                             ? "…"
                             : BuildDayCountText(matched, total, filtering);
-                day.Dots = filtering
+                IReadOnlyList<CalendarDot> dots = filtering
                     ? []
                     : _entries
                         .Where(entry => entry.DayKey == day.Weekday && entry.IsMine)
                         .Select(entry => new CalendarDot(
                             entry.Status == AnimeTrackingStatus.Following))
                         .ToList();
+                // 切星期、补季度资料和重读标记都经过这里。相同的点阵不要触发八格重新套模板。
+                if (!day.Dots.SequenceEqual(dots)) day.Dots = dots;
                 day.IsSelected = !filtering && SelectedWeekday == day.Weekday;
             }
 

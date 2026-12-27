@@ -1053,6 +1053,12 @@ public sealed class DesktopSearchPageTests
                 using var connection = await fixture.Factory.OpenAsync();
                 using var transaction = connection.BeginTransaction();
                 var button = (Button)page.FindName("FavoriteTagButton");
+                (Windows.Foundation.Point, double) Position()
+                {
+                    root.UpdateLayout();
+                    return (button.TransformToVisual(page).TransformPoint(default), button.ActualWidth);
+                }
+                var before = Position();
                 writing = page.ToggleFavoriteAsync();
                 Assert.Same(writing, page.ToggleFavoriteAsync());
                 Assert.False(button.IsEnabled);
@@ -1062,6 +1068,7 @@ public sealed class DesktopSearchPageTests
                 Assert.True(await fixture.SavedTags.IsTagSavedAsync("科幻"));
                 Assert.Equal("已收藏", button.Content);
                 Assert.True(button.IsEnabled);
+                Assert.Equal(before, Position());
 
                 using var command = connection.CreateCommand();
                 command.CommandText = "DROP TABLE saved_tags";
@@ -1070,6 +1077,7 @@ public sealed class DesktopSearchPageTests
                 Assert.Equal("已收藏", button.Content);
                 Assert.Equal("收藏未能更改，请重试。", ((TextBlock)page.FindName("FavoriteMessage")).Text);
                 Assert.True(button.IsEnabled);
+                Assert.Equal(before, Position());
             }
             finally { await writing; await DetachAsync(root, page); }
         });
