@@ -9,6 +9,11 @@ namespace AniMeido.App.Controls;
 
 public sealed class DesktopChoicePopupMotion : DependencyObject
 {
+    private static readonly DependencyProperty OwnerProperty = DependencyProperty.RegisterAttached(
+        "Owner", typeof(Control), typeof(DesktopChoicePopupMotion), new PropertyMetadata(null));
+
+    internal static Control? OwnerOf(FrameworkElement surface) => (Control?)surface.GetValue(OwnerProperty);
+
     public static readonly DependencyProperty EnableProperty = DependencyProperty.RegisterAttached(
         "Enable", typeof(bool), typeof(DesktopChoicePopupMotion), new PropertyMetadata(false, OnEnableChanged));
 
@@ -33,8 +38,12 @@ public sealed class DesktopChoicePopupMotion : DependencyObject
             || DesktopFlyoutMotion.GetEnable(surface)) return;
 
         PrepareOpening(owner, popup, surface);
-        DesktopFlyoutMotion.SetEnable(surface, true);
-        if (owner is not ComboBox combo) return;
+        surface.SetValue(OwnerProperty, owner);
+        if (owner is not ComboBox combo)
+        {
+            DesktopFlyoutMotion.SetEnable(surface, true);
+            return;
+        }
 
         // Uno 默认让选中行盖在输入框上；暖纸的展开箭头和选项需要同时可见。
         TranslateTransform? offset = null;
@@ -51,6 +60,8 @@ public sealed class DesktopChoicePopupMotion : DependencyObject
             if (surface.RenderTransform == offset) surface.ClearValue(UIElement.RenderTransformProperty);
             offset.Y = 0;
         };
+        // 先定好上开或下开，再把触点换算到弹层内。
+        DesktopFlyoutMotion.SetEnable(surface, true);
 
         void OnFirstLayout(object? sender, object args)
         {

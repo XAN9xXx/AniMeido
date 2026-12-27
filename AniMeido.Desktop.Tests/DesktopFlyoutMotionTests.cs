@@ -2,9 +2,11 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Numerics;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
@@ -89,12 +91,16 @@ public sealed class DesktopFlyoutMotionTests
         });
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public Task HoverAndLeaveKeepIntermediateColorsForPlainAndToggleItems(int index)
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public Task HoverAndLeaveKeepIntermediateColorsForPlainAndToggleItems(int index, bool compact)
         => WithThemeAsync("Fluent11", () => true, async (root, button, theme) =>
         {
             var menu = (MenuFlyout)Create(true);
+            // 今天的小封面右键菜单可能只有两个汉字宽。测底色的位置不应被居中高光覆盖。
+            if (compact) foreach (var row in menu.Items) row.Width = 82;
             button.Flyout = menu;
             try
             {
@@ -109,8 +115,15 @@ public sealed class DesktopFlyoutMotionTests
                 var hovered = Assert.IsType<SolidColorBrush>(surface.Background).Color.A;
                 Assert.True(hovered > initial);
                 await AssertTransitionAsync(surface, initial, hovered);
+                await Task.Delay(230);
+                Assert.Equal(hovered, await AlphaAsync(surface));
+                Assert.True(await AlphaAsync(surface, top: true) > hovered + 10);
                 input.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = -260 }]);
                 await AssertTransitionAsync(surface, hovered, initial);
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                while (await AlphaAsync(surface, top: true) != initial && System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalSeconds < 2)
+                    await NextFrameAsync();
+                Assert.Equal(initial, await AlphaAsync(surface, top: true));
             }
             finally { menu.Hide(); }
         });
@@ -238,6 +251,85 @@ public sealed class DesktopFlyoutMotionTests
         });
     }
 
+    [Theory]
+    [InlineData("Fluent11", false)]
+    [InlineData("Fluent10", true)]
+    [InlineData("Paper", true)]
+    public Task PresenterOpensAtTheClickedEdgeAndResetsOnImmediateDismiss(string style, bool menu)
+        => WithThemeAsync(style, () => true, async (root, button, _) =>
+        {
+            var flyout = Create(menu);
+            button.Flyout = flyout;
+            var mouse = new DesktopTestMouse(root, 8);
+            try
+            {
+                foreach (var x in new[] { 12, 127 })
+                {
+                    var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    flyout.Closed += (_, _) => closed.TrySetResult();
+                    mouse.Click(button, x);
+                    var panel = await OpeningAsync(root);
+                    var visual = ElementCompositionPreview.GetElementVisual(panel);
+                    var pivot = await OpeningPivotAsync(panel);
+                    if (x == 127)
+                    {
+                        await WaitForAsync(() => panel.Opacity == 1);
+                        var p = button.TransformToVisual(panel).TransformPoint(new(x, button.ActualHeight / 2));
+                        Assert.InRange(Math.Abs(pivot.X - Math.Clamp(p.X, 0, panel.ActualWidth)), 0, 2);
+                        Assert.InRange(Math.Abs(pivot.Y - Math.Clamp(p.Y, 0, panel.ActualHeight)), 0, 2);
+                    }
+                    mouse.Key(VirtualKey.Escape);
+                    await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                    Assert.False(panel.IsLoaded);
+                    Assert.Equal(Vector3.One, visual.Scale);
+                    Assert.IsNotType<Microsoft.UI.Composition.InsetClip>(visual.Clip);
+                }
+            }
+            finally { flyout.Hide(); }
+        });
+
+    [Fact]
+    public Task RightClickStartsAtTheMenuCornerClosestToTheInvocation()
+        => WithThemeAsync("Fluent11", () => true, async (root, button, _) =>
+        {
+            var host = new Grid { Background = button.Background, Width = 300, Height = 180,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
+            var menu = new MenuFlyout { Items = { new MenuFlyoutItem { Text = "还原这项选择" } } };
+            host.ContextFlyout = menu;
+            root.Children.Add(host);
+            await WaitForAsync(() => host.IsLoaded && host.ActualWidth > 0);
+            try
+            {
+                new DesktopTestMouse(root, 12).RightClick(host, 260, 145);
+                var panel = await OpeningAsync(root);
+                var pivot = await OpeningPivotAsync(panel);
+                await WaitForAsync(() => panel.Opacity == 1);
+                var p = host.TransformToVisual(panel).TransformPoint(new(260, 145));
+                Assert.InRange(Math.Abs(pivot.X - Math.Clamp(p.X, 0, panel.ActualWidth)), 0, 2);
+                Assert.InRange(Math.Abs(pivot.Y - Math.Clamp(p.Y, 0, panel.ActualHeight)), 0, 2);
+            }
+            finally { menu.Hide(); }
+        });
+
+    private static async Task<FrameworkElement> OpeningAsync(Grid root)
+    {
+        FrameworkElement? panel = null;
+        await WaitForAsync(() => (panel = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
+            .SingleOrDefault(p => p.IsOpen)?.Child as FrameworkElement) is { IsLoaded: true, ActualHeight: > 0 });
+        return panel!;
+    }
+
+    internal static async Task<Windows.Foundation.Point> OpeningPivotAsync(FrameworkElement panel)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(panel);
+        await WaitForAsync(() => visual.Clip is Microsoft.UI.Composition.InsetClip || panel.Opacity == 1);
+        var aperture = Assert.IsType<Microsoft.UI.Composition.InsetClip>(visual.Clip);
+        Assert.Equal(Vector3.One, visual.Scale);
+        Assert.True(aperture.LeftInset + aperture.RightInset > 0 && aperture.TopInset + aperture.BottomInset > 0);
+        return new(panel.ActualWidth * aperture.LeftInset / (aperture.LeftInset + aperture.RightInset),
+            panel.ActualHeight * aperture.TopInset / (aperture.TopInset + aperture.BottomInset));
+    }
+
     private static async Task AssertTransitionAsync(Grid surface, byte from, byte to)
     {
         var colors = new List<byte>();
@@ -254,12 +346,13 @@ public sealed class DesktopFlyoutMotionTests
             $"菜单 {from} → {to}: {string.Join('/', colors)}");
     }
 
-    private static async Task<byte> AlphaAsync(FrameworkElement element)
+    private static async Task<byte> AlphaAsync(FrameworkElement element, bool top = false)
     {
         var bitmap = new RenderTargetBitmap();
         await bitmap.RenderAsync(element);
         var bytes = (await bitmap.GetPixelsAsync()).ToArray();
-        return bytes[(bitmap.PixelWidth * (bitmap.PixelHeight / 2 + 1) - 7) * 4 + 3];
+        var index = top ? bitmap.PixelWidth + bitmap.PixelWidth / 2 : bitmap.PixelWidth * (bitmap.PixelHeight / 2 + 1) - 7;
+        return bytes[index * 4 + 3];
     }
 
     private static async Task NextFrameAsync()

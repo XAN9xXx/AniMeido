@@ -1,7 +1,10 @@
-﻿using AniMeido.Contracts.Models;
+﻿using AniMeido.App.Services;
+using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
+using AniMeido.Plugin.Base.Views;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using System.Reflection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
@@ -103,6 +106,57 @@ public sealed class PreferenceEditorTests
             {
                 await DetachAsync(root, page);
                 await page.PendingOperation;
+            }
+        });
+
+    [Theory]
+    [InlineData("PersonalArchiveButton")]
+    [InlineData("WorkPreferenceButton")]
+    [InlineData("PreferenceHabitsButton")]
+    public Task AsyncEditorsRememberTheirTriggerEvenWithoutAPendingPointer(string name)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = "Fluent11" });
+            await using var theme = new ThemeService(settings, null, () => true);
+            await theme.InitializeThemeAsync(root);
+            Page page = name == "PreferenceHabitsButton"
+                ? fixture.Recommendation(new Source(), State()) : fixture.Details(new Source());
+            ContentDialog? dialog = null;
+            try
+            {
+                if (page is AnimeDetailPage details) await details.OnNavigatedToAsync(1);
+                await AttachAsync(root, page);
+                if (page is RecommendationPage recommendation)
+                {
+                    await recommendation.PendingActivation;
+                    recommendation.ShowSection("profile");
+                }
+                else await ((AnimeDetailPage)page).PendingActivation;
+                root.UpdateLayout();
+                var button = (Button)page.FindName(name);
+                Assert.True(button.ActualWidth > 0);
+                var center = button.TransformToVisual(root).TransformPoint(new(button.ActualWidth / 2, button.ActualHeight / 2));
+                // Invoke 只发出按钮动作，不依赖仍存在的 PointerReleased 或最新的光标。
+                Invoke(button);
+                dialog = await OpenDialogAsync(page);
+                dialog.UpdateLayout();
+                var body = Find<Border>(dialog, part => part.Name == "Container");
+                var pose = Assert.IsType<CompositeTransform>(body.RenderTransform);
+                Assert.InRange(pose.ScaleX, .94, .99999);
+                Assert.Equal(Math.Sign(center.X - root.ActualWidth / 2), Math.Sign(pose.TranslateX));
+            }
+            finally
+            {
+                dialog?.Hide();
+                await DetachAsync(root, page);
+                if (page is RecommendationPage recommendation)
+                {
+                    await recommendation.PendingOperation;
+                    await recommendation.PendingTags;
+                }
+                else await ((AnimeDetailPage)page).PendingOperation;
             }
         });
 

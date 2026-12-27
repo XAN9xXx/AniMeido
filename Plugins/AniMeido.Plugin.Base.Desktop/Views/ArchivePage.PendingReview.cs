@@ -1,5 +1,6 @@
 ﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
+using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -50,17 +51,18 @@ public sealed partial class ArchivePage
     private async void OnPendingPrimaryClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: PendingReviewItem item }) return;
+        var anchor = DesktopDialogAnchor.Capture(sender);
         await RunPendingActionAsync(async token =>
         {
             var target = item.HasKnownTarget
                 ? new LocalAnimeTarget(item.MergedInto!.Value, item.MergedIntoTitle ?? "另一部作品")
-                : await SelectPendingTargetAsync(item, token);
+                : await SelectPendingTargetAsync(item, token, anchor);
             if (target is null || token.IsCancellationRequested) return;
             var targets = await _pendingReview.GetTargetsAsync(item.AnimeId, token);
             var merging = targets.Any(a => a.AnimeId == target.AnimeId);
             if (await ConfirmAsync(merging ? $"合并到《{target.Title}》？" : $"把记录移到《{target.Title}》？",
                 merging ? "观看记录、截图、感想和标签都会保留。笔记会接在一起。追番状态和计划保留最近更新的一份，观看进度按集合并。"
-                    : $"《{item.Title}》的记录将移到《{target.Title}》下。", merging ? "合并" : "移过去", token))
+                    : $"《{item.Title}》的记录将移到《{target.Title}》下。", merging ? "合并" : "移过去", token, item.HasKnownTarget ? anchor : null))
                 await SaveAsync(() => _pendingReview.ApplyAsync(item, target.AnimeId, true, merging, CancellationToken.None));
         });
     }
@@ -77,7 +79,8 @@ public sealed partial class ArchivePage
         }
     }
 
-    private async Task<LocalAnimeTarget?> SelectPendingTargetAsync(PendingReviewItem item, CancellationToken token)
+    private async Task<LocalAnimeTarget?> SelectPendingTargetAsync(PendingReviewItem item, CancellationToken token,
+        DesktopDialogAnchor? anchor)
     {
         var localOnly = item.PicksFromOwnRecords;
         var local = localOnly ? await _pendingReview.GetTargetsAsync(item.AnimeId, token) : [];
@@ -93,6 +96,7 @@ public sealed partial class ArchivePage
         content.Width = Math.Min(520, Math.Max(260, (XamlRoot?.Size.Width ?? 600) - 160));
         var dialog = new ContentDialog { Title = localOnly ? "合并到记录过的作品" : "选择对应的番剧", Content = content,
             PrimaryButtonText = "选择", CloseButtonText = "取消", IsPrimaryButtonEnabled = false };
+        anchor?.Bind(dialog);
         results.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = results.SelectedItem is LocalAnimeTarget;
         var items = new List<Anime>();
         var offset = 0; var query = ""; var busy = false;

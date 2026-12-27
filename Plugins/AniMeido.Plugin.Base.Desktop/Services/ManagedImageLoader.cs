@@ -20,6 +20,9 @@ internal static class ManagedImageLoader
 {
     private static readonly ConditionalWeakTable<Image, ImageState> States = new();
 
+    internal static int? DisplayedCoverId(Image image)
+        => States.TryGetValue(image, out var state) ? state.DisplayedCoverId : null;
+
     public static void ConfigureCover(
         Image image,
         int animeId,
@@ -113,6 +116,9 @@ internal static class ManagedImageLoader
         private XamlRoot? _xamlRoot;
         private FrameworkElement? _viewport;
         private double _rasterizationScale;
+
+        internal int? DisplayedCoverId => _showingManagedImage && _request is { Kind: ImageRequestKind.Cover } cover
+            && ReferenceEquals(_image.Source, _managedBitmap) ? cover.AnimeId : null;
 
         public ImageState(Image image)
         {

@@ -319,6 +319,7 @@
         <Setter Property="Template" Value="{StaticResource DesktopAccentButtonTemplate}"/>
     </Style>
     <Style x:Key="DesktopSubtleButtonStyle" TargetType="Button" BasedOn="{StaticResource DesktopButtonStyle}">
+        <Setter Property="controls:DesktopButtonSurfaceMotion.Enable" Value="True"/>
         <Setter Property="services:DesktopElementAppearance.Role" Value="SubtleControl"/>
         <Setter Property="Background" Value="{ThemeResource DesktopSubtleButtonBackgroundBrush}"/>
         <Setter Property="BorderBrush" Value="{ThemeResource DesktopSubtleButtonBackgroundBrush}"/>
@@ -375,6 +376,7 @@
         <Setter Property="MinWidth" Value="0"/>
     </Style>
     <Style x:Key="DesktopToggleButtonStyle" TargetType="ToggleButton">
+        <Setter Property="controls:DesktopSelectionSweep.Enable" Value="True"/>
         <Setter Property="services:DesktopElementAppearance.Role" Value="Control"/>
         <Setter Property="Background" Value="{ThemeResource DesktopButtonBrush}"/>
         <Setter Property="Foreground" Value="{ThemeResource DesktopTextBrush}"/>

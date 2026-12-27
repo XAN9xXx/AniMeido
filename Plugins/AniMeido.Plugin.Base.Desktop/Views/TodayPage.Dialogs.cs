@@ -2,6 +2,7 @@
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
+using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -106,6 +107,7 @@ public sealed partial class TodayPage
 
     private void OnManageRemindersClick(object sender, RoutedEventArgs args)
     {
+        var anchor = DesktopDialogAnchor.Capture(sender);
         if (Plan(sender) is { } entry) _ = RunOperationAsync(async token =>
         {
             var reminders = await _actionCenter.GetRemindersAsync(entry.Plan.AnimeId, PlanReminderState.Pending, token);
@@ -116,7 +118,9 @@ public sealed partial class TodayPage
                 ItemsSource = reminders.Select(reminder => new ReminderChoice(reminder)).ToArray(),
                 SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320,
             };
-            if (await ShowDialogAsync(Confirm($"管理《{entry.Title}》提醒", list, "删除所选"), token) != ContentDialogResult.Primary
+            var dialog = Confirm($"管理《{entry.Title}》提醒", list, "删除所选");
+            anchor?.Bind(dialog);
+            if (await ShowDialogAsync(dialog, token) != ContentDialogResult.Primary
                 || list.SelectedItem is not ReminderChoice choice) return;
             await _reminders.RemoveReminderAsync(choice.Reminder);
             if (!token.IsCancellationRequested) await ActivateAsync(token, reload: true);

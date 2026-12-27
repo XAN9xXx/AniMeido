@@ -1,4 +1,5 @@
-﻿using AniMeido.Plugin.Base.Services;
+﻿using AniMeido.App.Controls;
+using AniMeido.Plugin.Base.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -105,9 +106,23 @@ public sealed class ThemeService : IAsyncDisposable
             ("ComboBoxBackgroundPointerOver", "DesktopFieldHoverBrush"),
             ("ComboBoxBackgroundPressed", "DesktopButtonPressedBrush"),
             ("ComboBoxDropDownBackground", "DesktopOverlayBrush"),
+            ("TextControlHeaderForeground", "DesktopTextBrush"),
             ("TextControlBackground", "DesktopFieldBrush"),
             ("TextControlBackgroundPointerOver", "DesktopFieldHoverBrush"),
             ("TextControlBackgroundFocused", "DesktopFieldFocusBackgroundBrush"),
+            // 原生选择器的弹出内容在另一棵可视树里，默认底色跟随系统而非窗口。
+            ("NumberBoxPopupBackground", "DesktopOverlayBrush"),
+            ("CalendarDatePickerBackground", "DesktopFieldBrush"),
+            ("CalendarDatePickerBackgroundPointerOver", "DesktopFieldHoverBrush"),
+            ("CalendarDatePickerBackgroundPressed", "DesktopButtonPressedBrush"),
+            ("CalendarViewBackground", "DesktopOverlayBrush"),
+            ("CalendarViewBorderBrush", "DesktopLineBrush"),
+            ("CalendarViewOutOfScopeBackground", "DesktopFieldBrush"),
+            ("CalendarViewOutOfScopeForeground", "DesktopMutedBrush"),
+            ("TimePickerButtonBackgroundPointerOver", "DesktopFieldHoverBrush"),
+            ("TimePickerButtonBackgroundPressed", "DesktopButtonPressedBrush"),
+            ("TimePickerFlyoutPresenterBackground", "DesktopOverlayBrush"),
+            ("TimePickerFlyoutPresenterBorderBrush", "DesktopLineBrush"),
             ("FlyoutPresenterBackground", "DesktopOverlayBrush"),
             ("MenuFlyoutPresenterBackground", "DesktopOverlayBrush"),
             ("ComboBoxItemPillFillBrush", "DesktopChoiceIndicatorBrush"),
@@ -194,8 +209,14 @@ public sealed class ThemeService : IAsyncDisposable
                 Parse(saved.FontStyle, DesktopFontStyle.System),
                 Parse(saved.CatalogCardStyle, DesktopCatalogCardStyle.Cover),
                 saved.ShowPlanReminders));
+            if (_root != null)
+            {
+                _root.ActualThemeChanged -= OnActualThemeChanged;
+                DesktopInvocation.Detach(_root);
+            }
             _root = rootElement;
             _root.ActualThemeChanged += OnActualThemeChanged;
+            DesktopInvocation.Attach(_root);
             _systemAnimationsEnabled = _readAnimationsEnabled();
             if ((feedbackHost ?? rootElement as Grid) is { } grid)
                 _toasts = new DesktopToastPresenter(grid);
@@ -370,7 +391,10 @@ public sealed class ThemeService : IAsyncDisposable
         try
         {
             if (_root is not null)
+            {
                 _root.ActualThemeChanged -= OnActualThemeChanged;
+                DesktopInvocation.Detach(_root);
+            }
             DesktopFeedback.Requested -= ShowDesktopFeedback;
             _toasts?.Dispose();
             _toasts = null;

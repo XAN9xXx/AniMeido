@@ -142,13 +142,7 @@ public sealed partial class AnimeCard : UserControl
             FollowPointer(args);
             RefreshInteraction();
         };
-        PointerExited += (_, _) =>
-        {
-            _pointerOver = false;
-            _light?.Hide();
-            ResetPress();
-            RefreshInteraction();
-        };
+        PointerExited += (_, _) => LeavePointer();
         PointerPressed += OnPointerPressed;
         PointerReleased += OnPointerReleased;
         PointerMoved += OnPointerMoved;
@@ -556,7 +550,28 @@ public sealed partial class AnimeCard : UserControl
         var anime = _pressedAnime;
         ResetPress();
         RefreshInteraction();
-        if (open && anime is not null) CardClicked?.Invoke(this, new AnimeCardClickedEventArgs(anime));
+        if (open && anime is not null) InvokeCard(anime);
+    }
+
+    private void LeavePointer()
+    {
+        _pointerOver = false;
+        _light?.Hide();
+        ResetPress();
+        RefreshInteraction();
+    }
+
+    private void InvokeCard(Anime anime)
+    {
+        CardClicked?.Invoke(this, new AnimeCardClickedEventArgs(anime));
+        // 旧页转入下层会先失去命中，Uno 不再给它派发移出。原地选片则仍应保留悬停。
+        if (!_pointerOver || !IsLoaded) return;
+        for (DependencyObject? node = this; node != null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is not UIElement { IsHitTestVisible: false }) continue;
+            LeavePointer();
+            break;
+        }
     }
 
     private void ClearInteraction(bool pickup = false)
@@ -583,7 +598,7 @@ public sealed partial class AnimeCard : UserControl
         if (args.Key is not (VirtualKey.Enter or VirtualKey.Space) || XamlRoot is not { } root
             || !ReferenceEquals(FocusManager.GetFocusedElement(root), this) || Anime is not { } anime) return;
         args.Handled = true;
-        CardClicked?.Invoke(this, new AnimeCardClickedEventArgs(anime));
+        InvokeCard(anime);
     }
 
     private async void OnDragStarting(UIElement sender, DragStartingEventArgs args)

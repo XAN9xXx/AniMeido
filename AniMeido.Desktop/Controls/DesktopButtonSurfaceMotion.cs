@@ -20,18 +20,25 @@ public sealed class DesktopButtonSurfaceMotion : DependencyObject
 
     private static void OnEnableChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
-        if (args.NewValue is false && sender is FrameworkElement surface)
-            DesktopSurfaceMotion.Stop(surface);
+        if (sender is not FrameworkElement surface) return;
+        DesktopPointerSurface.Enable(surface, args.NewValue is true);
+        if (args.NewValue is false) DesktopSurfaceMotion.Stop(surface);
     }
 
     // Uno 的状态 Setter 直接写 Background 会跳过插值。由 Fill 接收状态刷，再交给普通背景过渡。
     private static void OnFillChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
         if (sender is not FrameworkElement surface) return;
+        if (DesktopSelectionSweep.UpdateFill(surface, (Brush?)args.NewValue)) return;
         // 侧栏的底色和活动标记一起放在 Grid 内，普通按钮直接使用模板根。
         var parent = VisualTreeHelper.GetParent(surface);
         if (parent is Grid) parent = VisualTreeHelper.GetParent(parent);
         var button = parent as ButtonBase;
+        if (button is DesktopShellNavigationItem { SelectionPlate: { } plate })
+        {
+            plate.Background = (Brush?)args.NewValue;
+            return;
+        }
         DesktopSurfaceMotion.Apply(surface, (Brush?)args.NewValue,
             button?.IsPointerOver == true && GetEnable(surface), button?.IsPressed == true);
     }

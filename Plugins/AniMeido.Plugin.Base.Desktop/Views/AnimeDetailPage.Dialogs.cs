@@ -1,6 +1,7 @@
 ﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
+using AniMeido.Plugin.Base.Views.Controls;
 using AniMeido.Shared;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -17,6 +18,7 @@ public sealed partial class AnimeDetailPage
         if (_visit is null || _editor.IsEditing || _editingPreference || _dialog is not null
             || ViewModel.AnimeDetail is not { } anime || anime.ID != _currentAnimeId) return;
         var version = _navigationVersion;
+        var anchor = DesktopDialogAnchor.Capture(sender);
         _editingPreference = true;
         WorkPreferenceButton.IsEnabled = PersonalArchiveButton.IsEnabled = false;
         _ = Write(async token =>
@@ -30,6 +32,7 @@ public sealed partial class AnimeDetailPage
                 {
                     Style = (Style)Application.Current.Resources[typeof(ContentDialog)],
                 };
+                anchor?.Bind(dialog);
                 _dialog = dialog;
                 try
                 {
@@ -52,19 +55,21 @@ public sealed partial class AnimeDetailPage
         if (_visit is null || _editor.IsEditing || _editingPreference || ViewModel.AnimeDetail is not { } anime) return;
         var id = _currentAnimeId;
         var version = _navigationVersion;
+        var anchor = DesktopDialogAnchor.Capture(sender);
         WorkPreferenceButton.IsEnabled = PersonalArchiveButton.IsEnabled = false;
         _ = Write(async token =>
         {
             bool IsCurrent() => !token.IsCancellationRequested && IsCurrentNavigation(version, id);
             try
             {
-                await _editor.EditAsync(id, (existing, tags) => EditArchiveAsync(anime, existing, tags, version, token), IsCurrent, token);
+                await _editor.EditAsync(id, (existing, tags) => EditArchiveAsync(anime, existing, tags, version, token, anchor), IsCurrent, token);
             }
             finally { if (IsCurrent()) UpdateState(); }
         });
     }
 
-    private async Task EditArchiveAsync(Anime anime, AnimeArchive? existing, IReadOnlyList<string> existingTags, int version, CancellationToken token)
+    private async Task EditArchiveAsync(Anime anime, AnimeArchive? existing, IReadOnlyList<string> existingTags,
+        int version, CancellationToken token, DesktopDialogAnchor? anchor)
     {
         if (token.IsCancellationRequested || !IsCurrentNavigation(version, anime.ID) || _dialog is not null) return;
         var rating = new NumberBox
@@ -81,6 +86,7 @@ public sealed partial class AnimeDetailPage
             XamlRoot = XamlRoot, Title = $"《{anime.Title}》个人档案", Content = panel,
             PrimaryButtonText = "保存", SecondaryButtonText = "打开档案馆", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary,
         };
+        anchor?.Bind(dialog);
         _dialog = dialog;
         try
         {

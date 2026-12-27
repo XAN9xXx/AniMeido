@@ -36,6 +36,15 @@ internal sealed class DesktopTestMouse(Grid root, uint moveMilliseconds = 0)
 
     internal void Press() => _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftDown }]);
 
+    internal void RightClick(FrameworkElement target, double x, double y)
+    {
+        MoveTo(target, x, y);
+        _mouse.InjectMouseInput([
+            new() { MouseOptions = InjectedInputMouseOptions.RightDown },
+            new() { MouseOptions = InjectedInputMouseOptions.RightUp, TimeOffsetInMilliseconds = 30 },
+        ]);
+    }
+
     internal void Release() => _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftUp }]);
 
     internal void DragAcross(FrameworkElement target, double fromX, double toX)

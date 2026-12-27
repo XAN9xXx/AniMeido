@@ -1,4 +1,5 @@
-﻿using AniMeido.App.Services;
+﻿using AniMeido.App.Controls;
+using AniMeido.App.Services;
 using AniMeido.Plugin.Base.Views.Controls;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.UI.Dispatching;
@@ -30,6 +31,8 @@ internal readonly record struct FluentTravel
     private DampedAxis Move { get; init; }
     private DampedAxis Fade { get; init; }
     public double Movement => Move.Value;
+    // 海报比正文多走几百像素，把平方曲线中段的一部分路程摊给后半程，折返仍沿用同一条曲线。
+    public double PosterProgress => Movement * Movement * (1 - Movement * (1 - Movement));
     public double Opacity => Fade.Value;
     public (double Foreground, double Veil) Blend
     {
@@ -64,6 +67,8 @@ public sealed partial class MainWindow
     private Page? _arranging;
     private DispatcherQueueTimer? _deadline;
     private AnimeDetailPage? _expanding;
+    private (FrameworkElement Source, Point Point)? _posterContact;
+    private DesktopPosterTravel? _poster;
     private bool _alreadyVisible;
     private Frame? _sidebarLayer;
     private long _sidebarStart;
@@ -200,6 +205,8 @@ public sealed partial class MainWindow
         if (_alreadyVisible || _sidebarLayer != null) return;
         if (_outgoing is not null && CurrentFrame.Content is Page incoming)
         {
+            if (incoming is AnimeDetailPage && _navigation.LastNavigationKind == DesktopNavigationKind.Forward)
+                _posterContact = DesktopInvocation.TakeContact(PageHost);
             _arranging = incoming;
             incoming.LayoutUpdated += OnIncomingLayout;
             if (incoming is IDesktopLoadingPage loading)
@@ -247,6 +254,9 @@ public sealed partial class MainWindow
         page.LayoutUpdated -= OnIncomingLayout;
         _arranging = null;
         if (expanding || shrinking || _waitingSurface?.ReadyTarget is not null) StopWaiting();
+        if (!timedOut && !expanding && card != null && _outgoing?.Content is Page from && _posterContact is { } contact)
+            _poster = DesktopPosterTravel.TryStart(PosterTravelLayer, from, contact.Source, contact.Point, card);
+        _posterContact = null;
         CurrentFrame.IsHitTestVisible = paper && !shrinking;
         if (expanding)
         {
@@ -283,7 +293,7 @@ public sealed partial class MainWindow
         {
             _fluentTravel = default;
             PageVeil.Visibility = Visibility.Visible;
-            frame.RenderTransformOrigin = new Point(.5, .5);
+            frame.RenderTransformOrigin = _poster?.Pivot ?? new Point(.5, .5);
             frame.RenderTransform = _fluentTransform = new CompositeTransform();
             ApplyRetainedFrame(frame, _fluentTransform);
         }
@@ -297,7 +307,19 @@ public sealed partial class MainWindow
     {
         bool paper = _theme.CurrentAppearance.VisualStyle == DesktopVisualStyle.Paper;
         var progress = paper ? _paperTravel.Coverage : _fluentTravel.Movement;
-        if (!_opacityOnly) PositionPage(transform, _layerKind, 1 - progress);
+        if (_poster != null)
+        {
+            var style = _theme.CurrentAppearance.VisualStyle;
+            var (depth, lift) = style switch
+            {
+                DesktopVisualStyle.Fluent10 => (.06, 0),
+                DesktopVisualStyle.Fluent11 => (.045, 14),
+                _ => (.08, 8),
+            };
+            transform.ScaleX = transform.ScaleY = 1 - depth * (1 - progress);
+            _poster.Draw(paper ? progress : _fluentTravel.PosterProgress, lift);
+        }
+        else if (!_opacityOnly) PositionPage(transform, _layerKind, 1 - progress);
         // 先用同色底纸收淡旧文字，再让新一页接手。保留下层的真实背景、透明度及控件状态。
         (frame.Opacity, PageVeil.Opacity) = paper ? FluentTravel.Mix(progress) : _fluentTravel.Blend;
         if (!paper && frame == CurrentFrame) frame.IsHitTestVisible = CanHitForeground(frame);
@@ -459,6 +481,7 @@ public sealed partial class MainWindow
 
     private void CancelSignals()
     {
+        _posterContact = null;
         StopWaiting();
         StopDeadline();
         if (_arranging is { } page) page.LayoutUpdated -= OnIncomingLayout;
@@ -484,6 +507,12 @@ public sealed partial class MainWindow
             _sidebarLayer = null;
             if (_fluentTransform != null)
             {
+                if (_poster != null)
+                {
+                    _poster.Stop();
+                    _poster = null;
+                    frame.RenderTransformOrigin = new Point(.5, .5);
+                }
                 _fluentTransform = null;
                 PageVeil.Visibility = Visibility.Collapsed;
                 frame.ClearValue(UIElement.RenderTransformProperty);

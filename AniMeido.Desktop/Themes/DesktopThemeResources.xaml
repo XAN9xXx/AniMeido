@@ -2,6 +2,7 @@
     x:Class="AniMeido.App.Themes.DesktopThemeResources"
     xmlns:controls="using:AniMeido.App.Controls"
     xmlns:baseControls="using:AniMeido.Plugin.Base.Views.Controls"
+    xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:services="using:AniMeido.App.Services">
@@ -260,7 +261,8 @@
                                    Fill="{ThemeResource DesktopSwitchOnBrush}" Opacity="0"/>
                         <Grid x:Name="SwitchKnob" Width="24" Height="24" HorizontalAlignment="Left">
                             <Grid.RenderTransform><TranslateTransform x:Name="KnobTranslateTransform"/></Grid.RenderTransform>
-                            <Ellipse Width="20" Height="20" Fill="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Ellipse x:Name="SwitchDot" Width="20" Height="20" Fill="White" HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
                         </Grid>
                         <Thumb x:Name="SwitchThumb" AutomationProperties.AccessibilityView="Raw">
                             <Thumb.Template>
@@ -289,6 +291,12 @@
         <Setter Property="BorderThickness" Value="{ThemeResource DesktopButtonBorderThickness}"/>
     </Style>
     <Style TargetType="ToggleButton" BasedOn="{StaticResource DesktopToggleButtonStyle}"/>
+    <Style TargetType="CheckBox">
+        <Setter Property="controls:DesktopButtonSurfaceMotion.Enable" Value="True"/>
+    </Style>
+    <Style TargetType="HyperlinkButton">
+        <Setter Property="controls:DesktopButtonSurfaceMotion.Enable" Value="True"/>
+    </Style>
     <Style TargetType="ListView" BasedOn="{StaticResource DefaultListViewStyle}">
         <Setter Property="services:DesktopElementAppearance.Role" Value="Control"/>
     </Style>
@@ -296,7 +304,8 @@
         <Setter Property="services:DesktopElementAppearance.Role" Value="Control"/>
     </Style>
     <ControlTemplate x:Key="DesktopExpanderHeaderTemplate" TargetType="ToggleButton">
-        <Border x:Name="ExpanderHeaderSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+        <Border x:Name="ExpanderHeaderSurface" controls:DesktopButtonSurfaceMotion.Enable="True"
+                Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
             <VisualStateManager.VisualStateGroups>
                 <VisualStateGroup x:Name="CommonStates">
                     <VisualState x:Name="Normal"/>
@@ -363,7 +372,7 @@
                 </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
             <ContentPresenter x:Name="HeaderContentPresenter" Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}" Foreground="{TemplateBinding Foreground}" Margin="0,0,0,6" Visibility="Collapsed"/>
-            <Border x:Name="ComboSurface" Grid.Row="1" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+            <Border x:Name="ComboSurface" controls:DesktopButtonSurfaceMotion.Enable="True" Grid.Row="1" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
                 <Grid ColumnDefinitions="*,32">
                     <ContentPresenter x:Name="ContentPresenter" Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}" FontFamily="{TemplateBinding FontFamily}" FontSize="{TemplateBinding FontSize}" VerticalContentAlignment="Center" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}">
                         <TextBlock x:Name="PlaceholderTextBlock" Text="{TemplateBinding PlaceholderText}" Foreground="{ThemeResource DesktopMutedBrush}"/>
@@ -420,11 +429,12 @@
         </Border>
     </ControlTemplate>
     <Style TargetType="DropDownButton" BasedOn="{StaticResource DefaultDropDownButtonStyle}">
+        <Setter Property="controls:DesktopButtonSurfaceMotion.Enable" Value="True"/>
         <Setter Property="services:DesktopElementAppearance.Role" Value="DropDownControl"/>
     </Style>
 
     <ControlTemplate x:Key="DesktopComboBoxItemTemplate" TargetType="ComboBoxItem">
-        <Border x:Name="DesktopComboItemSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+        <Border x:Name="DesktopComboItemSurface" controls:DesktopButtonSurfaceMotion.Enable="True" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
             <VisualStateManager.VisualStateGroups>
                 <VisualStateGroup x:Name="CommonStates">
                     <VisualState x:Name="Normal"/>
@@ -451,7 +461,7 @@
         </Border>
     </ControlTemplate>
     <ControlTemplate x:Key="DesktopListViewItemTemplate" TargetType="ListViewItem">
-        <Border x:Name="DesktopListSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+        <Border x:Name="DesktopListSurface" controls:DesktopButtonSurfaceMotion.Enable="True" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
             <VisualStateManager.VisualStateGroups>
                 <VisualStateGroup x:Name="CommonStates">
                     <VisualState x:Name="Normal"/>
@@ -478,7 +488,7 @@
         </Border>
     </ControlTemplate>
     <ControlTemplate x:Key="DesktopGridViewItemTemplate" TargetType="GridViewItem">
-        <Border x:Name="DesktopListSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+        <Border x:Name="DesktopListSurface" controls:DesktopButtonSurfaceMotion.Enable="True" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
             <VisualStateManager.VisualStateGroups>
                 <VisualStateGroup x:Name="CommonStates">
                     <VisualState x:Name="Normal"/>
@@ -504,6 +514,36 @@
             </Grid>
         </Border>
     </ControlTemplate>
+    <!-- 不透明卡片会盖住普通列表的底色和左侧指示条。选中轮廓和勾选标记绘制在内容之上。 -->
+    <ControlTemplate x:Key="DesktopSelectableCardItemTemplate" TargetType="primitives:SelectorItem">
+        <Border x:Name="DesktopListSurface" controls:DesktopButtonSurfaceMotion.Enable="True"
+                Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+            <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="CommonStates">
+                    <VisualState x:Name="Normal"/>
+                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Edge.Opacity" Value="0.48"/></VisualState.Setters></VisualState>
+                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Edge.Opacity" Value="0.8"/></VisualState.Setters></VisualState>
+                    <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="DesktopListSurface.Opacity" Value="0.4"/></VisualState.Setters></VisualState>
+                </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+            <Grid>
+                <ContentPresenter x:Name="DesktopListContent" Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}"
+                                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                <Border x:Name="Edge" Opacity="0" IsHitTestVisible="False" BorderThickness="1"
+                        BorderBrush="{ThemeResource DesktopAccentBrush}" CornerRadius="{TemplateBinding CornerRadius}"/>
+                <Border x:Name="DesktopListIndicator" IsHitTestVisible="False"
+                        Visibility="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}}"
+                        BorderThickness="2" BorderBrush="{ThemeResource DesktopAccentBrush}" CornerRadius="{TemplateBinding CornerRadius}">
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Width="20" Height="20" Margin="3"
+                            Background="{ThemeResource DesktopAccentBrush}" CornerRadius="{ThemeResource DesktopControlRadius}"
+                            BorderBrush="{ThemeResource DesktopPageBrush}" BorderThickness="1">
+                        <FontIcon Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource DesktopOnAccentBrush}"/>
+                    </Border>
+                </Border>
+            </Grid>
+        </Border>
+    </ControlTemplate>
     <Style x:Key="DesktopListViewItemStyle" TargetType="ListViewItem">
         <Setter Property="services:DesktopElementAppearance.Role" Value="Control"/>
         <Setter Property="Template" Value="{StaticResource DesktopListViewItemTemplate}"/>
@@ -523,7 +563,7 @@
         <Setter Property="CornerRadius" Value="2"/>
     </Style>
     <ControlTemplate x:Key="DesktopArchiveListItemTemplate" TargetType="ListViewItem">
-        <Border x:Name="DesktopListSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+        <Border x:Name="DesktopListSurface" controls:DesktopButtonSurfaceMotion.Enable="True" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
             <VisualStateManager.VisualStateGroups>
                 <VisualStateGroup x:Name="CommonStates">
                     <VisualState x:Name="Normal"/>
@@ -587,6 +627,9 @@
         <Setter Property="CornerRadius" Value="{ThemeResource DesktopControlRadius}"/>
         <Setter Property="BorderThickness" Value="{ThemeResource DesktopFieldBorderThickness}"/>
         <Setter Property="Template" Value="{ThemeResource DesktopTextBoxTemplate}"/>
+    </Style>
+    <Style TargetType="TimePicker">
+        <Setter Property="Background" Value="{ThemeResource DesktopFieldBrush}"/>
     </Style>
     <Style TargetType="FlyoutPresenter">
         <Setter Property="controls:DesktopFlyoutMotion.Enable" Value="True"/>
@@ -715,7 +758,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBoxItem">
-                    <Grid x:Name="PaperChoiceSurface" ColumnDefinitions="*,Auto" Margin="5,2,5,2"
+                    <Grid x:Name="PaperChoiceSurface" controls:DesktopButtonSurfaceMotion.Enable="True" ColumnDefinitions="*,Auto" Margin="5,2,5,2"
                           Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
                           Control.IsTemplateFocusTarget="True">
                         <VisualStateManager.VisualStateGroups>
@@ -818,6 +861,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Border x:Name="SegmentSurface"
+                            controls:DesktopButtonSurfaceMotion.Enable="True"
                             Control.IsTemplateFocusTarget="True"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"

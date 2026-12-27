@@ -47,7 +47,6 @@
         <!-- 列表行：封面、标题、开播与评分、标记时间；右侧状态按钮可直接改状态 -->
         <DataTemplate x:Key="MineRowTemplate" x:DataType="vm:MineEntry">
             <Grid Padding="8"
-                  Margin="0,0,0,6"
                   ColumnDefinitions="44,*,Auto"
                   ColumnSpacing="12"
                   Background="{ThemeResource DesktopCardBrush}"
@@ -303,6 +302,8 @@
                           SelectionChanged="OnMineSelectionChanged">
                     <ListView.ItemContainerStyle>
                         <Style TargetType="ListViewItem" BasedOn="{StaticResource DesktopListViewItemStyle}">
+                            <Setter Property="Template" Value="{StaticResource DesktopSelectableCardItemTemplate}"/>
+                            <Setter Property="Margin" Value="0,2,0,8"/>
                             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                             <Setter Property="Padding" Value="0"/>
                             <Setter Property="MinHeight" Value="0"/>

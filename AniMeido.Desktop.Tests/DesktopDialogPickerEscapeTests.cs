@@ -6,6 +6,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
@@ -77,6 +79,99 @@ public sealed class DesktopDialogPickerEscapeTests
             }
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });
+
+    [Theory]
+    [InlineData("Paper", "Light")]
+    [InlineData("Fluent11", "Light")]
+    [InlineData("Fluent10", "Light")]
+    [InlineData("Paper", "Dark")]
+    [InlineData("Fluent11", "Dark")]
+    [InlineData("Fluent10", "Dark")]
+    public Task ManualWatchShowsAllNumberFieldLabelsInTheCurrentTextColor(string style, string appearance)
+        => WithThemeAsync(style, true, async (root, fixture) =>
+        {
+            await new ArchiveService(fixture.Factory).UpsertArchiveAsync(1, "作品1", 6, "原笔记");
+            var page = fixture.Archives(new Source());
+            await AttachAsync(root, page);
+            try
+            {
+                await page.PendingActivation;
+                await page.PendingRead;
+                Invoke((Button)page.FindName("AddManualWatchButton"));
+                var dialog = await DialogAsync(root);
+                try
+                {
+                    var labels = Descendants(dialog).OfType<NumberBox>()
+                        .Select(number => Find<TextBlock>(number, t => Equals(t.Text, number.Header))).ToArray();
+                    Assert.Equal(["起始集", "结束集", "观看分钟数（可选）"], labels.Select(t => t.Text));
+                    var expected = ((SolidColorBrush)Application.Current.Resources["DesktopTextBrush"]).Color;
+                    Assert.All(labels, label =>
+                    {
+                        Assert.True(label.ActualWidth > 0 && label.ActualHeight > 0);
+                        Assert.Equal(expected, Assert.IsType<SolidColorBrush>(label.Foreground).Color);
+                    });
+                }
+                finally { dialog.Hide(); }
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        }, appearance);
+
+    [Theory]
+    [InlineData("Paper", "Light", "日期")]
+    [InlineData("Fluent10", "Light", "时间")]
+    [InlineData("Fluent11", "Light", "评分")]
+    [InlineData("Fluent11", "Dark", "日期")]
+    [InlineData("Paper", "Dark", "时间")]
+    [InlineData("Fluent10", "Dark", "评分")]
+    public Task NestedPickerSurfaceFollowsTheAppRatherThanTheSystem(string style, string appearance, string kind)
+        => WithThemeAsync(style, false, async (root, _) =>
+        {
+            Control field = kind switch
+            {
+                "日期" => new CalendarDatePicker { Date = DateTimeOffset.Now },
+                "时间" => new TimePicker { Time = TimeSpan.FromHours(14), ClockIdentifier = "24HourClock" },
+                _ => new NumberBox { Value = 8, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact },
+            };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root.XamlRoot, Title = kind, CloseButtonText = "取消",
+                Content = new StackPanel { Children = { new TextBox(), field } },
+            };
+            var showing = dialog.ShowAsync();
+            try
+            {
+                await DialogAsync(root);
+                if (field is CalendarDatePicker or TimePicker)
+                {
+                    var button = field is TimePicker ? Find<Button>(field, _ => true) : field;
+                    var expected = ((SolidColorBrush)Application.Current.Resources["DesktopFieldBrush"]).Color;
+                    Assert.Equal(expected, Assert.IsType<SolidColorBrush>(button.Background).Color);
+                }
+                Click(root, field is NumberBox ? Find<TextBox>(field, _ => true) : field);
+                FrameworkElement? child = null;
+                await WaitForAsync(() => (child = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
+                    .FirstOrDefault(p => p.IsOpen && p.Child != dialog)?.Child as FrameworkElement)
+                    is { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 });
+                // TimePicker 原生滚轮要在弹层布局后才开始绘制。
+                if (field is TimePicker) await Task.Delay(245);
+                // 子弹层不在对话框的可视树里。直接检查画面，不能只看父控件的主题属性。
+                using var frame = new RenderTargetBitmap();
+                await frame.RenderAsync(child!);
+                var pixels = (await frame.GetPixelsAsync()).ToArray();
+                var background = ((SolidColorBrush)Application.Current.Resources["DesktopOverlayBrush"]).Color;
+                int matching = 0;
+                for (var i = 0; i < pixels.Length; i += 4)
+                    if (pixels[i + 3] > 180 && Math.Abs(pixels[i + 1] - background.G) < 50) matching++;
+                var ratio = (double)matching / (frame.PixelWidth * frame.PixelHeight);
+                Assert.True(ratio > .5, $"{style} {appearance} {kind}：匹配弹层底色的像素占比 {ratio:P1}");
+            }
+            finally
+            {
+                new DesktopTestMouse(root).Key(VirtualKey.Escape);
+                dialog.Hide();
+                await showing;
+            }
+        }, appearance);
 
     [Theory]
     [InlineData(false, "排序")]
@@ -263,12 +358,12 @@ public sealed class DesktopDialogPickerEscapeTests
         ]);
     }
 
-    private static Task WithThemeAsync(string style, bool motion, Func<Grid, Fixture, Task> check)
+    private static Task WithThemeAsync(string style, bool motion, Func<Grid, Fixture, Task> check, string? appearance = null)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var store = new DesktopSettingsStore(fixture);
-            await store.SaveAsync(new DesktopSettings { VisualStyle = style, ShowPlanReminders = true });
+            await store.SaveAsync(new DesktopSettings { VisualStyle = style, ThemeSetting = appearance, ShowPlanReminders = true });
             await using var theme = new ThemeService(store, null, () => motion);
             await theme.InitializeThemeAsync(root);
             await check(root, fixture);

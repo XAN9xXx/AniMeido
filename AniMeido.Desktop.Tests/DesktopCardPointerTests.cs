@@ -219,6 +219,20 @@ public sealed class DesktopCardPointerTests
         });
 
     [Fact]
+    public Task AVisibleCardKeepsHoverAfterLocalSelection()
+        => WithCardAsync(DesktopVisualStyle.Fluent11, async (root, card, mouse) =>
+        {
+            var face = (Border)card.FindName("CardSurface");
+            card.CardClicked += (_, _) => card.IsSelected = true;
+            mouse.Click(card, 60, 60);
+            Assert.True(card.IsSelected);
+            await Task.Delay(180);
+            Assert.True(face.Background is SolidColorBrush { Color.A: > 0 });
+            mouse.MoveTo(root, 6, 4);
+            await WaitForAsync(() => face.Background is not SolidColorBrush { Color.A: > 0 });
+        });
+
+    [Fact]
     public Task KeyboardReducedMotionAndReusedPostersDoNotInheritThePreviousLight()
         => WithCardAsync(DesktopVisualStyle.Fluent11, async (root, card, mouse) =>
         {

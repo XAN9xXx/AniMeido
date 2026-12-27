@@ -49,6 +49,74 @@ public sealed class DesktopContentDialogMotionTests
             finally { dialog.Hide(); await result; }
         });
 
+    [Theory]
+    [InlineData("Paper", VirtualKey.Space)]
+    [InlineData("Fluent11", VirtualKey.Space)]
+    [InlineData("Fluent10", VirtualKey.Space)]
+    [InlineData("Fluent11", VirtualKey.Enter)]
+    public Task LaunchAndEarlyEscapeShareOneOriginButLaterDialogsDoNotBorrowIt(string style, VirtualKey key)
+        => WithThemeAsync(style, () => true, async (root, dialog, _) =>
+        {
+            var button = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(36), Content = "编辑", Width = 180, Height = 52,
+            };
+            root.Children.Add(button);
+            await WaitForAsync(() => button.IsLoaded && button.ActualWidth > 0);
+            var mouse = new DesktopTestMouse(root, 10);
+            Task<ContentDialogResult>? result = null;
+            button.Click += (_, _) => result = dialog.ShowAsync().AsTask();
+            try
+            {
+                mouse.Click(button, 18);
+                await WaitForAsync(() => dialog.IsLoaded);
+                dialog.UpdateLayout();
+                var (layer, body) = Parts(dialog);
+                var pose = Assert.IsType<CompositeTransform>(body.RenderTransform);
+                Assert.InRange(pose.TranslateX, -23, -1);
+                Assert.InRange(pose.TranslateY, -23, -1);
+                Assert.InRange(pose.ScaleX, .92, .9999);
+                var x = pose.TranslateX;
+                var opacity = layer.Opacity;
+                mouse.Key(VirtualKey.Escape);
+                Assert.InRange(Math.Abs(x - pose.TranslateX), 0, .1);
+                Assert.True(layer.Opacity <= opacity);
+                Assert.Equal(ContentDialogResult.None, await result!.WaitAsync(TimeSpan.FromSeconds(3)));
+                Assert.Null(body.RenderTransform);
+
+                button.HorizontalAlignment = HorizontalAlignment.Right;
+                button.VerticalAlignment = VerticalAlignment.Bottom;
+                root.UpdateLayout();
+                Assert.True(button.Focus(FocusState.Keyboard));
+                mouse.Key(key);
+                await WaitForAsync(() => dialog.IsLoaded);
+                dialog.UpdateLayout();
+                (layer, body) = Parts(dialog);
+                pose = Assert.IsType<CompositeTransform>(body.RenderTransform);
+                Assert.InRange(pose.TranslateX, 1, 23);
+                Assert.InRange(pose.TranslateY, 1, 23);
+                await WaitForAsync(() => layer.Opacity == 1 && body.RenderTransform == null);
+                mouse.Key(VirtualKey.Escape);
+                pose = Assert.IsType<CompositeTransform>(body.RenderTransform);
+                await WaitForAsync(() => layer.Opacity < .8);
+                Assert.True(pose.TranslateX > 0 && pose.TranslateY > 0);
+                Assert.Equal(ContentDialogResult.None, await result!.WaitAsync(TimeSpan.FromSeconds(3)));
+
+                result = dialog.ShowAsync().AsTask();
+                await WaitForAsync(() => dialog.IsLoaded);
+                dialog.UpdateLayout();
+                pose = Assert.IsType<CompositeTransform>(Parts(dialog).Body.RenderTransform);
+                Assert.Equal(style == "Paper", pose.TranslateX > 0);
+                Assert.Equal(style == "Fluent11", pose.TranslateY > 0);
+            }
+            finally
+            {
+                dialog.Hide();
+                if (result != null) await result;
+            }
+        });
+
     [Fact]
     public Task CancelAndDeferredButtonValidationLeaveTheEditorUsableUntilEscape()
         => WithThemeAsync("Fluent11", () => true, async (root, dialog, theme) =>

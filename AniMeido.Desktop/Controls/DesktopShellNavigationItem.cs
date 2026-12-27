@@ -1,4 +1,5 @@
 ﻿using AniMeido.App.Services;
+using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -32,6 +33,7 @@ public sealed class DesktopShellNavigationItem : ToggleButton
     internal string Caption => _caption.Text;
     internal bool CaptionVisible => _caption.Visibility == Visibility.Visible;
     internal Border? SelectionMarker => _indicator;
+    internal Border? SelectionPlate { get; private set; }
     internal double SelectionIndicatorWidth => _indicator?.Width ?? 0;
     internal bool CaptionFits => _caption.ActualHeight + Padding.Top + Padding.Bottom <= ActualHeight + 0.5;
 
@@ -53,6 +55,21 @@ public sealed class DesktopShellNavigationItem : ToggleButton
         _content.ColumnSpacing = expanded ? 12 : 0;
         _content.HorizontalAlignment = expanded ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
         ApplyParts();
+    }
+
+    internal void MoveBackgroundTo(Border? plate)
+    {
+        SelectionPlate = plate;
+        if (GetTemplateChild("NavigationSurface") is not Border surface) return;
+        DesktopSurfaceMotion.Stop(surface);
+        var fill = DesktopButtonSurfaceMotion.GetFill(surface);
+        if (plate == null) surface.Background = fill;
+        else
+        {
+            plate.Background = fill;
+            // 选中底色在文字后面移动，原来的整行仍然响应悬停和再次点击。
+            surface.Background = (Brush)Application.Current.Resources["DesktopSubtleButtonBackgroundBrush"];
+        }
     }
 
     protected override void OnApplyTemplate()

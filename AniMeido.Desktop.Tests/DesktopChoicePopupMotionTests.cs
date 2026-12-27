@@ -4,9 +4,11 @@ using AniMeido.App.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using System.Numerics;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
@@ -398,6 +400,74 @@ public sealed class DesktopChoicePopupMotionTests
                 Assert.Equal("橙子", box.Text);
             }
             finally { box.IsSuggestionListOpen = false; }
+        });
+
+    [Theory]
+    [InlineData("Paper", false)]
+    [InlineData("Paper", true)]
+    [InlineData("Fluent11", false)]
+    [InlineData("Fluent10", true)]
+    public Task ChoiceGrowsFromContactAfterPlacementAndKeyboardDoesNotReuseIt(string style, bool bottom)
+        => WithThemeAsync(style, async (root, stop) =>
+        {
+            var combo = new ComboBox
+            {
+                Width = 258, Margin = new Thickness(0, 24, 0, 24),
+                ItemsSource = new[] { "第一项", "第二项", "第三项" }, SelectedIndex = 1,
+                VerticalAlignment = bottom ? VerticalAlignment.Bottom : VerticalAlignment.Top,
+            };
+            root.Children.Add(combo);
+            await WaitForAsync(() => combo.ActualHeight > 0 && combo.IsLoaded);
+            var mouse = new DesktopTestMouse(root, 8);
+            try
+            {
+                foreach (var x in new[] { 28, 223, 129 })
+                {
+                    if (x == 129)
+                    {
+                        Assert.True(combo.Focus(FocusState.Keyboard));
+                        mouse.Key(VirtualKey.Space);
+                    }
+                    else mouse.Click(combo, x);
+                    var popup = await PopupAsync(root);
+                    var visual = ElementCompositionPreview.GetElementVisual(popup);
+                    var pivot = await DesktopFlyoutMotionTests.OpeningPivotAsync(popup);
+                    var origin = combo.TransformToVisual(root).TransformPoint(new(x, combo.ActualHeight / 2));
+                    var openingTop = popup.TransformToVisual(root).TransformPoint(default);
+                    Assert.Equal(Vector3.One, ElementCompositionPreview.GetElementVisual(combo).Scale);
+                    if (x == 223)
+                    {
+                        // 不只检查合成器属性：右侧点击，首帧左缘应仍未显露，内部已经能画出选项。
+                        var bitmap = new RenderTargetBitmap();
+                        await bitmap.RenderAsync(popup);
+                        var pixels = (await bitmap.GetPixelsAsync()).ToArray();
+                        var middle = bitmap.PixelWidth * (bitmap.PixelHeight / 2);
+                        Assert.Equal(0, pixels[(middle + 1) * 4 + 3]);
+                        Assert.NotEqual(0, pixels[(middle + bitmap.PixelWidth / 2) * 4 + 3]);
+                    }
+                    if (x == 129) stop();
+                    if (x == 28)
+                    {
+                        mouse.Key(VirtualKey.Escape);
+                        await WaitForAsync(() => !popup.IsLoaded);
+                    }
+                    else
+                    {
+                        await WaitForAsync(() => popup.Opacity == 1);
+                        var top = popup.TransformToVisual(root).TransformPoint(default);
+                        Assert.Equal(openingTop, top);
+                        Assert.InRange(Math.Abs(pivot.X - Math.Clamp(origin.X - top.X, 0, popup.ActualWidth)), 0, 2);
+                        Assert.InRange(Math.Abs(pivot.Y - Math.Clamp(origin.Y - top.Y, 0, popup.ActualHeight)), 0, 2);
+                        if (style == "Paper") Assert.InRange(Math.Abs(pivot.Y - (bottom ? popup.ActualHeight : 0)), 0, 1);
+                        mouse.Key(VirtualKey.Escape);
+                        await WaitForAsync(() => !popup.IsLoaded);
+                    }
+                    Assert.Equal(Vector3.One, visual.Scale);
+                    Assert.IsNotType<Microsoft.UI.Composition.InsetClip>(visual.Clip);
+                    Assert.Equal(1, combo.SelectedIndex);
+                }
+            }
+            finally { combo.IsDropDownOpen = false; }
         });
 
     private static async Task VerifyEntryAsync(FrameworkElement surface)

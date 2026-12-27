@@ -368,12 +368,14 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     private void OnPreferenceHabitsClick(object sender, RoutedEventArgs args)
         => _ = RunActionAsync(async token =>
         {
+            var anchor = DesktopDialogAnchor.Capture(sender);
             var habits = await ViewModel.GetHabitsAsync(token);
             if (token.IsCancellationRequested || XamlRoot is not { } root) return;
             var dialog = new PreferenceHabitsDialog(root, habits)
             {
                 Style = (Style)Application.Current.Resources[typeof(ContentDialog)],
             };
+            anchor?.Bind(dialog);
             if (await ShowDialogAsync(dialog, token) == ContentDialogResult.Primary)
                 await ViewModel.SetHabitsAsync(dialog.Value, token);
         });

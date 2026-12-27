@@ -1,4 +1,5 @@
 ﻿using AniMeido.Plugin.Base.Services;
+using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -6,6 +7,8 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System.Diagnostics;
+using System.Numerics;
+using Windows.Foundation;
 using VirtualKey = Windows.System.VirtualKey;
 
 namespace AniMeido.App.Controls;
@@ -22,6 +25,8 @@ public sealed class DesktopDialogSurface : Border
     private long _start;
     private double _from, _duration, _elapsed;
     private string? _style;
+    private Point? _origin;
+    private Vector2 _travel;
 
     public DesktopDialogSurface()
     {
@@ -57,9 +62,28 @@ public sealed class DesktopDialogSurface : Border
         if (parent is not ContentDialog dialog) return;
         _dialog = dialog;
         _layer = FindLayer(dialog) ?? this;
+        var click = DesktopInvocation.Take(this);
+        _origin = DesktopDialogAnchor.Take(dialog) ?? click;
+        DesktopInvocation.Attach(this);
         dialog.CloseButtonClick += OnDismiss;
         dialog.Closing += OnClosing;
-        if (MotionEnabled) Start();
+        if (MotionEnabled)
+        {
+            if (_origin != null) LayoutUpdated += OnPlaced;
+            Start();
+        }
+    }
+
+    private void OnPlaced(object? sender, object args)
+    {
+        if (_origin is not { } point || ActualWidth <= 0 || ActualHeight <= 0 || XamlRoot?.Content is not { } root) return;
+        LayoutUpdated -= OnPlaced;
+        // 模板以正文中心缩放。用最终排版的中心，而非窗口中心，兼顾编辑器和窄窗。
+        var center = TransformToVisual(root).TransformPoint(new Point(ActualWidth / 2, ActualHeight / 2));
+        var distance = new Vector2((float)(point.X - center.X), (float)(point.Y - center.Y));
+        var limit = _style switch { "Paper" => 21, "Fluent10" => 10, _ => 16 };
+        _travel = distance * Math.Min(.1f, limit / Math.Max(1, distance.Length()));
+        if (_timer != null) Apply(_layer!.Opacity);
     }
 
     private static UIElement? FindLayer(ContentDialog dialog)
@@ -128,6 +152,15 @@ public sealed class DesktopDialogSurface : Border
     {
         _layer!.Opacity = progress;
         var pose = (CompositeTransform)RenderTransform;
+        if (_origin != null)
+        {
+            // 取消时沿同一条短路径退回；不借用关闭按钮或最新指针的位置。
+            var remaining = 1 - progress;
+            pose.TranslateX = _travel.X * remaining;
+            pose.TranslateY = _travel.Y * remaining;
+            pose.ScaleX = pose.ScaleY = 1 - remaining * (_style switch { "Paper" => .042, "Fluent10" => .026, _ => .034 });
+            return;
+        }
         pose.TranslateX = _style == "Paper" ? 14 * (1 - progress) : 0;
         pose.TranslateY = _style == "Fluent11" ? 12 * (1 - progress) : 0;
         pose.ScaleX = pose.ScaleY = _style == "Fluent10" ? 1 - .035 * (1 - progress) : 1;
@@ -139,17 +172,21 @@ public sealed class DesktopDialogSurface : Border
     {
         if (_dialog != null)
         {
+            DesktopInvocation.Detach(this);
             _dialog.CloseButtonClick -= OnDismiss;
             _dialog.Closing -= OnClosing;
         }
         _dismiss = null;
         Finish();
+        _origin = null;
+        _travel = default;
         _dialog = null;
         _layer = null;
     }
 
     private void Finish()
     {
+        LayoutUpdated -= OnPlaced;
         if (_timer == null) return;
         _timer.Stop();
         _timer.Tick -= OnTick;

@@ -569,6 +569,7 @@
                                 </GridView.GroupStyle>
                                 <GridView.ItemContainerStyle>
                                     <Style TargetType="GridViewItem" BasedOn="{StaticResource DesktopGridViewItemStyle}">
+                                        <Setter Property="Template" Value="{StaticResource DesktopSelectableCardItemTemplate}"/>
                                         <Setter Property="Padding" Value="0"/>
                                         <Setter Property="Margin" Value="0,0,12,12"/>
                                     </Style>

@@ -1,6 +1,7 @@
 ﻿using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
+using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
@@ -72,11 +73,15 @@ public sealed partial class ArchivePage
         await ShowDialogAsync(dialog, lifetime.Token);
     }
 
-    private async Task<bool> ConfirmAsync(string title, string text, string primary, CancellationToken token)
-        => await ShowDialogAsync(new ContentDialog { Title = title,
+    private async Task<bool> ConfirmAsync(string title, string text, string primary, CancellationToken token,
+        DesktopDialogAnchor? anchor = null)
+    {
+        var dialog = new ContentDialog { Title = title,
             Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = primary, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close }, token)
-            == ContentDialogResult.Primary && !token.IsCancellationRequested;
+            PrimaryButtonText = primary, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+        anchor?.Bind(dialog);
+        return await ShowDialogAsync(dialog, token) == ContentDialogResult.Primary && !token.IsCancellationRequested;
+    }
 
     private static StackPanel Fields(params UIElement[] fields)
     {

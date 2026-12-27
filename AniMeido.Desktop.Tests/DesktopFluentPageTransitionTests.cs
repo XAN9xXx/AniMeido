@@ -414,6 +414,70 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
         }, appearance: appearance);
 
     [Theory]
+    [InlineData("Light")]
+    [InlineData("Dark")]
+    public Task PaperSelectionMovesBehindStationaryCaptionsAndTurnsFromItsVisiblePosition(string appearance)
+        => InShellAsync(DesktopVisualStyle.Paper, true, async scene =>
+        {
+            var pane = (Grid)scene.Shell.FindName("NavigationPane");
+            var items = (StackPanel)scene.Shell.FindName("NavigationItems");
+            var first = Assert.IsType<DesktopShellNavigationItem>(items.Children[0]);
+            var next = Assert.IsType<DesktopShellNavigationItem>(items.Children[1]);
+            var plate = Assert.IsType<Border>(scene.Shell.FindName("PaperSelectionPlate"));
+            var firstCaption = Find<TextBlock>(first, t => t.Text == first.Caption);
+            var nextCaption = Find<TextBlock>(next, t => t.Text == next.Caption);
+            double Center(FrameworkElement element)
+                => element.TransformToVisual(pane).TransformPoint(new Point(0, element.ActualHeight / 2)).Y;
+            var start = Center(first);
+            var end = Center(next);
+            var labels = (Center(firstCaption), Center(nextCaption));
+            Assert.False(plate.IsHitTestVisible);
+            Assert.Equal(Visibility.Collapsed, plate.Visibility);
+
+            scene.ClickSidebar(1);
+            scene.Shell.UpdateLayout();
+            Assert.True(next.IsChecked);
+            Assert.Equal(Visibility.Visible, plate.Visibility);
+            // 从 Collapsed 切出时尚未安排首帧，先核对指定的矩形，排版后再看实际绘制。
+            double RequestedCenter() => plate.TransformToVisual(pane).TransformPoint(new Point(0, plate.Height / 2)).Y;
+            Assert.Equal(next.ActualHeight, plate.Height);
+            Assert.InRange(Math.Abs(RequestedCenter() - start), 0, 1);
+            await UnoVisualEvidence.WaitForAsync(() => plate.ActualHeight > 0 && Center(plate) > start + 7 && Center(plate) < end - 6);
+            Assert.Equal(labels, (Center(firstCaption), Center(nextCaption)));
+            Assert.Equal(0, next.SelectionIndicatorWidth);
+            var fill = Assert.IsType<SolidColorBrush>(plate.Background).Color;
+            Assert.True(fill.A > 0);
+            var image = new RenderTargetBitmap();
+            await image.RenderAsync(pane);
+            var pixels = (await image.GetPixelsAsync()).ToArray();
+            var y = (int)Center(plate);
+            var x = (int)(pane.ActualWidth - 18);
+            var offset = (y * image.PixelWidth + x) * 4;
+            Assert.InRange(Math.Abs(pixels[offset] - fill.B), 0, 2);
+            var turning = Center(plate);
+            scene.ClickSidebar(0);
+            scene.Shell.UpdateLayout();
+            Assert.InRange(Math.Abs(RequestedCenter() - turning), 0, 1);
+            Assert.True(first.IsChecked);
+            Assert.Equal(labels, (Center(firstCaption), Center(nextCaption)));
+            await UnoVisualEvidence.WaitForAsync(() => plate.Visibility == Visibility.Collapsed);
+            var surface = Find<Border>(first, b => b.Name == "NavigationSurface");
+            Assert.Same(DesktopButtonSurfaceMotion.GetFill(surface), surface.Background);
+            Assert.Null(plate.RenderTransform);
+
+            scene.ClickSidebar(1);
+            Assert.Equal(Visibility.Visible, plate.Visibility);
+            scene.SystemMotion = false;
+            scene.Theme.RefreshSystemMotionPreference();
+            Assert.Equal(Visibility.Collapsed, plate.Visibility);
+            Assert.Null(plate.RenderTransform);
+            surface = Find<Border>(next, b => b.Name == "NavigationSurface");
+            Assert.Same(DesktopButtonSurfaceMotion.GetFill(surface), surface.Background);
+            scene.ClickSidebar(0);
+            Assert.Equal(Visibility.Collapsed, plate.Visibility);
+        }, appearance: appearance);
+
+    [Theory]
     [InlineData(DesktopVisualStyle.Fluent10, "Light")]
     [InlineData(DesktopVisualStyle.Fluent11, "Dark")]
     public Task FluentIndicatorGlidesFromItsVisiblePositionAndStopsWhenMotionIsDisabled(DesktopVisualStyle style, string appearance)
