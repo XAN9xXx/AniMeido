@@ -23,7 +23,8 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
     private ContentDialog? _dialog;
     private bool _batch;
     private bool _grid = true;
-    private Stopwatch? _listWait;
+    private bool GridSelected => _grid && !_batch;
+    private LayoutChange? _layoutChange;
 
     public ManagementViewModel ViewModel { get; }
     public DesktopPageLoadSurface LoadSurface { get; }
@@ -95,6 +96,7 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
     {
         if (_visit is not { } visit) return;
         _visit = null;
+        UpdateInitialPosters();
         _beforeRead = null;
         _showOnLoad = false;
         _holdOnChange = false;
@@ -104,11 +106,7 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         StopCardArrivals();
         ((INotifyPropertyChanged)ViewModel.Entries).PropertyChanged -= OnEntriesPropertyChanged;
         _resultsFrame.Stop();
-        if (_listWait != null)
-        {
-            StopWaitingForList();
-            MineGrid.Visibility = Visibility.Collapsed;
-        }
+        FinishLayoutChange();
         _dialog?.Hide();
         visit.Cancel();
         visit.Dispose();
@@ -149,8 +147,8 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         // ObservableCollection 先通知索引器，再发 CollectionChanged；此时旧行还没有被列表回收。
         if (!_holdOnChange || args.PropertyName != "Item[]") return;
         _holdOnChange = false;
-        if (_listWait == null && ViewModel.IsStatusOrSearchView)
-            _resultsFrame.Hold(_grid && !_batch ? MineGrid : MineList);
+        if (_layoutChange == null && ViewModel.IsStatusOrSearchView)
+            _resultsFrame.Hold(GridSelected ? MineGrid : MineList);
     }
 
     private void OnResultsLoaded()
@@ -159,7 +157,11 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         var requested = _showOnLoad;
         _showOnLoad = false;
         _holdOnChange = false;
-        if (ViewModel.Entries.Count == 0) _resultsFrame.Stop();
+        if (ViewModel.Entries.Count == 0)
+        {
+            _resultsFrame.Stop();
+            FinishLayoutChange();
+        }
         if (_beforeRead is not { } previous || ViewModel.IsError) return;
         _beforeRead = null;
         if (!requested || (previous.View == ViewModel.View && previous.Section == ViewModel.SelectedSection
@@ -179,11 +181,11 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
             DesktopListViewport.ScrollToStart(MineGrid);
             DesktopListViewport.ScrollToStart(MineList);
             // 整组替换时，旧行可能已回收，新行和交接层都还没有尺寸。入场前只补排当前视图。
-            ListViewBase visible = MineGrid.Visibility == Visibility.Visible ? MineGrid : MineList;
+            ListViewBase visible = GridSelected ? MineGrid : MineList;
             if (visible.Items.Count > 0 && visible.ContainerFromIndex(0) is not FrameworkElement { IsLoaded: true, ActualHeight: > 0 })
                 visible.UpdateLayout();
         }
-        _sectionMotion.Play(SectionBody, backward);
+        if (_layoutChange == null) _sectionMotion.Play(SectionBody, backward);
     }
 
     private Task Write(Func<Task> write)
@@ -210,6 +212,9 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args)
     {
+        if (args.PropertyName is nameof(ManagementViewModel.SummaryText) or nameof(ManagementViewModel.SelectedSection)
+            or nameof(ManagementViewModel.IsLoading))
+            UpdateInitialPosters();
         if (args.PropertyName == nameof(ManagementViewModel.PendingSection))
         {
             BatchButton.IsEnabled = _batch || !ViewModel.HasPendingCards;
@@ -253,19 +258,12 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
 
     private void OnLayoutClick(object sender, RoutedEventArgs args)
     {
-        var previous = MineGrid.Visibility == Visibility.Visible;
         _grid = ReferenceEquals(sender, GridLayoutButton);
         UpdateLayoutState();
-        if (previous != _grid && !_batch && _listWait == null) _sectionMotion.Play(SectionBody, backward: !_grid);
     }
 
     private void OnBatchClick(object sender, RoutedEventArgs args)
-    {
-        var previous = MineGrid.Visibility == Visibility.Visible;
-        SetBatchMode(BatchButton.IsChecked == true);
-        if (previous != (MineGrid.Visibility == Visibility.Visible) && _listWait == null)
-            _sectionMotion.Play(SectionBody, backward: previous);
-    }
+        => SetBatchMode(BatchButton.IsChecked == true);
 
     internal void SetBatchMode(bool enabled)
     {
@@ -275,43 +273,68 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         BatchButtonText.Text = enabled ? "完成选择" : "批量选择";
         UpdateLayoutState();
     }
+
     private void UpdateLayoutState()
     {
         var list = ViewModel.IsStatusOrSearchView;
-        var grid = list && _grid && !_batch;
-        ListViewBase incoming = grid ? MineGrid : MineList;
-        var batchBar = list && _batch;
-        if (!list || incoming.Visibility == Visibility.Collapsed || batchBar != BatchBar.IsOpen)
+        ListViewBase incoming = GridSelected ? MineGrid : MineList;
+        if (!list || incoming.Visibility == Visibility.Collapsed || _batch != BatchBar.IsOpen)
             _resultsFrame.Stop();
-        var switching = IsLoaded && list && incoming.Items.Count > 0 && incoming.Visibility == Visibility.Collapsed
-            && (grid ? MineList.Visibility : MineGrid.Visibility) == Visibility.Visible;
+        var canSwitch = IsLoaded && list && incoming.Items.Count > 0;
+        var switching = canSwitch && incoming.Visibility == Visibility.Collapsed
+            && (GridSelected ? MineList.Visibility : MineGrid.Visibility) == Visibility.Visible;
 
-        if (_listWait != null && (grid || !list)) StopWaitingForList();
-        if (switching && !grid && !ListReady())
-        {
-            // 首次排版后，行内 Image 还未 Loaded，磁盘封面也未解码。保留网格直到列表能接手。
-            _listWait = new();
-            MineList.Opacity = 0;
-            SectionBody.IsHitTestVisible = false;
-            SectionBody.GettingFocus += OnWaitingForListFocus;
-            CompositionTarget.Rendering += OnFirstListFrame;
-        }
-        MineGrid.Visibility = grid || _listWait != null ? Visibility.Visible : Visibility.Collapsed;
-        MineList.Visibility = list && !grid ? Visibility.Visible : Visibility.Collapsed;
+        if (switching) BeginLayoutChange();
+        if (_layoutChange != null && (!canSwitch || _layoutChange.Position == (GridSelected ? 0 : 1)))
+            FinishLayoutChange();
+        else
+            ShowLayouts();
         GridLayoutButton.IsChecked = _grid;
         ListLayoutButton.IsChecked = !_grid;
         GridLayoutButton.IsEnabled = !_batch;
-        // 冷开时网格还在画面上。等列表接手再展开工具条，不先把旧海报挤下去。
-        BatchBar.IsOpen = batchBar && _listWait == null;
-        if (!list) BatchBar.Finish();
         MineList.IsItemClickEnabled = !_batch;
         MineList.SelectionMode = _batch ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
+        UpdateInitialPosters();
         UpdateBatchCount();
         // 已经生成过的行仍须在折叠后重新排版，保留各自原有的滚动位置。
-        if (switching && _listWait == null) incoming.UpdateLayout();
+        if (switching && _layoutChange?.Wait == null) incoming.UpdateLayout();
     }
 
-    private static void OnWaitingForListFocus(UIElement sender, GettingFocusEventArgs args) => args.TryCancel();
+    private void ShowLayouts()
+    {
+        var list = ViewModel.IsStatusOrSearchView;
+        MineGrid.Visibility = list && (GridSelected || _layoutChange != null) ? Visibility.Visible : Visibility.Collapsed;
+        MineList.Visibility = list && (!GridSelected || _layoutChange != null) ? Visibility.Visible : Visibility.Collapsed;
+        BatchBar.IsOpen = list && _batch && _layoutChange?.Wait == null;
+        if (!list) BatchBar.Finish();
+    }
+
+    private sealed class LayoutChange(bool toGrid, bool wait, double duration)
+    {
+        // 0 是网格，1 是列表。中途反向只改变推进方向，不重设已画出的比例。
+        public double Position = toGrid ? 1 : 0;
+        public double Duration = duration;
+        public long Sample = Stopwatch.GetTimestamp();
+        public Stopwatch? Wait = wait ? new() : null;
+    }
+
+    private void BeginLayoutChange()
+    {
+        var resources = Application.Current.Resources;
+        var wait = !GridSelected && !ListReady();
+        var duration = resources["DesktopMotionEnabled"] is true
+            ? resources["DesktopSectionMotionStyle"] switch { "Fluent10" => 130, "Paper" => 160, _ => 145 }
+            : 0;
+        if (!wait && duration == 0) return;
+        _layoutChange = new(GridSelected, wait, duration);
+        ApplyLayoutBlend(_layoutChange.Position);
+        SectionBody.IsHitTestVisible = false;
+        SectionBody.GettingFocus += OnLayoutChangingFocus;
+        CompositionTarget.Rendering += OnLayoutFrame;
+        DesktopPresentationPreferences.AppearanceChanged += OnLayoutAppearanceChanged;
+    }
+
+    private static void OnLayoutChangingFocus(UIElement sender, GettingFocusEventArgs args) => args.TryCancel();
 
     private bool ListReady()
     {
@@ -331,26 +354,58 @@ public sealed partial class ManagementPage : Page, INavigationAware, IDesktopLoa
         return hasRow;
     }
 
-    private void OnFirstListFrame(object? sender, object args)
+    private void OnLayoutFrame(object? sender, object args)
     {
-        if (_listWait == null) return;
-        // 只从首个渲染帧计时，不让冷开模板吃掉解码预算；慢盘或坏图也不能阻塞列表。
-        _listWait.Start();
-        if (_listWait.ElapsedMilliseconds < 150 && !ListReady()) return;
-        StopWaitingForList();
-        MineGrid.Visibility = Visibility.Collapsed;
-        BatchBar.IsOpen = _batch;
-        _sectionMotion.Play(SectionBody, backward: true);
+        if (_layoutChange is not { } change) return;
+        var now = Stopwatch.GetTimestamp();
+        if (change.Wait is { } wait)
+        {
+            // 从首个渲染帧起算，不让首次排版耗尽封面解码的预算。
+            wait.Start();
+            if (wait.ElapsedMilliseconds < 150 && !ListReady()) return;
+            change.Wait = null;
+            change.Sample = now;
+            BatchBar.IsOpen = _batch;
+        }
+        if (change.Duration == 0)
+        {
+            FinishLayoutChange();
+            return;
+        }
+        var step = Math.Min(32, Stopwatch.GetElapsedTime(change.Sample, now).TotalMilliseconds) / change.Duration;
+        change.Sample = now;
+        change.Position += GridSelected ? -step : step;
+        if (GridSelected ? change.Position <= 0 : change.Position >= 1) FinishLayoutChange();
+        else ApplyLayoutBlend(change.Position);
     }
 
-    private void StopWaitingForList()
+    private void ApplyLayoutBlend(double position)
     {
-        _listWait = null;
-        CompositionTarget.Rendering -= OnFirstListFrame;
-        MineList.ClearValue(OpacityProperty);
-        SectionBody.IsHitTestVisible = true;
-        SectionBody.GettingFocus -= OnWaitingForListFocus;
+        var fraction = position * position * (3 - 2 * position);
+        MineGrid.Opacity = 1 - fraction;
+        MineList.Opacity = BatchBar.Opacity = fraction;
     }
+
+    private void OnLayoutAppearanceChanged(object? sender, EventArgs args)
+    {
+        if (_layoutChange is { Wait: not null } change) change.Duration = 0;
+        else FinishLayoutChange();
+    }
+
+    private void FinishLayoutChange()
+    {
+        if (_layoutChange == null) return;
+        _layoutChange = null;
+        CompositionTarget.Rendering -= OnLayoutFrame;
+        DesktopPresentationPreferences.AppearanceChanged -= OnLayoutAppearanceChanged;
+        ShowLayouts();
+        MineGrid.ClearValue(OpacityProperty);
+        MineList.ClearValue(OpacityProperty);
+        BatchBar.ClearValue(OpacityProperty);
+        SectionBody.IsHitTestVisible = true;
+        SectionBody.GettingFocus -= OnLayoutChangingFocus;
+    }
+
     private void OnMineSelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         foreach (var entry in args.AddedItems.OfType<MineEntry>().Where(item => item.IsPending).ToArray())

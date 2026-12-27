@@ -105,12 +105,13 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         return result;
     }
 
-    private async Task<MetadataWork?> DetailAsync(int id, CancellationToken ct, ServiceReadBudget? budget = null)
+    private async Task<MetadataWork?> DetailAsync(int id, CancellationToken ct, ServiceReadBudget? budget = null,
+        Predicate<MetadataDetail>? acceptCache = null)
     {
         ct.ThrowIfCancellationRequested();
         if (id <= 0) return null;
         var detail = await CachedAsync($"metadata:detail:{id}", TimeSpan.FromDays(7), false,
-            readBudget => FetchDetailAsync(id, ct, readBudget), ct, budget).ConfigureAwait(false);
+            readBudget => FetchDetailAsync(id, ct, readBudget), ct, budget, acceptCache: acceptCache).ConfigureAwait(false);
         if (detail.Data is { Id: > 0 } work && work.Id != id)
         {
             RememberMergedIdentity(id, work.Id);
@@ -247,7 +248,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         => work.Id > 0 && work.Status is not ("merged" or "deactivated" or "not_found");
 
     private async Task<List<T>> ReadWorkBatchesAsync<T>(IEnumerable<int> ids, Func<MetadataWork, T> map,
-        CancellationToken ct, ServiceReadBudget? budget, string? expectedVersion = null, bool probeVersion = true)
+        CancellationToken ct, ServiceReadBudget? budget, string? expectedVersion = null, bool trackedCards = false)
     {
         budget ??= new();
         var requested = ids.Where(id => id > 0).Distinct().ToList();
@@ -259,7 +260,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
             var query = string.Join(',', batch);
             var response = await CachedAsync(WorksKey(query), TimeSpan.FromHours(12), true,
                 readBudget => SendJsonAsync<MetadataPage<MetadataWork>>($"/v1/works?ids={query}", ct, readBudget),
-                ct, budget, probeVersion)
+                ct, budget, probeVersion: !trackedCards, acceptCache: trackedCards ? CanReadTrackedBatch : null)
                 .ConfigureAwait(false);
             if (expectedVersion is not null && response.DataVersion != expectedVersion)
                 throw MetadataServiceException.SearchFailure("search_context_changed", "搜索结果已更新，请重新搜索。");

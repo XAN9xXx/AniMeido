@@ -33,7 +33,37 @@ public sealed partial class ManagementPage
     private readonly HashSet<FrameworkElement> _nearbyPosters = [];
 
     private void OnPosterGridSizeChanged(object sender, SizeChangedEventArgs args)
-        => _posters.FitGrid(args.NewSize.Width, XamlRoot?.RasterizationScale ?? 1);
+    {
+        _posters.FitGrid(args.NewSize.Width, XamlRoot?.RasterizationScale ?? 1);
+        if (sender == MineGrid) UpdateInitialPosters();
+    }
+
+    private void UpdateInitialPosters()
+    {
+        // 关动效时旧页在第一次布局后就撤下。已知条数但尚未拿到内容时，只铺满当前视口，不创建可选的假条目。
+        if (_visit is null || LoadSurface.ReadyTarget != null || !ViewModel.IsLoading || !GridSelected
+            || ViewModel.View != MineView.Status || ViewModel.SelectedSection.Count == 0 || ViewModel.Entries.Count != 0
+            || MineGrid.ActualWidth <= 16 || MineGrid.ActualHeight <= 0 || Application.Current.Resources["DesktopMotionEnabled"] is true)
+        {
+            if (InitialPosters.Visibility == Visibility.Visible)
+            {
+                InitialPosters.Visibility = Visibility.Collapsed;
+                InitialPosters.ItemsSource = null;
+            }
+            return;
+        }
+
+        var gap = InitialLayout.MinColumnSpacing;
+        var (columns, width) = AnimeCard.PosterColumns(MineGrid.ActualWidth - gap, gap, XamlRoot?.RasterizationScale ?? 1);
+        InitialLayout.MaximumRowsOrColumns = columns;
+        InitialLayout.MinItemWidth = width;
+        InitialLayout.MinItemHeight = DesktopPosterCells.HeightFor(width);
+        var rows = (int)Math.Ceiling(MineGrid.ActualHeight / (InitialLayout.MinItemHeight + InitialLayout.MinRowSpacing));
+        var count = Math.Min(columns * rows, ViewModel.SelectedSection.Count);
+        if (InitialPosters.ItemsSource is not int[] items || items.Length != count)
+            InitialPosters.ItemsSource = Enumerable.Range(0, count).ToArray();
+        InitialPosters.Visibility = Visibility.Visible;
+    }
 
     private void OnPosterLoading(FrameworkElement sender, object args) => _posters.Track(sender);
 

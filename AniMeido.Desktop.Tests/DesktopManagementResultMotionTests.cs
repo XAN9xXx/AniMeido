@@ -493,6 +493,7 @@ public sealed class DesktopManagementResultMotionTests
             var list = Results(page, false);
             var samples = new List<Task<int>>();
             var heldAfterDecode = 0;
+            Task<int>? firstGrid = null;
             var mouse = new DesktopTestMouse(root);
             void Capture(object? sender, object args)
             {
@@ -502,7 +503,8 @@ public sealed class DesktopManagementResultMotionTests
                     if (images.Length >= 4 && images.All(image => image.Source is BitmapSource { PixelWidth: > 0 }))
                         heldAfterDecode++;
                 }
-                // 暖纸入场会左移整个 SectionBody，不能把采样边缘截掉的 9 像素误当成缺图。
+                if (list.Visibility == Visibility.Collapsed && grid.Opacity == 1)
+                    firstGrid ??= CachedImage.BluePixelsAsync(body);
                 if (grid.Visibility == Visibility.Collapsed && list.Opacity == 1 && samples.Count < 4)
                     samples.Add(CachedImage.BluePixelsAsync(list));
             }
@@ -524,9 +526,21 @@ public sealed class DesktopManagementResultMotionTests
                     ((ComboBox)page.FindName("SortComboBox")).SelectedIndex = 1;
                     await SettledAsync(page);
                 }
-                await WaitForAsync(() => Descendants(grid).OfType<AnimeCard>()
-                    .Count(card => card.DisplayedCover is BitmapImage { PixelWidth: > 0 }) >= 4);
-                Assert.True(await CachedImage.BluePixelsAsync(body) > 50_000);
+                // 预取会先解码视口外的海报。切布局前等首行确实就绪，不拿任意四个已解码对象作基准。
+                await WaitForAsync(() => Descendants(grid).OfType<AnimeCard>().Count(card =>
+                {
+                    if (card is not { IsLoaded: true, ActualHeight: > 0, Opacity: 1, DisplayedCover: BitmapImage { PixelWidth: > 0 } }) return false;
+                    var top = card.TransformToVisual(grid).TransformPoint(default).Y;
+                    return top >= 0 && top + card.ActualHeight <= grid.ActualHeight;
+                }) >= 4);
+                // 解码尺寸可能早于实际绘制。只在点击前确认网格基准，切换后仍从第一帧取样。
+                var original = await CachedImage.BluePixelsAsync(body);
+                for (var i = 0; original <= 50_000 && i < 8; ++i)
+                {
+                    await Task.Delay(16);
+                    original = await CachedImage.BluePixelsAsync(body);
+                }
+                Assert.True(original > 50_000, $"{style} 初始网格封面面积 {original}，视口 {grid.ActualWidth} × {grid.ActualHeight}");
                 var reads = source.DetailCalls;
                 CompositionTarget.Rendering += Capture;
                 var button = (FrameworkElement)page.FindName("ListLayoutButton");
@@ -553,9 +567,13 @@ public sealed class DesktopManagementResultMotionTests
                 }
                 await CheckFirstPaintAsync();
                 Assert.True(reverse.Focus(FocusState.Keyboard));
+                firstGrid = null;
                 mouse.Key(VirtualKey.Space);
                 root.UpdateLayout();
-                Assert.True(await CachedImage.BluePixelsAsync(body) > 50_000);
+                // 有动效时首帧还是列表，不能提前要求它已经铺满网格封面。
+                Assert.True(await CachedImage.BluePixelsAsync(body) > 6500);
+                await WaitForAsync(() => firstGrid != null);
+                Assert.True(await firstGrid! > 50_000);
                 await SettledAsync(page);
                 if (enabled)
                 {
@@ -957,6 +975,148 @@ public sealed class DesktopManagementResultMotionTests
         Assert.Equal(3, results.Count);
         Assert.Equal(new[] { 2, 3 }, counts);
     }
+
+    [Theory]
+    [InlineData("Fluent10", 30, 913, 1f)]
+    [InlineData("Fluent11", 2, 913, 1f)]
+    [InlineData("Paper", 30, 880, 1.25f)]
+    public Task MineReservesOnlyTheVisibleSlotsAsSoonAsTheFirstGroupSizeIsKnown(string style, int count, int width, float scale)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var settings = new DesktopSettingsStore(fixture);
+            await settings.SaveAsync(new DesktopSettings { VisualStyle = style });
+            await using var theme = new ThemeService(settings, null, () => false);
+            await theme.InitializeThemeAsync(root);
+            var tracking = new TrackingService(fixture.Factory);
+            for (var id = 1; id <= count; ++id) await tracking.SetStatusAsync(id, AnimeTrackingStatus.Watching);
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var page = fixture.Mine(new Source
+            {
+                Detail = async (id, ct) =>
+                {
+                    entered.TrySetResult();
+                    await resume.Task.WaitAsync(ct);
+                    return Item(id);
+                }
+            });
+            page.Width = width;
+            page.Height = 675;
+            try
+            {
+                SetScale(root.XamlRoot!, scale);
+                await AttachAsync(root, page);
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                root.UpdateLayout();
+                var grid = Results(page, true);
+                var slots = Assert.IsType<ItemsRepeater>(page.FindName("InitialPosters"));
+                Assert.Equal(Visibility.Visible, slots.Visibility);
+                Assert.False(slots.IsHitTestVisible);
+                Assert.Empty(page.ViewModel.Entries);
+                var items = Assert.IsType<int[]>(slots.ItemsSource);
+                Assert.InRange(items.Length, Math.Min(4, count), Math.Min(15, count));
+                var positions = items.Select(i =>
+                {
+                    var slot = Assert.IsAssignableFrom<FrameworkElement>(slots.TryGetElement(i));
+                    var p = slot.TransformToVisual(page).TransformPoint(default);
+                    return (p.X, p.Y, slot.ActualWidth, slot.ActualHeight);
+                }).ToArray();
+                resume.SetResult();
+                await page.PendingActivation;
+                root.UpdateLayout();
+                Assert.Equal(Visibility.Collapsed, slots.Visibility);
+                Assert.Null(slots.ItemsSource);
+                Assert.Equal(count, page.ViewModel.Entries.Count);
+                foreach (var index in items)
+                {
+                    var cell = (FrameworkElement)((GridViewItem)grid.ContainerFromIndex(index)).ContentTemplateRoot;
+                    var p = cell.TransformToVisual(page).TransformPoint(default);
+                    var before = positions[index];
+                    Assert.InRange(Math.Abs(before.X - p.X) + Math.Abs(before.Y - p.Y), 0, 2);
+                    Assert.InRange(Math.Abs(before.ActualWidth - cell.ActualWidth) + Math.Abs(before.ActualHeight - cell.ActualHeight), 0, 2);
+                }
+            }
+            finally
+            {
+                resume.TrySetResult();
+                SetScale(root.XamlRoot!, 0);
+                await DetachAsync(root, page);
+                await page.PendingActivation;
+            }
+        });
+
+    [Theory]
+    [InlineData("Paper")]
+    [InlineData("Fluent10")]
+    [InlineData("Fluent11")]
+    public Task FirstReadAndCountChangesKeepTheMineHeaderAndStatusTargetsInPlace(string style)
+        => WithPageAsync((root, page, _) =>
+        {
+            page.Width = 920;
+            var vm = page.ViewModel;
+            vm.IsLoading = true;
+            var spinner = Descendants((ContentControl)page.FindName("PageHeading")).OfType<ProgressRing>().Single();
+            var targets = vm.MainSections.Select(s => (FrameworkElement)Section(page, s.Status))
+                .Append((Button)page.FindName("HiddenToggle")).Append((Button)page.FindName("TagsNavButton"))
+                .Append(spinner).ToArray();
+            (double X, double Width)[] Read(int count)
+            {
+                foreach (var section in vm.MainSections) section.Count = count;
+                vm.TagCount = count;
+                vm.SummaryText = count == 0 ? "" : $"共 {count * vm.MainSections.Count} 部";
+                root.UpdateLayout();
+                return targets.Select(b => (b.TransformToVisual(page).TransformPoint(default).X, b.ActualWidth)).ToArray();
+            }
+            var initial = Read(0);
+            Assert.True(initial.All(b => b.Width > 0 && b.X + b.Width <= page.ActualWidth));
+            Assert.Equal(initial, Read(30));
+            Assert.Equal(initial, Read(999));
+            Assert.Equal(initial, Read(9));
+            return Task.CompletedTask;
+        }, style);
+
+    [Theory]
+    [InlineData("Paper", false)]
+    [InlineData("Fluent10", true)]
+    [InlineData("Fluent11", false)]
+    public Task MineLayoutReversesFromTheVisibleFrameAndSettlesOnAppearanceChange(string style, bool batch)
+        => WithCachedPageAsync(style, true, 8, async (root, page, source) =>
+        {
+            var list = Results(page, false);
+            var grid = Results(page, true);
+            var body = (Grid)page.FindName("SectionBody");
+            var mouse = new DesktopTestMouse(root);
+            var reads = source.DetailCalls;
+            void Switch(bool toGrid)
+            {
+                var name = batch ? "BatchButton" : toGrid ? "GridLayoutButton" : "ListLayoutButton";
+                mouse.Click((FrameworkElement)page.FindName(name));
+                Assert.Equal(Visibility.Visible, (toGrid ? grid : list).Visibility);
+            }
+
+            Switch(false);
+            await WaitForAsync(() => list.Opacity >= .2);
+            var current = (list.Opacity, grid.Opacity);
+            Assert.InRange(list.Opacity, .2, .99999);
+            Assert.False(body.IsHitTestVisible);
+            Switch(true);
+            Assert.Equal(current, (list.Opacity, grid.Opacity));
+            await SettledAsync(page);
+            Assert.Equal(Visibility.Collapsed, list.Visibility);
+            Assert.Equal(Visibility.Visible, grid.Visibility);
+
+            Switch(false);
+            await WaitForAsync(() => list.Opacity >= .2);
+            Assert.False(body.IsHitTestVisible);
+            DesktopPresentationPreferences.NotifyAppearanceChanged();
+            Assert.Equal(Visibility.Collapsed, grid.Visibility);
+            Assert.Equal(Visibility.Visible, list.Visibility);
+            Assert.True(body.IsHitTestVisible);
+            Assert.Equal(1, list.Opacity);
+            Assert.Equal(1, grid.Opacity);
+            Assert.Equal(reads, source.DetailCalls);
+        });
 
     [Fact]
     public Task EmptySectionsNeverWaitForANonexistentListRow()

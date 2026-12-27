@@ -392,6 +392,251 @@ public sealed partial class MetadataDataSourceTests
         Assert.False(vm.HasNoEntries);
     }
 
+    [Theory]
+    [InlineData(2, "/v1/works/2")]
+    [InlineData(3, "/v1/works?ids=2,3")]
+    public async Task Mine_OnlyAfterFailureRecoversMissingCardsFromTheOriginalRetainedBatch(int size, string request)
+    {
+        await TrackMineAsync(Enumerable.Range(1, size));
+        var cache = new CacheService(DbFactory);
+        await cache.SetCacheAsync(MetadataDataSource.VersionCacheKey, Version2, TimeSpan.FromDays(1));
+        await cache.SetCacheAsync("metadata:detail:1", JsonSerializer.Serialize(new
+        {
+            data = new { id = 1, names = new[] { new { kind = "main", lang = "ja", text = "新标题" } } },
+        }), TimeSpan.FromHours(2));
+        var original = $"metadata:works:1,2,3:data:{Version2}";
+        await cache.SetCacheAsync(original, JsonSerializer.Serialize(new { items = new[] { Work(1), Work(2), Work(3) } }),
+            TimeSpan.FromDays(-1));
+
+        using var handler = new StubHandler(_ => throw new HttpRequestException("offline"));
+        using var client = Client(handler);
+        var vm = Mine(Source(client, cache));
+        await vm.LoadAsync();
+        Assert.Equal(("GET", request), Assert.Single(handler.Requests));
+        Assert.Equal(Enumerable.Range(1, size), vm.Entries.Select(e => e.Anime.ID).Order());
+        Assert.Equal("新标题", vm.Entries.Single(e => e.Anime.ID == 1).Anime.Title);
+        Assert.False(vm.IsError, vm.ErrorMessage);
+        Assert.False(vm.HasPendingCards);
+        Assert.Null(await cache.GetCacheAsync(original));
+        Assert.Null(await cache.GetCacheAllowExpiredAsync("metadata:detail:2"));
+        Assert.Null(await cache.GetCacheAllowExpiredAsync("metadata:works:2,3:last"));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public async Task Mine_BrokenDetailRowsLeaveTheirSlotsForValidCardsFromTheSameVersion(int hours)
+    {
+        await TrackMineAsync([1, 2, 3]);
+        var cache = new CacheService(DbFactory);
+        await cache.SetCacheAsync(MetadataDataSource.VersionCacheKey, Version2, TimeSpan.FromDays(1));
+        var ttl = TimeSpan.FromHours(hours);
+        const string brokenName = """{"data":{"id":1,"names":[null]}}""";
+        const string brokenRating = """{"data":{"id":2,"ratings":[null]}}""";
+        await cache.SetCacheAsync("metadata:detail:1", brokenName, ttl);
+        await cache.SetCacheAsync("metadata:detail:2", brokenRating, ttl);
+        await cache.SetCacheAsync("metadata:detail:3", JsonSerializer.Serialize(new { data = Work(3) }), ttl);
+        await cache.SetCacheAsync($"metadata:works:1,2,4:data:{Version2}",
+            JsonSerializer.Serialize(new { items = new[] { Work(1), Work(2), Work(4) } }), ttl);
+        using var handler = new StubHandler(_ => throw new HttpRequestException("offline"));
+        using var client = Client(handler);
+        var vm = Mine(Source(client, cache));
+        await vm.LoadAsync();
+        Assert.False(vm.IsError, vm.ErrorMessage);
+        Assert.Equal(["作品1", "作品2", "作品3"], vm.Entries.Select(e => e.Anime.Title).Order());
+        if (hours > 0) Assert.Empty(handler.Requests);
+        else Assert.Equal(("GET", "/v1/works?ids=1,2,3"), Assert.Single(handler.Requests));
+        Assert.Equal(brokenName, await cache.GetCacheAllowExpiredAsync("metadata:detail:1"));
+        Assert.Equal(brokenRating, await cache.GetCacheAllowExpiredAsync("metadata:detail:2"));
+    }
+
+    [Fact]
+    public async Task Mine_OneRetainedDetailUsesOnlyTheCardFieldsWhenOffline()
+    {
+        await TrackMineAsync([1]);
+        var cache = new CacheService(DbFactory);
+        const string detail = """
+            {"data":{"id":1,"names":[{"kind":"main","lang":"zh-Hans","text":"旧标题"}],
+                "staff":[null],"characters":[null]}}
+            """;
+        await cache.SetCacheAsync("metadata:detail:1", detail, TimeSpan.FromDays(-1));
+        using var handler = new StubHandler(_ => throw new HttpRequestException("offline"));
+        using var client = Client(handler);
+        var vm = Mine(Source(client, cache));
+        await vm.LoadAsync();
+        Assert.Equal(("GET", "/v1/works/1"), Assert.Single(handler.Requests));
+        var anime = Assert.Single(vm.Entries).Anime;
+        Assert.Equal("旧标题", anime.Title);
+        Assert.EndsWith("/v1/images/work/1/cover?size=large", anime.CoverURL);
+        Assert.False(vm.IsError, vm.ErrorMessage);
+        Assert.Equal(detail, await cache.GetCacheAllowExpiredAsync("metadata:detail:1"));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public async Task Mine_OneDamagedDetailDoesNotPreventTheNormalRequestOrOfflineFallback(int hours)
+    {
+        await TrackMineAsync([1, 2]);
+        var cache = new CacheService(DbFactory);
+        await cache.SetCacheAsync(MetadataDataSource.VersionCacheKey, Version2, TimeSpan.FromDays(1));
+        const string broken = """{"data":{"id":1,"names":[null]}}""";
+        await cache.SetCacheAsync("metadata:detail:1", broken, TimeSpan.FromHours(hours));
+        await cache.SetCacheAsync("metadata:detail:2", JsonSerializer.Serialize(new { data = Work(2) }), TimeSpan.FromHours(1));
+        await cache.SetCacheAsync($"metadata:works:1,3:data:{Version2}",
+            JsonSerializer.Serialize(new { items = new[] { Work(1), Work(3) } }), TimeSpan.FromDays(-2));
+
+        using var handler = new StubHandler(_ => throw new HttpRequestException("offline"));
+        using var client = Client(handler);
+        var vm = Mine(Source(client, cache));
+        await vm.LoadAsync();
+        Assert.Equal(("GET", "/v1/works/1"), Assert.Single(handler.Requests));
+        Assert.Equal(["作品1", "作品2"], vm.Entries.Select(e => e.Anime.Title).Order());
+        Assert.False(vm.IsError, vm.ErrorMessage);
+        Assert.Equal(broken, await cache.GetCacheAllowExpiredAsync("metadata:detail:1"));
+    }
+
+    [Theory]
+    [InlineData("1,2,3,4")]
+    [InlineData("1,2,3,4,5")]
+    public async Task Mine_InvalidRowsDoNotHideOtherCardsOrBlockOlderRetainedBatches(string query)
+    {
+        await TrackMineAsync([1, 2, 3, 4]);
+        var cache = new CacheService(DbFactory);
+        await cache.SetCacheAsync(MetadataDataSource.VersionCacheKey, Version2, TimeSpan.FromDays(1));
+        var key = $"metadata:works:{query}:data:{Version2}";
+        var mixed = JsonSerializer.Serialize(new
+        {
+            items = new object?[]
+            {
+                null, Work(1), new { id = 2, names = new object?[] { null } },
+                new { id = 3, summaries = (object?)null }, new { id = 4, ratings = new object?[] { null } },
+            },
+        });
+        await cache.SetCacheAsync(key, mixed, TimeSpan.FromHours(-1));
+        await cache.SetCacheAsync($"metadata:works:2,3,4:data:{Version2}",
+            JsonSerializer.Serialize(new { items = new[] { Work(2), Work(3), Work(4) } }), TimeSpan.FromDays(-2));
+
+        using var handler = new StubHandler(_ => throw new HttpRequestException("offline"));
+        using var client = Client(handler);
+        var vm = Mine(Source(client, cache));
+        await vm.LoadAsync();
+        Assert.Equal(("GET", "/v1/works?ids=1,2,3,4"), Assert.Single(handler.Requests));
+        Assert.Equal(["作品1", "作品2", "作品3", "作品4"], vm.Entries.Select(e => e.Anime.Title).Order());
+        Assert.False(vm.IsError, vm.ErrorMessage);
+        Assert.Equal(mixed, await cache.GetCacheAllowExpiredAsync(key));
+    }
+
+    [Fact]
+    public async Task Mine_RetainedBatchesRequireTheSameVersionAndBothRequestedAndPublicIds()
+    {
+        await TrackMineAsync([1, 2, 3, 4, 5]);
+        var cache = new CacheService(DbFactory);
+        await cache.SetCacheAsync(MetadataDataSource.VersionCacheKey, Version2, TimeSpan.FromDays(1));
+        await cache.SetCacheAsync($"metadata:works:1,7:data:{Version2}",
+            JsonSerializer.Serialize(new { items = new[] { Work(1), Work(2), Work(7) } }), TimeSpan.FromDays(-29));
+        await cache.SetCacheAsync($"metadata:works:3,7:data:{Version1}",
+            JsonSerializer.Serialize(new { items = new[] { Work(3) } }), TimeSpan.FromDays(-1));
+        await cache.SetCacheAsync($"metadata:works:4,7:data:{Version2}",
+            JsonSerializer.Serialize(new { items = new[] { Work(4) } }), TimeSpan.FromDays(-31));
+        await cache.SetCacheAsync($"metadata:works:5,7:data:{Version2}",
+            JsonSerializer.Serialize(new { items = new[] { new { id = 5, status = "deactivated" } } }), TimeSpan.FromHours(-1));
+        var broken = $"metadata:works:2,8:data:{Version2}";
+        await cache.SetCacheAsync(broken, "bad-json", TimeSpan.FromHours(-2));
+
+        using var handler = new StubHandler(_ => throw new HttpRequestException("offline"));
+        using var client = Client(handler);
+        var vm = Mine(Source(client, cache));
+        await vm.LoadAsync();
+        Assert.Equal(("GET", "/v1/works?ids=1,2,3,4,5"), Assert.Single(handler.Requests));
+        Assert.Equal(1, Assert.Single(vm.Entries).Anime.ID);
+        Assert.True(vm.IsError);
+        Assert.Equal("bad-json", await cache.GetCacheAllowExpiredAsync(broken));
+    }
+
+    [Theory]
+    [InlineData("deactivated")]
+    [InlineData("not_found")]
+    public async Task Mine_AConfirmedMissingDetailDoesNotReviveAnExpiredBatch(string code)
+    {
+        await TrackMineAsync([2]);
+        var cache = new CacheService(DbFactory);
+        await cache.SetCacheAsync(MetadataDataSource.VersionCacheKey, Version2, TimeSpan.FromDays(1));
+        await cache.SetCacheAsync($"metadata:works:1,2:data:{Version2}",
+            JsonSerializer.Serialize(new { items = new[] { Work(2) } }), TimeSpan.FromDays(-1));
+        using var handler = new StubHandler(_ => Reply(new { code }, Version2, status: HttpStatusCode.NotFound));
+        using var client = Client(handler);
+        var vm = Mine(Source(client, cache));
+        await vm.LoadAsync();
+        Assert.Equal(("GET", "/v1/works/2"), Assert.Single(handler.Requests));
+        Assert.Empty(vm.Entries);
+    }
+
+    [Fact]
+    public async Task Mine_LaterBatchFailureDoesNotRestoreAWorkAlreadyReportedMissing()
+    {
+        var ids = Enumerable.Range(1, 102).ToArray();
+        await TrackMineAsync(ids);
+        var cache = new CacheService(DbFactory);
+        await cache.SetCacheAsync(MetadataDataSource.VersionCacheKey, Version2, TimeSpan.FromDays(1));
+        foreach (var old in ids.Chunk(51))
+            await cache.SetCacheAsync($"metadata:works:{string.Join(',', old)}:data:{Version2}",
+                JsonSerializer.Serialize(new { items = old.Select(id => Work(id)) }), TimeSpan.FromDays(-1));
+
+        var missing = 0;
+        using var handler = new StubHandler(request =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.AbsolutePath != "/v1/works")
+                return Reply(new { code = "not_found" }, Version2, HttpStatusCode.NotFound);
+            if (missing != 0) throw new HttpRequestException("offline");
+            var first = Query(request, "ids").Split(',').Select(int.Parse).ToArray();
+            missing = first[0];
+            return Reply(new { items = first.Skip(1).Select(id => Work(id)) }, Version2);
+        });
+        using var client = Client(handler);
+        var vm = Mine(Source(client, cache));
+        await vm.LoadAsync();
+        Assert.Contains($"/v1/works/{missing}", handler.GetPaths);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal(ids.Except([missing]), vm.Entries.Select(e => e.Anime.ID).Order());
+        Assert.False(vm.IsError, vm.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task Mine_UnavailableCardsDoNotSuggestTheTrackingGroupIsEmpty(int count)
+    {
+        await TrackMineAsync(Enumerable.Range(1, count));
+        var offline = true;
+        using var handler = new StubHandler(request => offline ? throw new HttpRequestException("offline") : Cards(request));
+        using var client = Client(handler);
+        var vm = Mine(Source(client));
+        await vm.LoadAsync();
+
+        Assert.True(vm.HasNoEntries);
+        Assert.False(vm.HasPendingCards);
+        Assert.Equal(count, vm.SelectedSection.Count);
+        Assert.Contains($"{count} 部", vm.EmptyText);
+        Assert.Contains("标记已保留", vm.EmptyText);
+        Assert.NotEqual(vm.SelectedSection.EmptyMessage, vm.EmptyText);
+
+        var marked = vm.SelectedSection;
+        await vm.SelectSectionAsync(vm.StatusSections.Single(s => s.Status == AnimeTrackingStatus.Completed));
+        Assert.True(vm.HasNoEntries);
+        Assert.Equal(vm.SelectedSection.EmptyMessage, vm.EmptyText);
+
+        offline = false;
+        await vm.SelectSectionAsync(marked);
+        Assert.Equal(count, vm.Entries.Count);
+        Assert.False(vm.IsError);
+        Assert.False(vm.HasNoEntries);
+        await vm.SearchAsync("没有这个标题");
+        Assert.True(vm.HasNoEntries);
+        Assert.Equal("没有匹配的作品", vm.EmptyText);
+    }
+
     private static HttpResponseMessage Cards(HttpRequestMessage request)
     {
         object Card(int id) => id == 1

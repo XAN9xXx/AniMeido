@@ -120,7 +120,7 @@ public sealed partial class MetadataDataSource
     private static bool IsServiceFailure(Exception ex) => ex is MetadataServiceException
         or HttpRequestException or OperationCanceledException or IOException or JsonException;
 
-    private async Task<T?> ReadCacheAsync<T>(string? key, bool expired = false) where T : class
+    private async Task<T?> ReadCacheAsync<T>(string? key, bool expired = false, bool removeInvalid = true) where T : class
     {
         if (key is null) return null;
         var json = expired ? await _cacheService.GetCacheAllowExpiredAsync(key).ConfigureAwait(false)
@@ -129,6 +129,7 @@ public sealed partial class MetadataDataSource
         try { return JsonSerializer.Deserialize<T>(json, JsonOptions); }
         catch (JsonException ex)
         {
+            if (!removeInvalid) return null;
             _logger.LogWarning(ex, "Removing invalid metadata cache {Key}", key);
             await _cacheService.RemoveCacheIfMatchesAsync(key, json).ConfigureAwait(false);
             return null;
@@ -137,7 +138,7 @@ public sealed partial class MetadataDataSource
 
     private async Task<T> CachedAsync<T>(string key, TimeSpan expiration, bool versioned,
         Func<ServiceReadBudget, Task<T>> fetch, CancellationToken ct, ServiceReadBudget? budget = null,
-        bool probeVersion = true) where T : MetadataResponse
+        bool probeVersion = true, Predicate<T>? acceptCache = null) where T : MetadataResponse
     {
         ct.ThrowIfCancellationRequested();
         budget ??= new();
@@ -149,7 +150,7 @@ public sealed partial class MetadataDataSource
         // 首次补缺可能没有任何已知版本。此时不猜缓存键，等同批请求结束后按实际版本复查。
         string? CacheKey() => !versioned ? key : _dataVersion is { } version ? VersionedKey(key, version) : null;
         var cached = await ReadCacheAsync<T>(CacheKey()).ConfigureAwait(false);
-        if (cached is not null) return cached;
+        if (cached is not null && acceptCache?.Invoke(cached) != false) return cached;
 
         CacheMissGate gate;
         lock (_cacheMissGateLock)
@@ -165,7 +166,7 @@ public sealed partial class MetadataDataSource
             entered = true;
             var lookupKey = CacheKey();
             cached = await ReadCacheAsync<T>(lookupKey).ConfigureAwait(false);
-            if (cached is not null) return cached;
+            if (cached is not null && acceptCache?.Invoke(cached) != false) return cached;
             var generation = _cacheService.CaptureGeneration();
             T data;
             try { data = await fetch(budget).ConfigureAwait(false); }
@@ -178,7 +179,8 @@ public sealed partial class MetadataDataSource
                     if (lastKey is not null)
                         cached = await ReadCacheAsync<T>(lastKey, expired: true).ConfigureAwait(false);
                 }
-                if (cached is null) throw;
+                // 同键的旧响应也可能包含坏行。保留原请求异常，由调用方决定能否逐项补缺。
+                if (cached is null || acceptCache?.Invoke(cached) == false) throw;
                 if (ex is not MetadataServiceException { IsRateLimited: true })
                     _logger.LogWarning(ex, "Using stale metadata cache {Key}", key);
                 return cached;

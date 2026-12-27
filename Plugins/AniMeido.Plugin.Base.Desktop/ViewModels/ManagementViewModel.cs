@@ -456,7 +456,7 @@ namespace AniMeido.Plugin.Base.ViewModels
                 if (missing.Length < rows.Count) PresentPartial();
                 var load = remote != null && missing.Length > 1
                     ? LoadBatchesAsync(remote, missing, version, token, PresentPartial)
-                    : EnsureDetailsAsync(missing, token);
+                    : EnsureDetailsAsync(missing, token, remote);
                 if (missing.Length == rows.Count && !load.IsCompleted && SortKey == MineSortKey.RecentlyMarked)
                 {
                     await Task.WhenAny(load, Task.Delay(100, token));
@@ -474,7 +474,9 @@ namespace AniMeido.Plugin.Base.ViewModels
                 SyncEntries(sorted);
             PendingSection = null;
             HeaderText = section.Label;
-            EmptyText = section.EmptyMessage;
+            EmptyText = rows.Count > 0 && Entries.Count == 0
+                ? $"{rows.Count} 部作品的标记已保留，暂时无法显示作品资料。"
+                : section.EmptyMessage;
             HasNoEntries = Entries.Count == 0;
 
             void PresentPartial()
@@ -626,9 +628,9 @@ namespace AniMeido.Plugin.Base.ViewModels
         private async Task LoadBatchesAsync(MetadataDataSource remote, int[] ids, int version, CancellationToken token,
             Action presentPartial)
         {
+            var read = 0;
             try
             {
-                var read = 0;
                 foreach (var batch in ids.Chunk(100))
                 {
                     var cards = await remote.GetTrackedCardsAsync(batch, token);
@@ -642,8 +644,8 @@ namespace AniMeido.Plugin.Base.ViewModels
             }
             catch (MetadataServiceException ex) when (!token.IsCancellationRequested)
             {
-                // 服务不可达时复用本地旧详情，不把一次失败放大为几百个重试。
-                var missing = ids.Where(id => !_animeCache.ContainsKey(id)).ToArray();
+                // 只给失败和未发出的批次找旧卡片，不恢复前面已确认缺失或停用的作品。
+                var missing = ids[read..];
                 var stale = await Task.Run(() => remote.ReadCachedCardsAsync(missing, token, allowExpired: true), token);
                 if (!IsCurrent(version, token)) return;
                 foreach (var card in stale) _animeCache[card.ID] = card;
@@ -652,7 +654,8 @@ namespace AniMeido.Plugin.Base.ViewModels
         }
 
         /// <summary>补齐缺少的作品详情，已缓存的不再请求；单部失败时跳过该部。</summary>
-        private async Task EnsureDetailsAsync(IEnumerable<int> ids, CancellationToken cancellationToken)
+        private async Task EnsureDetailsAsync(IEnumerable<int> ids, CancellationToken cancellationToken,
+            MetadataDataSource? retainedCards = null)
         {
             var missing = ids.Where(id => !_animeCache.ContainsKey(id)).Distinct().ToList();
             if (missing.Count == 0)
@@ -669,7 +672,9 @@ namespace AniMeido.Plugin.Base.ViewModels
                 {
                     try
                     {
-                        var anime = await _animeDataSource.GetAnimeDetailAsync(id, token);
+                        var anime = _animeDataSource is PersonalAnimeDataSource personal
+                            ? await personal.GetAnimeDetailAsync(id, token, trackedCard: true)
+                            : await _animeDataSource.GetAnimeDetailAsync(id, token);
                         if (anime is not null && !token.IsCancellationRequested)
                             _animeCache[id] = anime;
                     }
@@ -682,8 +687,19 @@ namespace AniMeido.Plugin.Base.ViewModels
                         or InvalidOperationException
                         or JsonException)
                     {
-                        if (!token.IsCancellationRequested)
-                            _logger.LogWarning(ex, "Skipping unavailable tracked anime {AnimeId}", id);
+                        if (token.IsCancellationRequested) return;
+                        // 分组只缺一部时沿用单部详情请求。仅请求失败才找旧批次，正常的空结果不回填。
+                        if (retainedCards != null && ex is MetadataServiceException)
+                        {
+                            var old = await retainedCards.ReadCachedCardsAsync([id], token, allowExpired: true);
+                            if (token.IsCancellationRequested) return;
+                            if (old.Count != 0)
+                            {
+                                _animeCache[id] = old[0];
+                                return;
+                            }
+                        }
+                        _logger.LogWarning(ex, "Skipping unavailable tracked anime {AnimeId}", id);
                     }
                 });
         }

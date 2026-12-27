@@ -17,6 +17,7 @@ public sealed partial class ManagementPage
 
     private void OnCardsChanged(object? sender, NotifyCollectionChangedEventArgs args)
     {
+        if (InitialPosters.Visibility == Visibility.Visible) UpdateInitialPosters();
         if (args.Action != NotifyCollectionChangedAction.Replace ||
             args.OldItems?[0] is not MineEntry { IsPending: true } old ||
             args.NewItems?[0] is not MineEntry { CanOpen: true } next || old.Anime.ID != next.Anime.ID ||
@@ -34,7 +35,7 @@ public sealed partial class ManagementPage
     private void OnCardsArranged(object? sender, object args)
     {
         SectionBody.LayoutUpdated -= OnCardsArranged;
-        ListViewBase view = MineGrid.Visibility == Visibility.Visible ? MineGrid : MineList;
+        ListViewBase view = GridSelected ? MineGrid : MineList;
         if (view.ItemsPanelRoot is { } panel && Application.Current.Resources["DesktopMotionEnabled"] is true)
         {
             void FadeIn(FrameworkElement target, MineEntry entry, Border? backdrop = null)

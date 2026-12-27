@@ -167,8 +167,7 @@ namespace AniMeido.Plugin.Base.Services
                 WHERE CacheKey IN (SELECT value FROM json_each(@keys)) AND ExpiresAt > @cutoff
                 """;
             command.Parameters.AddWithValue("@keys", System.Text.Json.JsonSerializer.Serialize(keys));
-            var cutoff = allowExpired ? DateTime.UtcNow - ExpiredRetention : DateTime.UtcNow;
-            command.Parameters.AddWithValue("@cutoff", cutoff.ToString("O"));
+            command.Parameters.AddWithValue("@cutoff", ReadCutoff(allowExpired));
             using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
@@ -179,19 +178,22 @@ namespace AniMeido.Plugin.Base.Services
             return generation == CaptureGeneration() ? result : [];
         }
 
+        private static string ReadCutoff(bool allowExpired)
+            => (allowExpired ? DateTime.UtcNow - ExpiredRetention : DateTime.UtcNow).ToString("O");
+
         // 按前缀走 CacheKey 索引。外部数据版本用精确的后缀比较，不作为通配符。
-        internal async Task<List<string>> FindFreshKeysAsync(string prefix, string suffix, CancellationToken ct)
+        internal async Task<List<string>> FindKeysAsync(string prefix, string suffix, bool allowExpired, CancellationToken ct)
         {
             using var connection = await _dbFactory.OpenAsync(ct).ConfigureAwait(false);
             using var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT CacheKey FROM cache
-                WHERE CacheKey GLOB @pattern AND substr(CacheKey, -length(@suffix)) = @suffix AND ExpiresAt > @now
+                WHERE CacheKey GLOB @pattern AND substr(CacheKey, -length(@suffix)) = @suffix AND ExpiresAt > @cutoff
                 ORDER BY ExpiresAt DESC
                 """;
             command.Parameters.AddWithValue("@pattern", prefix + "*");
             command.Parameters.AddWithValue("@suffix", suffix);
-            command.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("O"));
+            command.Parameters.AddWithValue("@cutoff", ReadCutoff(allowExpired));
             var keys = new List<string>();
             using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false)) keys.Add(reader.GetString(0));

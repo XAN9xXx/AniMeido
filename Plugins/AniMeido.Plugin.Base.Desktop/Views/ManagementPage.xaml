@@ -33,10 +33,10 @@
                             CornerRadius="2"
                             Background="{ThemeResource AccentFillColorDefaultBrush}"
                             Visibility="{x:Bind IsSelected, Mode=OneWay}"/>
-                    <Grid Padding="12,0" ColumnDefinitions="Auto,Auto" ColumnSpacing="8">
+                    <Grid Padding="10,0,6,0" ColumnDefinitions="Auto,Auto" ColumnSpacing="4">
                         <TextBlock VerticalAlignment="Center" Text="{x:Bind Label}"/>
                         <TextBlock Style="{StaticResource DesktopDataTextStyle}" Grid.Column="1"
-                                   VerticalAlignment="Center"
+                                   VerticalAlignment="Center" MinWidth="24" TextAlignment="Center"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    Text="{x:Bind Count, Mode=OneWay}"/>
                     </Grid>
@@ -90,7 +90,7 @@
             </Grid>
         </DataTemplate>
 
-        <DataTemplate x:Key="PendingCardTemplate" x:DataType="vm:MineEntry">
+        <DataTemplate x:Key="PendingCardTemplate">
             <Grid RowDefinitions="*,62" RowSpacing="10" VerticalAlignment="Top" Loading="OnPosterLoading"
                   IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
                 <Border CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource DesktopLineBrush}" Opacity="0.72"/>
@@ -161,6 +161,7 @@
                 <TextBlock Text="我的番剧" Style="{StaticResource AniMeidoPageTitleStyle}"/>
                 <TextBlock Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}"
                            Style="{StaticResource DesktopDataTextStyle}"
+                           MinWidth="72"
                            VerticalAlignment="Bottom"
                            Margin="0,0,0,4"/>
                 <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"
@@ -264,10 +265,10 @@
                                     CornerRadius="2"
                                     Background="{ThemeResource AccentFillColorDefaultBrush}"
                                     Visibility="{x:Bind ViewModel.IsTagsView, Mode=OneWay}"/>
-                            <Grid Padding="12,0" ColumnDefinitions="Auto,Auto" ColumnSpacing="8">
+                            <Grid Padding="10,0,6,0" ColumnDefinitions="Auto,Auto" ColumnSpacing="4">
                                 <TextBlock VerticalAlignment="Center" Text="收藏的标签"/>
                                 <TextBlock Grid.Column="1"
-                                           VerticalAlignment="Center"
+                                           VerticalAlignment="Center" MinWidth="24" TextAlignment="Center"
                                            FontSize="12"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Text="{x:Bind ViewModel.TagCount, Mode=OneWay}"/>
@@ -306,6 +307,12 @@
                     </Border>
                 </controls:DesktopExpanderSurface>
 
+                <ItemsRepeater x:Name="InitialPosters" Grid.Row="2" Margin="0,0,-16,0" ItemTemplate="{StaticResource PendingCardTemplate}"
+                               Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                    <ItemsRepeater.Layout>
+                        <UniformGridLayout x:Name="InitialLayout" MinColumnSpacing="16" MinRowSpacing="20"/>
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
                 <ListView x:Name="MineList"
                           Grid.Row="2"
                           AutomationProperties.Name="{x:Bind ViewModel.HeaderText, Mode=OneWay}"
@@ -327,8 +334,9 @@
                     </ListView.ItemContainerStyle>
                 </ListView>
 
+                <!-- 批选只属于列表。交接时工具条推开列表，不把尚未退场的海报也往下推。 -->
                 <GridView x:Name="MineGrid"
-                          Grid.Row="2"
+                          Grid.Row="1" Grid.RowSpan="2"
                           AutomationProperties.Name="{x:Bind ViewModel.HeaderText, Mode=OneWay}"
                           SizeChanged="OnPosterGridSizeChanged" Margin="0,0,-16,0"
                           Padding="0,0,0,24"
@@ -351,6 +359,7 @@
                            HorizontalAlignment="Center"
                            VerticalAlignment="Top"
                            Foreground="{ThemeResource AniMeidoMutedTextBrush}"
+                           TextWrapping="Wrap" TextAlignment="Center"
                            Text="{x:Bind ViewModel.EmptyText, Mode=OneWay}"
                            Visibility="{x:Bind local:ManagementPage.EmptyVisibility(ViewModel.HasNoEntries, ViewModel.IsLoading, ViewModel.IsStatusOrSearchView), Mode=OneWay}"/>
 

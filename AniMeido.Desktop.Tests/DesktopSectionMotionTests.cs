@@ -122,21 +122,43 @@ public sealed class DesktopSectionMotionTests
                 var mouse = new DesktopTestMouse(root);
                 mouse.Click(showGrid);
                 Assert.Null(body.RenderTransform);
-                mouse.Click(showList);
-                Assert.Equal(Visibility.Visible, list.Visibility);
-                if (list.ContainerFromIndex(0) is not ListViewItem { ActualHeight: > 0 }) Assert.Null(body.RenderTransform);
-                await UnoVisualEvidence.WaitForAsync(() => grid.Visibility == Visibility.Collapsed
-                    && list.ContainerFromIndex(0) is ListViewItem { ActualHeight: > 0 } && body.IsHitTestVisible);
-                if (enabled) Assert.IsType<CompositeTransform>(body.RenderTransform);
-                else Assert.Null(body.RenderTransform);
-                var moving = body.RenderTransform;
-                mouse.Click(showGrid);
-                Assert.Equal(Visibility.Visible, grid.Visibility);
-                Assert.Same(moving, body.RenderTransform);
-                Assert.Null(showGrid.RenderTransform);
+                await SwitchAsync(showList, list, grid);
+                await SwitchAsync(showGrid, grid, list);
                 Assert.Equal(reads, source.DetailCalls);
-                await UnoVisualEvidence.WaitForAsync(() => body.RenderTransform == null);
-                Assert.Equal(1, body.Opacity);
+
+                async Task SwitchAsync(FrameworkElement toggle, ListViewBase incoming, ListViewBase outgoing)
+                {
+                    var frames = new List<(double Before, double After, bool CanClick)>();
+                    void Sample(object? sender, object args)
+                    {
+                        if (outgoing.Visibility == Visibility.Visible && incoming.Visibility == Visibility.Visible)
+                            frames.Add((outgoing.Opacity, incoming.Opacity, body.IsHitTestVisible));
+                    }
+                    CompositionTarget.Rendering += Sample;
+                    try
+                    {
+                        mouse.Click(toggle);
+                        Assert.Equal(Visibility.Visible, incoming.Visibility);
+                        Sample(null, EventArgs.Empty);
+                        await UnoVisualEvidence.WaitForAsync(() => outgoing.Visibility == Visibility.Collapsed
+                            && incoming.ContainerFromIndex(0) is FrameworkElement { ActualHeight: > 0 } && body.IsHitTestVisible);
+                    }
+                    finally { CompositionTarget.Rendering -= Sample; }
+
+                    var blend = frames.Where(f => f.After is > 0 and < 1).ToArray();
+                    if (enabled) Assert.True(blend.Select(f => f.After).Distinct().Count() >= 2);
+                    else Assert.Empty(blend);
+                    Assert.All(frames, f =>
+                    {
+                        Assert.False(f.CanClick);
+                        Assert.Equal(1, f.After + f.Before, 4);
+                    });
+                    Assert.True(frames.Select(f => f.After).SequenceEqual(frames.Select(f => f.After).Order()));
+                    Assert.Equal(1, incoming.Opacity);
+                    Assert.Null(toggle.RenderTransform);
+                    Assert.Null(body.RenderTransform);
+                    Assert.Equal(1, body.Opacity);
+                }
             }
             finally { await DetachAsync(root, page); }
         });

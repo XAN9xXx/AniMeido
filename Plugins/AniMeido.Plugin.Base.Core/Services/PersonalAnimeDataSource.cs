@@ -16,7 +16,10 @@ internal sealed class PersonalAnimeDataSource(
 
     MetadataCacheStamp IMetadataCacheScope.CacheStamp => ((IMetadataCacheScope)remote).CacheStamp;
 
-    public async Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
+    public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
+        => GetAnimeDetailAsync(animeID, ct, trackedCard: false);
+
+    internal async Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct, bool trackedCard)
     {
         if (animeID == 0)
         {
@@ -26,7 +29,9 @@ internal sealed class PersonalAnimeDataSource(
         var snapshot = await ReadTitleSnapshotAsync(animeID, ct).ConfigureAwait(false);
         if (animeID > 0 && !snapshot.Exists)
         {
-            var anime = await remote.GetAnimeDetailAsync(animeID, ct).ConfigureAwait(false);
+            var anime = trackedCard
+                ? await remote.GetTrackedCardAsync(animeID, ct).ConfigureAwait(false)
+                : await remote.GetAnimeDetailAsync(animeID, ct).ConfigureAwait(false);
             if (anime is not null && anime.ID != animeID)
             {
                 // 资料可以跟随合并目标，但个人记录身份只能由本地改写改变。
