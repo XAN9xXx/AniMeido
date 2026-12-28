@@ -39,14 +39,15 @@ public sealed class DesktopSkiaWindowWiringTests
     }
 
     [Fact]
-    public void ShellCancelsClosingUntilServiceShutdownHasCompleted()
+    public void ShellConnectsWindowClosingToTrayShutdownAndFinalClose()
     {
         var source = Read("AniMeido.Desktop/App.xaml.cs");
         Assert.Contains("closeRequested: OnMainAppWindowClosing", source);
         Assert.Contains("args.Handled = true", source);
         Assert.Contains("Closed += OnClosed", Read("AniMeido.Desktop/MainWindow.xaml.cs"));
         Assert.Contains(".HideMainWindow()", source);
-        Assert.Contains("await StopApplicationServicesAsync(provider, restorePreparation)", source);
+        Assert.Contains("StopApplicationServicesAsync(provider, restorePreparation)", source);
+        Assert.Contains("Log.CloseAndFlush()", source);
         Assert.Contains("_window?.QueueFinalClose()", source);
     }
 

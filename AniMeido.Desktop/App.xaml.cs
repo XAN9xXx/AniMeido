@@ -14,14 +14,11 @@ namespace AniMeido.App
     {
         private MainWindow? _window;
         private bool _isUiErrorDialogShown;
-        private bool _shutdownStarted;
-        private bool _shutdownCompleted;
-        private bool _exitRequested;
-        private DesktopSettings _desktopSettings = new();
+        private readonly DesktopLifetime _lifetime = new();
+        private TrayPreference? _trayPreference;
         private ServiceProvider? _serviceProvider;
         private AppWindowActivationService? _activationService;
         private readonly InstalledAppContext _installedApp;
-        private readonly CancellationTokenSource _shutdownCancellation = new();
         private Task _themeStartup = Task.CompletedTask;
         private Task _trayStartup = Task.CompletedTask;
         private Task _dataStartup = Task.CompletedTask;
@@ -104,7 +101,7 @@ namespace AniMeido.App
                 notificationInitialization,
                 databaseInitialization,
                 desktopSettingsLoad);
-            _desktopSettings = await desktopSettingsLoad;
+            var desktopSettings = await desktopSettingsLoad;
 
             var contributionRegistry =
                 provider.GetRequiredService<PluginContributionRegistry>();
@@ -131,13 +128,13 @@ namespace AniMeido.App
             MarkInstalledAppHealthy();
             _window.ShowLegacyInstallationNotice(provider.GetRequiredService<LegacyInstallationService>());
             _dataStartup = StartDataServicesWhenReadyAsync(provider, _window.DataReady.Task);
-            if (_desktopSettings.KeepInTrayOnClose)
+            if (desktopSettings.KeepInTrayOnClose)
             {
-                _trayStartup = StartTrayIconAtStartupAsync(provider);
+                _trayStartup = GetTrayPreference(provider).RestoreAsync(_lifetime.Token);
                 await _trayStartup;
             }
 
-            if (_shutdownStarted)
+            if (_lifetime.IsStopping)
             {
                 return;
             }
@@ -147,14 +144,14 @@ namespace AniMeido.App
                 _themeStartup = provider.GetRequiredService<ThemeService>().InitializeThemeAsync(root, _window.FeedbackSurface);
                 await _themeStartup;
             }
-            if (_shutdownStarted)
+            if (_lifetime.IsStopping)
             {
                 return;
             }
 
-            _startupNotices = ShowStartupNoticesAsync(provider, _shutdownCancellation.Token);
+            _startupNotices = ShowStartupNoticesAsync(provider, _lifetime.Token);
             _updateStartup = UpdateStartupTask.CheckForUpdateSilentlyAsync(
-                provider, _window, _startupNotices, _shutdownCancellation.Token);
+                provider, _window, _startupNotices, _lifetime.Token);
         }
 
         private static async Task<DesktopSettings> LoadDesktopSettingsAsync(IServiceProvider provider)
@@ -211,15 +208,15 @@ namespace AniMeido.App
         {
             try
             {
-                await dataReady.WaitAsync(_shutdownCancellation.Token);
-                if (_shutdownStarted) return;
+                await dataReady.WaitAsync(_lifetime.Token);
+                if (_lifetime.IsStopping) return;
                 await provider.GetRequiredService<AniMeido.Plugin.Base.Services.CacheService>().CleanExpiredAsync();
-                _shutdownCancellation.Token.ThrowIfCancellationRequested();
+                _lifetime.Token.ThrowIfCancellationRequested();
                 provider.GetRequiredService<AniMeido.Plugin.Base.Services.PublicIdCheckService>().Start();
-                await provider.GetRequiredService<GlobalShortcutManager>().StartAsync(_shutdownCancellation.Token);
-                await StartPluginHostSafelyAsync(provider.GetRequiredService<PluginHostSupervisor>(), _shutdownCancellation.Token);
+                await provider.GetRequiredService<GlobalShortcutManager>().StartAsync(_lifetime.Token);
+                await StartPluginHostSafelyAsync(provider.GetRequiredService<PluginHostSupervisor>(), _lifetime.Token);
             }
-            catch (OperationCanceledException) when (_shutdownStarted) { }
+            catch (OperationCanceledException) when (_lifetime.IsStopping) { }
 #pragma warning disable CA1031 // 数据就绪后的后台初始化失败不能使可用窗口退出。
             catch (Exception ex) { Log.Warning(ex, "资料迁移后的后台服务初始化失败"); }
 #pragma warning restore CA1031
@@ -310,282 +307,85 @@ namespace AniMeido.App
 
         private async void OnMainAppWindowClosing(WindowEventArgs args)
         {
-            if (_shutdownCompleted)
+            if (_lifetime.IsClosed)
             {
                 MainWindow = null;
                 return;
             }
 
             args.Handled = true;
-            if (!_exitRequested
-                && _desktopSettings.KeepInTrayOnClose
-                && _serviceProvider?.GetRequiredService<TrayIconService>().IsRunning == true)
-            {
-                _serviceProvider?
-                    .GetRequiredService<AppWindowActivationService>()
-                    .HideMainWindow();
-                return;
-            }
+            await _lifetime.CloseAsync(TryHideInTray, BeginShutdown, FinishShutdown);
+        }
 
-            if (_shutdownStarted)
-            {
-                return;
-            }
+        private bool TryHideInTray()
+        {
+            if (_serviceProvider is null || _trayPreference?.CanHideOnClose != true) return false;
+            _serviceProvider.GetRequiredService<AppWindowActivationService>().HideMainWindow();
+            return true;
+        }
 
-            _shutdownStarted = true;
-            _shutdownCancellation.Cancel();
+        private Task BeginShutdown()
+        {
             _window?.BeginShutdown();
             var restorePreparation = _installedApp.StopRestorePreparationAsync();
-            try
-            {
-                var provider = _serviceProvider;
-                _serviceProvider = null;
-                if (provider is not null)
-                {
-                    await StopApplicationServicesAsync(provider, restorePreparation);
-                }
-            }
-#pragma warning disable CA1031 // Shutdown cleanup failure must not trap the window open.
-            catch (Exception ex)
-            {
-                Log.Error(ex, "应用关闭清理失败");
-            }
-#pragma warning restore CA1031
-            finally
-            {
-                _shutdownCancellation.Dispose();
-                Services = null;
-                _shutdownCompleted = true;
-                _activationService?.Detach();
-                _activationService = null;
-                Log.CloseAndFlush();
-                _window?.QueueFinalClose();
-            }
+            var provider = _serviceProvider;
+            _serviceProvider = null;
+            return provider is null ? Task.CompletedTask : StopApplicationServicesAsync(provider, restorePreparation);
         }
 
-        private async Task StopApplicationServicesAsync(
-            ServiceProvider provider,
-            Task restorePreparation)
+        private void FinishShutdown()
         {
-            var notifications = provider.GetRequiredService<WindowsAppNotificationService>();
-            var failures = new List<Exception>();
-            try
-            {
-                await StopStartupTasksAsync(provider, restorePreparation, failures);
-                await StopDataProducersAsync(provider, notifications, failures);
-            }
-#pragma warning disable CA1031 // 组合阶段失败仍要执行数据屏障，并在全部收尾后统一报告。
-            catch (Exception ex)
-            {
-                failures.Add(ex);
-            }
-#pragma warning restore CA1031
-            finally
-            {
-                try
-                {
-                    await PluginStartup.StopAfterDataDrainAsync(
-                        Plugins ?? [],
-                        provider.GetRequiredService<AniMeido.Plugin.Base.Services.SqliteConnectionFactory>());
-                }
-#pragma warning disable CA1031 // 插件资源在数据排空后停止，故障不阻止后续依赖释放。
-                catch (Exception ex)
-                {
-                    failures.Add(ex);
-                }
-#pragma warning restore CA1031
-
-                try
-                {
-                    await notifications.DisposeAsync();
-                }
-#pragma warning disable CA1031 // 通知失败不阻止其余服务释放，原始异常由最终边界报告。
-                catch (Exception ex)
-                {
-                    failures.Add(ex);
-                }
-#pragma warning restore CA1031
-
-                try
-                {
-                    await provider.DisposeAsync();
-                }
-#pragma warning disable CA1031 // DI 可能再次交还已观察的失败，仍保留本次真实收尾结果。
-                catch (Exception ex)
-                {
-                    failures.Add(ex);
-                }
-#pragma warning restore CA1031
-            }
-
-            if (failures.Count > 0)
-            {
-                var errors = new AggregateException(failures).Flatten().InnerExceptions.Distinct();
-                throw new AggregateException("应用关闭清理未全部完成。", errors);
-            }
+            Services = null;
+            _activationService?.Detach();
+            _activationService = null;
+            _trayPreference = null;
+            Log.CloseAndFlush();
+            _window?.QueueFinalClose();
         }
 
-        private async Task StopStartupTasksAsync(
-            ServiceProvider provider,
-            Task restorePreparation,
-            List<Exception> failures)
+        private async Task StopApplicationServicesAsync(ServiceProvider provider, Task restorePreparation)
         {
-            Task? completion = null;
-            try
-            {
-                completion = Task.WhenAll(
+            await DesktopShutdown.StopAsync(
+                provider.GetRequiredService<WindowsAppNotificationService>(),
+                provider,
+                finishStartup: () =>
+                [
                     _dataStartup, _startupNotices, _updateStartup, _trayStartup, _themeStartup,
                     restorePreparation,
                     provider.GetRequiredService<TrayIconService>().DisposeAsync().AsTask(),
-                    _window?.WaitForStartupAsync() ?? Task.CompletedTask);
-                await completion;
-            }
-#pragma warning disable CA1031 // 启动收尾失败也必须继续停止数据入口并排空已接纳写入。
-            catch (Exception ex)
-            {
-                failures.Add(completion?.Exception ?? ex);
-            }
-#pragma warning restore CA1031
-        }
-
-        private static async Task StopDataProducersAsync(
-            ServiceProvider provider,
-            WindowsAppNotificationService notifications,
-            List<Exception> failures)
-        {
-            // 宿主的依赖可能首次注册提醒回调，必须在封住通知入口之前完成组合。
-            var supervisor = provider.GetRequiredService<PluginHostSupervisor>();
-            var checks = provider.GetRequiredService<AniMeido.Plugin.Base.Services.PublicIdCheckService>();
-            var shortcuts = provider.GetRequiredService<GlobalShortcutManager>();
-
-            try
-            {
-                await notifications.StopActivationsAsync();
-            }
-#pragma warning disable CA1031 // 激活回调已结束，取消回调的失败不能阻止其他生产者停止。
-            catch (Exception ex)
-            {
-                failures.Add(ex);
-            }
-#pragma warning restore CA1031
-
-            Task? completion = null;
-            try
-            {
-                completion = Task.WhenAll(
-                    shortcuts.DisposeAsync().AsTask(),
-                    checks.DisposeAsync().AsTask(),
-                    supervisor.StopAndDrainAsync());
-                await completion;
-            }
-#pragma warning disable CA1031 // 所有生产者的停止均已等待；失败不能跳过数据库永久停止屏障。
-            catch (Exception ex)
-            {
-                failures.Add(completion?.Exception ?? ex);
-            }
-#pragma warning restore CA1031
+                    _window?.WaitForStartupAsync() ?? Task.CompletedTask,
+                ],
+                resolveProducers: () =>
+                {
+                    var supervisor = provider.GetRequiredService<PluginHostSupervisor>();
+                    var checks = provider.GetRequiredService<AniMeido.Plugin.Base.Services.PublicIdCheckService>();
+                    var shortcuts = provider.GetRequiredService<GlobalShortcutManager>();
+                    return new(shortcuts, checks, supervisor.StopAndDrainAsync);
+                },
+                drainAndStopPlugins: () => PluginStartup.StopAfterDataDrainAsync(
+                    Plugins ?? [],
+                    provider.GetRequiredService<AniMeido.Plugin.Base.Services.SqliteConnectionFactory>()));
         }
 
         internal async Task SetKeepInTrayOnCloseAsync(bool enabled)
         {
-            var provider = _serviceProvider;
-            if (provider is null)
-            {
-                return;
-            }
-
-            var trayIcon = provider.GetRequiredService<TrayIconService>();
-            if (enabled)
-            {
-                await StartTrayIconAsync(provider);
-            }
-            else
-            {
-                await trayIcon.StopAsync();
-            }
-
-            try
-            {
-                var savedSettings = await provider.GetRequiredService<DesktopSettingsStore>()
-                    .UpdateAsync(settings => settings with { KeepInTrayOnClose = enabled });
-                _desktopSettings = savedSettings with
-                {
-                    KeepInTrayOnClose = savedSettings.KeepInTrayOnClose && trayIcon.IsRunning,
-                };
-            }
-            catch
-            {
-                if (enabled)
-                {
-                    await trayIcon.StopAsync();
-                }
-                else if (_desktopSettings.KeepInTrayOnClose)
-                {
-                    await StartTrayIconAsync(provider);
-                }
-
-                throw;
-            }
+            if (_serviceProvider is { } provider)
+                await GetTrayPreference(provider).SetEnabledAsync(enabled);
         }
+
+        private TrayPreference GetTrayPreference(IServiceProvider provider)
+            => _trayPreference ??= new TrayPreference(
+                provider.GetRequiredService<TrayIconService>(),
+                provider.GetRequiredService<DesktopSettingsStore>(),
+                provider.GetRequiredService<AppWindowActivationService>().ActivateMainWindow,
+                RequestExit,
+                () => _lifetime.IsExiting);
 
         internal void RequestExit()
         {
             // 托盘“退出”和更新重启共用：触发 Closing，释放 DI/PluginHost，不走托盘隐藏分支。
-            _exitRequested = true;
+            _lifetime.RequestExit();
             _window?.Close();
-        }
-
-        private Task StartTrayIconAsync(IServiceProvider provider)
-            => provider.GetRequiredService<TrayIconService>().StartAsync(
-                () => provider
-                    .GetRequiredService<AppWindowActivationService>()
-                    .ActivateMainWindow(),
-                RequestExit,
-                OnTrayUnavailable);
-
-        private void OnTrayUnavailable()
-        {
-            if (_shutdownStarted || _shutdownCompleted || _exitRequested)
-                return;
-
-            _desktopSettings = _desktopSettings with { KeepInTrayOnClose = false };
-            _activationService?.ActivateMainWindow();
-        }
-
-        private async Task StartTrayIconAtStartupAsync(
-            IServiceProvider provider)
-        {
-            try
-            {
-                await StartTrayIconAsync(provider);
-            }
-            catch (OperationCanceledException) when (_shutdownStarted)
-            {
-            }
-            catch (Exception ex) when (
-                ex is InvalidOperationException or TimeoutException)
-            {
-                Log.Warning(
-                    ex,
-                    "托盘图标启动失败，已关闭托盘驻留设置");
-                _desktopSettings = _desktopSettings with
-                {
-                    KeepInTrayOnClose = false,
-                };
-                try
-                {
-                    _desktopSettings = await provider.GetRequiredService<DesktopSettingsStore>()
-                        .UpdateAsync(settings => settings with { KeepInTrayOnClose = false });
-                }
-                catch (Exception saveException) when (
-                    saveException is IOException
-                    or UnauthorizedAccessException)
-                {
-                    Log.Warning(
-                        saveException,
-                        "无法保存托盘驻留降级设置");
-                }
-            }
         }
 
         private static async Task StartPluginHostSafelyAsync(

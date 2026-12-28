@@ -2,6 +2,7 @@ using AniMeido.App.Services;
 using AniMeido.Contracts.Playback;
 using AniMeido.Contracts.PersonalAnime;
 using AniMeido.PluginProtocol;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Diagnostics;
 using System.IO.Pipes;
@@ -146,6 +147,106 @@ public sealed class PluginHostLifecycleTests
         Assert.Equal(cancellation.Token, gateway.LastCancellationToken);
     }
 
+    [Theory]
+    [InlineData(nameof(IPersonalAnimeDataGateway.QuerySelectionAsync))]
+    [InlineData(nameof(IPersonalAnimeDataGateway.BuildContextAsync))]
+    [InlineData(nameof(IPersonalAnimeDataGateway.ApplyChangesAsync))]
+    public async Task CallbackCancellation_DrainsReadsButNeverReplaysAnUnconfirmedWrite(string firstMethod)
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var name = $"AniMeido.Callback.{Guid.NewGuid():N}";
+        using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var peer = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await Task.WhenAll(pipe.WaitForConnectionAsync(budget.Token), peer.ConnectAsync(budget.Token));
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var methods = new List<string>();
+        var server = new JsonPipeRpcServer(pipe, async (request, token) =>
+        {
+            methods.Add(request.Method);
+            if (methods.Count == 1)
+            {
+                started.SetResult();
+                await release.Task.WaitAsync(token);
+                if (firstMethod == nameof(IPersonalAnimeDataGateway.BuildContextAsync))
+                    throw new InvalidOperationException("迟到的业务错误");
+                return Array.Empty<PersonalAnimeSelectionItem>();
+            }
+            return new PersonalAnimeChangeApplyResult([]);
+        }, shouldStopAfterResponse: () => methods.Count == 2).RunAsync(budget.Token);
+
+        using var rpc = new JsonPipeRpcClient(peer);
+        var assembly = Assembly.LoadFrom(AppDataRootsTests.BuildOutput("AniMeido.PluginHost"));
+        var type = assembly.GetType("AniMeido.PluginHost.HostedPersonalAnimeDataGateway", throwOnError: true)!;
+        var gateway = (IPersonalAnimeDataGateway)Activator.CreateInstance(type, rpc)!;
+        var changes = new PersonalAnimeChangeSet("fixture.plugin", []);
+        try
+        {
+            using var active = new CancellationTokenSource();
+            Task pending = firstMethod switch
+            {
+                nameof(IPersonalAnimeDataGateway.QuerySelectionAsync) => gateway.QuerySelectionAsync(new(), active.Token),
+                nameof(IPersonalAnimeDataGateway.BuildContextAsync) =>
+                    gateway.BuildContextAsync(new("test", [], PersonalAnimeDataCategory.None), active.Token),
+                _ => gateway.ApplyChangesAsync(changes, active.Token),
+            };
+            await started.Task.WaitAsync(budget.Token);
+
+            using var queued = new CancellationTokenSource();
+            var abandoned = gateway.QuerySelectionAsync(new(), queued.Token);
+            queued.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned.WaitAsync(TimeSpan.FromSeconds(2)));
+
+            active.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+            if (firstMethod == nameof(IPersonalAnimeDataGateway.ApplyChangesAsync))
+            {
+                Assert.False(rpc.IsUsable);
+                Assert.Equal([firstMethod], methods);
+                return;
+            }
+
+            Assert.True(rpc.IsUsable);
+            var next = gateway.ApplyChangesAsync(changes, budget.Token);
+            release.SetResult();
+            Assert.Empty((await next.WaitAsync(budget.Token)).Results);
+            await server.WaitAsync(budget.Token);
+            Assert.Equal([firstMethod, nameof(IPersonalAnimeDataGateway.ApplyChangesAsync)], methods);
+        }
+        finally
+        {
+            budget.Cancel();
+            await ObserveSessionTeardownAsync(server);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Mechanism")]
+    public async Task Session_CompletedCallbackServerInvalidatesAnOtherwiseLiveSession()
+    {
+        await using var child = await WaitingChildProcess.StartAsync();
+        await using var session = CreateSession();
+        using var rpc = new JsonPipeRpcClient(new MemoryStream());
+        var callback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            SetSessionField(session, "_process", child.Process);
+            SetSessionField(session, "_rpc", rpc);
+            SetSessionField(session, "_callbackServerTask", callback.Task);
+            SetSessionField(session, "_acceptingWork", 1);
+            Assert.True(session.IsRunning);
+            callback.SetResult();
+            Assert.False(session.IsRunning);
+        }
+        finally
+        {
+            SetSessionField(session, "_process", null);
+            SetSessionField(session, "_rpc", null);
+        }
+    }
+
     [Fact]
     public async Task TeardownBudget_DefersCancellationSourceDisposalUntilTaskEnds()
     {
@@ -155,7 +256,8 @@ public sealed class PluginHostLifecycleTests
         using var budget = new CancellationTokenSource();
         budget.Cancel();
 
-        var result = await PluginHostTaskTeardown.CancelAndAwaitAsync(
+        cancellation.Cancel();
+        var result = await PluginHostTaskTeardown.AwaitAfterCancellationAsync(
             cancellation,
             taskCompletion.Task,
             budget.Token);
@@ -191,7 +293,8 @@ public sealed class PluginHostLifecycleTests
         using var budget = new CancellationTokenSource();
         budget.Cancel();
 
-        var result = await PluginHostTaskTeardown.CancelAndAwaitAsync(
+        cancellation.Cancel();
+        var result = await PluginHostTaskTeardown.AwaitAfterCancellationAsync(
             cancellation,
             taskCompletion.Task,
             budget.Token,
@@ -203,37 +306,144 @@ public sealed class PluginHostLifecycleTests
             await observed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
-    [Fact]
+    [Theory]
+    [InlineData("_progressPump", "progress pump")]
+    [InlineData("_callbackServer", "callback server")]
     [Trait("Category", "Mechanism")]
-    // 持有私有生命周期门，确定性验证并发 Dispose 共享尚未完成的任务。
-    public async Task Session_DisposeSharesCompletionAndKeepsGateUsable()
+    public async Task Session_CancellationAfterEntryForcesCleanupAndObservesLateBackgroundFailure(
+        string operation, string name)
     {
-        await using var session = CreateSession();
-        var gate = GetSessionGate(session);
-        var ownsGate = false;
+        var reported = new TaskCompletionSource<RecordedLog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logger = new RecordingLogger(onWrite: entry =>
+        {
+            if (entry.Exception is not null)
+            {
+                reported.TrySetResult(entry);
+            }
+        });
+        await using var session = CreateSession(logger);
+        using var caller = new CancellationTokenSource();
+        using var background = new CancellationTokenSource();
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetSessionField(session, operation + "Cancellation", background);
+        SetSessionField(session, operation + "Task", running.Task);
         try
         {
-            await gate.WaitAsync();
-            ownsGate = true;
-            var first = session.DisposeAsync().AsTask();
-            var second = session.DisposeAsync().AsTask();
+            var stopping = session.StopAsync(caller.Token);
+            Assert.True(background.IsCancellationRequested);
+            Assert.False(stopping.IsCompleted);
+            caller.Cancel();
+            await stopping.WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.Same(first, second);
-            Assert.False(first.IsCompleted);
-            gate.Release();
-            ownsGate = false;
+            var warning = Assert.Single(logger.Entries);
+            Assert.Equal(LogLevel.Warning, warning.Level);
+            Assert.Equal("PluginHost fixture.plugin exceeded the graceful stop budget; forced cleanup completed.",
+                warning.Message);
+            Assert.Null(GetSessionDeferredCleanup(session));
+            Assert.True(background.Token.IsCancellationRequested);
 
-            await first.WaitAsync(TimeSpan.FromSeconds(5));
-            await second.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.False(session.IsRunning);
+            var failure = new IOException("late failure");
+            running.SetException(failure);
+            var log = await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(LogLevel.Debug, log.Level);
+            Assert.Same(failure, log.Exception);
+            Assert.Equal($"PluginHost fixture.plugin {name} ended during stop.", log.Message);
         }
         finally
         {
-            if (ownsGate)
-            {
-                gate.Release();
-            }
+            running.TrySetResult();
         }
+    }
+
+    [Fact]
+    [Trait("Category", "Mechanism")]
+    public async Task Session_CancelsBothWorkersBeforeWaitingAndDisposesTheirTokensAfterCompletion()
+    {
+        var logger = new RecordingLogger<PluginHostSession>();
+        await using var session = CreateSession(logger);
+        using var pump = new CancellationTokenSource();
+        using var server = new CancellationTokenSource();
+        var progress = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetSessionField(session, "_progressPumpCancellation", pump);
+        SetSessionField(session, "_progressPumpTask", progress.Task);
+        SetSessionField(session, "_callbackServerCancellation", server);
+        SetSessionField(session, "_callbackServerTask", callback.Task);
+        try
+        {
+            var stopping = session.StopAsync();
+            Assert.True(pump.Token.IsCancellationRequested);
+            Assert.True(server.Token.IsCancellationRequested);
+            Assert.False(stopping.IsCompleted);
+
+            progress.SetCanceled(pump.Token);
+            var failure = new IOException("server failed");
+            callback.SetException(failure);
+            await stopping.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Throws<ObjectDisposedException>(() => pump.Token);
+            Assert.Throws<ObjectDisposedException>(() => server.Token);
+            var log = Assert.Single(logger.Entries);
+            Assert.Same(failure, log.Exception);
+            Assert.Equal(LogLevel.Debug, log.Level);
+            Assert.Equal("PluginHost fixture.plugin callback server ended during stop.", log.Message);
+        }
+        finally
+        {
+            progress.TrySetResult();
+            callback.TrySetResult();
+        }
+    }
+
+    [Theory]
+    [InlineData("_progressPumpCancellation")]
+    [InlineData("_callbackServerCancellation")]
+    [Trait("Category", "Mechanism")]
+    public async Task Session_CleansUpWorkersThatDidNotFinishStarting(string field)
+    {
+        await using var session = CreateSession();
+        using var cancellation = new CancellationTokenSource();
+        SetSessionField(session, field, cancellation);
+
+        await session.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(cancellation.IsCancellationRequested);
+        Assert.Throws<ObjectDisposedException>(() => cancellation.Token);
+        Assert.Null(GetSessionField(session, field));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "Mechanism")]
+    public async Task Session_ReentrantStartupCancellationSharesThePublishedShutdown(bool dispose)
+    {
+        await using var session = CreateSession();
+        using var startup = new CancellationTokenSource();
+        SetSessionField(session, "_startupCancellation", startup);
+        Task Close() => dispose ? session.DisposeAsync().AsTask() : session.StopAsync();
+
+        Task? reentered = null;
+        using var registration = startup.Token.Register(() => reentered = Close());
+        var gate = GetSessionGate(session);
+        await gate.WaitAsync();
+        Task first;
+        try
+        {
+            first = Close();
+            Assert.Same(first, reentered);
+            Assert.Same(first, Close());
+            Assert.False(first.IsCompleted);
+        }
+        finally
+        {
+            SetSessionField(session, "_startupCancellation", null);
+            gate.Release();
+        }
+
+        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(session.IsRunning);
+        await AssertAdmissionAfterShutdownAsync(session, dispose);
     }
 
     [Fact]
@@ -297,47 +507,138 @@ public sealed class PluginHostLifecycleTests
         }
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(false, "stop")]
+    [InlineData(true, "disposal")]
     [Trait("Category", "Mechanism")]
-    // 私有门及延迟清理任务是本用例要检查的预算/资源机制，IsRunning 无法证明延迟清理已结束。
-    public async Task Session_StopBudgetReturnsBoundedFailureAndDefersGateCleanup()
+    public async Task Session_TimeoutDefersCleanupWithoutReopeningAdmission(bool dispose, string operation)
     {
-        await using var session = CreateSession();
+        var session = CreateSession();
+        Task Close() => dispose ? session.DisposeAsync().AsTask() : session.StopAsync();
+
         var gate = GetSessionGate(session);
-        var ownsGate = false;
         try
         {
             await gate.WaitAsync();
-            ownsGate = true;
-            var stopping = session.StopAsync();
+            Task deferred;
+            try
+            {
+                var closing = Close();
+                var failure = await Assert.ThrowsAsync<TimeoutException>(() =>
+                    closing.WaitAsync(TimeSpan.FromSeconds(7)));
+                Assert.True(closing.IsFaulted);
+                Assert.Equal($"PluginHost {operation} exceeded its 5 second budget.", failure.Message);
+                Assert.Same(closing, Close());
+                Assert.False(session.IsRunning);
+                if (dispose)
+                {
+                    await Assert.ThrowsAsync<ObjectDisposedException>(() => session.StartAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+                }
+                else
+                {
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => session.StartAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+                }
 
-            var waitFailure = await Record.ExceptionAsync(() =>
-                stopping.WaitAsync(TimeSpan.FromSeconds(7)));
-            Assert.NotNull(waitFailure);
-            Assert.True(stopping.IsCompleted);
-            Assert.True(stopping.IsFaulted);
-            var productionFailure = Assert.IsType<TimeoutException>(
-                stopping.Exception!.InnerException);
-            Assert.Contains("5 second budget", productionFailure.Message);
-            Assert.False(session.IsRunning);
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                session.StartAsync().WaitAsync(TimeSpan.FromSeconds(5)));
-
-            var deferred = GetSessionDeferredCleanup(session);
-            Assert.NotNull(deferred);
-            Assert.False(deferred!.IsCompleted);
-            gate.Release();
-            ownsGate = false;
-            await deferred.WaitAsync(TimeSpan.FromSeconds(5));
-            await Assert.ThrowsAsync<FileNotFoundException>(() =>
-                session.StartAsync().WaitAsync(TimeSpan.FromSeconds(5)));
-        }
-        finally
-        {
-            if (ownsGate)
+                deferred = Assert.IsAssignableFrom<Task>(GetSessionDeferredCleanup(session));
+                Assert.False(deferred.IsCompleted);
+            }
+            finally
             {
                 gate.Release();
             }
+
+            await deferred.WaitAsync(TimeSpan.FromSeconds(5));
+            await AssertAdmissionAfterShutdownAsync(session, dispose);
+        }
+        finally
+        {
+            // Dispose 超时后仍会返回最初的失败任务。
+            await ObserveSessionTeardownAsync(session.DisposeAsync().AsTask());
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Mechanism")]
+    public async Task Session_CancelledStopKeepsItsTokenAndDisposeQueuesBehindCleanup()
+    {
+        await using var session = CreateSession();
+        using var cancellation = new CancellationTokenSource();
+        var gate = GetSessionGate(session);
+        await gate.WaitAsync();
+        Task deferred;
+        Task disposing;
+        try
+        {
+            var stop = session.StopAsync(cancellation.Token);
+            Assert.Same(stop, session.StopAsync());
+            cancellation.Cancel();
+            var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                stop.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(cancellation.Token, failure.CancellationToken);
+            Assert.True(stop.IsCanceled);
+            Assert.Same(stop, session.StopAsync());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => session.StartAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+            deferred = Assert.IsAssignableFrom<Task>(GetSessionDeferredCleanup(session));
+            disposing = session.DisposeAsync().AsTask();
+            Assert.Same(disposing, session.DisposeAsync().AsTask());
+            Assert.False(deferred.IsCompleted);
+            Assert.False(disposing.IsCompleted);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await Task.WhenAll(deferred, disposing).WaitAsync(TimeSpan.FromSeconds(5));
+        await AssertAdmissionAfterShutdownAsync(session, disposed: true);
+    }
+
+    [Fact]
+    [Trait("Category", "Mechanism")]
+    public async Task Session_OnlyDeferredCleanupReportsFailureAfterStopWasCancelled()
+    {
+        var reported = new TaskCompletionSource<RecordedLog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logger = new RecordingLogger(onWrite: entry => reported.TrySetResult(entry));
+        using var pump = new CancellationTokenSource();
+        var failure = new InvalidOperationException("pump cancellation failed");
+        using var registration = pump.Token.Register(() => throw failure);
+        await using var session = CreateSession(logger);
+        SetSessionField(session, "_progressPumpCancellation", pump);
+        var gate = GetSessionGate(session);
+        await gate.WaitAsync();
+        Task deferred;
+        try
+        {
+            var stop = session.StopAsync(new CancellationToken(canceled: true));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stop.WaitAsync(TimeSpan.FromSeconds(5)));
+            deferred = Assert.IsAssignableFrom<Task>(GetSessionDeferredCleanup(session));
+            Assert.Empty(logger.Entries);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        var fault = await Assert.ThrowsAsync<AggregateException>(() => deferred.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Same(failure, Assert.Single(fault.InnerExceptions));
+        var log = await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Same(log, Assert.Single(logger.Entries));
+        Assert.Equal(LogLevel.Error, log.Level);
+        Assert.Same(fault, log.Exception);
+        Assert.Equal("Deferred PluginHost fixture.plugin cleanup faulted.", log.Message);
+    }
+
+    private static async Task AssertAdmissionAfterShutdownAsync(PluginHostSession session, bool disposed)
+    {
+        if (disposed)
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => session.StartAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Throws<ObjectDisposedException>(() => { _ = session.StopAsync(); });
+        }
+        else
+        {
+            // 缺少宿主程序只会在通过生命周期检查后才报告。
+            await Assert.ThrowsAsync<FileNotFoundException>(() => session.StartAsync().WaitAsync(TimeSpan.FromSeconds(5)));
         }
     }
 
@@ -541,7 +842,7 @@ public sealed class PluginHostLifecycleTests
         }
     }
 
-    private static PluginHostSession CreateSession()
+    private static PluginHostSession CreateSession(ILogger? logger = null)
         => new(
             new HostedPluginDescriptor(
                 "fixture",
@@ -553,7 +854,7 @@ public sealed class PluginHostLifecycleTests
             "missing-host.exe",
             new NoOpPlaybackProgressSink(),
             new RecordingPersonalAnimeGateway(),
-            NullLogger.Instance);
+            logger ?? NullLogger.Instance);
 
     private static SemaphoreSlim GetSessionGate(PluginHostSession session)
         => (SemaphoreSlim)typeof(PluginHostSession)

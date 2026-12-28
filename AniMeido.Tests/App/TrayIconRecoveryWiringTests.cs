@@ -8,9 +8,9 @@ public sealed class TrayIconRecoveryWiringTests
     [Fact]
     public void BroadcastRecoveryIsAllowedForTheTopLevelWindowBeforeTheSessionIsReady()
     {
-        var source = ReadSource("Services", "TrayIconService.cs");
+        var source = ReadSource("Services", "TrayIconWindow.cs");
         Assert.Matches(@"_taskbarCreatedMessage\s*=\s*RegisterWindowMessage\(\s*""TaskbarCreated""\s*\)", source);
-        var run = MethodBody(source, "RunCore");
+        var run = MethodBody(source, "Run");
         var create = Regex.Match(run, @"_window\s*=\s*CreateWindowEx\((?<arguments>.*?)\)\s*;", RegexOptions.Singleline);
         Assert.True(create.Success);
         var arguments = create.Groups["arguments"].Value.Split(',').Select(argument => argument.Trim()).ToArray();
@@ -27,7 +27,7 @@ public sealed class TrayIconRecoveryWiringTests
     [Fact]
     public void BroadcastForTheRunningWindowReaddsTheIconAndContainsRecoveryFailures()
     {
-        var source = ReadSource("Services", "TrayIconService.cs");
+        var source = ReadSource("Services", "TrayIconWindow.cs");
         var window = MethodBody(source, "WindowProc");
         var recovery = Regex.Match(window, @"HandleTaskbarCreated\(\s*session\s*\)");
         Assert.True(recovery.Success);
@@ -35,6 +35,8 @@ public sealed class TrayIconRecoveryWiringTests
         Assert.Contains("_taskbarCreatedMessage", route, StringComparison.Ordinal);
         Assert.Matches(@"(?:window\s*==\s*_window|_window\s*==\s*window)", route);
         Assert.Contains("session.IsRunning", route, StringComparison.Ordinal);
+        Assert.Contains("session.InvokeOpen", window, StringComparison.Ordinal);
+        Assert.Contains("session.InvokeExit", window, StringComparison.Ordinal);
 
         var handle = MethodBody(source, "HandleTaskbarCreated");
         Assert.Matches(@"!\s*ShellNotifyIcon\(\s*NimAdd\s*,\s*ref\s+\w+\s*\)", handle);
@@ -46,65 +48,13 @@ public sealed class TrayIconRecoveryWiringTests
     }
 
     [Fact]
-    public void QueuedCallbacksKeepTheirSessionAndFailureNotificationWaitsForCleanup()
+    public void ShellWiresTrayStartupSettingsAndWindowVisibilityToTheSamePreference()
     {
-        var source = ReadSource("Services", "TrayIconService.cs");
-        Assert.Matches(@"\bTrayIconSession\??\s+_session\b", source);
-        var enqueue = MethodBody(source, "Enqueue");
-        var queue = enqueue.IndexOf("TryEnqueue(", StringComparison.Ordinal);
-        var guards = Regex.Matches(enqueue, @"IsCurrentSession\(\s*session\s*\)");
-        Assert.True(queue >= 0 && guards.Count >= 2);
-        Assert.True(guards[0].Index < queue && guards[1].Index > queue);
-        Assert.Matches(@"\baction\s*\(\s*\)", enqueue[guards[1].Index..]);
-        Assert.DoesNotContain("session.IsRunning", enqueue, StringComparison.Ordinal);
-        var actions = MethodBody(source, "WindowProc") + MethodBody(source, "ShowMenu");
-        Assert.Contains("session.InvokeOpen", actions, StringComparison.Ordinal);
-        Assert.Contains("session.InvokeExit", actions, StringComparison.Ordinal);
-
-        var run = MethodBody(source, "Run");
-        var cleanup = run.IndexOf("finally", StringComparison.Ordinal);
-        var clearThread = Regex.Match(run, @"_thread\s*=\s*null\s*;");
-        var complete = run.IndexOf("session.Complete(", StringComparison.Ordinal);
-        var notify = Regex.Match(run, @"Enqueue\(\s*session\s*,\s*session\.NotifyUnavailable\s*\)");
-        Assert.True(cleanup >= 0 && clearThread.Success && clearThread.Index > cleanup);
-        Assert.True(complete > clearThread.Index && notify.Success && notify.Index > complete);
-    }
-
-    [Fact]
-    public void RuntimeFailureRestoresTheWindowWithoutSavingAndLateSettingSavesCheckTheRunningSession()
-    {
+        // 不构造真实 App：启动器身份、系统通知和主窗口不属于隔离测试实例。
         var source = ReadSource("App.xaml.cs");
-        var unavailable = MethodBody(source, "OnTrayUnavailable");
-        var disable = Regex.Match(unavailable, @"KeepInTrayOnClose\s*=\s*false");
-        var activate = unavailable.IndexOf("ActivateMainWindow(", StringComparison.Ordinal);
-        Assert.True(disable.Success && activate > disable.Index);
-        var guard = unavailable[..disable.Index];
-        Assert.Contains("_shutdownStarted", guard, StringComparison.Ordinal);
-        Assert.Contains("_exitRequested", guard, StringComparison.Ordinal);
-        Assert.Matches(@"\breturn\s*;", guard);
-        Assert.DoesNotContain("UpdateAsync(", unavailable, StringComparison.Ordinal);
-        Assert.DoesNotContain("StartTrayIcon", unavailable, StringComparison.Ordinal);
-
-        var start = source.IndexOf("private Task StartTrayIconAsync(", StringComparison.Ordinal);
-        var recovery = source.IndexOf("private void OnTrayUnavailable(", start, StringComparison.Ordinal);
-        Assert.True(start >= 0 && recovery > start);
-        Assert.Matches(@"\.StartAsync\([^;]*RequestExit\s*,\s*OnTrayUnavailable\s*\)", source[start..recovery]);
-
-        var startup = MethodBody(source, "StartTrayIconAtStartupAsync");
-        Assert.Matches(@"\.UpdateAsync\(\s*settings\s*=>\s*settings\s+with\s*\{\s*KeepInTrayOnClose\s*=\s*false\s*\}\s*\)", startup);
-
-        var closing = MethodBody(source, "OnMainAppWindowClosing");
-        var hide = closing.IndexOf("HideMainWindow(", StringComparison.Ordinal);
-        Assert.True(hide >= 0);
-        Assert.Contains("TrayIconService", closing[..hide], StringComparison.Ordinal);
-        Assert.Contains("IsRunning", closing[..hide], StringComparison.Ordinal);
-
-        var setting = MethodBody(source, "SetKeepInTrayOnCloseAsync");
-        var saved = Regex.Match(setting, @"var\s+(?<saved>\w+)\s*=\s*await\b[^;]*?\.UpdateAsync\(", RegexOptions.Singleline);
-        Assert.True(saved.Success);
-        var savedName = Regex.Escape(saved.Groups["saved"].Value);
-        Assert.Matches(@"_desktopSettings\s*=\s*" + savedName + @"\s+with\s*\{\s*KeepInTrayOnClose\s*=\s*"
-            + savedName + @"\.KeepInTrayOnClose\s*&&\s*trayIcon\.IsRunning\s*,?\s*\}", setting);
+        Assert.Contains("CanHideOnClose", MethodBody(source, "TryHideInTray"), StringComparison.Ordinal);
+        Assert.Contains("RestoreAsync(", MethodBody(source, "InitializeApplicationAsync"), StringComparison.Ordinal);
+        Assert.Contains("SetEnabledAsync(", MethodBody(source, "SetKeepInTrayOnCloseAsync"), StringComparison.Ordinal);
     }
 
     private static string ReadSource(params string[] relative)

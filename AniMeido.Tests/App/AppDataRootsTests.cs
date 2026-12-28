@@ -190,7 +190,7 @@ public sealed class AppDataRootsTests : IDisposable
         {
             Log.Logger = previous;
         }
-        var data = typeof(TrayIconService).GetMethod("CreateIconData", StaticMembers)!.Invoke(null, [nint.Zero, nint.Zero])!;
+        var data = typeof(TrayIconWindow).GetMethod("CreateIconData", StaticMembers)!.Invoke(null, [nint.Zero, nint.Zero])!;
         Assert.Equal("AniMeido（独立数据：warning）", data.GetType().GetField("Tip")!.GetValue(data));
     }
 

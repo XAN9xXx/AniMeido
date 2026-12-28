@@ -1,7 +1,6 @@
 using AniMeido.Contracts.Playback;
 using AniMeido.Contracts.PersonalAnime;
 using AniMeido.PluginProtocol;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -15,7 +14,7 @@ internal sealed class PluginHostSession : IPluginHostSession
         TimeSpan.FromSeconds(5);
     private readonly HostedPluginDescriptor _descriptor;
     private readonly string _hostPath;
-    private readonly IAnimePlaybackProgressSink _playbackProgressSink;
+    private readonly PlaybackProgressPump _progressPump;
     private readonly IPersonalAnimeDataGateway _personalAnimeDataGateway;
     private readonly ILogger _logger;
     private readonly object _lifecycleSync = new();
@@ -51,7 +50,7 @@ internal sealed class PluginHostSession : IPluginHostSession
     {
         _descriptor = descriptor;
         _hostPath = hostPath;
-        _playbackProgressSink = playbackProgressSink;
+        _progressPump = new PlaybackProgressPump(PluginId, playbackProgressSink, logger);
         _personalAnimeDataGateway = personalAnimeDataGateway;
         _logger = logger;
     }
@@ -67,7 +66,8 @@ internal sealed class PluginHostSession : IPluginHostSession
         && Volatile.Read(ref _acceptingWork) != 0
         && Volatile.Read(ref _stopping) == 0
         && _process is { HasExited: false }
-        && _rpc is { IsUsable: true };
+        && _rpc is { IsUsable: true }
+        && _callbackServerTask is { IsCompleted: false };
 
     public async Task<PluginHostSnapshot> StartAsync(
         CancellationToken cancellationToken = default)
@@ -276,149 +276,131 @@ internal sealed class PluginHostSession : IPluginHostSession
         }
 
         CancelStartup(startupCancellation);
-        _ = StopWithGateAsync(completion, cancellationToken);
+        _ = CleanupWithGateAsync(completion, ShutdownKind.Stop, cancellationToken);
         return completion.Task;
     }
 
-    private async Task StopWithGateAsync(
-        TaskCompletionSource completion,
+    public ValueTask DisposeAsync()
+    {
+        TaskCompletionSource completion;
+        CancellationTokenSource? startupCancellation;
+        lock (_lifecycleSync)
+        {
+            if (_disposeTask is not null)
+            {
+                return new ValueTask(_disposeTask);
+            }
+
+            Interlocked.Exchange(ref _disposed, 1);
+            Volatile.Write(ref _acceptingWork, 0);
+            Volatile.Write(ref _stopping, 1);
+            Interlocked.Increment(ref _stopGeneration);
+            startupCancellation = _startupCancellation;
+            completion = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            // Publish before Cancel so a re-entrant Dispose observes the same
+            // completion rather than starting a second teardown.
+            _disposeTask = completion.Task;
+        }
+
+        CancelStartup(startupCancellation);
+        _ = CleanupWithGateAsync(completion, ShutdownKind.Disposal, CancellationToken.None);
+        return new ValueTask(completion.Task);
+    }
+
+    private enum ShutdownKind { Stop, Disposal }
+
+    private async Task CleanupWithGateAsync(
+        TaskCompletionSource caller,
+        ShutdownKind kind,
         CancellationToken cancellationToken)
     {
-        var budget = CreateStopBudget(cancellationToken);
+        var completion = caller;
         var entered = false;
-        var budgetTransferred = false;
+        var forcedCleanup = false;
         Exception? failure = null;
         try
         {
+            using var budget = CreateStopBudget(cancellationToken);
             try
             {
                 await _gate.WaitAsync(budget.Token);
             }
             catch (OperationCanceledException) when (budget.IsCancellationRequested)
             {
-                // Do not wait without a bound on the caller's cleanup task.
-                // The deferred continuation remains serialized behind the
-                // current owner and keeps the session in stopping state.
-                var deferred = StartDeferredStop(budget);
-                TrackDeferredCleanup(deferred);
-                CompleteWithBudgetFailure(completion, cancellationToken);
-                budgetTransferred = true;
-                return;
+                // Only the caller stops waiting. Queue cleanup before notifying
+                // it, and keep the expired budget so no second grace period starts.
+                completion = PublishDeferredCleanup();
+                var waiting = _gate.WaitAsync();
+                CompleteWithBudgetFailure(caller, kind, cancellationToken);
+                await waiting;
             }
+
             entered = true;
             await StopCoreWithBudgetAsync(budget.Token);
+            forcedCleanup = completion == caller && budget.IsCancellationRequested;
         }
-#pragma warning disable CA1031 // Transfer the exception to the published completion.
+#pragma warning disable CA1031 // Forward failures to the published caller or deferred task.
         catch (Exception ex)
         {
             failure = ex;
         }
 #pragma warning restore CA1031
+
+        try
+        {
+            // The process exit observer must see the outcome before taking the gate.
+            CompleteStopLifecycle();
+            if (failure is not null)
+            {
+                completion.TrySetException(failure);
+            }
+            else
+            {
+                if (forcedCleanup)
+                {
+                    LogForcedCleanup(kind);
+                }
+
+                completion.TrySetResult();
+            }
+        }
         finally
         {
-            try
+            if (entered)
             {
-                var forcedCleanup = budget.IsCancellationRequested;
-                if (!budgetTransferred)
-                {
-                    budget.Dispose();
-                }
-                if (entered)
-                {
-                    CompleteStopLifecycle();
-                    if (failure is null)
-                    {
-                        if (forcedCleanup)
-                        {
-                            _logger.LogWarning(
-                                "PluginHost {PluginId} exceeded the graceful "
-                                    + "stop budget; forced cleanup completed.",
-                                PluginId);
-                        }
-
-                        completion.TrySetResult();
-                    }
-                    else
-                    {
-                        completion.TrySetException(failure);
-                    }
-                }
-                else if (failure is not null)
-                {
-                    CompleteStopLifecycle();
-                    completion.TrySetException(failure);
-                }
-            }
-            finally
-            {
-                if (entered)
-                {
-                    _gate.Release();
-                }
+                _gate.Release();
             }
         }
     }
 
-    private Task StartDeferredStop(CancellationTokenSource budget)
+    private TaskCompletionSource PublishDeferredCleanup()
     {
         var deferred = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_lifecycleSync)
         {
-            // Publish before starting the continuation; a released gate can
-            // otherwise complete cleanup synchronously before it is tracked.
             _deferredCleanupTask = deferred.Task;
         }
-        _ = ContinueStopAfterGateAsync(budget, deferred);
-        return deferred.Task;
+
+        _ = ObserveDeferredCleanupAsync(deferred.Task);
+        return deferred;
     }
 
-    private async Task ContinueStopAfterGateAsync(
-        CancellationTokenSource budget,
-        TaskCompletionSource completion)
+    private void LogForcedCleanup(ShutdownKind kind)
     {
-        Exception? failure = null;
-        var entered = false;
-        try
+        if (kind == ShutdownKind.Disposal)
         {
-            await _gate.WaitAsync();
-            entered = true;
-            await StopCoreWithBudgetAsync(budget.Token);
+            _logger.LogWarning(
+                "PluginHost {PluginId} exceeded the graceful disposal budget; forced cleanup completed.",
+                PluginId);
         }
-#pragma warning disable CA1031 // Transfer the exception to the deferred completion.
-        catch (Exception ex)
+        else
         {
-            failure = ex;
+            _logger.LogWarning(
+                "PluginHost {PluginId} exceeded the graceful stop budget; forced cleanup completed.",
+                PluginId);
         }
-#pragma warning restore CA1031
-        finally
-        {
-            try
-            {
-                budget.Dispose();
-                CompleteStopLifecycle();
-                if (failure is not null)
-                {
-                    completion.TrySetException(failure);
-                }
-                else
-                {
-                    completion.TrySetResult();
-                }
-            }
-            finally
-            {
-                if (entered)
-                {
-                    _gate.Release();
-                }
-            }
-        }
-    }
-
-    private void TrackDeferredCleanup(Task deferred)
-    {
-        _ = ObserveDeferredCleanupAsync(deferred);
     }
 
     private async Task ObserveDeferredCleanupAsync(Task deferred)
@@ -455,6 +437,7 @@ internal sealed class PluginHostSession : IPluginHostSession
 
     private static void CompleteWithBudgetFailure(
         TaskCompletionSource completion,
+        ShutdownKind kind,
         CancellationToken callerCancellation)
     {
         if (callerCancellation.IsCancellationRequested)
@@ -463,8 +446,9 @@ internal sealed class PluginHostSession : IPluginHostSession
         }
         else
         {
-            completion.TrySetException(
-                new TimeoutException("PluginHost stop exceeded its 5 second budget."));
+            completion.TrySetException(new TimeoutException(kind == ShutdownKind.Disposal
+                ? "PluginHost disposal exceeded its 5 second budget."
+                : "PluginHost stop exceeded its 5 second budget."));
         }
     }
 
@@ -639,7 +623,7 @@ internal sealed class PluginHostSession : IPluginHostSession
             [new[] { _descriptor }],
             timeout.Token);
         cancellationToken.ThrowIfCancellationRequested();
-        StartProgressPump();
+        StartProgressPump(_rpc);
         Volatile.Write(ref _acceptingWork, 1);
         return snapshot;
     }
@@ -661,9 +645,7 @@ internal sealed class PluginHostSession : IPluginHostSession
         Volatile.Write(ref _acceptingWork, 0);
         try
         {
-            CancelBackgroundOperations();
-            await StopProgressPumpAsync(budget);
-            await StopCallbackServerAsync(budget);
+            await StopBackgroundOperationsAsync(budget);
             if (_rpc is { IsUsable: true } rpc
                 && !budget.IsCancellationRequested)
             {
@@ -778,9 +760,7 @@ internal sealed class PluginHostSession : IPluginHostSession
 
             var exitCode = exitedProcess.ExitCode;
             Volatile.Write(ref _acceptingWork, 0);
-            CancelBackgroundOperations();
-            await StopProgressPumpAsync(budget.Token);
-            await StopCallbackServerAsync(budget.Token);
+            await StopBackgroundOperationsAsync(budget.Token);
             CleanupConnection();
             Exited?.Invoke(
                 this,
@@ -819,7 +799,7 @@ internal sealed class PluginHostSession : IPluginHostSession
                     $"PluginHost {PluginId} process {process.Id} did not stop.");
                 process.Exited -= OnProcessExited;
                 _processExitTask = ReleaseProcessAfterExitAsync(process);
-                TrackDeferredCleanup(_processExitTask);
+                _ = ObserveDeferredCleanupAsync(_processExitTask);
             }
 
             throw _processStopFailure!;
@@ -854,10 +834,30 @@ internal sealed class PluginHostSession : IPluginHostSession
         }
     }
 
-    private void CancelBackgroundOperations()
+    private async Task StopBackgroundOperationsAsync(CancellationToken budget)
     {
+        // Wake both workers before waiting: one must not consume the other's
+        // entire grace period. Detach each only when taking over its cleanup.
         _progressPumpCancellation?.Cancel();
         _callbackServerCancellation?.Cancel();
+
+        var pumpCancellation = _progressPumpCancellation;
+        var pump = _progressPumpTask;
+        _progressPumpCancellation = null;
+        _progressPumpTask = null;
+        await PluginHostTaskTeardown.AwaitAfterCancellationAsync(
+            pumpCancellation, pump, budget,
+            ex => _logger.LogDebug(
+                ex, "PluginHost {PluginId} progress pump ended during stop.", PluginId));
+
+        var serverCancellation = _callbackServerCancellation;
+        var server = _callbackServerTask;
+        _callbackServerCancellation = null;
+        _callbackServerTask = null;
+        await PluginHostTaskTeardown.AwaitAfterCancellationAsync(
+            serverCancellation, server, budget,
+            ex => _logger.LogDebug(
+                ex, "PluginHost {PluginId} callback server ended during stop.", PluginId));
     }
 
     private static CancellationTokenSource CreateStopBudget(
@@ -869,13 +869,12 @@ internal sealed class PluginHostSession : IPluginHostSession
         return budget;
     }
 
-    private void StartProgressPump()
+    private void StartProgressPump(JsonPipeRpcClient rpc)
     {
         _progressPumpCancellation?.Cancel();
         _progressPumpCancellation?.Dispose();
         _progressPumpCancellation = new CancellationTokenSource();
-        _progressPumpTask = PumpPlaybackProgressAsync(
-            _progressPumpCancellation.Token);
+        _progressPumpTask = _progressPump.RunAsync(rpc, _progressPumpCancellation.Token);
         _ = ObserveBackgroundTaskAsync(
             _progressPumpTask,
             "playback progress");
@@ -906,331 +905,6 @@ internal sealed class PluginHostSession : IPluginHostSession
                 operation);
         }
 #pragma warning restore CA1031
-    }
-
-    private async Task StopCallbackServerAsync(CancellationToken budget)
-    {
-        var cancellation = _callbackServerCancellation;
-        var task = _callbackServerTask;
-        _callbackServerCancellation = null;
-        _callbackServerTask = null;
-        if (cancellation is null)
-        {
-            return;
-        }
-
-        cancellation.Cancel();
-        if (task is null)
-        {
-            cancellation.Dispose();
-            return;
-        }
-
-        try
-        {
-            var result = await PluginHostTaskTeardown.CancelAndAwaitAsync(
-                cancellation,
-                task,
-                budget,
-                ex => _logger.LogDebug(
-                    ex,
-                    "PluginHost {PluginId} callback server ended during stop.",
-                    PluginId));
-            _ = result.DeferredCleanup;
-        }
-        catch (OperationCanceledException)
-        {
-            cancellation.Dispose();
-        }
-    }
-
-    private async Task StopProgressPumpAsync(CancellationToken budget)
-    {
-        var cancellation = _progressPumpCancellation;
-        var task = _progressPumpTask;
-        _progressPumpCancellation = null;
-        _progressPumpTask = null;
-        if (cancellation is null)
-        {
-            return;
-        }
-
-        cancellation.Cancel();
-        if (task is null)
-        {
-            cancellation.Dispose();
-            return;
-        }
-
-        try
-        {
-            var result = await PluginHostTaskTeardown.CancelAndAwaitAsync(
-                cancellation,
-                task,
-                budget,
-                ex => _logger.LogDebug(
-                    ex,
-                    "PluginHost {PluginId} progress pump ended during stop.",
-                    PluginId));
-            _ = result.DeferredCleanup;
-        }
-        catch (OperationCanceledException)
-        {
-            cancellation.Dispose();
-        }
-    }
-
-    private async Task PumpPlaybackProgressAsync(
-        CancellationToken cancellationToken)
-    {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            var rpc = _rpc;
-            if (rpc is null)
-            {
-                return;
-            }
-
-            try
-            {
-                var events = await rpc.InvokeAsync<
-                    HostedPlaybackProgressEvent[]>(
-                    PluginHostRpcTargetNames.GetPlaybackProgressEventsAsync,
-                    [],
-                    cancellationToken);
-                long acknowledgedSequence = 0;
-                foreach (var item in events.OrderBy(item => item.Sequence))
-                {
-                    try
-                    {
-                        await _playbackProgressSink.RecordAsync(
-                            new AnimePlaybackProgress(
-                                item.EventId,
-                                item.AnimeId,
-                                item.EpisodeNumber,
-                                item.PositionSeconds,
-                                item.DurationSeconds,
-                                item.ReachedNaturalEnd,
-                                item.ObservedAt),
-                            cancellationToken);
-                    }
-                    catch (ArgumentException ex)
-                    {
-                        _logger.LogWarning(
-                            ex,
-                            "Discarding invalid playback progress event "
-                                + "{EventId} at sequence {Sequence}.",
-                            item.EventId,
-                            item.Sequence);
-                    }
-
-                    acknowledgedSequence = item.Sequence;
-                }
-
-                if (acknowledgedSequence > 0)
-                {
-                    await rpc.InvokeAsync(
-                        PluginHostRpcTargetNames
-                            .AcknowledgePlaybackProgressEventsAsync,
-                        [acknowledgedSequence],
-                        cancellationToken);
-                }
-
-                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
-            }
-            catch (OperationCanceledException)
-                when (cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex) when (
-                ex is IOException
-                or ObjectDisposedException
-                or JsonPipeRpcException)
-            {
-                _logger.LogDebug(
-                    ex,
-                    "PluginHost {PluginId} playback progress channel ended.",
-                    PluginId);
-                return;
-            }
-            catch (Exception ex) when (
-                ex is SqliteException
-                or InvalidOperationException)
-            {
-                _logger.LogWarning(
-                    ex,
-                    "Playback progress persistence failed for {PluginId}; "
-                        + "the unacknowledged batch will be retried.",
-                    PluginId);
-                await Task.Delay(
-                    TimeSpan.FromSeconds(2),
-                    cancellationToken);
-            }
-        }
-    }
-
-    public ValueTask DisposeAsync()
-    {
-        TaskCompletionSource completion;
-        CancellationTokenSource? startupCancellation;
-        lock (_lifecycleSync)
-        {
-            if (_disposeTask is not null)
-            {
-                return new ValueTask(_disposeTask);
-            }
-
-            Interlocked.Exchange(ref _disposed, 1);
-            Volatile.Write(ref _acceptingWork, 0);
-            Volatile.Write(ref _stopping, 1);
-            Interlocked.Increment(ref _stopGeneration);
-            startupCancellation = _startupCancellation;
-            completion = new TaskCompletionSource(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-            // Publish before Cancel so a re-entrant Dispose observes the same
-            // completion rather than starting a second teardown.
-            _disposeTask = completion.Task;
-        }
-
-        CancelStartup(startupCancellation);
-        _ = DisposeWithGateAsync(completion);
-        return new ValueTask(completion.Task);
-    }
-
-    private async Task DisposeWithGateAsync(TaskCompletionSource completion)
-    {
-        var budget = CreateStopBudget(CancellationToken.None);
-        var entered = false;
-        var budgetTransferred = false;
-        Exception? failure = null;
-        try
-        {
-            try
-            {
-                await _gate.WaitAsync(budget.Token);
-            }
-            catch (OperationCanceledException) when (budget.IsCancellationRequested)
-            {
-                var deferred = StartDeferredDispose(budget);
-                TrackDeferredCleanup(deferred);
-                completion.TrySetException(
-                    new TimeoutException("PluginHost disposal exceeded its 5 second budget."));
-                budgetTransferred = true;
-                return;
-            }
-            entered = true;
-            await StopCoreWithBudgetAsync(budget.Token);
-        }
-#pragma warning disable CA1031 // Transfer the exception to the published completion.
-        catch (Exception ex)
-        {
-            failure = ex;
-        }
-#pragma warning restore CA1031
-        finally
-        {
-            try
-            {
-                if (!entered && !budgetTransferred)
-                {
-                    budget.Dispose();
-                }
-
-                if (entered)
-                {
-                    var forcedCleanup = budget.IsCancellationRequested;
-                    if (!budgetTransferred)
-                    {
-                        budget.Dispose();
-                    }
-                    CompleteStopLifecycle();
-                    if (failure is null)
-                    {
-                        if (forcedCleanup)
-                        {
-                            _logger.LogWarning(
-                                "PluginHost {PluginId} exceeded the graceful "
-                                    + "disposal budget; forced cleanup completed.",
-                                PluginId);
-                        }
-
-                        completion.TrySetResult();
-                    }
-                    else
-                    {
-                        completion.TrySetException(failure);
-                    }
-                }
-                else if (failure is not null)
-                {
-                    CompleteStopLifecycle();
-                    completion.TrySetException(failure);
-                }
-            }
-            finally
-            {
-                if (entered)
-                {
-                    _gate.Release();
-                }
-            }
-        }
-    }
-
-    private Task StartDeferredDispose(CancellationTokenSource budget)
-    {
-        var deferred = new TaskCompletionSource(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_lifecycleSync)
-        {
-            _deferredCleanupTask = deferred.Task;
-        }
-        _ = ContinueDisposeAfterGateAsync(budget, deferred);
-        return deferred.Task;
-    }
-
-    private async Task ContinueDisposeAfterGateAsync(
-        CancellationTokenSource budget,
-        TaskCompletionSource completion)
-    {
-        Exception? failure = null;
-        var entered = false;
-        try
-        {
-            await _gate.WaitAsync();
-            entered = true;
-            await StopCoreWithBudgetAsync(budget.Token);
-        }
-#pragma warning disable CA1031 // Transfer the exception to the deferred completion.
-        catch (Exception ex)
-        {
-            failure = ex;
-        }
-#pragma warning restore CA1031
-        finally
-        {
-            try
-            {
-                budget.Dispose();
-                CompleteStopLifecycle();
-                if (failure is not null)
-                {
-                    completion.TrySetException(failure);
-                }
-                else
-                {
-                    completion.TrySetResult();
-                }
-            }
-            finally
-            {
-                if (entered)
-                {
-                    _gate.Release();
-                }
-            }
-        }
     }
 
     internal static PluginHostSnapshot CreateManifestSnapshot(
@@ -1273,41 +947,46 @@ internal readonly record struct PluginHostTaskTeardownResult(
 internal static class PluginHostTaskTeardown
 {
     public static async Task<PluginHostTaskTeardownResult>
-        CancelAndAwaitAsync(
-            CancellationTokenSource cancellation,
-            Task task,
+        AwaitAfterCancellationAsync(
+            CancellationTokenSource? cancellation,
+            Task? task,
             CancellationToken budget,
             Action<Exception>? observeException = null)
     {
-        cancellation.Cancel();
+        if (cancellation is null || task is null)
+        {
+            cancellation?.Dispose();
+            return new(true, Task.CompletedTask);
+        }
+
         try
         {
             await task.WaitAsync(budget);
-            cancellation.Dispose();
-            return new(true, Task.CompletedTask);
-        }
-        catch (OperationCanceledException) when (!budget.IsCancellationRequested)
-        {
-            cancellation.Dispose();
-            return new(true, Task.CompletedTask);
         }
         catch (OperationCanceledException) when (budget.IsCancellationRequested)
         {
-            return new(
-                false,
-                DisposeAfterCompletionAsync(
-                    cancellation,
-                    task,
-                    observeException));
+            return new(false, DisposeAfterCompletionAsync(cancellation, task, observeException));
         }
-#pragma warning disable CA1031 // Teardown observes and defers arbitrary task faults.
+        catch (OperationCanceledException)
+        {
+            // The worker acknowledged shutdown.
+        }
+#pragma warning disable CA1031 // Faults must be observed even during teardown.
         catch (Exception ex)
         {
-            observeException?.Invoke(ex);
-            cancellation.Dispose();
-            return new(true, Task.CompletedTask);
+            try
+            {
+                observeException?.Invoke(ex);
+            }
+            catch (OperationCanceledException)
+            {
+                // A cancelled observer does not prevent releasing the worker.
+            }
         }
 #pragma warning restore CA1031
+
+        cancellation.Dispose();
+        return new(true, Task.CompletedTask);
     }
 
     private static async Task DisposeAfterCompletionAsync(
