@@ -20,6 +20,44 @@ namespace AniMeido.Tests;
 public sealed partial class ArchiveBundleRoundTripTests : DbTestBase
 {
     [Fact]
+    public async Task Export_RejectsUnimportableScreenshotBeforeReplacingThePreviousBundle()
+    {
+        await RunProductionMigrationAsync();
+        var source = CreateServices(DbFactory, Paths);
+        await SeedAsync(source.Archive, DbFactory, "changed", largeSecond: false);
+        var destination = Path.Combine(Paths.RootDirectory, "existing.zip");
+        await File.WriteAllTextAsync(destination, "previous");
+        var changed = (await source.Archive.GetScreenshotsAsync()).First();
+        await File.WriteAllBytesAsync(changed.FilePath, Png(0, 0, 255));
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => source.Bundle.ExportAsync(destination));
+
+        Assert.Contains(changed.ScreenshotId, error.Message);
+        Assert.Equal("previous", await File.ReadAllTextAsync(destination));
+        Assert.Empty(Directory.GetFiles(Paths.RootDirectory, "existing.zip.*.tmp"));
+    }
+
+    [Theory]
+    [InlineData(10001, 1)]
+    [InlineData(1, 10485760)]
+    public async Task Export_RejectsUnimportableJsonByRecordCountOrSize(int count, int length)
+    {
+        await RunProductionMigrationAsync();
+        using var connection = await DbFactory.OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < @count)
+            INSERT INTO tracking(AnimeID, Status, UpdatedAt)
+            SELECT id, 1, printf('%.*c', @length, 'a') FROM ids
+            """;
+        command.Parameters.AddWithValue("@count", count);
+        command.Parameters.AddWithValue("@length", length);
+        await command.ExecuteNonQueryAsync();
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => new ExportService(DbFactory).ExportAsync());
+    }
+
+    [Fact]
     public async Task LegacyBundle_UsesOneConversionPlanForDataAndScreenshotPublicIds()
     {
         await RunProductionMigrationAsync();
@@ -129,107 +167,57 @@ public sealed partial class ArchiveBundleRoundTripTests : DbTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Import_RollbackUnavailableBlocksWritesUntilRestartAndExplicitRecovery(bool cancel)
+    public async Task Import_FailedCopyPreservesOtherInstanceWritesEvenWhenBackupIsLocked(bool lockBackup)
     {
         var fixture = await PrepareFailureAsync();
-        var logger = new BundleLogger();
-        var target = CreateServices(DbFactory, Paths, logger);
-        FileStream? backupLock = null;
-        string? backupPath = null;
-        using var cancellation = new CancellationTokenSource();
-        try
-        {
-            var pending = RunWithContinuationHookAsync(() => target.Bundle.ImportAsync(fixture.Bundle, cancellation.Token), () =>
-            {
-                if (backupLock is not null || !File.Exists(fixture.First)) return;
-                backupPath = NewImportBackup(fixture.BackupsBefore);
-                backupLock = new FileStream(backupPath, FileMode.Open, FileAccess.Read, FileShare.None);
-                if (cancel) cancellation.Cancel();
-                else Directory.CreateDirectory(fixture.Second);
-            });
-            var error = await Assert.ThrowsAsync<ArchiveBundleRollbackException>(() => pending.WaitAsync(TimeSpan.FromSeconds(10)));
-            Assert.NotNull(backupLock);
-            Assert.NotNull(backupPath);
-            Assert.Equal($"导入未完成，且未能撤销已写入的部分。已暂停修改，请先从备份恢复后再导入。导入前的数据备份在 {backupPath}。", error.Message);
-            var failures = Assert.IsType<AggregateException>(error.InnerException).InnerExceptions;
-            Assert.Equal(2, failures.Count);
-            if (cancel) Assert.IsAssignableFrom<OperationCanceledException>(failures[0]);
-            else Assert.IsAssignableFrom<IOException>(failures[0]);
-            Assert.True(failures[1] is IOException or UnauthorizedAccessException
-                or SqliteException { SqliteErrorCode: 5 or 6 or 10 or 14 });
-            Assert.False(File.Exists(fixture.First));
-            Assert.Empty(Directory.GetFiles(fixture.Root, "*.tmp", SearchOption.AllDirectories));
-            Assert.True(File.Exists(backupPath));
-            var warning = Assert.Single(logger.Warnings);
-            Assert.Contains(backupPath, warning.Message);
-            Assert.Same(failures[1], warning.Exception);
-            await Assert.ThrowsAsync<InvalidOperationException>(
-                () => new TrackingService(DbFactory).SetStatusAsync(99, AnimeTrackingStatus.Completed));
-            backupLock.Dispose();
-
-            // 模拟重启后明确恢复备份；同一受损会话不能通过重试导入恢复编辑。
-            var restartedFactory = new SqliteConnectionFactory(Paths);
-            await new BackupService(restartedFactory, Paths).RestoreAsync(backupPath);
-            target = CreateServices(restartedFactory, Paths, logger);
-            if (Directory.Exists(fixture.Second)) Directory.Delete(fixture.Second);
-            Assert.Equal(2, await target.Bundle.ImportAsync(fixture.Bundle).WaitAsync(TimeSpan.FromSeconds(10)));
-            Assert.Equal(AnimeTrackingStatus.Watching, await new TrackingService(restartedFactory).GetStatusAsync(17));
-            var restored = await target.Archive.GetArchiveAsync(17);
-            Assert.NotNull(restored);
-            Assert.Equal("完整笔记", restored.SummaryNote);
-            Assert.Equal(8.5, restored.PersonalRating);
-            Assert.Equal(new[] { "个人标签", "第二标签" }, await target.Archive.GetAnimeTagsAsync(17));
-            foreach (var original in await fixture.SourceArchive.GetScreenshotsAsync())
-            {
-                var copy = Assert.Single(await target.Archive.GetScreenshotsAsync(), item => item.ScreenshotId == original.ScreenshotId);
-                Assert.Equal(await ReadBytesAsync(original.FilePath), await ReadBytesAsync(copy.FilePath));
-                Assert.Equal(await fixture.SourceArchive.GetScreenshotTagsAsync(original.ScreenshotId),
-                    await target.Archive.GetScreenshotTagsAsync(copy.ScreenshotId));
-            }
-            using var connection = await restartedFactory.OpenAsync();
-            using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA integrity_check";
-            Assert.Equal("ok", await command.ExecuteScalarAsync());
-        }
-        finally { backupLock?.Dispose(); }
-    }
-
-    [Fact]
-    [Trait("Category", "Mechanism")]
-    // 保留堆栈来源检查，证明重试成功后抛的是原截图 File.Move 故障，而非回滚中的其他 IOException。
-    public async Task Import_RollbackLockReleasedDuringRetryRethrowsOriginalAndRestoresSnapshot()
-    {
-        var fixture = await PrepareFailureAsync();
-        var logger = new BundleLogger();
-        var target = CreateServices(DbFactory, Paths, logger);
-        FileStream? backupLock = null;
-        Task? release = null;
+        var target = CreateServices(DbFactory, Paths);
+        var other = new SqliteConnectionFactory(Paths);
+        FileStream? backup = null;
+        var inserted = false;
         try
         {
             var pending = RunWithContinuationHookAsync(() => target.Bundle.ImportAsync(fixture.Bundle), () =>
             {
-                if (backupLock is null && File.Exists(fixture.First))
-                {
-                    backupLock = new FileStream(NewImportBackup(fixture.BackupsBefore), FileMode.Open, FileAccess.Read, FileShare.None);
-                    Directory.CreateDirectory(fixture.Second);
-                }
-                else if (backupLock is not null && !File.Exists(fixture.First) && release is null)
-                {
-                    // 清理后的第一个异步续体来自失败恢复的重试延迟，确保至少一次恢复撞上锁。
-                    release = Task.Run(async () => { await Task.Delay(300); backupLock.Dispose(); });
-                }
+                if (inserted || !File.Exists(fixture.First)) return;
+                inserted = true;
+                if (lockBackup)
+                    backup = File.Open(NewImportBackup(fixture.BackupsBefore), FileMode.Open, FileAccess.Read, FileShare.None);
+                using var connection = other.OpenAsync().GetAwaiter().GetResult();
+                using var command = connection.CreateCommand();
+                command.CommandText = "UPDATE anime_archives SET PersonalRating=7 WHERE AnimeId=80";
+                Assert.Equal(1, command.ExecuteNonQuery());
+                Directory.CreateDirectory(fixture.Second);
             });
-            var error = await Assert.ThrowsAnyAsync<IOException>(() => pending.WaitAsync(TimeSpan.FromSeconds(10)));
-            Assert.Contains("FileSystem.MoveFile", error.StackTrace);
-            Assert.NotNull(release);
-            await release.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(fixture.Before, await SnapshotAsync());
+            await Assert.ThrowsAnyAsync<IOException>(() => pending.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.True(inserted);
+            Assert.Equal(7, (await target.Archive.GetArchiveAsync(80))!.PersonalRating);
+            Assert.Null(await target.Archive.GetArchiveAsync(17));
             Assert.False(File.Exists(fixture.First));
-            Assert.Empty(Directory.GetFiles(fixture.Root, "*.tmp", SearchOption.AllDirectories));
-            Assert.Empty(logger.Warnings);
             await AssertIntegrityAsync();
         }
-        finally { if (release is not null) await release; backupLock?.Dispose(); }
+        finally { backup?.Dispose(); }
+    }
+
+    [Fact]
+    public async Task Import_ScreenshotTagFailureRollsBackEntireDatabaseTransaction()
+    {
+        var fixture = await PrepareFailureAsync();
+        var target = CreateServices(DbFactory, Paths);
+        using (var connection = await DbFactory.OpenAsync())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                CREATE TRIGGER reject_tag BEFORE INSERT ON screenshot_personal_tags
+                BEGIN SELECT RAISE(ABORT, 'tag write failed'); END;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await Assert.ThrowsAsync<SqliteException>(() => target.Bundle.ImportAsync(fixture.Bundle));
+        Assert.Equal(fixture.Before, await SnapshotAsync());
+        Assert.False(File.Exists(fixture.First));
+        Assert.False(File.Exists(fixture.Second));
+        await AssertIntegrityAsync();
     }
 
     [Fact]
@@ -266,7 +254,7 @@ public sealed partial class ArchiveBundleRoundTripTests : DbTestBase
     }
 
     private async Task<(string Bundle, string Root, string First, string Second, string Before,
-        string[] BackupsBefore, ArchiveService SourceArchive)> PrepareFailureAsync(bool includeThird = false)
+        string[] BackupsBefore)> PrepareFailureAsync(bool includeThird = false)
     {
         await RunProductionMigrationAsync();
         var sourcePaths = CreateAdditionalPaths();
@@ -290,7 +278,7 @@ public sealed partial class ArchiveBundleRoundTripTests : DbTestBase
         await target.Archive.UpsertArchiveAsync(80, "原有作品", 9, "原有笔记");
         return (bundle, root, ScreenshotDestination(root, "incoming-first", Captured),
             ScreenshotDestination(root, "incoming-second", Captured.AddDays(-1)), await SnapshotAsync(),
-            Directory.GetFiles(Paths.BackupDirectory, "AniMeido-*.db"), source.Archive);
+            Directory.GetFiles(Paths.BackupDirectory, "AniMeido-*.db"));
     }
 
     private string NewImportBackup(string[] before)

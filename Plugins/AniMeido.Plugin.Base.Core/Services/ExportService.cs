@@ -162,7 +162,10 @@ namespace AniMeido.Plugin.Base.Services
                 P4Tables = p4Tables,
             };
 
-            return JsonSerializer.Serialize(export, JsonOptions);
+            ValidateRecords(export);
+            var json = JsonSerializer.Serialize(export, JsonOptions);
+            ValidateJsonSize(json);
+            return json;
         }
 
 
@@ -189,7 +192,10 @@ namespace AniMeido.Plugin.Base.Services
             int trackingCount,
             int configCount,
             int tagCount,
-            int actionCenterCount)> ImportPreparedAsync(ExportData export)
+            int actionCenterCount)> ImportPreparedAsync(
+            ExportData export,
+            Func<SqliteConnection, SqliteTransaction, Task>? importScreenshots = null,
+            CancellationToken cancellationToken = default)
         {
             using var operation = _dbFactory.Access.BeginWrite();
             using var connection = await _dbFactory.OpenAsync();
@@ -268,6 +274,10 @@ namespace AniMeido.Plugin.Base.Services
                         export.P4Tables);
                 }
 
+                if (importScreenshots is not null)
+                    await importScreenshots(connection, transaction);
+
+                cancellationToken.ThrowIfCancellationRequested();
                 transaction.Commit();
                 return (
                     trackingCount,
@@ -309,12 +319,15 @@ namespace AniMeido.Plugin.Base.Services
         private const int MaxP4Records = 100000;
         private const int MaxJsonDepth = 32;
 
+        private static void ValidateJsonSize(string json)
+        {
+            if (json.Length > 10 * 1024 * 1024)
+                throw new InvalidDataException("档案数据超过 10 MB 上限。");
+        }
+
         private static ExportData ParseAndValidate(string json)
         {
-            // 校验 JSON 字符串长度（先于反序列化）
-            if (json.Length > 10 * 1024 * 1024)
-                throw new InvalidDataException("导入文件超过 10 MB 上限。");
-
+            ValidateJsonSize(json);
             var options = new JsonSerializerOptions(JsonOptions)
             {
                 MaxDepth = MaxJsonDepth,
@@ -334,6 +347,12 @@ namespace AniMeido.Plugin.Base.Services
             if (export?.Tracking == null)
                 throw new InvalidDataException("导入文件格式无效");
 
+            ValidateRecords(export);
+            return export;
+        }
+
+        private static void ValidateRecords(ExportData export)
+        {
             if (export.Tracking.Any(t => t is null) || export.LegacyAnimeRefs?.Any(r => r is null) == true
                 || export.P4Tables?.Values.Any(rows => rows is null || rows.Any(row => row is null)) == true
                 || export.SavedTags?.Any(tag => tag is null) == true || export.DragZones?.Any(zone => zone is null) == true)
@@ -370,7 +389,6 @@ namespace AniMeido.Plugin.Base.Services
                     $"行动中心记录数量 {p4RecordCount} 超过上限 {MaxP4Records}。");
 
             ValidatePreferences(export);
-            return export;
         }
 
         private static void ValidatePreferences(ExportData export)

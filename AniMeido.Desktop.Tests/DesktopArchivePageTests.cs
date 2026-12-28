@@ -557,6 +557,38 @@ public sealed class DesktopArchivePageTests
         });
 
     [Fact]
+    [Trait("Category", "Mechanism")]
+    public Task ScreenshotCleanupShowsCountsAndNeverDeletesNewlyMissingRecords()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var archive = new ArchiveService(fixture.Factory);
+            var offline = Shot(fixture, 3) with { FilePath = Path.Combine(fixture.BackupDirectory, "offline", "3.png") };
+            await archive.ImportScreenshotsAsync([Shot(fixture, 1), Shot(fixture, 2), offline]);
+            var page = fixture.Archives(new Source());
+            try
+            {
+                await page.OnNavigatedToAsync("shot1");
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.PendingRead;
+                typeof(ArchivePage).GetMethod("OnCleanupScreenshotsClick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, [page, new RoutedEventArgs()]);
+                var dialog = await DialogAsync(page);
+                var prompt = Assert.IsType<TextBlock>(dialog.Content).Text;
+                Assert.Contains("2 张", prompt);
+                Assert.Contains("1 张", prompt);
+                Assert.Equal(3, (await archive.GetScreenshotsAsync()).Count);
+                await archive.ImportScreenshotsAsync([Shot(fixture, 4)]);
+                Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton"));
+                await page.PendingRead;
+                await page.PendingOperation;
+                Assert.Equal(["shot3", "shot4"], (await archive.GetScreenshotsAsync()).Select(s => s.ScreenshotId));
+            }
+            finally { await DetachAsync(root, page); await page.PendingRead; await page.PendingOperation; }
+        });
+
+    [Fact]
     public Task ScreenshotSettingsFinishAnAcceptedSaveAfterLeaving()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {

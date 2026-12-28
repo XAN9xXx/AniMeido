@@ -1,5 +1,4 @@
 using AniMeido.Plugin.Base.Models;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -11,9 +10,6 @@ namespace AniMeido.Plugin.Base.Services;
 public sealed class ArchiveBundleService
 {
     private const int BundleSchemaVersion = 2;
-    private const int RollbackRetryBudgetMilliseconds = 2000;
-    private const int RollbackRetryDelayMilliseconds = 100;
-    private const int RollbackMaxAttempts = 21;
     private readonly string? _pictureRoot;
     private readonly ExportService _export;
     private readonly ArchiveService _archive;
@@ -93,7 +89,10 @@ public sealed class ArchiveBundleService
                     await using var hashingOutput = new CryptoStream(output, hash, CryptoStreamMode.Write, leaveOpen: true);
                     await input.CopyToAsync(hashingOutput, cancellationToken);
                     await hashingOutput.FlushFinalBlockAsync(cancellationToken);
-                    hashes[screenshot.ArchivePath] = Convert.ToHexString(hash.Hash!);
+                    var digest = Convert.ToHexString(hash.Hash!);
+                    if (!string.Equals(digest, screenshot.Metadata.Sha256, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"截图 {screenshot.Metadata.ScreenshotId} 与档案记录不一致，请检查原图后重试。");
+                    hashes[screenshot.ArchivePath] = digest;
                 }
 
                 var manifest = string.Join(
@@ -118,7 +117,7 @@ public sealed class ArchiveBundleService
         }
     }
 
-    // 独占资格覆盖备份、导入和恢复；回滚失败保留备份并停止后续修改。
+    // 先复制文件，再用同一事务合并个人记录和截图。不能用整库备份覆盖其他实例的写入。
     public async Task<int> ImportAsync(
         string bundlePath,
         CancellationToken cancellationToken = default)
@@ -164,7 +163,6 @@ public sealed class ArchiveBundleService
             Metadata = s.Metadata.AnimeId is > 0 and var id && prepared.WorkIds.TryGetValue(id, out var publicId)
                 ? s.Metadata with { AnimeId = publicId } : s.Metadata,
         }).ToList() };
-        dataJson = JsonSerializer.Serialize(prepared.Data, JsonOptions);
         var pictureRoot = _pictureRoot ?? (await _archive.GetScreenshotSettingsAsync(cancellationToken)).RootDirectory;
         var existing = (await _archive.GetScreenshotsAsync(
             cancellationToken: cancellationToken)).ToDictionary(
@@ -195,11 +193,10 @@ public sealed class ArchiveBundleService
             }
         }
 
-        var backupPath = await _backup.BackupAsync();
+        await _backup.BackupAsync();
         var copiedFiles = new List<string>();
         try
         {
-            await _export.ImportAsync(dataJson);
             var imported = new List<AnimeScreenshot>();
             foreach (var item in metadata.Screenshots)
             {
@@ -220,14 +217,14 @@ public sealed class ArchiveBundleService
                 var path = Path.Combine(
                     directory,
                     $"{item.Metadata.ScreenshotId}.png");
-                var temporaryPath = path + ".tmp";
+                var temporaryPath = path + $".{Guid.NewGuid():N}.tmp";
                 var entry = GetRequiredEntry(archive, item.ArchivePath);
                 try
                 {
                     await using (var input = entry.Open())
                     await using (var output = new FileStream(
                         temporaryPath,
-                        FileMode.Create,
+                        FileMode.CreateNew,
                         FileAccess.Write,
                         FileShare.None))
                     {
@@ -254,19 +251,20 @@ public sealed class ArchiveBundleService
                 });
             }
 
-            await _archive.ImportScreenshotsAsync(
-                imported,
-                cancellationToken);
-            foreach (var item in metadata.Screenshots)
+            await _export.ImportPreparedAsync(prepared.Data, async (connection, transaction) =>
             {
-                await _archive.AddScreenshotTagsAsync(
-                    [item.Metadata.ScreenshotId],
-                    item.Tags,
-                    cancellationToken);
-            }
+                await ArchiveScreenshotStore.ImportScreenshotsAsync(
+                    connection, transaction, imported, cancellationToken);
+                foreach (var item in metadata.Screenshots)
+                {
+                    await ArchiveScreenshotStore.AddScreenshotTagsAsync(
+                        connection, transaction, [item.Metadata.ScreenshotId],
+                        ArchiveScreenshotStore.NormalizeTags(item.Tags), cancellationToken);
+                }
+            }, cancellationToken);
             return imported.Count;
         }
-        catch (Exception importException)
+        catch
         {
             foreach (var path in copiedFiles)
             {
@@ -281,41 +279,7 @@ public sealed class ArchiveBundleService
                 }
 #pragma warning restore CA1031
             }
-            try
-            {
-                await RetryRollbackAsync(backupPath);
-            }
-            catch (Exception rollbackException)
-            {
-                operation.MarkRecoveryFailed();
-                _logger.LogError(rollbackException, "Archive bundle import rollback failed for {BackupPath}.", backupPath);
-                throw new ArchiveBundleRollbackException(backupPath, importException, rollbackException);
-            }
             throw;
-        }
-    }
-
-    private async Task RetryRollbackAsync(string backupPath)
-    {
-        var elapsed = System.Diagnostics.Stopwatch.StartNew();
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                // 用户取消也必须执行回滚；不复用已经取消的导入 token。
-                await _backup.RestoreAsync(backupPath, CancellationToken.None);
-                return;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                or SqliteException { SqliteErrorCode: 5 or 6 or 10 or 14 })
-            {
-                var remaining = RollbackRetryBudgetMilliseconds - elapsed.ElapsedMilliseconds;
-                if (attempt == RollbackMaxAttempts || remaining <= 0)
-                {
-                    throw;
-                }
-                await Task.Delay((int)Math.Min(RollbackRetryDelayMilliseconds, remaining));
-            }
         }
     }
 

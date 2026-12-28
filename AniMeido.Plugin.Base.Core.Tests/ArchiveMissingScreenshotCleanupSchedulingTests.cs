@@ -21,9 +21,10 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
     public async Task Cleanup_ReturnsWhileSqliteIsLocked_AndKeepsAdmissionUntilItFinishes()
     {
         var (archive, original) = await SeedAsync();
+        var preview = await archive.PreviewMissingScreenshotsAsync();
         using var blocker = await _database.LockExclusiveAsync();
         var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task<int>>(() => archive.RemoveMissingScreenshotRecordsAsync(), context);
+        var invocation = SchedulingTestThread.InvokeAsync<Task<int>>(() => archive.RemoveMissingScreenshotRecordsAsync(preview), context);
         PersonalDataAccess.Operation? import = null;
 
         try
@@ -61,11 +62,11 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
     {
         var (archive, original) = await SeedAsync();
 
-        var removed = await archive.RemoveMissingScreenshotRecordsAsync();
+        var removed = await CleanupAsync(archive);
 
         Assert.Equal(2, removed);
         await AssertCleanedAsync(archive, original);
-        Assert.Equal(0, await archive.RemoveMissingScreenshotRecordsAsync());
+        Assert.Equal(0, await CleanupAsync(archive));
     }
 
     [Theory]
@@ -80,7 +81,7 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
         }
         var original = await archive.GetScreenshotsAsync();
 
-        Assert.Equal(0, await archive.RemoveMissingScreenshotRecordsAsync());
+        Assert.Equal(0, await CleanupAsync(archive));
 
         Assert.Equal(original, await archive.GetScreenshotsAsync());
         Assert.True(File.Exists(Factory.DatabasePath));
@@ -95,10 +96,10 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
         cancellation.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            archive.RemoveMissingScreenshotRecordsAsync(cancellation.Token));
+            CleanupAsync(archive, cancellation.Token));
 
         Assert.Equal(original, await archive.GetScreenshotsAsync());
-        Assert.Equal(2, await archive.RemoveMissingScreenshotRecordsAsync());
+        Assert.Equal(2, await CleanupAsync(archive));
         await AssertCleanedAsync(archive, original);
         await Factory.StopAsync().WaitAsync(CompletionBudget);
     }
@@ -118,7 +119,7 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
             await command.ExecuteNonQueryAsync();
         }
 
-        var error = await Assert.ThrowsAsync<SqliteException>(() => archive.RemoveMissingScreenshotRecordsAsync());
+        var error = await Assert.ThrowsAsync<SqliteException>(() => CleanupAsync(archive));
 
         Assert.Contains("synthetic missing screenshot failure", error.Message);
         Assert.Equal(original, await archive.GetScreenshotsAsync());
@@ -130,7 +131,7 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
             await command.ExecuteNonQueryAsync();
         }
 
-        Assert.Equal(2, await archive.RemoveMissingScreenshotRecordsAsync());
+        Assert.Equal(2, await CleanupAsync(archive));
         await AssertCleanedAsync(archive, original);
         await Factory.StopAsync().WaitAsync(CompletionBudget);
     }
@@ -145,14 +146,14 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
             Task<int> cleanup;
             using (ExecutionContext.SuppressFlow())
             {
-                cleanup = Task.Run(() => archive.RemoveMissingScreenshotRecordsAsync());
+                cleanup = Task.Run(() => CleanupAsync(archive));
             }
 
             await Assert.ThrowsAsync<PersonalDataBusyException>(() => cleanup);
             Assert.Equal(original, await archive.GetScreenshotsAsync());
         }
 
-        Assert.Equal(2, await archive.RemoveMissingScreenshotRecordsAsync());
+        Assert.Equal(2, await CleanupAsync(archive));
         await AssertCleanedAsync(archive, original);
     }
 
@@ -165,7 +166,7 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
         var writer = Task.Run(async () =>
         {
             using var outer = Factory.Access.BeginWrite();
-            cleaned.TrySetResult(await archive.RemoveMissingScreenshotRecordsAsync());
+            cleaned.TrySetResult(await CleanupAsync(archive));
             await finishOuter.Task;
         });
 
@@ -186,6 +187,69 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
         }
 
         await AssertCleanedAsync(archive, original);
+    }
+
+    [Fact]
+    public async Task Cleanup_SkipsUnavailableFoldersAndKeepsTheirTags()
+    {
+        var (archive, _) = await SeedAsync();
+        var offline = ExistingScreenshot() with
+        {
+            ScreenshotId = "offline",
+            FilePath = LocalPath(Path.Combine("offline", "capture.png")),
+            FileExists = false,
+        };
+        await archive.InsertScreenshotAsync(offline);
+        await archive.AddScreenshotTagsAsync(["offline"], ["保留"]);
+
+        var preview = await archive.PreviewMissingScreenshotsAsync();
+        Assert.Equal(2, preview.Missing.Count);
+        Assert.Equal(1, preview.UnavailableCount);
+        Assert.Equal(2, await archive.RemoveMissingScreenshotRecordsAsync(preview));
+
+        Assert.Contains(offline, await archive.GetScreenshotsAsync());
+        Assert.Equal(["保留"], await archive.GetScreenshotTagsAsync("offline"));
+    }
+
+    [Fact]
+    public async Task Cleanup_RechecksTheConfirmedRecordsAndLeavesNewOrChangedItemsAlone()
+    {
+        var (archive, _) = await SeedAsync();
+        var folder = Path.Combine(LocalPath("drive"), "pictures");
+        Directory.CreateDirectory(folder);
+        foreach (var id in new[] { "edited", "tagged", "repaired", "disconnected" })
+            await archive.InsertScreenshotAsync(ExistingScreenshot() with
+            {
+                ScreenshotId = id,
+                FilePath = id == "disconnected" ? Path.Combine(folder, "image.png") : LocalPath(id + ".png"),
+            });
+        var preview = await archive.PreviewMissingScreenshotsAsync();
+        Assert.Equal(6, preview.Missing.Count);
+
+        await File.WriteAllTextAsync(LocalPath("missing-first.png"), "restored");
+        Directory.Move(folder, LocalPath("unmounted"));
+        await archive.InsertScreenshotAsync(ExistingScreenshot() with { ScreenshotId = "new", FilePath = LocalPath("new.png") });
+        await archive.UpdateScreenshotMetadataAsync("edited", null, null, null, "新备注");
+        await archive.AddScreenshotTagsAsync(["tagged"], ["新标签"]);
+        using (var connection = await Factory.OpenAsync())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "UPDATE screenshots SET FilePath = @path WHERE ScreenshotId = 'repaired'";
+            command.Parameters.AddWithValue("@path", LocalPath("different.png"));
+            await command.ExecuteNonQueryAsync();
+        }
+        var before = await archive.GetScreenshotsAsync();
+
+        Assert.Equal(1, await archive.RemoveMissingScreenshotRecordsAsync(preview));
+        Assert.Equal(before.Where(s => s.ScreenshotId != "missing-second"), await archive.GetScreenshotsAsync());
+        Assert.Equal(["新标签"], await archive.GetScreenshotTagsAsync("tagged"));
+        Assert.Equal(0, await archive.RemoveMissingScreenshotRecordsAsync(preview));
+    }
+
+    private static async Task<int> CleanupAsync(ArchiveService archive, CancellationToken token = default)
+    {
+        var preview = await archive.PreviewMissingScreenshotsAsync(token);
+        return await archive.RemoveMissingScreenshotRecordsAsync(preview, token);
     }
 
     private async Task<(ArchiveService Archive, IReadOnlyList<AnimeScreenshot> Original)> SeedAsync()

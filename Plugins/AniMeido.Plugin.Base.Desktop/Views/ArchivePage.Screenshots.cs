@@ -133,8 +133,29 @@ public sealed partial class ArchivePage
     }
     private async void OnCleanupScreenshotsClick(object sender, RoutedEventArgs e)
     {
-        if (_pageLifetime is not { } lifetime || !await ConfirmAsync("清理缺失截图", "移除原图已缺失的截图记录和标签？", "清理", lifetime.Token)) return;
-        await SaveAsync(async () => await _archive.RemoveMissingScreenshotRecordsAsync());
+        if (_pageLifetime is not { } lifetime || _dialog is not null) return;
+        await ReadAsync(async () =>
+        {
+            var preview = await _archive.PreviewMissingScreenshotsAsync(lifetime.Token);
+            if (!ReferenceEquals(lifetime, _pageLifetime)) return;
+            var count = preview.Missing.Count;
+            var skipped = preview.UnavailableCount > 0
+                ? $"另有 {preview.UnavailableCount} 张无法确认原图是否存在，已保留。"
+                : "";
+            if (count == 0)
+            {
+                ShowStatus("没有确认缺失的截图。" + skipped, InfoBarSeverity.Informational);
+                return;
+            }
+
+            if (!await ConfirmAsync("清理缺失截图", $"将移除 {count} 张原图已缺失的截图记录、备注和标签。{skipped}",
+                "清理", lifetime.Token)) return;
+            var removed = 0;
+            if (await SaveAsync(async () => removed = await _archive.RemoveMissingScreenshotRecordsAsync(preview), success: null)
+                && ReferenceEquals(lifetime, _pageLifetime))
+                ShowStatus($"已清理 {removed} 张截图记录。" + (removed < count ? "状态有变化的记录已跳过。" : ""),
+                    InfoBarSeverity.Success);
+        });
     }
 
     private async void OnExportScreenshotsClick(object sender, RoutedEventArgs e)

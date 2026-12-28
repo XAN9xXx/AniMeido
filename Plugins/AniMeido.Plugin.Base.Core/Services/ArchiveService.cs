@@ -961,9 +961,12 @@ public sealed class ArchiveService
         SqliteConnection connection, SqliteTransaction? transaction, CancellationToken cancellationToken)
         => ArchiveScreenshotStore.ReadScreenshotTagsAsync(connection, transaction, cancellationToken);
 
-    public Task<int> RemoveMissingScreenshotRecordsAsync(
-        CancellationToken cancellationToken = default)
-        => _screenshots.RemoveMissingScreenshotRecordsAsync(cancellationToken);
+    internal Task<ScreenshotCleanupPreview> PreviewMissingScreenshotsAsync(CancellationToken cancellationToken = default)
+        => _screenshots.PreviewMissingScreenshotsAsync(cancellationToken);
+
+    internal Task<int> RemoveMissingScreenshotRecordsAsync(
+        ScreenshotCleanupPreview preview, CancellationToken cancellationToken = default)
+        => _screenshots.RemoveMissingScreenshotRecordsAsync(preview, cancellationToken);
 
     public Task<ScreenshotSettings> GetScreenshotSettingsAsync(
         CancellationToken cancellationToken = default)

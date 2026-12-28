@@ -1284,6 +1284,46 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
 
     [Fact]
     [Trait("Category", "Mechanism")]
+    public Task InvalidRatingPreservesTheDraftForCorrectionAndRetry()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var archive = new ArchiveService(fixture.Factory);
+            var page = fixture.Details(new Source());
+            await page.OnNavigatedToAsync(1);
+            await AttachAsync(root, page);
+            try
+            {
+                await page.PendingActivation;
+                Invoke((Button)page.FindName("PersonalArchiveButton"));
+                var dialog = await DialogAsync(page);
+                var fields = Assert.IsType<StackPanel>(dialog.Content).Children;
+                var rating = fields.OfType<NumberBox>().Single();
+                rating.Value = 8.3;
+                fields.OfType<TextBox>().First().Text = "草稿标签";
+                fields.OfType<TextBox>().Last().Text = "不要丢掉这段笔记";
+                var save = Find<Button>(dialog, button => button.Name == "PrimaryButton");
+                Invoke(save);
+
+                await UnoVisualEvidence.WaitForAsync(() => !dialog.IsLoaded
+                    || fields.OfType<TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text.Contains("半分")));
+                Assert.True(dialog.IsLoaded);
+                Assert.Null(await archive.GetArchiveAsync(1));
+                Assert.True(save.IsEnabled);
+                rating.Value = 8.5;
+                Invoke(save);
+                await page.PendingOperation;
+
+                var saved = await archive.GetArchiveAsync(1);
+                Assert.Equal(8.5, saved!.PersonalRating);
+                Assert.Equal("不要丢掉这段笔记", saved.SummaryNote);
+                Assert.Equal("草稿标签", Assert.Single(await archive.GetAnimeTagsAsync(1)));
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
+    [Trait("Category", "Mechanism")]
     public Task ATagFailureRollsBackTheWholePersonalArchiveEdit()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
@@ -1307,12 +1347,18 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
                 fields.Children.OfType<TextBox>().First().Text = "新标签";
                 fields.Children.OfType<TextBox>().Last().Text = "新笔记";
                 Invoke(Find<Button>(dialog, button => button.Name == "PrimaryButton"));
-                await page.PendingOperation;
+                await UnoVisualEvidence.WaitForAsync(() => !dialog.IsLoaded
+                    || fields.Children.OfType<TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text.Contains("重试")));
+                Assert.True(dialog.IsLoaded);
+                Assert.Equal("新笔记", fields.Children.OfType<TextBox>().Last().Text);
+                Assert.Equal("新标签", fields.Children.OfType<TextBox>().First().Text);
+                Assert.Equal(9, fields.Children.OfType<NumberBox>().Single().Value);
+                Assert.True(dialog.IsPrimaryButtonEnabled);
                 var saved = await archive.GetArchiveAsync(1);
                 Assert.Equal(6, saved!.PersonalRating);
                 Assert.Equal("原笔记", saved.SummaryNote);
                 Assert.Equal("原标签", Assert.Single(await archive.GetAnimeTagsAsync(1)));
-                Assert.True(((InfoBar)page.FindName("ErrorInfoBar")).IsOpen);
+                dialog.Hide();
             }
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });

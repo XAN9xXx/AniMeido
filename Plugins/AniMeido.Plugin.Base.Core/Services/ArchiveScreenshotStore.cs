@@ -5,6 +5,11 @@ using System.Text.Json;
 
 namespace AniMeido.Plugin.Base.Services;
 
+internal sealed record ScreenshotCleanupPreview(
+    IReadOnlyList<AnimeScreenshot> Missing,
+    int UnavailableCount,
+    IReadOnlyDictionary<string, IReadOnlyList<string>> Tags);
+
 /// <summary>截图元数据的存储与完整写操作；截图文件的保存、回收和导入恢复由外层业务负责。</summary>
 internal sealed class ArchiveScreenshotStore
 {
@@ -187,6 +192,16 @@ internal sealed class ArchiveScreenshotStore
         await using var transaction =
             (Microsoft.Data.Sqlite.SqliteTransaction)
             await connection.BeginTransactionAsync(cancellationToken);
+        await ImportScreenshotsAsync(connection, transaction, items, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    internal static async Task ImportScreenshotsAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        IReadOnlyList<AnimeScreenshot> items,
+        CancellationToken cancellationToken)
+    {
         foreach (var item in items)
         {
             await using var existing = connection.CreateCommand();
@@ -281,8 +296,6 @@ internal sealed class ArchiveScreenshotStore
             command.Parameters.AddWithValue("@context", item.ContextNote);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
-
-        await transaction.CommitAsync(cancellationToken);
     }
 
     internal async Task DeleteScreenshotRecordAsync(
@@ -347,11 +360,7 @@ internal sealed class ArchiveScreenshotStore
         CancellationToken cancellationToken = default)
     {
         using var operation = _dbFactory.Access.BeginWrite();
-        var normalizedTags = tags
-            .Select(tag => tag.Trim())
-            .Where(tag => tag.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        var normalizedTags = NormalizeTags(tags);
         if (screenshotIds.Count == 0 || normalizedTags.Length == 0)
         {
             return;
@@ -364,36 +373,52 @@ internal sealed class ArchiveScreenshotStore
             await using var transaction =
                 (Microsoft.Data.Sqlite.SqliteTransaction)
                 await connection.BeginTransactionAsync(cancellationToken);
-            foreach (var tag in normalizedTags)
-            {
-                await using var insertTag = connection.CreateCommand();
-                insertTag.Transaction = transaction;
-                insertTag.CommandText =
-                    "INSERT OR IGNORE INTO personal_tags(Name) VALUES(@name)";
-                insertTag.Parameters.AddWithValue("@name", tag);
-                await insertTag.ExecuteNonQueryAsync(cancellationToken);
-
-                foreach (var screenshotId in screenshotIds)
-                {
-                    await using var bind = connection.CreateCommand();
-                    bind.Transaction = transaction;
-                    bind.CommandText = """
-                        INSERT OR IGNORE INTO screenshot_personal_tags(
-                            ScreenshotId, TagId)
-                        SELECT @screenshotId, TagId
-                        FROM personal_tags
-                        WHERE Name = @name COLLATE NOCASE
-                        """;
-                    bind.Parameters.AddWithValue(
-                        "@screenshotId",
-                        screenshotId);
-                    bind.Parameters.AddWithValue("@name", tag);
-                    await bind.ExecuteNonQueryAsync(cancellationToken);
-                }
-            }
-
+            await AddScreenshotTagsAsync(connection, transaction, screenshotIds, normalizedTags, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }).ConfigureAwait(false);
+    }
+
+    internal static string[] NormalizeTags(IEnumerable<string> tags)
+        => tags
+            .Select(tag => tag.Trim())
+            .Where(tag => tag.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    internal static async Task AddScreenshotTagsAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        IReadOnlyList<string> screenshotIds,
+        IEnumerable<string> normalizedTags,
+        CancellationToken cancellationToken)
+    {
+        foreach (var tag in normalizedTags)
+        {
+            await using var insertTag = connection.CreateCommand();
+            insertTag.Transaction = transaction;
+            insertTag.CommandText =
+                "INSERT OR IGNORE INTO personal_tags(Name) VALUES(@name)";
+            insertTag.Parameters.AddWithValue("@name", tag);
+            await insertTag.ExecuteNonQueryAsync(cancellationToken);
+
+            foreach (var screenshotId in screenshotIds)
+            {
+                await using var bind = connection.CreateCommand();
+                bind.Transaction = transaction;
+                bind.CommandText = """
+                    INSERT OR IGNORE INTO screenshot_personal_tags(
+                        ScreenshotId, TagId)
+                    SELECT @screenshotId, TagId
+                    FROM personal_tags
+                    WHERE Name = @name COLLATE NOCASE
+                    """;
+                bind.Parameters.AddWithValue(
+                    "@screenshotId",
+                    screenshotId);
+                bind.Parameters.AddWithValue("@name", tag);
+                await bind.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
     }
 
     internal async Task RemoveScreenshotTagAsync(
@@ -488,41 +513,75 @@ internal sealed class ArchiveScreenshotStore
             StringComparer.Ordinal);
     }
 
+    internal Task<ScreenshotCleanupPreview> PreviewMissingScreenshotsAsync(CancellationToken cancellationToken)
+        => Task.Run(async () =>
+        {
+            var items = await GetScreenshotsAsync(cancellationToken: cancellationToken);
+            var missing = new List<AnimeScreenshot>();
+            var unavailable = 0;
+            foreach (var item in items)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (item.FileExists) continue;
+                if (IsConfirmedMissing(item.FilePath)) missing.Add(item);
+                else unavailable++;
+            }
+            var tags = await GetAllScreenshotTagsAsync(cancellationToken);
+            return new ScreenshotCleanupPreview(missing, unavailable, tags);
+        }, cancellationToken);
+
+    private static bool IsConfirmedMissing(string path)
+    {
+        // File.Exists 也会在目录离线或无权读取时返回 false。只有父目录可列出且没有该文件才算缺失。
+        if (!Path.IsPathFullyQualified(path) || Path.GetDirectoryName(path) is not { } directory)
+            return false;
+        try
+        {
+            return !Directory.EnumerateFileSystemEntries(directory, Path.GetFileName(path)).Any();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     internal async Task<int> RemoveMissingScreenshotRecordsAsync(
-        CancellationToken cancellationToken = default)
+        ScreenshotCleanupPreview preview, CancellationToken cancellationToken)
     {
         using var operation = _dbFactory.Access.BeginWrite();
         return await Task.Run(async () =>
         {
-            var screenshots = await GetScreenshotsAsync(
-                cancellationToken: cancellationToken);
-            var missing = screenshots
-                .Where(item => !item.FileExists)
-                .Select(item => item.ScreenshotId)
-                .ToArray();
-            if (missing.Length == 0)
+            if (preview.Missing.Count == 0) return 0;
+            await using var connection = await _dbFactory.OpenAsync(cancellationToken);
+            using var transaction = connection.BeginTransaction();
+            var tags = await ReadScreenshotTagsAsync(connection, transaction, cancellationToken);
+            var removed = 0;
+            foreach (var item in preview.Missing)
             {
-                return 0;
-            }
+                cancellationToken.ThrowIfCancellationRequested();
+                var id = item.ScreenshotId;
+                if (!tags.GetValueOrDefault(id, []).SequenceEqual(preview.Tags.GetValueOrDefault(id, []))
+                    || !IsConfirmedMissing(item.FilePath)) continue;
 
-            await using var connection = await _dbFactory.OpenAsync(
-                cancellationToken);
-            await using var transaction =
-                (Microsoft.Data.Sqlite.SqliteTransaction)
-                await connection.BeginTransactionAsync(cancellationToken);
-            foreach (var id in missing)
-            {
+                // 预览至确认之间，导入可能已修复路径，用户也可能已重新关联作品或编辑备注。
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
-                command.CommandText =
-                    "DELETE FROM screenshots WHERE ScreenshotId = @id";
+                command.CommandText = """
+                    DELETE FROM screenshots
+                    WHERE ScreenshotId = @id AND FilePath = @path AND ContextNote = @note
+                      AND AnimeId IS @animeId AND AnimeTitle IS @title AND EpisodeNumber IS @episode
+                    """;
                 command.Parameters.AddWithValue("@id", id);
-                await command.ExecuteNonQueryAsync(cancellationToken);
+                command.Parameters.AddWithValue("@path", item.FilePath);
+                command.Parameters.AddWithValue("@note", item.ContextNote);
+                command.Parameters.AddWithValue("@animeId", item.AnimeId ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@title", item.AnimeTitle ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@episode", item.EpisodeNumber ?? (object)DBNull.Value);
+                removed += await command.ExecuteNonQueryAsync(cancellationToken);
             }
-
             await transaction.CommitAsync(cancellationToken);
-            return missing.Length;
-        }).ConfigureAwait(false);
+            return removed;
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     internal Task<ScreenshotSettings> GetScreenshotSettingsAsync(

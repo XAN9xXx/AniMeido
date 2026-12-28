@@ -3,6 +3,7 @@ using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views.Controls;
 using AniMeido.Shared;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -79,33 +80,62 @@ public sealed partial class AnimeDetailPage
         };
         var tags = new TextBox { Header = "个人标签", PlaceholderText = "使用逗号分隔", Text = string.Join(", ", existingTags) };
         var note = new TextBox { Header = "概要笔记", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, Text = existing?.SummaryNote ?? "" };
+        var warning = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(rating); panel.Children.Add(tags); panel.Children.Add(note);
+        panel.Children.Add(warning); panel.Children.Add(rating); panel.Children.Add(tags); panel.Children.Add(note);
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot, Title = $"《{anime.Title}》个人档案", Content = panel,
             PrimaryButtonText = "保存", SecondaryButtonText = "打开档案馆", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary,
         };
         anchor?.Bind(dialog);
+        bool IsCurrent() => !token.IsCancellationRequested && IsCurrentNavigation(version, anime.ID);
+        Task<bool>? saving = null;
+        ArchiveEditor.SaveOnPrimary(dialog, IsCurrent, () => saving = SaveAsync());
         _dialog = dialog;
         try
         {
             var result = await dialog.ShowAsync();
-            if (token.IsCancellationRequested || !IsCurrentNavigation(version, anime.ID)) return;
+            if (saving is not null) await saving;
+            if (!IsCurrent()) return;
             if (result == ContentDialogResult.Secondary)
             {
                 if (existing is null) await _archive.UpsertArchiveAsync(anime.ID, anime.Title, null, "");
                 if (!token.IsCancellationRequested && IsCurrentNavigation(version, anime.ID)) _navigator.Navigate(typeof(ArchivePage), anime.ID);
             }
             else if (result == ContentDialogResult.Primary)
-            {
-                // 评分、笔记和标签由现有服务在同一个事务内保存。
-                await _archive.SaveArchiveWithTagsAsync(anime.ID, anime.Title, double.IsNaN(rating.Value) ? null : rating.Value,
-                    note.Text, tags.Text.Split([',', '，'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
-                if (!token.IsCancellationRequested && IsCurrentNavigation(version, anime.ID))
-                    await RefreshDesktopArchiveSummaryAsync(anime.ID, version, token);
-            }
+                await RefreshDesktopArchiveSummaryAsync(anime.ID, version, token);
         }
         finally { if (ReferenceEquals(_dialog, dialog)) _dialog = null; }
+
+        async Task<bool> SaveAsync()
+        {
+            warning.Visibility = Visibility.Collapsed;
+            rating.IsEnabled = tags.IsEnabled = note.IsEnabled = dialog.IsSecondaryButtonEnabled = false;
+            try
+            {
+                await _archive.SaveArchiveWithTagsAsync(anime.ID, anime.Title, double.IsNaN(rating.Value) ? null : rating.Value,
+                    note.Text, tags.Text.Split([',', '，'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+                return true;
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                warning.Text = "请按半分填写评分，例如 8 或 8.5。";
+            }
+            catch (PersonalDataBusyException error) { warning.Text = error.Message; }
+#pragma warning disable CA1031 // 保存失败时保留本次编辑，不能让异常从对话框点击事件逸出。
+            catch (Exception error)
+            {
+                _logger.LogError(error, "个人档案保存失败 {AnimeId}。", anime.ID);
+                warning.Text = "保存未完成，输入已保留。请重试。";
+            }
+#pragma warning restore CA1031
+            finally
+            {
+                rating.IsEnabled = tags.IsEnabled = note.IsEnabled = dialog.IsSecondaryButtonEnabled = true;
+            }
+            warning.Visibility = Visibility.Visible;
+            return false;
+        }
     }
 }

@@ -60,16 +60,7 @@ public sealed partial class ArchivePage
             CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
         if (content is FrameworkElement { Width: > 0 } element && double.IsFinite(element.Width))
             dialog.Resources["ContentDialogMaxWidth"] = element.Width + 64;
-        var busy = false;
-        dialog.PrimaryButtonClick += async (_, args) =>
-        {
-            if (busy || !ReferenceEquals(lifetime, _pageLifetime)) { args.Cancel = true; return; }
-            busy = true;
-            var deferral = args.GetDeferral();
-            dialog.IsPrimaryButtonEnabled = false;
-            try { args.Cancel = !await save(); }
-            finally { busy = false; dialog.IsPrimaryButtonEnabled = true; deferral.Complete(); }
-        };
+        ArchiveEditor.SaveOnPrimary(dialog, () => ReferenceEquals(lifetime, _pageLifetime), save);
         await ShowDialogAsync(dialog, lifetime.Token);
     }
 
