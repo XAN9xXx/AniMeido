@@ -48,8 +48,8 @@ public sealed partial class MobileShell
         if (_page != "放送日历" || _calendarStart is not {} start) return;
         var tracking = CalendarTracked.IsChecked == true
             ? _marks.Where(pair => pair.Value == AnimeTrackingStatus.Watching).Select(pair => pair.Key).ToHashSet() : null;
-        var items = new PosterItems();
-        items.Append(MobileLibrary.CalendarDay(_calendarSeason, start.AddDays(_calendarOffset), tracking));
+        var day = MobileLibrary.CalendarDay(_calendarSeason, start.AddDays(_calendarOffset), tracking);
+        var items = PosterItems.ForDiscovery(day, _marks);
         Results.Children.Clear();
         if (items.Count == 0) Message(tracking == null ? "这天暂无放送资料。" : "这天没有追番放送。");
         else BindPosters(items, false);

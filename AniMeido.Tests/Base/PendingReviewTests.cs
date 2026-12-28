@@ -544,6 +544,38 @@ public sealed class PendingReviewTests : DbTestBase
     }
 
     [Fact]
+    public async Task Check_InvalidatesCacheOnlyWhenTheIdentityOrIssueChanges()
+    {
+        await RunProductionMigrationAsync();
+        await SeedAsync(1);
+        const string seedCache = "INSERT INTO cache VALUES('fixture','cached','2099-01-01')";
+        const string count = "SELECT COUNT(*) FROM cache WHERE CacheKey='fixture'";
+        await ExecuteAsync(seedCache);
+        using var handler = new CheckHandler();
+        using var http = handler.Client();
+        var cache = new CacheService(DbFactory);
+        var remap = new PersonalIdRemapService(DbFactory, NullLogger<PersonalIdRemapService>.Instance, cache);
+        await using var check = new PublicIdCheckService(DbFactory, http, Metadata(http), remap, new CheckLogger());
+
+        await check.CheckAsync("v1");
+        Assert.Equal(1L, await ScalarAsync(count));
+
+        handler.Work = _ => ("deactivated", null);
+        handler.Version = "v2";
+        await check.CheckAsync(handler.Version);
+        Assert.Equal(0L, await ScalarAsync(count));
+        await ExecuteAsync(seedCache);
+        handler.Version = "v3";
+        await check.CheckAsync(handler.Version);
+        Assert.Equal(1L, await ScalarAsync(count));
+
+        handler.Work = _ => ("airing", null);
+        handler.Version = "v4";
+        await check.CheckAsync(handler.Version);
+        Assert.Equal(0L, await ScalarAsync(count));
+    }
+
+    [Fact]
     public async Task PositiveNotFound_LogsWarningAndPreservesRecordsIssueAndCache()
     {
         await RunProductionMigrationAsync(); await SeedAsync(1);

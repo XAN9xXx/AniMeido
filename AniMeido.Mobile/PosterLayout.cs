@@ -33,6 +33,14 @@ internal static class PosterLayout
 internal sealed class PosterItems : ObservableCollection<Anime>
 {
     private readonly HashSet<int> _ids = [];
+
+    internal static PosterItems ForDiscovery(IEnumerable<Anime> source, IReadOnlyDictionary<int, AnimeTrackingStatus> marks)
+    {
+        var items = new PosterItems();
+        items.Append(source.Where(work => marks.GetValueOrDefault(work.ID) != AnimeTrackingStatus.Blocked));
+        return items;
+    }
+
     internal void Append(IEnumerable<Anime> page)
     {
         foreach (var work in page)

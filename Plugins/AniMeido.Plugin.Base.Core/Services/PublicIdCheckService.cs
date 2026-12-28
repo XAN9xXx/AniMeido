@@ -173,6 +173,7 @@ public sealed class PublicIdCheckService : IAsyncDisposable
             }
 
             var results = new List<PersonalIdRemapResult>();
+            var issuesChanged = false;
             await _remap.CommitIdentityChangesAsync(async (connection, tx, log) =>
             {
                 MigrationInput? current = null;
@@ -262,6 +263,8 @@ public sealed class PublicIdCheckService : IAsyncDisposable
                             INSERT INTO public_id_issues(AnimeId,Kind,MergedInto,TitleSnapshot,DetectedAt)
                             VALUES(@id,@kind,@to,@title,@at) ON CONFLICT(AnimeId) DO UPDATE SET
                                 Kind=excluded.Kind,MergedInto=excluded.MergedInto,TitleSnapshot=excluded.TitleSnapshot
+                            WHERE Kind IS NOT excluded.Kind OR MergedInto IS NOT excluded.MergedInto
+                                OR TitleSnapshot IS NOT excluded.TitleSnapshot
                             """;
                         issue.Parameters.AddWithValue("@id", work.Id);
                         issue.Parameters.AddWithValue(
@@ -270,7 +273,7 @@ public sealed class PublicIdCheckService : IAsyncDisposable
                         issue.Parameters.AddWithValue("@to", work.MergedInto ?? (object)DBNull.Value);
                         issue.Parameters.AddWithValue("@title", PersonalRecordReader.GetTitle(current!, work.Id));
                         issue.Parameters.AddWithValue("@at", DateTimeOffset.UtcNow.ToString("O"));
-                        await issue.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                        issuesChanged |= await issue.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
                     }
                 }
 
@@ -290,7 +293,7 @@ public sealed class PublicIdCheckService : IAsyncDisposable
                     command.Transaction = tx;
                     command.CommandText = sql;
                     command.Parameters.AddWithValue("@id", id);
-                    await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                    issuesChanged |= await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
                 }
 
                 Task EnsureRecordsAsync()
@@ -302,8 +305,7 @@ public sealed class PublicIdCheckService : IAsyncDisposable
                     current = await PersonalRecordReader.ReadSnapshotAsync(connection, tx, ct).ConfigureAwait(false);
                     currentIds = PersonalRecordReader.GetAnimeIds(current).ToHashSet();
                 }
-            }, ct, invalidateCache: mappings.Any(m => m.Status is "active" or "merged")
-                || works.Any(w => w.Status != "not_found")).ConfigureAwait(false);
+            }, ct, invalidateCache: () => results.Count > 0 || issuesChanged).ConfigureAwait(false);
             foreach (var result in results)
             {
                 _remap.Log(result);

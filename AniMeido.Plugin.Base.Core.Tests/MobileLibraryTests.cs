@@ -148,6 +148,78 @@ public sealed class MobileLibraryTests
         Assert.Contains(shelf, x => x.Work.ID == 2 && x.Status == AnimeTrackingStatus.Completed);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "Mechanism")]
+    public async Task ShelfAndPlanDrafts_QueryColdSnapshotsOnceAndReuseWarmEntries(bool plans)
+    {
+        using var paths = new MockAppDataPaths();
+        var writer = await MobileLibrary.OpenAsync(paths);
+        await writer.MarkAsync(Work(31) with { Title = "Zulu" }, AnimeTrackingStatus.PlanToWatch);
+        await writer.MarkAsync(Work(5) with { Title = "Alpha" }, AnimeTrackingStatus.PlanToWatch);
+        await writer.MarkAsync(Work(2), AnimeTrackingStatus.PlanToWatch);
+        await writer.SavePlanAsync(2, "已排期", AnimePlanPriority.High, null);
+        await writer.MarkAsync(Work(19), AnimeTrackingStatus.Blocked);
+
+        var library = await MobileLibrary.OpenAsync(paths);
+        var tracking = await library.Tracking.GetAllTrackingAsync();
+        var reads = 0;
+        // 本测试独占临时库，串行打开的连接复用同一池中句柄。直接计 SQL，不以耗时推断查询次数。
+        using (var connection = await library.Database.OpenAsync())
+            SQLitePCL.raw.sqlite3_trace(connection.Handle!, (object _, string sql) =>
+            {
+                if (sql.Contains("FROM cache", StringComparison.OrdinalIgnoreCase)) reads++;
+            }, null);
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+            if (plans)
+            {
+                var rows = await library.ReadPlansAsync(default);
+                Assert.Equal(["已排期", "Alpha", "Zulu"], rows.Select(p => p.Title));
+            }
+            else
+            {
+                List<int> missing = [];
+                var rows = await library.ReadAsync(default, missing);
+                Assert.Empty(missing);
+                Assert.Equal(tracking.Select(t => (t.AnimeId, t.Status)), rows.Select(r => (r.Work.ID, r.Status)));
+                Assert.Contains(rows, row => row.Work.ID == 19 && row.Status == AnimeTrackingStatus.Blocked);
+            }
+            Assert.Equal(1, reads);
+        }
+    }
+
+    [Fact]
+    public async Task Shelf_MixedHotColdAndExpiredSnapshotsReportOnlyUnusableRecordsInTrackingOrder()
+    {
+        using var paths = new MockAppDataPaths();
+        var writer = await MobileLibrary.OpenAsync(paths);
+        foreach (int id in new[] { 20, 4, 8, 6, 11, 15 })
+            await writer.Tracking.SetStatusAsync(id, AnimeTrackingStatus.PlanToWatch);
+        await SetAsync(20, Work(20) with { Title = "离线可用" }, -29);
+        await SetAsync(4, Work(4), -31);
+        await SetAsync(8, Work(88), 1);
+        await SetAsync(6, Work(6) with { Title = " " }, 1);
+        await writer.Cache.SetCacheAsync("mobile:shelf:11", "{", TimeSpan.FromDays(1));
+        var library = await MobileLibrary.OpenAsync(paths);
+        await library.MarkAsync(Work(31) with { Title = "新标记" }, AnimeTrackingStatus.Completed);
+
+        List<int> missing = [];
+        var shelf = await library.ReadAsync(default, missing);
+        Assert.Equal("离线可用", shelf.Single(r => r.Work.ID == 20).Work.Title);
+        Assert.Equal("新标记", shelf.Single(r => r.Work.ID == 31).Work.Title);
+        Assert.Equal(7, shelf.Count);
+        Assert.Equal(shelf.Where(r => r.Work.ID is not (20 or 31)).Select(r => r.Work.ID), missing);
+        var drafts = await library.ReadPlansAsync(default);
+        Assert.Equal("离线可用", drafts.Single(p => p.Id == 20).Title);
+        Assert.All(drafts.Where(p => p.Id != 20), p => Assert.Equal($"作品 {p.Id}", p.Title));
+
+        Task SetAsync(int id, Anime work, int days) => writer.Cache.SetCacheAsync(
+            $"mobile:shelf:{id}", System.Text.Json.JsonSerializer.Serialize(work), TimeSpan.FromDays(days));
+    }
+
     [Fact]
     public async Task MarkAndUnmark_AreReadBackAfterReopeningWithoutNetwork()
     {
@@ -359,6 +431,37 @@ public sealed class MobileLibraryTests
         Assert.Equal([1], shelf.FilterByStatus(null, marks, "战车").Select(w => w.ID));
         Assert.Empty(shelf.FilterByStatus(watching, marks, "剧场版"));
         Assert.Same(shelf, shelf.FilterByStatus(null, marks, "  "));
+    }
+
+    [Fact]
+    public void Discovery_HidesBlockedWorksWithoutRemovingThemFromTheShelfOrCachedSearch()
+    {
+        var hits = new PosterItems();
+        hits.Append([Work(2), Work(1)]);
+        var marks = new Dictionary<int, AnimeTrackingStatus>
+        {
+            [2] = AnimeTrackingStatus.Blocked,
+            [1] = AnimeTrackingStatus.Blocked,
+            [3] = AnimeTrackingStatus.NotInterested,
+        };
+        Assert.Empty(PosterItems.ForDiscovery(hits, marks));
+        hits.Append([Work(1), Work(3), Work(4)]);
+        Assert.Equal([3, 4], PosterItems.ForDiscovery(hits, marks).Select(w => w.ID));
+        Assert.Equal([2, 1], hits.FilterByStatus(AnimeTrackingStatus.Blocked, marks).Select(w => w.ID));
+
+        marks.Remove(2);
+        marks[4] = AnimeTrackingStatus.Blocked;
+        Assert.Equal([2, 3], PosterItems.ForDiscovery(hits, marks).Select(w => w.ID));
+        Assert.Equal([2, 1, 3, 4], hits.Select(w => w.ID));
+    }
+
+    [Fact]
+    public void Discovery_CalendarExcludesBlockedWorksOnTheSameBroadcastDay()
+    {
+        var monday = new DateOnly(2026, 11, 30);
+        var marks = new Dictionary<int, AnimeTrackingStatus> { [2] = AnimeTrackingStatus.Blocked };
+        var day = MobileLibrary.CalendarDay([Work(1, 1), Work(2, 1), Work(3, 2)], monday);
+        Assert.Equal(1, Assert.Single(PosterItems.ForDiscovery(day, marks)).ID);
     }
 
     [Fact]

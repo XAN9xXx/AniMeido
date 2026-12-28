@@ -160,10 +160,21 @@ namespace AniMeido.Plugin.Base.Services
             ct.ThrowIfCancellationRequested();
             var generation = CaptureGeneration();
             var result = new Dictionary<string, T>(StringComparer.Ordinal);
+            await ReadRowsAsync(keys, allowExpired, ct, reader =>
+            {
+                var key = reader.GetString(0);
+                if (project(key, reader.GetString(1)) is { } item) result[key] = item;
+            }).ConfigureAwait(false);
+            return generation == CaptureGeneration() ? result : [];
+        }
+
+        private async Task ReadRowsAsync(IEnumerable<string> keys, bool allowExpired, CancellationToken ct,
+            Action<SqliteDataReader> read)
+        {
             using var connection = await _dbFactory.OpenAsync(ct).ConfigureAwait(false);
             using var command = connection.CreateCommand();
             command.CommandText = """
-                SELECT CacheKey, Data FROM cache
+                SELECT CacheKey, Data, ExpiresAt FROM cache
                 WHERE CacheKey IN (SELECT value FROM json_each(@keys)) AND ExpiresAt > @cutoff
                 """;
             command.Parameters.AddWithValue("@keys", System.Text.Json.JsonSerializer.Serialize(keys));
@@ -172,10 +183,8 @@ namespace AniMeido.Plugin.Base.Services
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
                 ct.ThrowIfCancellationRequested();
-                var key = reader.GetString(0);
-                if (project(key, reader.GetString(1)) is { } item) result[key] = item;
+                read(reader);
             }
-            return generation == CaptureGeneration() ? result : [];
         }
 
         private static string ReadCutoff(bool allowExpired)
@@ -208,6 +217,40 @@ namespace AniMeido.Plugin.Base.Services
             if (ReadHot(key, allowExpired: true) is { } data) return data;
 
             return await GetFromSqliteAsync(key, onlyValid: false).ConfigureAwait(false);
+        }
+
+        /// <summary>仅批量查询未命中的键。过期保留和内存回填与单条离线读取一致。</summary>
+        public async Task<Dictionary<string, string>> GetCachesAllowExpiredAsync(IEnumerable<string> keys, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var generation = CaptureGeneration();
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            List<string> cold = [];
+            foreach (var key in keys)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (ReadHot(key, allowExpired: true) is { } data) result[key] = data;
+                else cold.Add(key);
+            }
+            if (cold.Count == 0) return result;
+
+            await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (generation != CaptureGeneration()) return [];
+                await Task.Run(() => ReadRowsAsync(cold, allowExpired: true, ct, reader =>
+                {
+                    var key = reader.GetString(0);
+                    var data = reader.GetString(1);
+                    result[key] = data;
+                    RememberFromSqlite(key, data, reader.GetString(2));
+                }), ct).ConfigureAwait(false);
+                return result;
+            }
+            finally
+            {
+                _mutationGate.Release();
+            }
         }
 
         public Task RemoveCacheAsync(string key)
@@ -357,6 +400,14 @@ namespace AniMeido.Plugin.Base.Services
 #pragma warning restore CA1031
         }
 
+        private void RememberFromSqlite(string key, string data, string expiration)
+        {
+            if (DateTime.TryParse(expiration, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                out var expiresAt))
+                RememberHot(key, data, expiresAt);
+        }
+
         private async Task<string?> GetFromSqliteAsync(string key, bool onlyValid)
         {
             var expectedGeneration = CaptureGeneration();
@@ -394,16 +445,7 @@ namespace AniMeido.Plugin.Base.Services
                     if (await reader.ReadAsync().ConfigureAwait(false))
                     {
                         var data = reader.GetString(0);
-                        var expiresAtStr = reader.GetString(1);
-                        if (DateTime.TryParse(
-                            expiresAtStr,
-                            System.Globalization.CultureInfo.InvariantCulture,
-                            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                            out var expiresAt))
-                        {
-                            // 回填内存缓存（即使已过期，也允许降级时命中）
-                            RememberHot(key, data, expiresAt);
-                        }
+                        RememberFromSqlite(key, data, reader.GetString(1));
                         return data;
                     }
                     return null;

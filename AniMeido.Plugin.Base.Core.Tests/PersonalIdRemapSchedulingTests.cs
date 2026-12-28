@@ -198,7 +198,7 @@ public sealed class PersonalIdRemapSchedulingTests : IAsyncLifetime
             command.CommandText = "DROP TABLE cache";
             await command.ExecuteNonQueryAsync(cancellation.Token);
             await log.AppendAsync(-1, 2, cancellation.Token);
-        }, cancellation.Token, invalidateCache: true).WaitAsync(CompletionBudget);
+        }, cancellation.Token, invalidateCache: static () => true).WaitAsync(CompletionBudget);
 
         Assert.True(cancellation.IsCancellationRequested);
         Assert.True(notified);

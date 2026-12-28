@@ -180,8 +180,10 @@ public sealed partial class MobileShell : UserControl
                     _total = batch.Total;
                 }
                 Results.Children.Clear();
-                if (_hits.Count == 0) Message("没有找到作品。");
-                else BindPosters(_hits, _next < _total, more);
+                // 保留未过滤的服务端分页，整页都被屏蔽时仍可加载下一页。
+                var visible = PosterItems.ForDiscovery(_hits, _marks);
+                if (visible.Count == 0 && _next >= _total) Message("没有找到作品。");
+                else BindPosters(visible, _next < _total, more);
             }
             else
             {

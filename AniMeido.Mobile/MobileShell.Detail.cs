@@ -420,13 +420,14 @@ public sealed partial class MobileShell
                 await _library!.Tracking.SetStatusAsync(work.ID, mark);
             else await _library!.MarkAsync(work, mark);
             if (mark == AnimeTrackingStatus.None) _marks.Remove(work.ID); else _marks[work.ID] = mark;
+            bool refreshMarkOnly = _page == "搜索" && current != AnimeTrackingStatus.Blocked && mark != AnimeTrackingStatus.Blocked;
             if (_work != null)
             {
                 DetailMark.Content = MarkName(work.ID);
                 ShowPlanButton(work.ID);
-                _dirty = _page != "搜索";
+                _dirty |= !refreshMarkOnly;
             }
-            if (_page == "搜索") _posters.RefreshMark(work.ID);
+            if (refreshMarkOnly) _posters.RefreshMark(work.ID);
             else if (_work == null) await RenderAsync();
         }
         catch (Exception ex) when (CanRetry(ex))

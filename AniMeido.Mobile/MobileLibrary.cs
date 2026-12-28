@@ -41,7 +41,7 @@ internal sealed partial class MobileLibrary(SqliteConnectionFactory db, IAppData
     // 标记以 tracking 为准；留下展示快照，断网重开书架也不必逐部查询。
     internal async Task MarkAsync(Anime work, AnimeTrackingStatus status)
     {
-        var key = $"mobile:shelf:{work.ID}";
+        var key = SnapshotKey(work.ID);
         if (status == AnimeTrackingStatus.None)
         {
             await Tracking.RemoveStatusAsync(work.ID);
@@ -54,11 +54,14 @@ internal sealed partial class MobileLibrary(SqliteConnectionFactory db, IAppData
     internal async Task<List<(Anime Work, AnimeTrackingStatus Status)>> ReadAsync(CancellationToken ct, List<int>? missing = null)
     {
         List<(Anime, AnimeTrackingStatus)> shelf = [];
-        foreach (var (id, status, _) in await Tracking.GetAllTrackingAsync())
+        var tracking = await Tracking.GetAllTrackingAsync().ConfigureAwait(false);
+        var snapshots = await Cache.GetCachesAllowExpiredAsync(
+            tracking.Select(row => SnapshotKey(row.AnimeId)), ct).ConfigureAwait(false);
+        foreach (var (id, status, _) in tracking)
         {
             ct.ThrowIfCancellationRequested();
-            var work = await ReadSnapshotAsync(id);
-            if (work?.ID != id || string.IsNullOrWhiteSpace(work.Title))
+            var work = ReadSnapshot(snapshots, id);
+            if (work == null)
             {
                 missing?.Add(id);
                 work = new(id, $"作品 {id}", null, [], null, null, "", 0, 0);
@@ -68,19 +71,26 @@ internal sealed partial class MobileLibrary(SqliteConnectionFactory db, IAppData
         return shelf;
     }
 
-    private async Task<Anime?> ReadSnapshotAsync(int id)
+    private static string SnapshotKey(int id) => $"mobile:shelf:{id}";
+
+    private static Anime? ReadSnapshot(IReadOnlyDictionary<string, string> snapshots, int id)
     {
-        var json = await Cache.GetCacheAllowExpiredAsync($"mobile:shelf:{id}");
-        if (json == null) return null;
-        try { return JsonSerializer.Deserialize<Anime>(json); }
+        if (!snapshots.TryGetValue(SnapshotKey(id), out var json)) return null;
+        try
+        {
+            var work = JsonSerializer.Deserialize<Anime>(json);
+            return work?.ID == id && !string.IsNullOrWhiteSpace(work.Title) ? work : null;
+        }
         catch (JsonException) { return null; } // 资料可重新读取，不能挡住个人记录。
     }
 
     internal async Task<List<MobilePlan>> ReadPlansAsync(CancellationToken ct)
     {
-        var ids = await Tracking.GetAnimeIdsByStatusAsync(AnimeTrackingStatus.PlanToWatch);
+        var ids = await Tracking.GetAnimeIdsByStatusAsync(AnimeTrackingStatus.PlanToWatch).ConfigureAwait(false);
         if (ids.Count == 0) return [];
-        var plans = (await Plans.GetPlansAsync(includeArchived: true, ct)).ToDictionary(p => p.AnimeId);
+        var plans = (await Plans.GetPlansAsync(includeArchived: true, ct).ConfigureAwait(false)).ToDictionary(p => p.AnimeId);
+        var snapshots = await Cache.GetCachesAllowExpiredAsync(
+            ids.Where(id => !plans.ContainsKey(id)).Select(SnapshotKey), ct).ConfigureAwait(false);
         List<MobilePlan> rows = [];
         foreach (int id in ids)
         {
@@ -91,9 +101,8 @@ internal sealed partial class MobileLibrary(SqliteConnectionFactory db, IAppData
             }
             else
             {
-                var work = await ReadSnapshotAsync(id);
-                rows.Add(new(id, work?.ID == id && !string.IsNullOrWhiteSpace(work.Title) ? work.Title : $"作品 {id}",
-                    AnimePlanPriority.Normal, null));
+                var title = ReadSnapshot(snapshots, id)?.Title ?? $"作品 {id}";
+                rows.Add(new(id, title, AnimePlanPriority.Normal, null));
             }
         }
         return rows.OrderByDescending(p => p.Priority).ThenBy(p => p.Date ?? DateOnly.MaxValue)
@@ -127,7 +136,7 @@ internal sealed partial class MobileLibrary(SqliteConnectionFactory db, IAppData
         foreach (var work in works)
         {
             ct.ThrowIfCancellationRequested();
-            await Cache.SetCacheAsync($"mobile:shelf:{work.ID}", JsonSerializer.Serialize(work), TimeSpan.FromDays(3650));
+            await Cache.SetCacheAsync(SnapshotKey(work.ID), JsonSerializer.Serialize(work), TimeSpan.FromDays(3650));
         }
         return works;
     }

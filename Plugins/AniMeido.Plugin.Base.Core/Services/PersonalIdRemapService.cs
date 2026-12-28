@@ -34,7 +34,7 @@ public sealed partial class PersonalIdRemapService(
                 throw new InvalidOperationException("只能并入已有的本地负数作品。");
 
             result = await RewriteAsync(connection, transaction, from, to, records, log, ct).ConfigureAwait(false);
-        }, ct, invalidateCache: true).ConfigureAwait(false);
+        }, ct, invalidateCache: static () => true).ConfigureAwait(false);
 
         if (result is not null)
             Log(result);
@@ -44,7 +44,7 @@ public sealed partial class PersonalIdRemapService(
     internal async Task CommitIdentityChangesAsync(
         Func<SqliteConnection, SqliteTransaction, PersonalIdRemapLog, Task> applyChanges,
         CancellationToken ct,
-        bool invalidateCache = false)
+        Func<bool>? invalidateCache = null)
     {
         using var operation = db.Access.BeginWrite();
         await _gate.WaitAsync(ct).ConfigureAwait(false);
@@ -73,7 +73,7 @@ public sealed partial class PersonalIdRemapService(
                 }
 
                 // 个人记录已经提交；后续取消不能中断日志发布和变更通知。
-                if (invalidateCache && cache is not null)
+                if (cache is not null && invalidateCache?.Invoke() == true)
                     await InvalidateCommittedCacheAsync().ConfigureAwait(false);
                 await FlushLogSafelyAsync(CancellationToken.None).ConfigureAwait(false);
             }).ConfigureAwait(false);
