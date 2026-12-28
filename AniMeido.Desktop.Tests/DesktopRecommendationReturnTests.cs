@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System.Reflection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -353,10 +353,7 @@ public sealed class DesktopRecommendationReturnTests
                 await DetachAsync(root, feed);
                 await details.OnNavigatedToAsync(2); await AttachAsync(root, details); await details.PendingActivation;
                 Invoke((Button)details.FindName("PersonalArchiveButton"));
-                var field = typeof(AnimeDetailPage).GetField("_dialog", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                var deadline = DateTime.UtcNow.AddSeconds(5);
-                while (field.GetValue(details) is null && DateTime.UtcNow < deadline) await Task.Delay(10);
-                var dialog = Assert.IsType<ContentDialog>(field.GetValue(details)); await Task.Delay(20);
+                var dialog = await UnoVisualEvidence.WaitForDialogAsync(details);
                 Assert.IsType<StackPanel>(dialog.Content).Children.OfType<NumberBox>().Single().Value = 8.5;
                 Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton")); await details.PendingOperation;
                 await DetachAsync(root, details);

@@ -17,13 +17,12 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SkiaSharp;
-using System.Reflection;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Diagnostics;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -38,10 +37,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             await using var fixture = await Fixture.CreateAsync();
             var source = new SeasonSource((year, _, _) => Task.FromResult(Enumerable.Range(1, 12)
                 .Select(i => Item(i, $"作品 {i}") with { AirDate = new DateOnly(year, 4, i), MediaFormat = AnimeMediaFormat.Ova }).ToList()));
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 800, Height = 680 };
+            var page = fixture.PastSeason(source, (800, 680));
             try
             {
                 await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
@@ -71,10 +67,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         {
             await using var fixture = await Fixture.CreateAsync();
             var source = new SeasonSource((year, _, _) => Task.FromResult(SeasonItems(year)));
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            var page = fixture.PastSeason(source);
             var picker = (Button)page.FindName("SeasonPickerButton");
             var flyout = Assert.IsType<Flyout>(picker.Flyout);
             var content = (FrameworkElement)flyout.Content;
@@ -94,7 +87,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 year.Value = 2024;
                 Assert.Equal(choices, Choices());
                 Assert.All(choices, button => Assert.False(button.IsChecked));
-                typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(choices[2], null);
+                await ChooseQuarterAsync(root, flyout, choices[2]);
                 await WaitAsync(root, () => page.ViewModel.Entries.FirstOrDefault()?.Anime.SeasonYear == 2024 && !flyout.IsOpen);
                 flyout.ShowAt(picker);
                 Assert.Same(year, Assert.Single(Children<NumberBox>(content)));
@@ -116,10 +109,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             await using var fixture = await Fixture.CreateAsync();
             var source = new SeasonSource((year, _, _) => Task.FromResult(Enumerable.Range(1, 10)
                 .Select(i => Item(i, $"第 {i} 部") with { AirDate = new DateOnly(year, 4, i) }).ToList()));
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = width, Height = 780 };
+            var page = fixture.PastSeason(source, (width, 780));
             var previous = DesktopPresentationPreferences.UseDetailedCatalogCards;
             DesktopPresentationPreferences.Apply(false, DesktopPresentationPreferences.ShowPlanReminders);
             try
@@ -188,10 +178,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 }).ToList();
             var source = new SeasonSource((year, season, _) => season == Season.Spring
                 ? Task.FromResult(Items(253, 17, 100, 9, 2, year, 4)) : winter.Task);
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = width, Height = 720 };
+            var page = fixture.PastSeason(source, (width, 720));
             await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
             try
             {
@@ -467,10 +454,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                         CoverURL = cover.Url, SeasonYear = year, SeasonMonth = month, AirDate = new DateOnly(year, month, 1)
                     }).ToList());
             });
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            var page = fixture.PastSeason(source);
             try
             {
                 await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
@@ -506,10 +490,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             await using var fixture = await Fixture.CreateAsync();
             var source = new SeasonSource((_, _, _) => Task.FromResult(Enumerable.Range(1, 100)
                 .Select(i => Item(i, $"作品{(i % 2 == 0 ? "甲" : "乙")}{i}")).ToList()));
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 800, Height = 650 };
+            var page = fixture.PastSeason(source, (800, 650));
             try
             {
                 await AttachAsync(root, page);
@@ -554,12 +535,9 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 Enumerable.Range(0, 180).Select(i => Item(34_000 + i, $"合成作品 {i:D3}"
                     + (mixedTitles && i % 3 == 0 ? " 有一个需要换行显示的较长标题" : "")) with
                 { AirDate = new DateOnly(year, 4, 1), MediaFormat = AnimeMediaFormat.Television }).ToList()));
-            var tracking = new TrackingService(fixture.Factory);
             var previous = DesktopPresentationPreferences.UseDetailedCatalogCards;
             DesktopPresentationPreferences.Apply(false, DesktopPresentationPreferences.ShowPlanReminders);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            var page = fixture.PastSeason(source);
             var frame = new Frame { Content = page, Width = 960, Height = 720 };
             await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
             root.Children.Add(frame);
@@ -665,12 +643,9 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             var source = new SeasonSource((year, _, _) => Task.FromResult(
                 Enumerable.Range(0, 600).Select(i => Item(30_000 + i, $"合成番剧 {i:D3}") with
                 { AirDate = new DateOnly(year, 4, 1), MediaFormat = AnimeMediaFormat.Television }).ToList()));
-            var tracking = new TrackingService(fixture.Factory);
             var previous = DesktopPresentationPreferences.UseDetailedCatalogCards;
             DesktopPresentationPreferences.Apply(false, DesktopPresentationPreferences.ShowPlanReminders);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 960, Height = 720 };
+            var page = fixture.PastSeason(source, (960, 720));
             await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
             try
             {
@@ -729,10 +704,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                     AirDate = new DateOnly(year, 4, i),
                     MediaFormat = i == 2 ? AnimeMediaFormat.Movie : AnimeMediaFormat.Television,
                 }).ToList()));
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 740, Height = 690 };
+            var page = fixture.PastSeason(source, (740, 690));
             try
             {
                 await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
@@ -798,10 +770,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                     MediaFormat = index == removedIndex ? AnimeMediaFormat.Movie : AnimeMediaFormat.Television,
                 }).ToList());
             });
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 640, Height = 1010 };
+            var page = fixture.PastSeason(source, (640, 1010));
             var previous = DesktopPresentationPreferences.UseDetailedCatalogCards;
             var resources = Application.Current.Resources;
             EventHandler<object>? observeLayout = null;
@@ -851,7 +820,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                     }
                 };
                 page.LayoutUpdated += observeLayout;
-                typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(chip, null);
+                new DesktopTestMouse(root).Click(chip);
                 Assert.True(chip.IsChecked);
 
                 var frames = new List<Task>();
@@ -948,10 +917,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             var source = new SeasonSource((year, _, _) => Task.FromResult(Enumerable.Range(1, 9)
                 .Select(i => Item(i, $"{i:D2} {(i is >= 4 and <= 6 ? "短篇" : "长篇")}") with
                 { AirDate = new DateOnly(year, 4, i) }).ToList()));
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 640, Height = 1010 };
+            var page = fixture.PastSeason(source, (640, 1010));
             var previous = DesktopPresentationPreferences.UseDetailedCatalogCards;
             DesktopPresentationPreferences.Apply(false, DesktopPresentationPreferences.ShowPlanReminders);
             try
@@ -980,10 +946,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         {
             await using var fixture = await Fixture.CreateAsync();
             var source = new SeasonSource((year, _, _) => Task.FromResult(SeasonItems(year)));
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            var page = fixture.PastSeason(source);
             var previous = DesktopPresentationPreferences.UseDetailedCatalogCards;
             DesktopPresentationPreferences.Apply(false, DesktopPresentationPreferences.ShowPlanReminders);
             try
@@ -1018,10 +981,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         {
             await using var fixture = await Fixture.CreateAsync();
             var source = new SeasonSource((year, _, _) => Task.FromResult(SeasonItems(year)));
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            var page = fixture.PastSeason(source);
             await page.OnNavigatedToAsync(new PastSeasonTarget(2025, Season.Spring));
             try
             {
@@ -1074,10 +1034,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             var tracking = new TrackingService(fixture.Factory);
             await tracking.SetStatusAsync(20231, AnimeTrackingStatus.Watching);
             await tracking.SetStatusAsync(20251, AnimeTrackingStatus.Following);
-            var state = new PersonalFeatureStateStore(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, state, NullLogger<DragDropService>.Instance), tracking,
-                fixture.Navigation, NullLogger<PastSeasonPage>.Instance) { Width = 960, Height = 720 };
+            var page = fixture.PastSeason(source, (960, 720));
             var rows = (ItemsRepeater)page.FindName("CatalogRows");
             try
             {
@@ -1086,14 +1043,14 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 await WaitAsync(root, () => !page.ViewModel.IsLoading && page.ViewModel.LoadedAnime.Count == 2);
                 await page.ViewModel.ReloadStatusesAsync();
                 await AssertCardsAsync(root, page, 2023, requests);
-                await SelectThroughFlyoutAsync(page, 2024, Season.Spring);
+                await SelectThroughFlyoutAsync(root, page, 2024, Season.Spring);
                 await WaitAsync(root, () => requests.Contains(new(2024, Season.Spring)));
                 if (!lateOldReply)
                 {
                     await WaitAsync(root, () => !page.ViewModel.IsLoading);
                     await AssertCardsAsync(root, page, 2024, requests);
                 }
-                await SelectThroughFlyoutAsync(page, 2025, Season.Spring);
+                await SelectThroughFlyoutAsync(root, page, 2025, Season.Spring);
                 await WaitAsync(root, () => requests.Contains(new(2025, Season.Spring)) && !page.ViewModel.IsLoading);
                 await AssertCardsAsync(root, page, 2025, requests, singleNewEntry ? 1 : 2);
                 output.WriteLine($"detailed={detailed}; lateOld={lateOldReply}; requests={string.Join(",", requests)}; vm={string.Join(",", page.ViewModel.Entries.Select(entry => entry.Anime.ID))}; cards={string.Join(",", VisibleCards(rows).Select(card => card.Anime!.ID))}");
@@ -1131,10 +1088,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             await using var fixture = await Fixture.CreateAsync();
             var response = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
             var source = new SeasonSource((year, _, _) => year == 2024 ? response.Task : Task.FromResult(SeasonItems(year)));
-            var tracking = new TrackingService(fixture.Factory);
-            var page = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            var page = fixture.PastSeason(source);
             var rows = (ItemsRepeater)page.FindName("CatalogRows");
             var hint = (TextBlock)page.FindName("SeasonSwitchHint");
             await page.OnNavigatedToAsync(new PastSeasonTarget(2023, Season.Spring));
@@ -1142,7 +1096,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             {
                 await AttachAsync(root, page);
                 await WaitAsync(root, () => VisibleCards(rows).Length == 2);
-                await SelectThroughFlyoutAsync(page, 2024, Season.Spring);
+                await SelectThroughFlyoutAsync(root, page, 2024, Season.Spring);
                 Assert.Equal(Visibility.Visible, hint.Visibility);
                 if (fail) response.SetException(new HttpRequestException("合成断网"));
                 else response.SetResult([]);
@@ -1151,22 +1105,37 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 Assert.Equal(!fail, page.ViewModel.HasNoResults);
                 Assert.Equal(Visibility.Collapsed, hint.Visibility);
                 Assert.Contains("2024", ((TextBlock)page.FindName("SeasonSummary")).Text);
-                await SelectThroughFlyoutAsync(page, 2025, Season.Spring);
+                await SelectThroughFlyoutAsync(root, page, 2025, Season.Spring);
                 await WaitAsync(root, () => VisibleCards(rows).Length == 2 && rows.IsHitTestVisible);
                 Assert.All(VisibleCards(rows), card => Assert.Equal(2025, card.Anime!.SeasonYear));
             }
             finally { response.TrySetResult([]); await DetachAsync(root, page); }
         });
 
-    private static async Task SelectThroughFlyoutAsync(PastSeasonPage page, int year, Season season)
+    private static async Task SelectThroughFlyoutAsync(Grid root, PastSeasonPage page, int year, Season season)
     {
         var picker = (Button)page.FindName("SeasonPickerButton");
         var flyout = Assert.IsType<Flyout>(picker.Flyout);
         flyout.ShowAt(picker);
         Children<NumberBox>((DependencyObject)flyout.Content).Single().Value = year;
-        await Task.Delay(30);
         var button = Children<ToggleButton>((DependencyObject)flyout.Content).Single(item => Equals(item.Content, PastSeasonBrowse.SeasonName(season)));
-        typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(button, null);
+        await ChooseQuarterAsync(root, flyout, button);
+    }
+
+    private static async Task ChooseQuarterAsync(Grid root, Flyout flyout, ToggleButton button)
+    {
+        await WaitAsync(root, () => button.IsLoaded && button.ActualWidth > 0 && button.ActualHeight > 0);
+        // 已开始收起的弹层仍可能吞掉下一次 ShowAt，等实际关闭后才可重开。
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Closed(object? sender, object args) => closed.TrySetResult();
+        flyout.Closed += Closed;
+        try
+        {
+            Assert.True(button.Focus(FocusState.Keyboard));
+            new DesktopTestMouse(root).Key(VirtualKey.Space);
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { flyout.Closed -= Closed; }
     }
 
     private async Task AssertCardsAsync(Grid root, PastSeasonPage page, int year, List<PastSeasonTarget> requests, int count = 2)
@@ -1224,8 +1193,8 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
     public Task NestedRowTemplatesPassEachAnimeToItsOwnCompleteCard(bool detailed)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
-            var source = new SeasonSource((_, _, _) => Task.FromResult(new List<Anime>()));
-            var page = new PastSeasonPage(source, null!, null!, new TrackingService(null!), null!, NullLogger<PastSeasonPage>.Instance);
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.PastSeason(new Source());
             var first = new PastSeasonEntry(Item(1, "第一部"), AnimeTrackingStatus.Watching);
             var second = new PastSeasonEntry(Item(2, "第二部"), AnimeTrackingStatus.Following);
             object row = detailed ? new DesktopCatalogRow(first, second, true) : new DesktopCatalogPosterRow { Entries = { first, second } };
@@ -1237,8 +1206,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
             root.Children.Add(presenter);
-            await Task.Delay(50);
-            root.UpdateLayout();
+            await WaitAsync(root, () => Children<AnimeCard>(presenter).Count(card => card.IsLoaded && card.ActualWidth > 0) == 2);
             var cards = Children<AnimeCard>(presenter).ToArray();
             Assert.Equal(2, cards.Length);
             Assert.Equal(new[] { 1, 2 }, cards.Select(card => card.Anime!.ID));
@@ -1260,8 +1228,12 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
     {
         var oldReply = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var newReply = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var fixture = await Fixture.CreateAsync();
+        var tracking = new TrackingService(fixture.Factory);
+        await tracking.SetStatusAsync(2, AnimeTrackingStatus.Following);
         var vm = new PastSeasonViewModel(new SeasonSource((year, _, _) => year == 2025 ? oldReply.Task : newReply.Task),
-            new TrackingService(null!), NullLogger.Instance);
+            tracking, NullLogger.Instance);
+        Assert.True(await vm.ReloadStatusesAsync());
         using var cancellation = new CancellationTokenSource();
         var old = vm.LoadPastSeasonAnimeAsync(2025, Season.Spring, cancellation.Token);
         cancellation.Cancel();
@@ -1275,14 +1247,20 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         await current.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(vm.IsLoading);
         Assert.Equal(new PastSeasonTarget(2026, Season.Summer), vm.Season);
-        Assert.Equal(2, Assert.Single(vm.Entries).Anime.ID);
+        var currentEntry = Assert.Single(vm.Entries);
+        Assert.Equal(2, currentEntry.Anime.ID);
+        Assert.Equal(AnimeTrackingStatus.Following, currentEntry.Status);
     }
 
     [Fact]
     public async Task SuspendingASuccessfulSeasonKeepsItsBrowsingConditionsAndRows()
     {
+        await using var fixture = await Fixture.CreateAsync();
+        var tracking = new TrackingService(fixture.Factory);
+        await tracking.SetStatusAsync(1, AnimeTrackingStatus.Completed);
         var vm = new PastSeasonViewModel(new SeasonSource((_, _, _) => Task.FromResult(new List<Anime> { Item(1, "作品一"), Item(2, "作品二") })),
-            new TrackingService(null!), NullLogger.Instance);
+            tracking, NullLogger.Instance);
+        Assert.True(await vm.ReloadStatusesAsync());
         await vm.LoadPastSeasonAnimeAsync(2026, Season.Summer);
         vm.SetQuery("作品");
         vm.SelectFormat(AnimeMediaFormat.Television);
@@ -1292,6 +1270,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         var entries = vm.Entries;
         vm.Suspend();
         Assert.Same(entries, vm.Entries);
+        Assert.Equal(2, Assert.Single(vm.Entries).Anime.ID);
         Assert.Equal("作品", vm.Query);
         Assert.Equal(AnimeMediaFormat.Television, vm.SelectedFormat);
         Assert.Equal(PastSeasonSortKey.Title, vm.SortKey);

@@ -9,13 +9,6 @@ public sealed class DesktopControlVisualRulesTests
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     [Fact]
-    public void NativeComboBoxFocusUsesTheDesktopFieldSurface()
-    {
-        var source = File.ReadAllText(Path.Combine(FindRepository(), "AniMeido.Desktop", "Services", "ThemeService.cs"));
-        Assert.Contains("(\"ComboBoxBackgroundFocused\", \"DesktopFieldFocusBackgroundBrush\")", source);
-    }
-
-    [Fact]
     public void ModernWorkspaceAndNavigationKeepSeparateSurfaceLayers()
     {
         Assert.Equal("#F9F9F9", (string?)Resource("DesktopPageBrush").Attribute("Color"));

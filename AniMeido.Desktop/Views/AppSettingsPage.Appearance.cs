@@ -89,20 +89,12 @@ public sealed partial class AppSettingsPage
     }
 
     private async void OnDesktopThemeSelectionChanged(object sender, SelectionChangedEventArgs args)
-    {
-        if (_syncingAppearance || !IsLoaded || ThemeCombo.SelectedIndex < 0)
-            return;
-        var theme = ThemeCombo.SelectedIndex switch
+        => await ApplyChoiceAsync(ThemeCombo.SelectedIndex, index => _themeService.SetThemeAsync(index switch
         {
             0 => ElementTheme.Light,
             1 => ElementTheme.Dark,
             _ => ElementTheme.Default,
-        };
-        await Task.Yield();
-        if (!IsLoaded)
-            return;
-        await ChangeAppearanceAsync(() => _themeService.SetThemeAsync(theme));
-    }
+        }));
 
     private async void OnRetryDesktopSettingsSave(object sender, RoutedEventArgs args)
     {
@@ -123,37 +115,26 @@ public sealed partial class AppSettingsPage
     }
 
     private async void OnVisualStyleChanged(object sender, SelectionChangedEventArgs args)
-    {
-        if (_syncingAppearance || !IsLoaded || VisualStyleChoice.SelectedIndex < 0)
-            return;
-        var choice = (DesktopVisualStyle)VisualStyleChoice.SelectedIndex;
-        // Let the native popup finish closing before its theme or template changes.
-        await Task.Yield();
-        if (!IsLoaded)
-            return;
-        await ChangeAppearanceAsync(() => _themeService.SetVisualStyleAsync(choice));
-    }
+        => await ApplyChoiceAsync(VisualStyleChoice.SelectedIndex, index =>
+            _themeService.SetVisualStyleAsync((DesktopVisualStyle)index));
 
     private async void OnFontStyleChanged(object sender, SelectionChangedEventArgs args)
-    {
-        if (_syncingAppearance || !IsLoaded || FontStyleChoice.SelectedIndex < 0)
-            return;
-        var choice = DesktopAppearanceFont.FromChoiceIndex(FontStyleChoice.SelectedIndex);
-        await Task.Yield();
-        if (!IsLoaded)
-            return;
-        await ChangeAppearanceAsync(() => _themeService.SetFontStyleAsync(choice));
-    }
+        => await ApplyChoiceAsync(FontStyleChoice.SelectedIndex, index =>
+            _themeService.SetFontStyleAsync(DesktopAppearanceFont.FromChoiceIndex(index)));
 
     private async void OnCatalogCardsChanged(object sender, SelectionChangedEventArgs args)
+        => await ApplyChoiceAsync(CatalogCardsChoice.SelectedIndex, index =>
+            _themeService.SetCatalogCardStyleAsync((DesktopCatalogCardStyle)index));
+
+    private async Task ApplyChoiceAsync(int selectedIndex, Func<int, Task> apply)
     {
-        if (_syncingAppearance || !IsLoaded || CatalogCardsChoice.SelectedIndex < 0)
+        if (_syncingAppearance || !IsLoaded || selectedIndex < 0)
             return;
-        var choice = (DesktopCatalogCardStyle)CatalogCardsChoice.SelectedIndex;
+
+        // 先记下本次选择，等原生弹出层关闭再替换主题或模板。
         await Task.Yield();
-        if (!IsLoaded)
-            return;
-        await ChangeAppearanceAsync(() => _themeService.SetCatalogCardStyleAsync(choice));
+        if (IsLoaded)
+            await ChangeAppearanceAsync(() => apply(selectedIndex));
     }
 
     private async void OnPlanRemindersChanged(object sender, RoutedEventArgs args)
@@ -161,10 +142,10 @@ public sealed partial class AppSettingsPage
         if (_syncingAppearance || !IsLoaded)
             return;
         var visible = PlanRemindersToggle.IsOn;
-        await ChangeAppearanceAsync(() => _themeService.SetPlanRemindersAsync(visible));
+        await ChangeAppearanceAsync(() => _themeService.SetPlanRemindersAsync(visible), "补番提醒");
     }
 
-    private async Task ChangeAppearanceAsync(Func<Task> change)
+    private async Task ChangeAppearanceAsync(Func<Task> change, string setting = "桌面外观")
     {
         ++_pendingAppearanceChanges;
         try
@@ -176,7 +157,7 @@ public sealed partial class AppSettingsPage
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException
             or InvalidOperationException)
         {
-            Serilog.Log.Error(ex, "保存桌面外观设置失败");
+            Serilog.Log.Error(ex, "更新{Setting}设置失败", setting);
         }
         finally
         {

@@ -10,10 +10,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using System.Reflection;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -124,7 +123,7 @@ public sealed class DesktopAcceptanceInputTests
             var previous = resources["DesktopMotionEnabled"];
             var mouse = new DesktopTestMouse(root);
             mouse.MoveTo(root, 8, 8);
-            var card = new AnimeCard { Anime = DesktopTodayRecommendationPageTests.Item(1) with { Score = 9 }, ShowQuickActions = true,
+            var card = new AnimeCard { Anime = DesktopTestPages.Item(1) with { Score = 9 }, ShowQuickActions = true,
                 TrackingStatus = AniMeido.Contracts.Models.AnimeTrackingStatus.Watching,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             try
@@ -168,7 +167,7 @@ public sealed class DesktopAcceptanceInputTests
 
                 mouse.MoveTo(card, 80, 28);
                 await Task.Delay(40);
-                card.Anime = DesktopTodayRecommendationPageTests.Item(2) with { Score = 8 };
+                card.Anime = DesktopTestPages.Item(2) with { Score = 8 };
                 Assert.Equal(Visibility.Collapsed, panel.Visibility);
                 Assert.False(panel.IsHitTestVisible);
                 Assert.False(action.IsTabStop);
@@ -210,7 +209,7 @@ public sealed class DesktopAcceptanceInputTests
             using var cover = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252);
             var card = new AnimeCard
             {
-                Anime = DesktopTodayRecommendationPageTests.Item(cover.Id) with { Score = 9, CoverURL = cover.Url }, ShowQuickActions = true,
+                Anime = DesktopTestPages.Item(cover.Id) with { Score = 9, CoverURL = cover.Url }, ShowQuickActions = true,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
             };
             var opened = new List<int>();
@@ -283,7 +282,7 @@ public sealed class DesktopAcceptanceInputTests
             using var replacement = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252);
             var card = new AnimeCard
             {
-                Anime = DesktopTodayRecommendationPageTests.Item(1) with { Score = 9 }, ShowQuickActions = true,
+                Anime = DesktopTestPages.Item(1) with { Score = 9 }, ShowQuickActions = true,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
             };
             var opened = new List<int>();
@@ -338,7 +337,7 @@ public sealed class DesktopAcceptanceInputTests
 
                 mouse.MoveTo(root, 8, 8);
                 mouse.MoveTo(card, 80, 28);
-                card.Anime = DesktopTodayRecommendationPageTests.Item(replacement.Id) with { Score = 8, CoverURL = replacement.Url };
+                card.Anime = DesktopTestPages.Item(replacement.Id) with { Score = 8, CoverURL = replacement.Url };
                 await TwoFramesAsync();
                 Assert.False(panel.IsHitTestVisible);
                 Assert.False(follow.IsTabStop);
@@ -457,9 +456,10 @@ public sealed class DesktopAcceptanceInputTests
             await theme.InitializeThemeAsync(root);
             var frame = new Frame();
             root.Children.Add(frame);
-            var page = CreatePage(store, theme);
+            var page = fixture.AppSettings(store, theme);
             frame.Content = page;
             await WaitForAsync(() => page.IsLoaded);
+            await page.PendingActivation;
             var mouse = new DesktopTestMouse(root);
             var (font, list) = Choice(page, "FontStyleChoice");
             Assert.Equal(1, font.SelectedIndex);
@@ -538,6 +538,7 @@ public sealed class DesktopAcceptanceInputTests
             await WaitForAsync(() => !page.IsLoaded);
             frame.Content = page;
             await WaitForAsync(() => page.IsLoaded && Item(list, 2).IsSelected);
+            await page.PendingActivation;
             await UnoVisualEvidence.CaptureAsync(page, "E-acceptance", "paper-font-02-serif-return");
             frame.Content = new Page();
             await WaitForAsync(() => !page.IsLoaded);
@@ -546,9 +547,10 @@ public sealed class DesktopAcceptanceInputTests
             var reopenedStore = new DesktopSettingsStore(fixture);
             await using var restarted = new ThemeService(reopenedStore);
             await restarted.InitializeThemeAsync(root);
-            var reopenedPage = CreatePage(reopenedStore, restarted);
+            var reopenedPage = fixture.AppSettings(reopenedStore, restarted);
             frame.Content = reopenedPage;
             await WaitForAsync(() => reopenedPage.IsLoaded);
+            await reopenedPage.PendingActivation;
             var (reopened, reopenedList) = Choice(reopenedPage, "FontStyleChoice");
             Assert.Equal(2, reopened.SelectedIndex);
             Assert.Equal(DesktopFontStyle.Serif, restarted.CurrentAppearance.FontStyle);
@@ -572,9 +574,10 @@ public sealed class DesktopAcceptanceInputTests
             var motionEnabled = true;
             await using var theme = new ThemeService(store, null, () => motionEnabled);
             await theme.InitializeThemeAsync(root);
-            var page = CreatePage(store, theme);
+            var page = fixture.AppSettings(store, theme);
             root.Children.Add(page);
             await WaitForAsync(() => page.IsLoaded);
+            await page.PendingActivation;
             var (_, list) = Choice(page, "FontStyleChoice");
             root.UpdateLayout();
             var pill = Find<Border>(list, "SegmentSelection");
@@ -612,16 +615,6 @@ public sealed class DesktopAcceptanceInputTests
             double Left(FrameworkElement element) => element.TransformToVisual(list).TransformPoint(default).X;
             double Slot() => (Left(pill) - Left(Item(list, 0))) / (Left(Item(list, 1)) - Left(Item(list, 0)));
         });
-
-    private static AppSettingsPage CreatePage(DesktopSettingsStore store, ThemeService theme)
-    {
-        var page = new AppSettingsPage(null!, null!, store, theme, null!, new InstalledAppContext(null), null!);
-        page.Loaded -= Handler("OnPageLoaded");
-        page.Unloaded -= Handler("OnPageUnloaded");
-        return page;
-        RoutedEventHandler Handler(string name) => (RoutedEventHandler)Delegate.CreateDelegate(typeof(RoutedEventHandler), page,
-            typeof(AppSettingsPage).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!);
-    }
 
     private static (DesktopChoice Choice, ListBox List) Choice(AppSettingsPage page, string name)
     {

@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using System.Net;
 using System.Net.Http.Json;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 

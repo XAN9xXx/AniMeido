@@ -16,13 +16,15 @@ public sealed class DesktopInteractionWiringTests
         XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
         var document = XDocument.Load(Path.Combine(Repository(), "AniMeido.Desktop/Themes/DesktopThemeResources.xaml"));
         Assert.Single(document.Root!.Elements(), element => (string?)element.Attribute(xaml + "Key") == key);
-        Assert.Contains($"SetBrush(\"{key}\"", Read("ThemeService.cs"));
     }
 
     [Fact]
     public void ThemeChangesDoNotTraverseOrRewriteFrameworkTemplates()
     {
-        var source = Read("ThemeService.cs");
+        var source = Read("ThemeService.cs")
+            + File.ReadAllText(Path.Combine(Repository(), "AniMeido.Desktop/Themes/DesktopThemeAliases.cs"))
+            + File.ReadAllText(Path.Combine(Repository(), "AniMeido.Desktop/Themes/DesktopThemeLayer.cs"));
+        Assert.DoesNotContain("ApplyExpanderHeaderAppearance", source);
         Assert.DoesNotContain("VisualTreeHelper", source);
         Assert.DoesNotContain("Storyboard.SetTarget", source);
         Assert.DoesNotContain("FindTemplateGrid", source);
@@ -38,15 +40,6 @@ public sealed class DesktopInteractionWiringTests
         Assert.Contains("AppearanceChanged +=", source);
         Assert.Contains("AppearanceChanged -=", source);
         Assert.DoesNotContain("VisualTreeHelper", source);
-    }
-
-    [Fact]
-    public void ExpanderHeadersUseAnInteractiveSurfaceWhileStaticSettingsRowsRemainSeparate()
-    {
-        var source = Read("ThemeService.cs");
-        Assert.Contains("(\"ExpanderHeaderBackground\", \"DesktopFieldBrush\")", source);
-        Assert.DoesNotContain("(\"ExpanderHeaderBackground\", \"DesktopSettingRowBrush\")", source);
-        Assert.DoesNotContain("ApplyExpanderHeaderAppearance", source);
     }
 
     private static string Read(string file) => File.ReadAllText(Path.Combine(Repository(), "AniMeido.Desktop/Services", file));

@@ -13,7 +13,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Foundation;
 using Windows.System;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 using CachedImage = AniMeido.Desktop.Tests.DesktopManagedImageLifetimeTests.CachedImage;
 
@@ -104,7 +104,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             var button = await AddCoverTileAsync(scene, cache);
             var host = (Grid)scene.Shell.FindName("PageHost");
-            new DesktopTestMouse(scene.Shell).Click(button, 147);
+            scene.Mouse.Click(button, 147);
             var frame = scene.Frame;
             var detail = Assert.IsType<AnimeDetailPage>(frame.Content);
             var layer = Assert.IsType<Canvas>(scene.Shell.FindName("PosterTravelLayer"));
@@ -173,7 +173,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             using var other = new CachedImage(false, 200, 300);
             var button = await AddCoverTileAsync(scene, cache, matching ? cache : other);
-            new DesktopTestMouse(scene.Shell).Click(button);
+            scene.Mouse.Click(button);
             var layer = (Canvas)scene.Shell.FindName("PosterTravelLayer");
             var frame = scene.Frame;
             await scene.UntilMovingAsync(_ => frame.Opacity > .2);
@@ -268,7 +268,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             var button = await AddCoverTileAsync(scene, cache, cropped: true);
             var layer = (Canvas)scene.Shell.FindName("PosterTravelLayer");
-            new DesktopTestMouse(scene.Shell).Click(button, 38, 23);
+            scene.Mouse.Click(button, 38, 23);
             await scene.UntilMovingAsync(_ => true);
             var poster = Assert.IsType<Border>(Assert.Single(layer.Children));
             var initial = poster.Clip.Rect;

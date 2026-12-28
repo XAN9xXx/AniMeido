@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopBackNavigationTests;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -26,7 +26,7 @@ public sealed partial class DesktopFluentPageTransitionTests
             await scene.UntilRestAsync();
             var calendar = scene.Frame;
             Assert.IsType<CurrentSeasonPage>(calendar.Content);
-            var mouse = new DesktopTestMouse(scene.Shell);
+            var mouse = scene.Mouse;
             scene.ClickSidebar(2);
             var incoming = scene.Frame;
             var catalog = Assert.IsType<PastSeasonPage>(incoming.Content);
@@ -72,13 +72,14 @@ public sealed partial class DesktopFluentPageTransitionTests
             await UnoVisualEvidence.WaitForAsync(() => action.IsLoaded && action.ActualWidth > 0);
             var clicks = 0;
             action.Click += (_, _) => clicks++;
-            var mouse = new DesktopTestMouse(scene.Shell);
+            var mouse = scene.Mouse;
             mouse.MoveTo(action);
             mouse.Press();
             try
             {
                 Assert.True(action.IsPressed);
-                scene.ClickSidebar(2);
+                // 鼠标仍在上一页按住，转场由另一个入口发起，不能同时用它点击侧栏。
+                scene.Navigation.NavigateTopLevel(typeof(PastSeasonPage));
                 await scene.UntilMovingAsync(_ => scene.Frame.Opacity >= .55);
                 Assert.False(old.IsHitTestVisible);
                 action.Focus(FocusState.Keyboard);
@@ -134,7 +135,7 @@ public sealed partial class DesktopFluentPageTransitionTests
             var incoming = scene.Frame;
             var catalog = Assert.IsType<PastSeasonPage>(incoming.Content);
             var button = (Button)catalog.FindName("SortDirectionButton");
-            var mouse = new DesktopTestMouse(scene.Shell);
+            var mouse = scene.Mouse;
             var clicks = 0;
             button.Click += (_, _) => clicks++;
             try

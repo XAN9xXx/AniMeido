@@ -20,7 +20,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using Xunit;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -162,7 +162,7 @@ public sealed class DesktopRefreshRouteTests
             _ = fixture.Recommendation(source, browse);
             var archive = new ArchiveService(fixture.Factory);
             var remap = new PersonalIdRemapService(fixture.Factory, NullLogger<PersonalIdRemapService>.Instance);
-            var screenshots = new ScreenshotArchiveService(archive, null!, null!, null!);
+            var screenshots = new HeadlessScreenshots().CreateService(archive);
             using var shortcut = new ScreenshotShortcutAction(screenshots, archive, new TestWindow(), fixture.Navigation);
             await using var services = new ServiceCollection()
                 .AddSingleton<IAnimeDataSource>(source).AddSingleton(archive).AddSingleton(remap).AddSingleton(screenshots).AddSingleton(shortcut)

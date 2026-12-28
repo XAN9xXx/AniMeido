@@ -1,10 +1,8 @@
 ﻿using AniMeido.App.Controls;
+using AniMeido.App.Themes;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Text;
-using Windows.UI;
 using Windows.UI.ViewManagement;
 
 namespace AniMeido.App.Services;
@@ -12,10 +10,9 @@ namespace AniMeido.App.Services;
 public sealed class ThemeService : IAsyncDisposable
 {
     private readonly DesktopSettingsStore _settings;
-    private readonly PlanReminderCoordinator? _reminders;
+    private readonly DesktopPlanReminderSettings _planReminders;
     private readonly SemaphoreSlim _changes = new(1, 1);
-    private readonly ResourceDictionary _resources;
-    private readonly Style _nativeToggleSwitchStyle;
+    private readonly DesktopThemeLayer _themeLayer;
     private readonly Func<bool> _readAnimationsEnabled;
     private bool _systemAnimationsEnabled;
     private DesktopAppearanceEditor _appearance;
@@ -24,7 +21,7 @@ public sealed class ThemeService : IAsyncDisposable
     private ElementTheme _theme = ElementTheme.Default;
     private ElementTheme _savedTheme = ElementTheme.Default;
     private bool _settingsSaveFailed;
-    private bool _planReminderFailed;
+    private DesktopAppearance? _appliedAppearance;
     private const string SettingsSaveFailureMessage = "更改已生效，设置未能保存。";
     private const string PlanReminderFailureMessage = "补番提醒尚未完成，请重试。";
     private Task? _disposeTask;
@@ -39,155 +36,11 @@ public sealed class ThemeService : IAsyncDisposable
     internal ThemeService(DesktopSettingsStore settings, PlanReminderCoordinator? reminders, Func<bool> readAnimationsEnabled)
     {
         _settings = settings;
-        _reminders = reminders;
+        _planReminders = new DesktopPlanReminderSettings(reminders, settings, _changes,
+            () => _root is null ? null : CurrentAppearance.ShowPlanReminders, PresentPlanReminderFailure);
         _readAnimationsEnabled = readAnimationsEnabled;
         _appearance = CreateEditor(new());
-        var definitions = Application.Current.Resources.MergedDictionaries
-            .FirstOrDefault(dictionary => dictionary.ContainsKey("DesktopPageBrush"))
-            ?? new Themes.DesktopThemeResources();
-        _resources = new ResourceDictionary();
-        foreach (var entry in definitions)
-            _resources[entry.Key] = entry.Value;
-        _nativeToggleSwitchStyle = (Style)_resources["DesktopToggleSwitchStyle"];
-        Application.Current.Resources.MergedDictionaries.Add(_resources);
-        foreach (var (key, source) in new[]
-        {
-            ("ApplicationPageBackgroundThemeBrush", "DesktopPageBrush"),
-            ("TextFillColorPrimaryBrush", "DesktopTextBrush"),
-            ("TextFillColorSecondaryBrush", "DesktopMutedBrush"),
-            ("TextFillColorTertiaryBrush", "DesktopMutedBrush"),
-            ("ContentDialogForeground", "DesktopTextBrush"),
-            ("ContentDialogBackground", "DesktopDialogFooterBrush"),
-            ("ContentDialogBorderBrush", "DesktopDialogEdgeBrush"),
-            ("ContentDialogTopOverlay", "DesktopDialogBodyBrush"),
-            ("ContentDialogSeparatorBorderBrush", "DesktopLineBrush"),
-            ("AccentFillColorDefaultBrush", "DesktopAccentBrush"),
-            ("ButtonBackground", "DesktopButtonBrush"),
-            ("ButtonBackgroundPointerOver", "DesktopButtonHoverBrush"),
-            ("ButtonBackgroundPressed", "DesktopButtonPressedBrush"),
-            ("ButtonForeground", "DesktopTextBrush"),
-            ("ButtonForegroundPointerOver", "DesktopTextBrush"),
-            ("ButtonForegroundPressed", "DesktopTextBrush"),
-            ("ButtonForegroundDisabled", "DesktopMutedBrush"),
-            ("ButtonBorderBrush", "DesktopButtonEdgeBrush"),
-            ("ButtonBorderBrushPointerOver", "DesktopButtonHoverEdgeBrush"),
-            ("ButtonBorderBrushPressed", "DesktopButtonPressedEdgeBrush"),
-            ("ToggleButtonBackground", "DesktopButtonBrush"),
-            ("ToggleButtonBackgroundPointerOver", "DesktopButtonHoverBrush"),
-            ("ToggleButtonBackgroundPressed", "DesktopButtonPressedBrush"),
-            ("ToggleButtonForeground", "DesktopTextBrush"),
-            ("ToggleButtonForegroundPointerOver", "DesktopTextBrush"),
-            ("ToggleButtonForegroundPressed", "DesktopTextBrush"),
-            ("ToggleButtonBorderBrush", "DesktopButtonEdgeBrush"),
-            ("ToggleButtonBorderBrushPointerOver", "DesktopButtonHoverEdgeBrush"),
-            ("ToggleButtonBorderBrushPressed", "DesktopButtonPressedEdgeBrush"),
-            ("AniMeidoPageBackgroundBrush", "DesktopPageBrush"),
-            ("AniMeidoSurfaceBrush", "DesktopSurfaceBrush"),
-            ("AniMeidoCardBackgroundBrush", "DesktopCardBrush"),
-            ("AniMeidoCardBorderBrush", "DesktopLineBrush"),
-            ("AniMeidoPrimaryTextBrush", "DesktopTextBrush"),
-            ("AniMeidoSecondaryTextBrush", "DesktopMutedBrush"),
-            ("AniMeidoMutedTextBrush", "DesktopMutedBrush"),
-            ("AniMeidoAccentBrush", "DesktopAccentBrush"),
-            ("AniMeidoNavIndicatorBrush", "DesktopAccentBrush"),
-            ("AniMeidoNavTextDefaultBrush", "DesktopTextBrush"),
-            ("AniMeidoNavTextSelectedBrush", "DesktopAccentBrush"),
-            ("AniMeidoNavItemSelectedBackgroundBrush", "DesktopSelectedBrush"),
-            ("AniMeidoNavItemHoverBackgroundBrush", "DesktopSelectedBrush"),
-            ("AniMeidoBadgeBackgroundBrush", "DesktopAccentBrush"),
-            ("AniMeidoBadgeTextBrush", "DesktopOnAccentBrush"),
-            ("AniMeidoTagBackgroundBrush", "DesktopSelectedBrush"),
-            ("AniMeidoTagTextBrush", "DesktopTextBrush"),
-            ("AniMeidoStatsCardTextBrush", "DesktopAccentBrush"),
-            ("ComboBoxBackgroundBorderBrushFocused", "DesktopFieldFocusBrush"),
-            ("ComboBoxBackground", "DesktopFieldBrush"),
-            ("ComboBoxBackgroundUnfocused", "DesktopFieldBrush"),
-            ("ComboBoxBackgroundFocused", "DesktopFieldFocusBackgroundBrush"),
-            ("ComboBoxBackgroundPointerOver", "DesktopFieldHoverBrush"),
-            ("ComboBoxBackgroundPressed", "DesktopButtonPressedBrush"),
-            ("ComboBoxDropDownBackground", "DesktopOverlayBrush"),
-            ("TextControlHeaderForeground", "DesktopTextBrush"),
-            ("TextControlBackground", "DesktopFieldBrush"),
-            ("TextControlBackgroundPointerOver", "DesktopFieldHoverBrush"),
-            ("TextControlBackgroundFocused", "DesktopFieldFocusBackgroundBrush"),
-            // 原生选择器的弹出内容在另一棵可视树里，默认底色跟随系统而非窗口。
-            ("NumberBoxPopupBackground", "DesktopOverlayBrush"),
-            ("CalendarDatePickerBackground", "DesktopFieldBrush"),
-            ("CalendarDatePickerBackgroundPointerOver", "DesktopFieldHoverBrush"),
-            ("CalendarDatePickerBackgroundPressed", "DesktopButtonPressedBrush"),
-            ("CalendarViewBackground", "DesktopOverlayBrush"),
-            ("CalendarViewBorderBrush", "DesktopLineBrush"),
-            ("CalendarViewOutOfScopeBackground", "DesktopFieldBrush"),
-            ("CalendarViewOutOfScopeForeground", "DesktopMutedBrush"),
-            ("TimePickerButtonBackgroundPointerOver", "DesktopFieldHoverBrush"),
-            ("TimePickerButtonBackgroundPressed", "DesktopButtonPressedBrush"),
-            ("TimePickerFlyoutPresenterBackground", "DesktopOverlayBrush"),
-            ("TimePickerFlyoutPresenterBorderBrush", "DesktopLineBrush"),
-            ("FlyoutPresenterBackground", "DesktopOverlayBrush"),
-            ("MenuFlyoutPresenterBackground", "DesktopOverlayBrush"),
-            ("ComboBoxItemPillFillBrush", "DesktopChoiceIndicatorBrush"),
-            ("ExpanderHeaderBackground", "DesktopFieldBrush"),
-            ("ExpanderHeaderForeground", "DesktopTextBrush"),
-            ("ExpanderHeaderForegroundPointerOver", "DesktopTextBrush"),
-            ("ExpanderHeaderForegroundPressed", "DesktopTextBrush"),
-            ("ExpanderHeaderBorderBrush", "DesktopLineBrush"),
-            ("ExpanderHeaderBorderPointerOverBrush", "DesktopLineBrush"),
-            ("ExpanderHeaderBorderPressedBrush", "DesktopLineBrush"),
-            ("ExpanderContentBackground", "DesktopSurfaceBrush"),
-            ("ExpanderContentBorderBrush", "DesktopLineBrush"),
-            ("ListViewItemSelectionIndicatorBrush", "DesktopListIndicatorBrush"),
-        })
-            _resources[key] = _resources[source];
-        foreach (var prefix in new[] { "ListViewItem", "GridViewItem" })
-        {
-            foreach (var (state, surface) in new[]
-            {
-                ("", "DesktopTransparentBrush"), ("PointerOver", "DesktopCardHoverBrush"),
-                ("Pressed", "DesktopCardPressedBrush"), ("Selected", "DesktopListSelectedBrush"),
-                ("SelectedPointerOver", "DesktopSelectionHoverBrush"), ("SelectedPressed", "DesktopSelectionPressedBrush"),
-            })
-            {
-                _resources[$"{prefix}Background{state}"] = _resources[surface];
-                _resources[$"{prefix}Foreground{state}"] = _resources[state.StartsWith("Selected", StringComparison.Ordinal)
-                    ? "DesktopListSelectedTextBrush" : "DesktopTextBrush"];
-            }
-            foreach (var state in new[] { "PointerOver", "Selected", "SelectedPointerOver", "SelectedPressed" })
-                _resources[$"{prefix}{state}BorderBrush"] = _resources["DesktopTransparentBrush"];
-        }
-        foreach (var state in new[] { "Selected", "SelectedUnfocused", "SelectedPointerOver", "SelectedPressed" })
-        {
-            _resources[$"ComboBoxItemBackground{state}"] = _resources["DesktopChoiceSelectedBrush"];
-            _resources[$"ComboBoxItemBorderBrush{state}"] = _resources["DesktopChoiceSelectedBrush"];
-            _resources[$"ComboBoxItemForeground{state}"] = _resources["DesktopChoiceSelectedTextBrush"];
-        }
-        foreach (var (state, brush) in new[]
-        {
-            ("", ""), ("PointerOver", "Hover"), ("Pressed", "Pressed"), ("Disabled", "Disabled"),
-        })
-        {
-            var disabled = state == "Disabled";
-            _resources[$"AccentButtonBackground{state}"] = _resources[$"DesktopPrimaryButton{brush}Brush"];
-            _resources[$"AccentButtonForeground{state}"] = _resources[disabled ? "DesktopMutedBrush" : "DesktopOnAccentBrush"];
-            _resources[$"AccentButtonBorderBrush{state}"] = _resources[disabled ? "DesktopTransparentBrush"
-                : state == "Pressed" ? "DesktopPrimaryButtonPressedEdgeBrush"
-                : state == "PointerOver" ? "DesktopPrimaryButtonHoverEdgeBrush" : "DesktopPrimaryButtonEdgeBrush"];
-            _resources[$"ToggleButtonBackgroundChecked{state}"] = _resources[$"DesktopCheckedButton{brush}Brush"];
-            _resources[$"ToggleButtonForegroundChecked{state}"] = _resources[disabled ? "DesktopMutedBrush" : "DesktopCheckedButtonTextBrush"];
-            _resources[$"ToggleButtonBorderBrushChecked{state}"] = _resources[disabled ? "DesktopTransparentBrush" : "DesktopCheckedButtonEdgeBrush"];
-        }
-        foreach (var state in new[] { "Checked", "Indeterminate" })
-        {
-            foreach (var (suffix, brush) in new[]
-            {
-                ("", "DesktopAccentBrush"), ("PointerOver", "DesktopPrimaryButtonHoverBrush"),
-                ("Pressed", "DesktopPrimaryButtonPressedBrush"),
-            })
-            {
-                _resources[$"CheckBoxCheckBackgroundFill{state}{suffix}"] = _resources[brush];
-                _resources[$"CheckBoxCheckBackgroundStroke{state}{suffix}"] = _resources[brush];
-                _resources[$"CheckBoxCheckGlyphForeground{state}{suffix}"] = _resources["DesktopOnAccentBrush"];
-            }
-        }
+        _themeLayer = new DesktopThemeLayer(Application.Current.Resources);
     }
 
     public event EventHandler<ElementTheme>? ThemeChanged;
@@ -228,7 +81,8 @@ public sealed class ThemeService : IAsyncDisposable
             };
             _savedTheme = _theme;
             Apply();
-            if (_planReminderFailed) ReportPlanReminderFailure();
+            if (_planReminders.HasFailure)
+                PresentPlanReminderFailure(true);
         }
         finally
         {
@@ -261,7 +115,7 @@ public sealed class ThemeService : IAsyncDisposable
     public ElementTheme GetCurrentTheme() => _theme;
 
     internal void ShowFeedback(string message, bool error = false)
-        => _toasts?.Show(message, error, CurrentAppearance.VisualStyle, _resources);
+        => _toasts?.Show(message, error, CurrentAppearance.VisualStyle, _themeLayer.Resources);
 
     public Task SetVisualStyleAsync(DesktopVisualStyle style)
         => ObserveSettingsSaveAsync(_appearance.UpdateAsync(value => value with { VisualStyle = style }));
@@ -275,51 +129,20 @@ public sealed class ThemeService : IAsyncDisposable
     public async Task SetPlanRemindersAsync(bool enabled)
     {
         var save = ObserveSettingsSaveAsync(_appearance.UpdateAsync(value => value with { ShowPlanReminders = enabled }));
-        var scheduling = _reminders?.SetEnabledAsync(enabled) ?? Task.CompletedTask;
-        try { await Task.WhenAll(save, scheduling); ClearPlanReminderFailure(); }
-        catch
-        {
-            if (scheduling.IsFaulted) ReportPlanReminderFailure();
-            throw;
-        }
+        await _planReminders.SetEnabledAsync(enabled, save);
     }
 
-    internal async Task InitializePlanRemindersAsync(CancellationToken cancellationToken = default)
-    {
-        if (_reminders is null) return;
-        // 首次页面加载前执行。主题初始化可能尚在读取设置，与它共用已有队列。
-        await _changes.WaitAsync(cancellationToken);
-        try
-        {
-            var enabled = _root is null ? (await _settings.LoadAsync()).ShowPlanReminders : CurrentAppearance.ShowPlanReminders;
-            await _reminders.SetEnabledAsync(enabled, cancellationToken);
-            ClearPlanReminderFailure();
-        }
-        finally { _changes.Release(); }
-    }
+    internal Task InitializePlanRemindersAsync(CancellationToken cancellationToken = default)
+        => _planReminders.InitializeAsync(cancellationToken);
 
-    internal void ReportPlanReminderFailure()
-    {
-        _planReminderFailed = true;
-        _toasts?.Show(PlanReminderFailureMessage, true, CurrentAppearance.VisualStyle, _resources, RetryPlanRemindersAsync);
-    }
+    internal void ReportPlanReminderFailure() => _planReminders.SetFailure(true);
 
-    private void ClearPlanReminderFailure()
+    private void PresentPlanReminderFailure(bool failed)
     {
-        _planReminderFailed = false;
-        _toasts?.Dismiss(PlanReminderFailureMessage, error: true);
-    }
-
-    private async Task<bool> RetryPlanRemindersAsync()
-    {
-        var work = InitializePlanRemindersAsync();
-        DesktopUiWork.Track(work);
-        try { await work; return true; }
-        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            Serilog.Log.Error(error, "重试补番提醒失败");
-            return false;
-        }
+        if (failed)
+            _toasts?.Show(PlanReminderFailureMessage, true, CurrentAppearance.VisualStyle, _themeLayer.Resources, _planReminders.RetryAsync);
+        else
+            _toasts?.Dismiss(PlanReminderFailureMessage, error: true);
     }
 
     internal async Task<bool> RetrySettingsSaveAsync()
@@ -362,7 +185,7 @@ public sealed class ThemeService : IAsyncDisposable
         if (!failed || CurrentAppearance.VisualStyle != DesktopVisualStyle.Paper)
             _toasts?.Dismiss(SettingsSaveFailureMessage, error: true);
         else if (CurrentAppearance.VisualStyle == DesktopVisualStyle.Paper)
-            _toasts?.Show(SettingsSaveFailureMessage, true, CurrentAppearance.VisualStyle, _resources, RetrySettingsSaveAsync);
+            _toasts?.Show(SettingsSaveFailureMessage, true, CurrentAppearance.VisualStyle, _themeLayer.Resources, RetrySettingsSaveAsync);
         SettingsSaveStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -418,9 +241,21 @@ public sealed class ThemeService : IAsyncDisposable
 
     private void OnAppearanceChanged(object? sender, DesktopAppearance appearance)
     {
-        Apply();
+        // 提醒与外观共用保存队列，单独切换提醒不需要重建全局主题资源。
+        if (_appliedAppearance is { } previous && (previous with { ShowPlanReminders = appearance.ShowPlanReminders }) == appearance)
+            ApplyPresentationPreferences(appearance);
+        else
+            Apply();
         SetSettingsSaveFailure(_settingsSaveFailed);
         AppearanceChanged?.Invoke(this, appearance);
+    }
+
+    private void ApplyPresentationPreferences(DesktopAppearance appearance)
+    {
+        _appliedAppearance = appearance;
+        DesktopPresentationPreferences.Apply(
+            appearance.CatalogCards == DesktopCatalogCardStyle.Detailed,
+            appearance.ShowPlanReminders);
     }
 
     internal void RefreshSystemMotionPreference()
@@ -432,7 +267,7 @@ public sealed class ThemeService : IAsyncDisposable
         if (enabled == _systemAnimationsEnabled)
             return;
         _systemAnimationsEnabled = enabled;
-        ApplyMotionResources();
+        _themeLayer.ApplyMotion(CurrentAppearance.VisualStyle, enabled);
         DesktopPresentationPreferences.NotifyAppearanceChanged();
         ThemeChanged?.Invoke(this, _theme);
     }
@@ -441,14 +276,6 @@ public sealed class ThemeService : IAsyncDisposable
     {
         var settings = new UISettings();
         return () => settings.AnimationsEnabled;
-    }
-
-    private void ApplyMotionResources()
-    {
-        _resources["DesktopMotionEnabled"] = _systemAnimationsEnabled;
-        _resources["DesktopSectionMotionStyle"] = CurrentAppearance.VisualStyle.ToString();
-        _resources["DesktopFluentPageMotionEnabled"] = _systemAnimationsEnabled && CurrentAppearance.VisualStyle != DesktopVisualStyle.Paper;
-        _resources["DesktopPaperCardMotionEnabled"] = _systemAnimationsEnabled && CurrentAppearance.VisualStyle == DesktopVisualStyle.Paper;
     }
 
     private void Apply()
@@ -462,177 +289,8 @@ public sealed class ThemeService : IAsyncDisposable
             var dark = _root.ActualTheme == ElementTheme.Dark;
             _appliedDark = dark;
             var appearance = CurrentAppearance;
-            ApplyMotionResources();
-            DesktopFontProvider.Shared.UseSerif = appearance.FontStyle == DesktopFontStyle.Serif;
-            var classic = appearance.VisualStyle == DesktopVisualStyle.Fluent10;
-            var paper = appearance.VisualStyle == DesktopVisualStyle.Paper;
-            var modern = appearance.VisualStyle == DesktopVisualStyle.Fluent11;
-            var colors = DesktopAppearancePalette.For(appearance.VisualStyle, dark);
-            SetBrush("DesktopPageBrush", colors.Page);
-            SetBrush("DesktopNavigationBrush", colors.Navigation);
-            SetBrush("DesktopSurfaceBrush", colors.Surface);
-            SetBrush("DesktopCardBrush", colors.Card);
-            SetBrush("DesktopCardHoverBrush", paper ? dark ? "#383835" : "#F2F0E8"
-                : dark ? "#3B3B3B" : "#EEEEEE");
-            SetBrush("DesktopCardPressedBrush", paper ? dark ? "#3C3C38" : "#EAE8E1"
-                : dark ? "#404040" : "#E8E8E8");
-            SetBrush("DesktopSelectionHoverBrush", classic ? dark ? "#1084E0" : "#006CBE"
-                : paper ? dark ? "#464642" : "#DDDDD8" : dark ? "#474747" : "#DEDEDE");
-            SetBrush("DesktopSelectionPressedBrush", classic ? "#005A9E"
-                : paper ? dark ? "#3C3C38" : "#D5D5D0" : dark ? "#3D3D3D" : "#D8D8D8");
-            SetBrush("DesktopListSelectedBrush", classic ? colors.Accent : colors.Selected);
-            SetBrush("DesktopListSelectedTextBrush", classic ? "#FFFFFF" : colors.Text);
-            SetBrush("DesktopListIndicatorBrush", colors.Accent);
-            SetBrush("DesktopArchiveListIndicatorBrush", classic ? "#FFFFFF" : colors.Accent);
-            _resources["DesktopArchiveListIndicatorWidth"] = paper ? 0d : classic ? 4d : 3d;
-            ((Brush)_resources["DesktopListIndicatorBrush"]).Opacity = paper ? 0 : 1;
-            SetBrush("DesktopFieldBrush", colors.Field);
-            SetBrush("DesktopPlaceholderBrush", colors.Field);
-            SetBrush("DesktopFailedOverlayBrush", colors.Surface);
-            ((Brush)_resources["DesktopFailedOverlayBrush"]).Opacity = 0.92;
-            SetBrush("DesktopFollowingBrush", "#F6B925");
-            // 浅色 10 的卡片和输入底色都为白色；悬停不能借用卡片色。
-            SetBrush("DesktopFieldHoverBrush", paper ? dark ? "#40403D" : colors.Card
-                : dark ? classic ? "#3B3B3B" : "#444444" : "#EDEDED");
-            SetBrush("DesktopFieldFocusBackgroundBrush", colors.Overlay);
-            SetBrush("DesktopOverlayBrush", colors.Overlay);
-            SetBrush("DesktopLineBrush", colors.Line);
-            SetBrush("DesktopTitleRuleBrush", colors.Line);
-            ((Brush)_resources["DesktopTitleRuleBrush"]).Opacity = paper ? 1 : 0;
-            SetBrush("DesktopTextBrush", colors.Text);
-            SetBrush("DesktopMutedBrush", colors.Muted);
-            SetBrush("DesktopDialogBodyBrush", colors.Overlay);
-            SetBrush("DesktopDialogFooterBrush", modern ? colors.Page : colors.Overlay);
-            SetBrush("DesktopDialogEdgeBrush", classic ? colors.Accent : colors.Line);
-            _resources["DesktopDialogRadius"] = _resources[classic ? "DesktopClassicDialogRadius"
-                : paper ? "DesktopPaperDialogRadius" : "DesktopModernDialogRadius"];
-            _resources["DesktopDialogBorderThickness"] = _resources[classic
-                ? "DesktopClassicDialogBorderThickness" : "DesktopStandardDialogBorderThickness"];
-            _resources["ContentDialogBorderWidth"] = _resources["DesktopDialogBorderThickness"];
-            _resources["DesktopDialogSeparatorThickness"] = new Thickness(0, 0, 0, modern ? 1 : 0);
-            _resources["ContentDialogSeparatorThickness"] = _resources["DesktopDialogSeparatorThickness"];
-            SetBrush("DesktopAccentBrush", colors.Accent);
-            // 强调色作小字号文字时，还要能读清日历的选中底色。保留指示条、按钮和状态点的原色。
-            SetBrush("DesktopAccentTextBrush", classic ? dark ? "#76B9ED" : "#005A9E"
-                : paper ? dark ? "#F3A58A" : "#A04124" : colors.Accent);
-            SetBrush("DesktopNavigationIndicatorBrush", colors.Accent);
-            ((Brush)_resources["DesktopNavigationIndicatorBrush"]).Opacity = paper ? 0 : 1;
-            SetBrush("DesktopSelectedBrush", colors.Selected);
-            SetBrush("DesktopNavigationSelectedPointerOverBrush", paper
-                ? dark ? "#464642" : "#DDDDD8" : dark ? "#474747" : "#DEDEDE");
-            SetBrush("DesktopNavigationSelectedPressedBrush", paper
-                ? dark ? "#3C3C38" : "#D5D5D0" : dark ? "#3D3D3D" : "#D0D0D0");
-            SetBrush("DesktopSectionSelectedBrush", paper ? colors.Selected : dark ? "#283E53" : "#E7F0FB");
-            SetBrush("DesktopCalendarSelectedBrush", paper ? colors.Selected : colors.Accent);
-            ((SolidColorBrush)_resources["DesktopCalendarSelectedBrush"]).Opacity = paper ? 1 : 0.14;
-            SetBrush("DesktopCalendarSelectedEdgeBrush", paper ? dark ? "#514C42" : "#D4CFC4" : colors.Accent);
-            SetBrush("DesktopSettingsSelectedBrush", colors.Selected);
-            ((SolidColorBrush)_resources["DesktopSettingsSelectedBrush"]).Opacity = paper ? 1 : 0;
-            SetBrush("DesktopSettingsIndicatorBrush", colors.Accent);
-            ((SolidColorBrush)_resources["DesktopSettingsIndicatorBrush"]).Opacity = paper ? 0 : 1;
-            SetBrush("DesktopSettingRowBrush", colors.Surface);
-            ((SolidColorBrush)_resources["DesktopSettingRowBrush"]).Opacity = modern ? 1 : 0;
-            SetBrush("DesktopButtonBrush", classic ? dark ? "#333333" : "#CCCCCC" : colors.Field);
-            SetBrush("DesktopButtonHoverBrush", classic ? dark ? "#404040" : "#CCCCCC"
-                : modern ? dark ? "#333333" : "#F9F9F9" : dark ? "#363636" : "#F5F4EF");
-            SetBrush("DesktopButtonPressedBrush", classic ? dark ? "#666666" : "#999999"
-                : modern ? dark ? "#292929" : "#F0F0F0" : dark ? "#303030" : "#EAE8E1");
-            var hover = ((SolidColorBrush)_resources["DesktopButtonHoverBrush"]).Color;
-            // 透明白在 RGB/Alpha 分别插值时会闪白；只让同色底的 Alpha 渐变。
-            ((SolidColorBrush)_resources["DesktopSubtleButtonBackgroundBrush"]).Color = Color.FromArgb(0, hover.R, hover.G, hover.B);
-            ((SolidColorBrush)_resources["DesktopTransparentBrush"]).Color = Color.FromArgb(0, hover.R, hover.G, hover.B);
-            var buttonColors = DesktopAppearanceButtonColors.For(appearance.VisualStyle, dark);
-            SetEdgeGradient("DesktopButtonEdgeBrush", buttonColors.ControlEdge, buttonColors.ControlBottomEdge, classic ? 0 : 1);
-            var hoverEdge = classic ? dark ? "#858585" : "#7A7A7A"
-                : modern ? dark ? "#4F4F4F" : "#DCDCDC" : colors.Line;
-            SetEdgeGradient("DesktopButtonHoverEdgeBrush", hoverEdge, modern ? buttonColors.ControlBottomEdge : hoverEdge);
-            SetBrush("DesktopButtonPressedEdgeBrush", colors.Line);
-            var (primary, primaryHover, primaryPressed) = (buttonColors.Primary, buttonColors.Hover, buttonColors.Pressed);
-            SetBrush("DesktopPrimaryButtonBrush", primary);
-            SetBrush("DesktopPrimaryButtonHoverBrush", primaryHover);
-            SetBrush("DesktopPrimaryButtonPressedBrush", primaryPressed);
-            SetBrush("DesktopPrimaryButtonDisabledBrush", primary);
-            SetEdgeGradient("DesktopPrimaryButtonEdgeBrush", buttonColors.PrimaryEdge, buttonColors.PrimaryBottomEdge, modern ? 1 : 0);
-            SetEdgeGradient("DesktopPrimaryButtonHoverEdgeBrush", modern && dark ? "#78D5FF" : buttonColors.PrimaryEdge,
-                buttonColors.PrimaryBottomEdge, modern ? 1 : 0);
-            SetBrush("DesktopPrimaryButtonPressedEdgeBrush", buttonColors.PrimaryEdge);
-            ((Brush)_resources["DesktopPrimaryButtonPressedEdgeBrush"]).Opacity = modern ? 1 : 0;
-            SetBrush("DesktopCheckedButtonBrush", paper ? colors.Selected : primary);
-            SetBrush("DesktopCheckedButtonHoverBrush", paper ? dark ? "#454545" : "#DEDEDE" : primaryHover);
-            SetBrush("DesktopCheckedButtonPressedBrush", paper ? dark ? "#4D4D4D" : "#D2D2D2" : primaryPressed);
-            SetBrush("DesktopCheckedButtonDisabledBrush", paper ? colors.Selected : primary);
-            SetBrush("DesktopCheckedButtonTextBrush", paper ? colors.Text : dark && modern ? "#001F33" : "#FFFFFF");
-            SetBrush("DesktopCheckedButtonEdgeBrush", paper ? dark ? "#515151" : "#D0D0D0" : primary);
-            SetBrush("DesktopChoiceSelectedBrush", classic ? colors.Accent : colors.Selected);
-            SetBrush("DesktopChoiceSelectedTextBrush", classic ? "#FFFFFF" : colors.Text);
-            SetBrush("DesktopChoiceIndicatorBrush", paper ? "#237CE6" : colors.Accent);
-            ((SolidColorBrush)_resources["DesktopChoiceIndicatorBrush"]).Opacity = classic ? 0 : 1;
-            SetBrush("DesktopFieldFocusBrush", classic ? colors.Accent : colors.Text);
-            SetBrush("DesktopClassicFieldEdgeBrush", dark ? "#858585" : "#8A8A8A");
-            SetBrush("DesktopClassicFieldHoverBrush", dark ? "#B8B8B8" : "#555555");
-            SetBrush("DesktopTextFieldEdgeBrush", classic ? dark ? "#858585" : "#8A8A8A" : colors.Line);
-            SetBrush("DesktopTextFieldHoverEdgeBrush", classic ? dark ? "#B8B8B8" : "#555555" : colors.Muted);
-            SetBrush("DesktopTextFieldFocusBrush", paper ? colors.Text : colors.Accent);
-            _resources["DesktopTextFieldFocusThickness"] = classic ? new Thickness(2)
-                : paper ? new Thickness(1) : new Thickness(1, 1, 1, 2);
-            _resources["DesktopUseSegmentedChoices"] = paper;
-            _resources["DesktopFocusMargin"] = _resources[classic ? "DesktopClassicFocusMargin"
-                : paper ? "DesktopPaperFocusMargin" : "DesktopModernFocusMargin"];
-            SetBrush("DesktopFocusVisualBrush", paper ? colors.Accent : colors.Text);
-            _resources["DesktopButtonBorderThickness"] = new Thickness(classic ? 2 : 1);
-            _resources["DesktopFieldBorderThickness"] = new Thickness(classic ? 2 : 1);
-            _resources["DesktopSettingRowBorderThickness"] = modern ? new Thickness(1) : new Thickness(0, 0, 0, 1);
-            _resources["DesktopSettingRowPadding"] = modern ? new Thickness(20, 16, 20, 16) : new Thickness(0, 16, 0, 16);
-            _resources["DesktopSettingRowMargin"] = modern ? new Thickness(0, 0, 0, 8) : new Thickness(0);
-            _resources["ExpanderHeaderBorderThickness"] = new Thickness(modern ? 1 : 0);
-            _resources["DesktopSymbolFontFamily"] = new FontFamily(classic
-                ? "Segoe MDL2 Assets" : "Segoe Fluent Icons, Segoe MDL2 Assets");
-            _resources["SymbolThemeFontFamily"] = _resources["DesktopSymbolFontFamily"];
-            // 放送列表不是选中态：10 直接铺在页面上，11 使用分组底，暖纸浅色保留米色衬底。
-            SetBrush("DesktopBroadcastBrush", classic ? colors.Page : paper && !dark ? colors.Navigation : colors.Surface);
-            _resources["DesktopBroadcastPadding"] = classic ? new Thickness(0) : new Thickness(18, 17, 18, 17);
-            ApplySegmentPalette(appearance.VisualStyle, dark, colors.Text);
-            SetBrush("DesktopOnAccentBrush", buttonColors.OnPrimary);
-            var radius = appearance.VisualStyle switch { DesktopVisualStyle.Fluent10 => 0, DesktopVisualStyle.Paper => 6, _ => 4 };
-            _resources["DesktopControlRadius"] = new CornerRadius(radius);
-            _resources["DesktopStatusSelectionMarkerHeight"] = paper ? 0d : 3d;
-            _resources["DesktopScoreBadgeRadius"] = new CornerRadius(paper ? 6 : 0);
-            _resources["DesktopDailyPickScoreBadgeRadius"] = paper ? new CornerRadius(6) : new CornerRadius(8, 0, 0, 0);
-            _resources["GridViewItemCornerRadius"] = new CornerRadius(radius);
-            _resources["ControlCornerRadius"] = _resources["DesktopControlRadius"];
-            _resources["OverlayCornerRadius"] = new CornerRadius(classic ? 0 : paper ? 12 : 8);
-            _resources["DesktopCoverRadius"] = new CornerRadius(appearance.VisualStyle switch
-            {
-                DesktopVisualStyle.Fluent10 => 0, DesktopVisualStyle.Paper => 3, _ => 6,
-            });
-            _resources["DesktopSectionRadius"] = new CornerRadius(appearance.VisualStyle == DesktopVisualStyle.Fluent11 ? 6 : 0);
-            _resources["DesktopCardBorderThickness"] = new Thickness(appearance.VisualStyle == DesktopVisualStyle.Fluent11 ? 1 : 0);
-            var font = DesktopAppearanceFont.ForStyle(appearance.FontStyle);
-            _resources["DesktopTitleSize"] = font.TitleSize;
-            _resources["DesktopSectionSize"] = font.SectionSize;
-            _resources["DesktopTitleWeight"] = new Windows.UI.Text.FontWeight { Weight = font.TitleWeight };
-            _resources["DesktopSectionWeight"] = new Windows.UI.Text.FontWeight { Weight = font.SectionWeight };
-            _resources["DesktopEmphasisWeight"] = appearance.FontStyle == DesktopFontStyle.Serif
-                ? FontWeights.Normal : FontWeights.SemiBold;
-            _resources["DesktopNavigationRadius"] = new CornerRadius(appearance.VisualStyle == DesktopVisualStyle.Fluent10 ? 0 : 5);
-            _resources["DesktopToggleSwitchStyle"] = new Style(typeof(ToggleSwitch))
-            {
-                BasedOn = appearance.VisualStyle == DesktopVisualStyle.Paper
-                    ? (Style)_resources["DesktopPaperToggleSwitchStyle"]
-                    : _nativeToggleSwitchStyle,
-            };
-            SetBrush("DesktopSwitchOffBrush", dark ? "#343434" : "#D0D0D0");
-            SetBrush("DesktopSwitchOffHoverBrush", dark ? "#484848" : "#AAAAAA");
-            _resources["DesktopUiFontFamily"] = new FontFamily(font.Family);
-            _resources["DesktopReadingFontFamily"] = new FontFamily(font.ReadingFamily);
-            _resources["ContentControlThemeFontFamily"] = _resources["DesktopUiFontFamily"];
-            _resources["DesktopBodySize"] = font.BodySize;
-            _resources["DesktopBodyLineHeight"] = font.BodySize * font.BodyLineHeight;
-            _resources["DesktopControlTextSize"] = font.ControlSize;
-            _resources["DesktopDataTextSize"] = font.DataSize;
-            DesktopPresentationPreferences.Apply(
-                appearance.CatalogCards == DesktopCatalogCardStyle.Detailed,
-                appearance.ShowPlanReminders);
+            _themeLayer.Apply(appearance, dark, _systemAnimationsEnabled);
+            ApplyPresentationPreferences(appearance);
             DesktopFeedback.Requested -= ShowDesktopFeedback;
             if (appearance.VisualStyle == DesktopVisualStyle.Paper)
                 DesktopFeedback.Requested += ShowDesktopFeedback;
@@ -645,46 +303,8 @@ public sealed class ThemeService : IAsyncDisposable
         }
     }
 
-    private void SetBrush(string key, string hex)
-    {
-        var color = ParseColor(hex);
-        if (_resources.TryGetValue(key, out var value) && value is SolidColorBrush brush)
-            brush.Color = color;
-        else
-            _resources[key] = new SolidColorBrush(color);
-    }
-
-    private void SetEdgeGradient(string key, string top, string bottom, double opacity = 1)
-    {
-        var brush = (LinearGradientBrush)_resources[key];
-        brush.GradientStops[0].Color = ParseColor(bottom);
-        brush.GradientStops[1].Color = ParseColor(top);
-        brush.Opacity = opacity;
-    }
-
     private void ShowDesktopFeedback(string message, bool error) => ShowFeedback(message, error);
-
-    private void ApplySegmentPalette(DesktopVisualStyle visual, bool dark, string text)
-    {
-        var classic = visual == DesktopVisualStyle.Fluent10;
-        var paper = visual == DesktopVisualStyle.Paper;
-        _resources["DesktopSegmentTrackRadius"] = new CornerRadius(classic ? 0 : paper ? 9 : 7);
-        _resources["DesktopSegmentItemRadius"] = new CornerRadius(classic ? 0 : paper ? 7 : 4);
-        SetBrush("DesktopSegmentTrackBrush", dark ? "#2B2B2B" : paper ? "#F0F0F0" : "#ECECEC");
-        SetBrush("DesktopSegmentHoverBrush", dark ? "#363636" : "#E2E2E2");
-        SetBrush("DesktopSegmentPressedBrush", dark ? "#454545" : "#D9D9D9");
-        SetBrush("DesktopSegmentSelectedBrush", classic ? "#0078D7" : dark ? "#414141" : "#FFFFFF");
-        SetBrush("DesktopSegmentSelectedEdgeBrush", classic ? "#0078D7" : dark ? "#515151" : "#DEDEDE");
-        SetBrush("DesktopSegmentSelectedTextBrush", classic ? "#FFFFFF" : text);
-        SetBrush("DesktopSegmentFocusBrush", text);
-    }
-
 
     private static T Parse<T>(string value, T fallback) where T : struct, Enum
         => Enum.TryParse<T>(value, out var parsed) && Enum.IsDefined(parsed) ? parsed : fallback;
-
-    private static Color ParseColor(string hex) => Color.FromArgb(255,
-        Convert.ToByte(hex.Substring(1, 2), 16), Convert.ToByte(hex.Substring(3, 2), 16),
-        Convert.ToByte(hex.Substring(5, 2), 16));
-
 }

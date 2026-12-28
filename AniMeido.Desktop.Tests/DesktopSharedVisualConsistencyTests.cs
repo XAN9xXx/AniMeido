@@ -7,7 +7,6 @@ using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -16,7 +15,7 @@ using System.Reflection;
 using System.Xml.Linq;
 using Xunit;
 using Xunit.Abstractions;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -303,7 +302,6 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
 
     private static Brush Fill(FrameworkElement element) => element is Shape shape ? shape.Fill : ((Border)element).Background;
     private static Windows.UI.Color ColorOf(Brush brush) => Assert.IsType<SolidColorBrush>(brush).Color;
-    private static void Invoke(Button button) => typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(button, null);
     private static IEnumerable<T> Children<T>(DependencyObject parent) where T : DependencyObject
     {
         if (parent is T match) yield return match;

@@ -11,7 +11,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
@@ -265,7 +265,7 @@ public sealed class DesktopDialogPickerEscapeTests
             async Task CheckAsync(Button open)
             {
                 Invoke(open);
-                var dialog = await OpeningDialogAsync(root);
+                var dialog = await WaitForDialogAsync(root);
                 try
                 {
                     Assert.Equal(title, dialog.Title);
@@ -331,17 +331,9 @@ public sealed class DesktopDialogPickerEscapeTests
         Assert.True(dialog.IsLoaded);
     }
 
-    private static async Task<ContentDialog> OpeningDialogAsync(Grid root)
-    {
-        ContentDialog? dialog = null;
-        await WaitForAsync(() => (dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
-            .Select(p => p.Child).OfType<ContentDialog>().SingleOrDefault()) is { IsLoaded: true });
-        return dialog!;
-    }
-
     private static async Task<ContentDialog> DialogAsync(Grid root)
     {
-        var dialog = await OpeningDialogAsync(root);
+        var dialog = await WaitForDialogAsync(root);
         var body = Find<Border>(dialog, b => b.Name == "Container");
         await WaitForAsync(() => body.RenderTransform is null && body.ActualHeight > 0);
         return dialog;

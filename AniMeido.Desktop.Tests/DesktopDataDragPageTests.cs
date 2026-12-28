@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System.Reflection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -251,11 +251,11 @@ public sealed class DesktopDataDragPageTests
             {
                 await AttachAsync(root, page); await page.PendingActivation;
                 Invoke((Button)page.FindName("ImportButton"));
-                await DialogAsync(page); await DetachAsync(root, page); await page.PendingOperation;
+                await UnoVisualEvidence.WaitForDialogAsync(page); await DetachAsync(root, page); await page.PendingOperation;
                 Assert.Empty(Directory.GetFiles(fixture.BackupDirectory));
                 await AttachAsync(root, page); await page.PendingActivation;
                 Invoke((Button)page.FindName("ImportButton"));
-                var dialog = await DialogAsync(page);
+                var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
                 Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton"));
                 await page.PendingOperation;
                 Assert.Single(Directory.GetFiles(fixture.BackupDirectory, "*.db"));
@@ -290,14 +290,6 @@ public sealed class DesktopDataDragPageTests
             }
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });
-
-    private static async Task<ContentDialog> DialogAsync(DataManagementSettingsPage page)
-    {
-        var field = typeof(DataManagementSettingsPage).GetField("_dialog", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (field.GetValue(page) is null && DateTime.UtcNow < deadline) await Task.Delay(10);
-        var dialog = Assert.IsType<ContentDialog>(field.GetValue(page)); await Task.Delay(20); return dialog;
-    }
 
     [Fact]
     public Task InvalidImportShowsAnErrorAndRestoresActions()

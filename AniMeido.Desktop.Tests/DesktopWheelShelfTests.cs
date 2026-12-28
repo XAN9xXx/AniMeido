@@ -42,7 +42,7 @@ public sealed class DesktopWheelShelfTests
     public Task DisablingMotionDuringWheelScrollCompletesTheAccumulatedTargetAndReleasesTheOldAnimation(string style)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
-            await using var fixture = await DesktopTodayRecommendationPageTests.Fixture.CreateAsync();
+            await using var fixture = await DesktopTestPages.Fixture.CreateAsync();
             var store = new DesktopSettingsStore(fixture);
             await store.SaveAsync(new DesktopSettings { VisualStyle = style });
             var enabled = true;

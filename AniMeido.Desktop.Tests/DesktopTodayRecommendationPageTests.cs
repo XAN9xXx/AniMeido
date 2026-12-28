@@ -1,24 +1,20 @@
 ﻿using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
-using AniMeido.Contracts.Notifications;
-using AniMeido.Contracts.Playback;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Automation.Peers;
-using Microsoft.UI.Xaml.Automation.Provider;
 using Xunit;
 using System.Reflection;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using Microsoft.UI.Xaml.Media;
 using AniMeido.Plugin.Base.Views.Controls;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -373,9 +369,6 @@ public sealed class DesktopTodayRecommendationPageTests
             finally { await DetachAsync(root, page); await page.PendingTags; }
         });
 
-    internal static void Invoke(Button button)
-        => Assert.IsAssignableFrom<IInvokeProvider>(new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
-
     [Fact]
     [Trait("Category", "Mechanism")]
     public Task AnAcceptedHideFinishesAfterLeavingWhileItsOldUiResultStaysDetached()
@@ -611,8 +604,7 @@ public sealed class DesktopTodayRecommendationPageTests
             await page.ViewModel.Theme.PendingLoad;
             var edit = Find<Button>(page, button => Equals(button.Content, "调整计划"));
             Invoke(edit);
-            await Task.Delay(20);
-            var dialog = Assert.IsType<ContentDialog>(typeof(TodayPage).GetField("_dialog", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page));
+            var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
             Assert.IsType<StackPanel>(dialog.Content).Children.OfType<NumberBox>().Single().Value = 31;
             using (var blocker = await LockDatabaseAsync(fixture))
             {
@@ -704,231 +696,6 @@ public sealed class DesktopTodayRecommendationPageTests
             Assert.All(panel.Children, child => Assert.Equal(0, Assert.IsType<RotateTransform>(child.RenderTransform).Angle));
         });
 
-    internal static T Find<T>(DependencyObject root, Func<T, bool> predicate) where T : DependencyObject
-    {
-        return Search(root) ?? throw new InvalidOperationException($"页面缺少 {typeof(T).Name}。");
-        T? Search(DependencyObject node)
-        {
-            if (node is T element && predicate(element)) return element;
-            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(node); index++)
-                if (Search(VisualTreeHelper.GetChild(node, index)) is { } child) return child;
-            return null;
-        }
-    }
-
-    internal static async Task<SqliteConnection> LockDatabaseAsync(Fixture fixture)
-    {
-        using (var pooled = fixture.Factory.CreateConnection()) SqliteConnection.ClearPool(pooled);
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = fixture.DatabasePath, Cache = SqliteCacheMode.Private, Pooling = false,
-        }.ToString());
-        try
-        {
-            await connection.OpenAsync();
-            using var command = connection.CreateCommand();
-            command.CommandTimeout = 2;
-            command.CommandText = "PRAGMA journal_mode=DELETE";
-            await command.ExecuteScalarAsync();
-            command.CommandText = "BEGIN EXCLUSIVE";
-            await command.ExecuteNonQueryAsync();
-            return connection;
-        }
-        catch { connection.Dispose(); throw; }
-    }
-
-    internal static RecommendationBrowseState State(int count = 3) => new()
-    {
-        Snapshot = new(RecommendationSnapshot.CurrentSchemaVersion, DateTimeOffset.UtcNow, false,
-            Enumerable.Range(1, count).Select(id => new RecommendationItem(Item(id), 1, [], false, true)).ToArray()),
-    };
-
-    internal static Anime Item(int id) => new(id, $"作品{id}", null, [], DateOnly.FromDateTime(DateTime.Today),
-        null, "合成作品简介", DateTime.Today.Year, DateTime.Today.Month,
-        DateTime.Today.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)DateTime.Today.DayOfWeek);
-
-    internal static async Task AttachAsync(Grid root, Page page)
-    {
-        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Loaded(object sender, RoutedEventArgs args) => loaded.TrySetResult();
-        page.Loaded += Loaded;
-        try { root.Children.Add(page); await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
-        finally { page.Loaded -= Loaded; }
-    }
-
-    internal static async Task DetachAsync(Grid root, Page page)
-    {
-        if (!root.Children.Contains(page)) return;
-        var unloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Unloaded(object sender, RoutedEventArgs args) => unloaded.TrySetResult();
-        page.Unloaded += Unloaded;
-        try { root.Children.Remove(page); await unloaded.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
-        finally { page.Unloaded -= Unloaded; }
-    }
-
-    internal sealed class Fixture : IAsyncDisposable, IAppDataPaths
-    {
-        private readonly string _directory = Directory.CreateTempSubdirectory("AniMeido-page-").FullName;
-        private readonly List<IAsyncDisposable> _services = [];
-        private readonly List<IDisposable> _registrations = [];
-        internal SqliteConnectionFactory Factory { get; }
-        internal Navigator Navigation { get; } = new();
-        internal RecommendationService? Recommendations { get; private set; }
-        internal CacheService? RecommendationCache { get; private set; }
-        internal ScreenshotShortcutAction? ScreenshotShortcut { get; private set; }
-        private Fixture() => Factory = new(this);
-        public string DatabasePath => Path.Combine(_directory, "personal.db");
-        public string BackupDirectory => Path.Combine(_directory, "backups");
-        public string LogDirectory => Path.Combine(_directory, "logs");
-
-        internal static async Task<Fixture> CreateAsync()
-        {
-            var fixture = new Fixture();
-            using var connection = await fixture.Factory.OpenAsync();
-            await PersonalDatabaseSchema.CreateInitialBusinessTablesBeforeConfigAsync(connection);
-            using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE config(Key TEXT PRIMARY KEY, Value TEXT NOT NULL)";
-            await command.ExecuteNonQueryAsync();
-            await PersonalDatabaseSchema.CreateInitialBusinessTablesAfterConfigAsync(connection);
-            await PersonalDatabaseSchema.RunMigrationsAsync(connection);
-            await PersonalDatabaseSchema.UpgradeEmptyDatabaseAsync(connection);
-            return fixture;
-        }
-
-        internal TodayPage Today(Source source)
-        {
-            var action = new ActionCenterService(Factory);
-            var reminders = new PlanReminderCoordinator(action, new Notifications(), Navigation);
-            _registrations.Add(reminders);
-            return new(source, new TrackingService(Factory), new PersonalFeatureStateStore(Factory), action,
-                reminders, new BrowseHistoryService(Factory), new ArchiveService(Factory), Navigation,
-                new Playback(), NullLogger<TodayPage>.Instance);
-        }
-
-        internal RecommendationPage Recommendation(IAnimeDataSource source, RecommendationBrowseState state, ILogger<RecommendationPage>? logger = null)
-        {
-            var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-            RecommendationCache = new CacheService(Factory);
-            var service = new RecommendationService(Factory, new TrackingService(Factory), new SavedTagService(Factory),
-                new ArchiveService(Factory), new BrowseHistoryService(Factory), new ActionCenterService(Factory),
-                RecommendationCache, candidates);
-            _services.Add(service);
-            Recommendations = service;
-            _services.Add(candidates);
-            return new(service, Navigation, state, logger ?? NullLogger<RecommendationPage>.Instance);
-        }
-
-        internal static LocalSearchService LocalSearch(TrackingService tracking, Source source)
-            => (LocalSearchService)Activator.CreateInstance(typeof(LocalSearchService),
-                BindingFlags.Instance | BindingFlags.NonPublic, null,
-                [tracking, source, NullLogger<LocalSearchService>.Instance], null)!;
-
-        internal ManagementPage Mine(Source source)
-        {
-            var tracking = new TrackingService(Factory);
-            var search = LocalSearch(tracking, source);
-            return new(tracking, source, new SavedTagService(Factory), search, new ArchiveService(Factory), Navigation,
-                NullLogger<ManagementPage>.Instance);
-        }
-
-        internal AnimeDetailPage Details(Source source, HttpClient? detailClient = null)
-            => new(source, new TrackingService(Factory), new SavedTagService(Factory), new BrowseHistoryService(Factory),
-                Navigation, new ArchiveService(Factory), [], CreateRatingSource(detailClient), NullLogger<AnimeDetailPage>.Instance);
-
-        internal MetadataDataSource CreateRatingSource(HttpClient? detailClient = null)
-        {
-            var client = detailClient ?? new HttpClient(new RatingHandler()) { BaseAddress = new Uri("https://api.animeido.com:38443") };
-            _registrations.Add(client);
-            return (MetadataDataSource)Activator.CreateInstance(typeof(MetadataDataSource),
-                BindingFlags.Instance | BindingFlags.NonPublic, null,
-                [NullLogger<MetadataDataSource>.Instance, client, new CacheService(Factory), null], null)!;
-        }
-
-        internal ArchivePage Archives(Source source)
-        {
-            var archive = new ArchiveService(Factory);
-            var remap = new PersonalIdRemapService(Factory, NullLogger<PersonalIdRemapService>.Instance);
-            var screenshots = new ScreenshotArchiveService(archive, null!, null!, null!);
-            ScreenshotShortcut = new(screenshots, archive, new WindowActivation(), Navigation);
-            _registrations.Add(ScreenshotShortcut);
-            return new(archive, new ArchiveQueryService(archive), new ArchiveReviewExporter(archive), source,
-                screenshots, ScreenshotShortcut, new NoWindow(), NullLogger<ArchivePage>.Instance,
-                new PendingReviewService(Factory, remap), remap);
-        }
-
-        internal DataManagementSettingsPage DataSettings()
-        {
-            var archive = new ArchiveService(Factory);
-            var export = new ExportService(Factory);
-            var backup = new BackupService(Factory, this);
-            var bundle = new ArchiveBundleService(export, archive, backup, NullLogger<ArchiveBundleService>.Instance);
-            return new(new CacheService(Factory), new PersonalDataTransferService(Factory, export, backup, bundle), this,
-                new NoWindow(), NullLogger<DataManagementSettingsPage>.Instance, Factory);
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            foreach (var service in _services) await service.DisposeAsync();
-            foreach (var registration in _registrations) registration.Dispose();
-            await Factory.StopAsync();
-            using var connection = Factory.CreateConnection();
-            SqliteConnection.ClearPool(connection);
-            Directory.Delete(_directory, recursive: true);
-        }
-    }
-
-    internal sealed class Navigator : IPluginNavigator, IPlanReminderNavigation
-    {
-        internal object? Parameter { get; private set; }
-        internal Type? Page { get; private set; }
-        public void Navigate(Type pageType, object? parameter = null) { Page = pageType; Parameter = parameter; }
-        public void OpenPlan(int animeId) { }
-    }
-
-    internal sealed class Source : IAnimeDataSource
-    {
-        internal int ScheduleCalls { get; private set; }
-        internal int TagCalls { get; private set; }
-        internal int DetailCalls { get; private set; }
-        internal Func<int, CancellationToken, Task<Anime?>> Detail { get; set; } = (id, _) => Task.FromResult<Anime?>(Item(id));
-        internal Func<int, CancellationToken, Task<List<CharacterRole>>> Characters { get; set; } = (_, _) => Task.FromResult(new List<CharacterRole>());
-        internal Func<int, CancellationToken, Task<List<Anime>>> Schedule { get; set; } = (_, _) => Task.FromResult(new List<Anime>());
-        internal Func<CancellationToken, Task<List<Anime>>> Seasonal { get; set; } = _ => Task.FromResult(new List<Anime>());
-        internal Func<int, CancellationToken, Task<List<Tag>>> Tags { get; set; } = (_, _) => Task.FromResult(new List<Tag>());
-        internal Func<int, string?, CancellationToken, Task<(List<Anime>, int)>> Search { get; init; } = (_, _, _) => Task.FromResult((new List<Anime>(), 0));
-        internal Func<string, int, CancellationToken, Task<(List<Anime>, int, int)>> KeywordSearch { get; init; } = (_, offset, _) => Task.FromResult((new List<Anime>(), 0, offset));
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => Schedule(++ScheduleCalls, ct);
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => Seasonal(ct);
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) { DetailCalls++; return Detail(animeID, ct); }
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Tags(++TagCalls, ct);
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<Studio>());
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<VoiceActor>());
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Characters(animeID, ct);
-        internal Func<int, CancellationToken, Task<List<PersonWork>>> Works { get; init; } = (_, _) => Task.FromResult(new List<PersonWork>());
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Works(personId, ct);
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct,
-            string? airDateFrom = null, string? airDateTo = null) => Search(offset, airDateFrom, ct);
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset,
-            CancellationToken ct) => KeywordSearch(keyword, offset, ct);
-    }
-
-    internal sealed class Playback : IAnimePlaybackLauncher
-    {
-        public bool IsAvailable => false;
-        public event EventHandler? AvailabilityChanged { add { } remove { } }
-        public Task LaunchAsync(AnimePlaybackContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
-    }
-
-    private sealed class NoWindow : AniMeido.Contracts.Desktop.IWindowHandleProvider
-    {
-        public bool TryGetWindowHandle(out nint handle) { handle = 0; return false; }
-    }
-
-    private sealed class WindowActivation : AniMeido.Contracts.Desktop.IAppWindowActivationService
-    {
-        public void ActivateMainWindow() { }
-    }
-
     private sealed class PreviewRelationHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -945,19 +712,6 @@ public sealed class DesktopTodayRecommendationPageTests
         }
     }
 
-    private sealed class RatingHandler : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var result = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
-            {
-                Content = new StringContent("""{"dataVersion":"fixture-v1","data":{"id":1,"firstDate":"2020-01-01","ratings":[{"platform":"bangumi","score":8.1,"votes":12000},{"platform":"mal","score":8.4,"votes":18000}]}}""", System.Text.Encoding.UTF8, "application/json"),
-            };
-            result.Headers.Add("X-Data-Version", "fixture-v1");
-            return Task.FromResult(result);
-        }
-    }
-
     private sealed class PageLog : ILogger<RecommendationPage>
     {
         internal List<Exception?> Errors { get; } = [];
@@ -967,17 +721,5 @@ public sealed class DesktopTodayRecommendationPageTests
         {
             if (logLevel >= LogLevel.Error) Errors.Add(exception);
         }
-    }
-
-    internal sealed class Notifications : IAppNotificationService, IDisposable
-    {
-        public bool IsSupported => true;
-        public bool NotificationsEnabled => true;
-        public Task ScheduleAsync(AppNotificationRequest request, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task CancelAsync(string group, string tag, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task CancelGroupAsync(string group, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public IDisposable RegisterActivationHandler(string category, Func<AppNotificationActivation, CancellationToken, Task> handler) => this;
-        public Task OpenNotificationSettingsAsync() => Task.CompletedTask;
-        public void Dispose() { }
     }
 }

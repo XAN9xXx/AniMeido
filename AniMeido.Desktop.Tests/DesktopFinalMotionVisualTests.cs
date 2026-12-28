@@ -4,7 +4,6 @@ using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -13,7 +12,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -155,12 +154,9 @@ public sealed class DesktopFinalMotionVisualTests
             await using var fixture = await Fixture.CreateAsync();
             await using var theme = await PaperThemeAsync(root, fixture);
             Application.Current.Resources["DesktopMotionEnabled"] = true;
-            var tracking = new TrackingService(fixture.Factory);
             var pointer = new DesktopTestMouse(root);
             var source = new Source { Seasonal = _ => Task.FromResult(new List<Anime> { Item(1) }) };
-            var catalog = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            var catalog = fixture.PastSeason(source);
             try
             {
                 await AttachAsync(root, catalog);

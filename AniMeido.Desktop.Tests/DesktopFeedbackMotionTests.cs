@@ -2,13 +2,11 @@
 using AniMeido.Plugin.Base.Views;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using System.Reflection;
 using Windows.System;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
@@ -152,28 +150,28 @@ public sealed class DesktopFeedbackMotionTests
             var back = (Button)page.FindName("EditButton");
             var preview = (Button)page.FindName("ReviewButton");
             var status = (InfoBar)page.FindName("Status");
-            Click(preview);
+            Invoke(preview);
             Assert.True(status.IsOpen);
             Assert.Null(editor.RenderTransform);
             box.Text = "本地合成草稿";
-            Click(preview);
+            Invoke(preview);
             Assert.NotNull(review.RenderTransform);
-            Click(back);
+            Invoke(back);
             Assert.Null(review.RenderTransform);
             Assert.NotNull(editor.RenderTransform);
-            Click(preview);
+            Invoke(preview);
             Assert.Null(editor.RenderTransform);
             setMotion(false);
             Assert.Null(review.RenderTransform);
             setMotion(true);
-            Click(sender);
+            Invoke(sender);
             Assert.False(sender.IsEnabled || back.IsEnabled);
             reply.Next.SetException(new HttpRequestException("模拟失败"));
             await page.PendingOperation;
             Assert.True(sender.IsEnabled && back.IsEnabled && status.IsOpen);
             Assert.Null(review.RenderTransform);
             Assert.Equal("本地合成草稿", box.Text);
-            Click(sender);
+            Invoke(sender);
             reply.Succeed();
             await page.PendingOperation;
             root.UpdateLayout();
@@ -181,7 +179,7 @@ public sealed class DesktopFeedbackMotionTests
             Assert.NotNull(success.RenderTransform);
             Assert.Equal(2, reply.Calls);
             Assert.Equal(Reply.Receipt, ((TextBox)page.FindName("ReceiptBox")).Text);
-            Click(Descendants(success).OfType<Button>().Single(b => b.Content as string == "写另一条反馈"));
+            Invoke(Descendants(success).OfType<Button>().Single(b => b.Content as string == "写另一条反馈"));
             Assert.Null(success.RenderTransform);
             Assert.NotNull(editor.RenderTransform);
             Assert.Empty(box.Text);
@@ -197,9 +195,9 @@ public sealed class DesktopFeedbackMotionTests
             var review = (StackPanel)page.FindName("ReviewPanel");
             var success = (StackPanel)page.FindName("SuccessPanel");
             ((TextBox)page.FindName("DescriptionBox")).Text = "正在发送的合成反馈";
-            Click((Button)page.FindName("ReviewButton"));
+            Invoke((Button)page.FindName("ReviewButton"));
             Assert.NotNull(review.RenderTransform);
-            Click((Button)page.FindName("SendButton"));
+            Invoke((Button)page.FindName("SendButton"));
             await DetachAsync(root, page);
             Assert.Null(review.RenderTransform);
             var other = new Button { Content = "其他页面" };
@@ -215,9 +213,6 @@ public sealed class DesktopFeedbackMotionTests
             Assert.Equal(Visibility.Visible, success.Visibility);
             Assert.Null(success.RenderTransform);
         });
-
-    private static void Click(Button button)
-        => typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(button, null);
 
     private static Task WithPageAsync(string style, bool motion, Func<Grid, FeedbackSettingsPage, Reply, Action<bool>, Task> check)
         => UnoHeadlessTestHost.RunAsync(async root =>

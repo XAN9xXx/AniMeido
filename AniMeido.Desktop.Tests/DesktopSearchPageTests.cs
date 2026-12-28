@@ -289,7 +289,7 @@ public sealed class DesktopSearchPageTests
                 Assert.Empty(queries);
                 scope.SelectedIndex = 0;
                 box.Text = "合成作品";
-                DesktopTodayRecommendationPageTests.Invoke(Children<Button>(page).Single(button => button.Content as string == "搜索"));
+                DesktopTestPages.Invoke(Children<Button>(page).Single(button => button.Content as string == "搜索"));
                 var deadline = DateTime.UtcNow.AddSeconds(5);
                 while (page.ViewModel.Results.Count == 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
                 Assert.Equal("合成作品", Assert.Single(queries));

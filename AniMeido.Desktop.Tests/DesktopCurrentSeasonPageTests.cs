@@ -775,15 +775,17 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 var host = (Grid)Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent((Grid)page.FindName("ShelfHost"));
                 var days = UnoVisualEvidence.Descendants(page).OfType<Button>().Where(b => b.Tag is CalendarDay).ToArray();
                 var next = days.First(b => ((CalendarDay)b.Tag).Weekday != page.ViewModel.SelectedWeekday);
-                Click(next);
+                root.UpdateLayout();
+                var mouse = new DesktopTestMouse(root);
+                mouse.Click(next);
                 var t = Assert.IsType<Microsoft.UI.Xaml.Media.CompositeTransform>(host.RenderTransform);
-                Click(next);
+                mouse.Click(next);
                 Assert.Same(t, host.RenderTransform);
-                Click((Microsoft.UI.Xaml.Controls.Primitives.ButtonBase)page.FindName("MineScopeButton"));
+                mouse.Click((FrameworkElement)page.FindName("MineScopeButton"));
                 Assert.True(page.ViewModel.ShowMineOnly);
                 Assert.Same(t, host.RenderTransform);
                 await UnoVisualEvidence.WaitForAsync(() => host.RenderTransform is null);
-                Click((Microsoft.UI.Xaml.Controls.Primitives.ButtonBase)page.FindName("AllScopeButton"));
+                mouse.Click((FrameworkElement)page.FindName("AllScopeButton"));
                 Assert.False(page.ViewModel.ShowMineOnly);
                 var reverse = Assert.IsType<Microsoft.UI.Xaml.Media.CompositeTransform>(host.RenderTransform);
                 Assert.NotSame(t, reverse);
@@ -791,8 +793,6 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 Assert.Null(((Grid)page.FindName("DiscoverHost")).RenderTransform);
             }
             finally { await fixture.StopPageAsync(root, page); }
-            static void Click(Microsoft.UI.Xaml.Controls.Primitives.ButtonBase b) =>
-                typeof(Microsoft.UI.Xaml.Controls.Primitives.ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(b, null);
         });
 
     [Theory]
@@ -1337,7 +1337,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
             return fixture;
         }
 
-        internal DesktopTodayRecommendationPageTests.Navigator Navigation { get; } = new();
+        internal DesktopTestPages.Navigator Navigation { get; } = new();
 
         internal CurrentSeasonPage Page(CalendarSource source)
         {

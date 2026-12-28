@@ -15,7 +15,7 @@ using System.Text;
 using System.Text.Json;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 

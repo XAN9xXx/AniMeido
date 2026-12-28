@@ -6,12 +6,13 @@ using Microsoft.Extensions.DependencyInjection;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
+using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using System.Reflection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -122,6 +123,49 @@ public sealed class DesktopSettingsAdmissionTests
         });
 
     [Fact]
+    public Task ReminderSettingNotifiesPreferencesAndSavesWithoutRefreshingTheTheme()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            await using var theme = new ThemeService(store);
+            await theme.InitializeThemeAsync(root);
+            var themeChanges = 0;
+            var visualChanges = 0;
+            var settingsChanges = 0;
+            var preferenceChanges = 0;
+            theme.ThemeChanged += (_, _) => themeChanges++;
+            theme.AppearanceChanged += (_, _) => settingsChanges++;
+            EventHandler onVisualChanged = (_, _) => visualChanges++;
+            EventHandler onPreferenceChanged = (_, _) => preferenceChanges++;
+            DesktopPresentationPreferences.AppearanceChanged += onVisualChanged;
+            DesktopPresentationPreferences.Changed += onPreferenceChanged;
+            try
+            {
+                await theme.SetPlanRemindersAsync(true);
+                Assert.True(theme.CurrentAppearance.ShowPlanReminders);
+                Assert.True(DesktopPresentationPreferences.ShowPlanReminders);
+                Assert.True((await store.LoadAsync()).ShowPlanReminders);
+                Assert.Equal(1, settingsChanges);
+                Assert.Equal(1, preferenceChanges);
+                Assert.Equal(0, themeChanges);
+                Assert.Equal(0, visualChanges);
+
+                await theme.SetFontStyleAsync(DesktopFontStyle.Serif);
+                Assert.Equal(1, themeChanges);
+                Assert.Equal(1, visualChanges);
+                Assert.True((await store.LoadAsync()).ShowPlanReminders);
+            }
+            finally
+            {
+                DesktopPresentationPreferences.AppearanceChanged -= onVisualChanged;
+                DesktopPresentationPreferences.Changed -= onPreferenceChanged;
+                await theme.SetPlanRemindersAsync(false);
+                await theme.SetFontStyleAsync(DesktopFontStyle.System);
+            }
+        });
+
+    [Fact]
     public Task ReminderSettingWaitsForSchedulingAndShutdownDrainIncludesRapidDisable()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
@@ -137,12 +181,13 @@ public sealed class DesktopSettingsAdmissionTests
             await theme.InitializeThemeAsync(root);
             await theme.InitializePlanRemindersAsync();
             Assert.Contains("anime-plan-90", notifications.Cancelled);
-            var page = TrayPage(store, theme);
+            var page = fixture.AppSettings(store, theme);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             notifications.Scheduling = release.Task;
             try
             {
                 await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
                 var toggle = (ToggleSwitch)page.FindName("PlanRemindersToggle");
                 Assert.False(toggle.IsOn);
                 toggle.IsOn = true;
@@ -217,50 +262,99 @@ public sealed class DesktopSettingsAdmissionTests
             await theme.InitializeThemeAsync(shell);
             Assert.Equal(DesktopAppearancePalette.For(visual, true).Page,
                 "#" + ((Microsoft.UI.Xaml.Media.SolidColorBrush)Application.Current.Resources["DesktopPageBrush"]).Color.ToString().Substring(3));
-            var page = TrayPage(store, theme);
+            var page = fixture.AppSettings(store, theme);
             shell.Children.Add(page);
             root.Children.Add(shell);
-            await Task.Delay(30);
+            await WaitForAsync(() => page.IsLoaded);
+            await WaitForSettingsAsync(page);
             root.UpdateLayout();
-            var choice = (AniMeido.Plugin.Base.Views.Controls.DesktopChoice)page.FindName("ThemeCombo");
+            var choice = Assert.IsType<DesktopChoice>(page.FindName("ThemeCombo"));
             try
             {
                 foreach (var index in new[] { 1, 0, 1, 0, 1 })
                 {
-                    var picker = Find<Microsoft.UI.Xaml.Controls.Primitives.Selector>(choice, item => item.Visibility == Visibility.Visible);
-                    picker.SelectedIndex = index;
-                    await Task.Delay(30);
-                    await DesktopUiWork.DrainAsync();
                     var requested = index == 1 ? ElementTheme.Dark : ElementTheme.Light;
-                    Assert.Equal(requested, theme.GetCurrentTheme());
+                    await SelectAsync(choice, index, () => theme.GetCurrentTheme(), requested);
                     Assert.Equal(requested, shell.ActualTheme);
-                    Assert.Equal(index, choice.SelectedIndex);
                     Assert.Equal(DesktopAppearancePalette.For(visual, index == 1).Page,
                         "#" + ((Microsoft.UI.Xaml.Media.SolidColorBrush)Application.Current.Resources["DesktopPageBrush"]).Color.ToString().Substring(3));
                     Assert.Equal(requested.ToString(), (await store.LoadAsync()).ThemeSetting);
                 }
+
+                var fontChoice = Assert.IsType<DesktopChoice>(page.FindName("FontStyleChoice"));
                 foreach (var index in new[] { 0, 1, 2 })
                 {
-                    var fontChoice = (AniMeido.Plugin.Base.Views.Controls.DesktopChoice)page.FindName("FontStyleChoice");
-                    Find<Microsoft.UI.Xaml.Controls.Primitives.Selector>(fontChoice, item => item.Visibility == Visibility.Visible).SelectedIndex = index;
-                    await Task.Delay(30); await DesktopUiWork.DrainAsync();
                     var expected = DesktopAppearanceFont.FromChoiceIndex(index);
-                    Assert.Equal(expected, theme.CurrentAppearance.FontStyle);
+                    await SelectAsync(fontChoice, index, () => theme.CurrentAppearance.FontStyle, expected);
                     Assert.Equal(DesktopAppearanceFont.ForStyle(expected).Family,
                         ((Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["DesktopUiFontFamily"]).Source);
                     Assert.Equal(expected.ToString(), (await store.LoadAsync()).FontStyle);
                 }
+
+                var cardsChoice = Assert.IsType<DesktopChoice>(page.FindName("CatalogCardsChoice"));
+                foreach (var style in new[] { DesktopCatalogCardStyle.Detailed, DesktopCatalogCardStyle.Cover })
+                {
+                    await SelectAsync(cardsChoice, (int)style, () => theme.CurrentAppearance.CatalogCards, style);
+                    Assert.Equal(style.ToString(), (await store.LoadAsync()).CatalogCardStyle);
+                }
+
+                var visualChoice = Assert.IsType<DesktopChoice>(page.FindName("VisualStyleChoice"));
                 foreach (var style in new[] { DesktopVisualStyle.Fluent10, DesktopVisualStyle.Paper, DesktopVisualStyle.Fluent11 })
                 {
-                    var visualChoice = (AniMeido.Plugin.Base.Views.Controls.DesktopChoice)page.FindName("VisualStyleChoice");
-                    Find<Microsoft.UI.Xaml.Controls.Primitives.Selector>(visualChoice, item => item.Visibility == Visibility.Visible).SelectedIndex = (int)style;
-                    await Task.Delay(30); await DesktopUiWork.DrainAsync();
-                    Assert.Equal(style, theme.CurrentAppearance.VisualStyle);
+                    await SelectAsync(visualChoice, (int)style, () => theme.CurrentAppearance.VisualStyle, style);
                     Assert.Equal(style.ToString(), (await store.LoadAsync()).VisualStyle);
-                    Assert.Equal((int)style, visualChoice.SelectedIndex);
+                }
+
+                static async Task SelectAsync<T>(DesktopChoice choice, int index, Func<T> read, T expected)
+                {
+                    var before = read();
+                    var picker = Find<Microsoft.UI.Xaml.Controls.Primitives.Selector>(choice, item => item.Visibility == Visibility.Visible);
+                    picker.SelectedIndex = index;
+                    Assert.Equal(before, read());
+                    await WaitForAsync(() => Equals(read(), expected));
+                    await DesktopUiWork.DrainAsync();
+                    Assert.Equal(index, choice.SelectedIndex);
                 }
             }
             finally { root.Children.Remove(shell); await DesktopUiWork.DrainAsync(); }
+        });
+
+    [Theory]
+    [InlineData("ThemeCombo")]
+    [InlineData("VisualStyleChoice")]
+    [InlineData("FontStyleChoice")]
+    [InlineData("CatalogCardsChoice")]
+    public Task LeavingBeforeThePopupClosesDiscardsTheDeferredChoice(string name)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            var saved = await store.LoadAsync();
+            await using var theme = new ThemeService(store, null, () => false);
+            await theme.InitializeThemeAsync(root);
+            var appearance = theme.CurrentAppearance;
+            var mode = theme.GetCurrentTheme();
+            var page = fixture.AppSettings(store, theme);
+            try
+            {
+                await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
+                var choice = Assert.IsType<DesktopChoice>(page.FindName(name));
+                var picker = Find<Microsoft.UI.Xaml.Controls.Primitives.Selector>(choice, item => item.Visibility == Visibility.Visible);
+                var index = choice.SelectedIndex;
+                picker.SelectedIndex = index == 0 ? 1 : 0;
+                Assert.NotEqual(index, choice.SelectedIndex);
+                await DetachAsync(root, page);
+                await Task.Yield();
+                await DesktopUiWork.DrainAsync();
+                Assert.Equal(appearance, theme.CurrentAppearance);
+                Assert.Equal(mode, theme.GetCurrentTheme());
+                Assert.Equal(saved, await store.LoadAsync());
+                await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
+                Assert.Equal(index, choice.SelectedIndex);
+            }
+            finally { await DetachAsync(root, page); }
         });
 
     [Fact]
@@ -270,18 +364,21 @@ public sealed class DesktopSettingsAdmissionTests
             await using var fixture = await Fixture.CreateAsync();
             var store = new DesktopSettingsStore(fixture);
             await using var theme = new ThemeService(store);
-            var page = TrayPage(store, theme);
+            var page = fixture.AppSettings(store, theme);
             var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var calls = 0; page.ApplyKeepInTrayAsync = async requested =>
             { calls++; await save.Task; await store.UpdateAsync(settings => settings with { KeepInTrayOnClose = requested }); };
             try
             {
-                await AttachAsync(root, page); Ready(page);
-                Call(page, "OnKeepInTrayToggled");
+                await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
+                ((ToggleSwitch)page.FindName("KeepInTrayToggle")).IsOn = true;
                 Assert.Equal(1, calls);
                 await DetachAsync(root, page);
                 var draining = PluginStartup.StopAfterDataDrainAsync([], fixture.Factory); Assert.False(draining.IsCompleted);
-                save.SetResult(); await draining;
+                save.SetResult();
+                await draining;
+                Assert.True((await store.LoadAsync()).KeepInTrayOnClose);
             }
             finally { save.TrySetResult(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
         });
@@ -293,21 +390,32 @@ public sealed class DesktopSettingsAdmissionTests
             await using var fixture = await Fixture.CreateAsync();
             var store = new DesktopSettingsStore(fixture);
             await using var theme = new ThemeService(store);
-            var page = TrayPage(store, theme);
+            var page = fixture.AppSettings(store, theme);
             var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var calls = 0; page.ApplyKeepInTrayAsync = _ => { calls++; return calls == 1 ? save.Task : Task.CompletedTask; };
             try
             {
-                await AttachAsync(root, page); Ready(page); Call(page, "OnKeepInTrayToggled");
-                Assert.Equal(1, calls);
-                await DetachAsync(root, page); await AttachAsync(root, page); Ready(page);
+                await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
                 var toggle = (ToggleSwitch)page.FindName("KeepInTrayToggle");
-                save.SetException(new IOException("合成保存失败")); await DesktopUiWork.DrainAsync(); await Task.Delay(20);
-                Assert.False(toggle.IsOn); Assert.Null(Field(page, "_dialog"));
+                toggle.IsOn = true;
+                Assert.Equal(1, calls);
+                Assert.False(toggle.IsEnabled);
+
+                await DetachAsync(root, page);
+                await AttachAsync(root, page);
+                Assert.False(page.PendingActivation.IsCompleted);
+                save.SetException(new IOException("合成保存失败"));
+                await WaitForSettingsAsync(page);
+                Assert.False(toggle.IsOn);
+                Assert.Null(OpenDialog(root));
                 Assert.True(toggle.IsEnabled);
-                Call(page, "OnKeepInTrayToggled"); await DesktopUiWork.DrainAsync(); Assert.Equal(2, calls);
+
+                toggle.IsOn = true;
+                await DesktopUiWork.DrainAsync();
+                Assert.Equal(2, calls);
             }
-            finally { save.TrySetResult(); (Field(page, "_dialog") as ContentDialog)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
+            finally { save.TrySetResult(); OpenDialog(root)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
         });
 
     [Fact]
@@ -322,13 +430,14 @@ public sealed class DesktopSettingsAdmissionTests
             try
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-                Call(page, "OnScreenshotSettingsClick"); Call(page, "OnScreenshotSettingsClick");
+                OpenScreenshotSettings(page); OpenScreenshotSettings(page);
                 Assert.Equal(1, calls);
-                read.SetResult(Settings(fixture)); await DialogAsync(page);
-                ((ContentDialog)Field(page, "_dialog")!).Hide(); await page.PendingRead;
-                late.SetResult(Settings(fixture)); await Task.Delay(20);
-                Assert.Null(Field(page, "_dialog")); Assert.Equal(1, calls);
-                Call(page, "OnScreenshotSettingsClick"); await DialogAsync(page); Assert.Equal(2, calls);
+                read.SetResult(Settings(fixture));
+                (await WaitForDialogAsync(page)).Hide();
+                await page.PendingRead;
+                late.SetResult(Settings(fixture)); await page.PendingRead;
+                Assert.Null(OpenDialog(root)); Assert.Equal(1, calls);
+                OpenScreenshotSettings(page); await WaitForDialogAsync(page); Assert.Equal(2, calls);
             }
             finally { read.TrySetResult(Settings(fixture)); late.TrySetResult(Settings(fixture)); await DetachAsync(root, page); await page.PendingRead; }
         });
@@ -346,12 +455,12 @@ public sealed class DesktopSettingsAdmissionTests
             try
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-                Call(page, "OnScreenshotSettingsClick");
+                OpenScreenshotSettings(page);
                 if (fail) read.SetException(new IOException("合成读取失败"));
                 else { await DetachAsync(root, page); read.SetResult(Settings(fixture)); }
-                await page.PendingRead; Assert.Null(Field(page, "_dialog"));
+                await page.PendingRead; Assert.Null(OpenDialog(root));
                 if (!fail) { await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead; }
-                Call(page, "OnScreenshotSettingsClick"); await DialogAsync(page); Assert.Equal(2, calls);
+                OpenScreenshotSettings(page); await WaitForDialogAsync(page); Assert.Equal(2, calls);
             }
             finally { read.TrySetResult(Settings(fixture)); await DetachAsync(root, page); await page.PendingRead; }
         });
@@ -366,17 +475,18 @@ public sealed class DesktopSettingsAdmissionTests
             try
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-                Call(page, "OnScreenshotSettingsClick"); await DialogAsync(page);
-                var dialog = (ContentDialog)Field(page, "_dialog")!;
+                OpenScreenshotSettings(page);
+                var dialog = await WaitForDialogAsync(page);
                 using (var blocker = await LockDatabaseAsync(fixture))
                 {
-                    Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton")); await Task.Delay(20);
+                    Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton"));
+                    await UntilAsync(() => !page.PendingOperation.IsCompleted);
                     Assert.False(page.PendingOperation.IsCompleted);
-                    dialog.Hide(); await Task.Delay(20);
-                    Call(page, "OnScreenshotSettingsClick"); Assert.Equal(1, calls);
+                    dialog.Hide(); await UntilAsync(() => OpenDialog(root) is null);
+                    OpenScreenshotSettings(page); Assert.Equal(1, calls);
                 }
                 await page.PendingOperation; await page.PendingRead;
-                Call(page, "OnScreenshotSettingsClick"); await DialogAsync(page); Assert.Equal(2, calls);
+                OpenScreenshotSettings(page); await WaitForDialogAsync(page); Assert.Equal(2, calls);
             }
             finally { await DetachAsync(root, page); await page.PendingOperation; await page.PendingRead; }
         });
@@ -389,7 +499,7 @@ public sealed class DesktopSettingsAdmissionTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var store = new DesktopSettingsStore(fixture); await using var theme = new ThemeService(store);
-            var page = TrayPage(store, theme, Installed(fixture));
+            var page = fixture.AppSettings(store, theme, Installed(fixture));
             var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var reads = 0; var saves = 0;
             page.LoadUpdateChannelSettingsAsync = async () => { reads++; if (!pauseSave) await gate.Task; return new DesktopSettings(); };
@@ -397,16 +507,17 @@ public sealed class DesktopSettingsAdmissionTests
             page.CheckUpdateChannelAsync = (_, _) => Task.CompletedTask;
             try
             {
-                await AttachAsync(root, page); await Task.Delay(20); Ready(page);
-                var combo = (AniMeido.Plugin.Base.Views.Controls.DesktopChoice)page.FindName("UpdateChannelCombo"); SelectChannel(page, 1);
+                await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
+                var combo = (DesktopChoice)page.FindName("UpdateChannelCombo"); SelectChannel(page, 1);
                 await UntilAsync(() => reads == 1);
                 Assert.False(combo.IsEnabled);
-                SelectChannel(page, 0); await Task.Delay(20);
+                SelectChannel(page, 0);
                 Assert.Equal(1, combo.SelectedIndex);
                 gate.SetResult(); await DesktopUiWork.DrainAsync();
                 Assert.Equal("preview", (await store.LoadAsync()).UpdateChannel); Assert.Equal(1, saves); Assert.True(combo.IsEnabled);
             }
-            finally { gate.TrySetResult(); (Field(page, "_dialog") as ContentDialog)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
+            finally { gate.TrySetResult(); OpenDialog(root)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
         });
 
     [Fact]
@@ -414,19 +525,35 @@ public sealed class DesktopSettingsAdmissionTests
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync(); var store = new DesktopSettingsStore(fixture);
-            await using var theme = new ThemeService(store); var page = TrayPage(store, theme, Installed(fixture));
-            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var theme = new ThemeService(store);
+            var page = fixture.AppSettings(store, theme, Installed(fixture));
+            var check = new TaskCompletionSource<AppUpdateCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var previousVersion = AniMeido.App.App.LatestVersion;
+            page.ReadUpdateCheckAsync = _ => check.Task;
             try
             {
-                await AttachAsync(root, page); await Task.Delay(20); Ready(page);
-                var combo = (AniMeido.Plugin.Base.Views.Controls.DesktopChoice)page.FindName("UpdateChannelCombo");
-                var task = (Task)typeof(AppSettingsPage).GetMethod("RunOperationAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(page, ["合成命令", (Func<int, CancellationToken, Task>)((_, _) => gate.Task)])!;
-                Assert.False(combo.IsEnabled); SelectChannel(page, 1); await Task.Delay(20);
+                await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
+                var combo = (DesktopChoice)page.FindName("UpdateChannelCombo");
+                Invoke((Button)page.FindName("UpdateCheckButton"));
+                await UntilAsync(() => !combo.IsEnabled);
+                SelectChannel(page, 1);
                 Assert.Equal(0, combo.SelectedIndex);
-                gate.SetResult(); await task; Assert.True(combo.IsEnabled);
+
+                check.SetResult(new AppUpdateCheckResult.Installed(new(InstalledUpdateStatus.NoUpdate)));
+                (await WaitForDialogAsync(page)).Hide();
+                await DesktopUiWork.DrainAsync();
+                Assert.True(combo.IsEnabled);
+                Assert.Equal("stable", (await store.LoadAsync()).UpdateChannel);
             }
-            finally { gate.TrySetResult(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
+            finally
+            {
+                check.TrySetCanceled();
+                OpenDialog(root)?.Hide();
+                await DetachAsync(root, page);
+                await DesktopUiWork.DrainAsync();
+                AniMeido.App.App.LatestVersion = previousVersion;
+            }
         });
 
     [Theory]
@@ -436,7 +563,7 @@ public sealed class DesktopSettingsAdmissionTests
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync(); var store = new DesktopSettingsStore(fixture);
-            await using var theme = new ThemeService(store); var page = TrayPage(store, theme, Installed(fixture));
+            await using var theme = new ThemeService(store); var page = fixture.AppSettings(store, theme, Installed(fixture));
             var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var saves = 0;
             page.LoadUpdateChannelSettingsAsync = () => Task.FromResult(new DesktopSettings());
@@ -444,18 +571,40 @@ public sealed class DesktopSettingsAdmissionTests
             page.CheckUpdateChannelAsync = (_, _) => Task.CompletedTask;
             try
             {
-                await AttachAsync(root, page); await Task.Delay(20); Ready(page);
-                var combo = (AniMeido.Plugin.Base.Views.Controls.DesktopChoice)page.FindName("UpdateChannelCombo"); SelectChannel(page, 1); await UntilAsync(() => saves == 1);
-                if (leave) { await DetachAsync(root, page); await AttachAsync(root, page); Ready(page); }
+                await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
+                var combo = (DesktopChoice)page.FindName("UpdateChannelCombo"); SelectChannel(page, 1); await UntilAsync(() => saves == 1);
+                if (leave)
+                {
+                    await DetachAsync(root, page);
+                    // 离开后设置已经变化；新一轮加载应按落盘值恢复，而非使用上一次选择的回退值。
+                    await store.UpdateAsync(settings => settings with { UpdateChannel = "preview" });
+                    await AttachAsync(root, page);
+                    Assert.False(page.PendingActivation.IsCompleted);
+                }
                 gate.SetException(new IOException("合成保存失败"));
-                if (!leave) { await DialogAsync(page); Assert.Equal(0, combo.SelectedIndex); ((ContentDialog)Field(page, "_dialog")!).Hide(); }
+                if (!leave)
+                {
+                    var dialog = await WaitForDialogAsync(page);
+                    Assert.Equal(0, combo.SelectedIndex);
+                    dialog.Hide();
+                }
                 await DesktopUiWork.DrainAsync();
-                if (leave) { Assert.Equal(1, combo.SelectedIndex); Assert.Null(Field(page, "_dialog")); }
-                combo.IsEnabled = true;
-                SelectChannel(page, leave ? 0 : 1); await UntilAsync(() => saves == 2); await DesktopUiWork.DrainAsync();
+                if (leave)
+                {
+                    await WaitForSettingsAsync(page);
+                    Assert.Equal(1, combo.SelectedIndex);
+                    Assert.Null(OpenDialog(root));
+                }
+
                 Assert.True(combo.IsEnabled);
+                SelectChannel(page, leave ? 0 : 1);
+                await UntilAsync(() => saves == 2);
+                await DesktopUiWork.DrainAsync();
+                Assert.True(combo.IsEnabled);
+                Assert.Equal(leave ? "stable" : "preview", (await store.LoadAsync()).UpdateChannel);
             }
-            finally { gate.TrySetResult(); (Field(page, "_dialog") as ContentDialog)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
+            finally { gate.TrySetResult(); OpenDialog(root)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
         });
 
     [Theory]
@@ -474,14 +623,14 @@ public sealed class DesktopSettingsAdmissionTests
             try
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-                var first = settingsFirst ? "OnScreenshotSettingsClick" : "OnEditScreenshotClick";
-                var second = settingsFirst ? "OnEditScreenshotClick" : "OnScreenshotSettingsClick";
-                Call(page, first); Call(page, first); Call(page, second);
+                Action<ArchivePage> first = settingsFirst ? OpenScreenshotSettings : EditScreenshot;
+                Action<ArchivePage> second = settingsFirst ? EditScreenshot : OpenScreenshotSettings;
+                first(page); first(page); second(page);
                 Assert.Equal(settingsFirst ? 0 : 1, targetCalls); Assert.Equal(settingsFirst ? 1 : 0, settingCalls);
                 if (settingsFirst) settings.SetResult(Settings(fixture)); else targets.SetResult([]);
-                await DialogAsync(page); ((ContentDialog)Field(page, "_dialog")!).Hide(); await page.PendingRead;
-                targets.TrySetResult([]); settings.TrySetResult(Settings(fixture)); await Task.Delay(20);
-                Assert.Null(Field(page, "_dialog"));
+                (await WaitForDialogAsync(page)).Hide(); await page.PendingRead;
+                targets.TrySetResult([]); settings.TrySetResult(Settings(fixture)); await page.PendingRead;
+                Assert.Null(OpenDialog(root));
             }
             finally { targets.TrySetResult([]); settings.TrySetResult(Settings(fixture)); await DetachAsync(root, page); await page.PendingRead; }
         });
@@ -499,12 +648,12 @@ public sealed class DesktopSettingsAdmissionTests
             try
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-                Call(page, "OnEditScreenshotClick");
+                EditScreenshot(page);
                 if (fail) read.SetException(new IOException("合成目标读取失败"));
                 else { await DetachAsync(root, page); read.SetResult([]); }
-                await page.PendingRead; Assert.Null(Field(page, "_dialog"));
+                await page.PendingRead; Assert.Null(OpenDialog(root));
                 if (!fail) { await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead; }
-                Call(page, "OnEditScreenshotClick"); await DialogAsync(page); Assert.Equal(2, calls);
+                EditScreenshot(page); await WaitForDialogAsync(page); Assert.Equal(2, calls);
             }
             finally { read.TrySetResult([]); await DetachAsync(root, page); await page.PendingRead; }
         });
@@ -527,8 +676,9 @@ public sealed class DesktopSettingsAdmissionTests
                 await AttachAsync(root, page); await page.PendingActivation;
                 page.ReadCacheStatsAsync = () => { calls++; return stats.Task; };
                 DesktopFeedback.Requested += Feedback;
-                Invoke((Button)page.FindName(import ? "ImportButton" : "ClearCacheButton")); await DialogAsync(page);
-                Invoke(Find<Button>((ContentDialog)Field(page, "_dialog")!, b => b.Name == "PrimaryButton"));
+                Invoke((Button)page.FindName(import ? "ImportButton" : "ClearCacheButton"));
+                var dialog = await WaitForDialogAsync(page);
+                Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton"));
                 await UntilAsync(() => calls == 1);
                 if (import) Assert.Single(Directory.GetFiles(fixture.BackupDirectory, "*.db"));
                 else Assert.Equal(0, (await new CacheService(fixture.Factory).GetCacheStatsAsync()).count);
@@ -551,13 +701,14 @@ public sealed class DesktopSettingsAdmissionTests
             await store.SaveAsync(new DesktopSettings { VisualStyle = style });
             await using var theme = new ThemeService(store, null, () => true);
             await theme.InitializeThemeAsync(root);
-            var packages = new PluginPackageManager(new PluginInstallationPaths(Path.Combine(fixture.BackupDirectory, "plugins")), new PluginPackageVerifier(new Version(2, 1, 2)));
             var context = new InstalledAppContext(null);
-            var installed = new InstalledUpdateService(null!, context);
+            var offline = new OfflineUpdates();
+            var installed = new InstalledUpdateService(offline, context);
+            var legacy = new UpdateService(offline, "https://example.invalid/updates");
             await using var rollback = new RollbackDataStore(fixture);
             using var provider = new ServiceCollection().AddSingleton(store).AddSingleton(theme).AddSingleton(context)
-                .AddSingleton(installed).AddSingleton(new AppUpdateCheckService(context, store, installed, null!))
-                .AddSingleton(rollback).AddSingleton(new PluginManagementService(packages, new IdlePluginHost())).BuildServiceProvider();
+                .AddSingleton(installed).AddSingleton(new AppUpdateCheckService(context, store, installed, legacy))
+                .AddSingleton(rollback).AddSingleton(fixture.PluginManager()).BuildServiceProvider();
             var page = new SettingPage(new PageFactory(provider), new PluginContributionRegistry());
             try
             {
@@ -566,20 +717,20 @@ public sealed class DesktopSettingsAdmissionTests
                 var first = frame.Content;
                 var buttons = UnoVisualEvidence.Descendants(page).OfType<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton>()
                     .Where(b => b.Tag is DesktopSettingsTarget).ToArray();
+                root.UpdateLayout();
+                var mouse = new DesktopTestMouse(root);
                 var current = buttons.Single(b => b.IsChecked == true);
                 var next = buttons.First(b => b != current);
-                Click(next);
+                mouse.Click(next);
                 Assert.NotSame(first, frame.Content);
                 var transform = Assert.IsType<Microsoft.UI.Xaml.Media.CompositeTransform>(frame.RenderTransform);
-                Click(next);
+                mouse.Click(next);
                 Assert.Same(transform, frame.RenderTransform);
-                Click(current);
+                mouse.Click(current);
                 Assert.Same(first, frame.Content);
                 Assert.Same(transform, frame.RenderTransform);
                 await UnoVisualEvidence.WaitForAsync(() => frame.RenderTransform == null);
                 Assert.Equal(1, frame.Opacity);
-                static void Click(Microsoft.UI.Xaml.Controls.Primitives.ToggleButton button) =>
-                    typeof(Microsoft.UI.Xaml.Controls.Primitives.ButtonBase).GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(button, null);
             }
             finally { await DetachAsync(root, page); }
         });
@@ -590,22 +741,21 @@ public sealed class DesktopSettingsAdmissionTests
         {
             await using var fixture = await Fixture.CreateAsync(); var store = new DesktopSettingsStore(fixture);
             await using var theme = new ThemeService(store);
-            var packages = new PluginPackageManager(new PluginInstallationPaths(Path.Combine(Path.GetDirectoryName(fixture.DatabasePath)!, "plugins")), new PluginPackageVerifier(new Version(2, 1, 2)));
-            var plugins = new PluginManagementService(packages, new IdlePluginHost());
-            await using var rollback = new RollbackDataStore(fixture);
-            var page = new AppSettingsPage(null!, plugins, store, theme, null!, new InstalledAppContext(null), rollback);
+            var page = fixture.AppSettings(store, theme);
             var check = new TaskCompletionSource<AppUpdateCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             var calls = 0; page.ReadUpdateCheckAsync = _ => { calls++; return check.Task; };
             try
             {
-                await AttachAsync(root, page); await UntilAsync(() => Field(page, "_loadingDesktopSettings") is false);
+                await AttachAsync(root, page); await WaitForSettingsAsync(page);
                 var button = (Button)page.FindName("UpdateCheckButton"); Invoke(button); await UntilAsync(() => calls == 1);
                 Assert.False(button.IsEnabled); Assert.Equal("检查中…", button.Content);
-                await DetachAsync(root, page); await AttachAsync(root, page);
+                await DetachAsync(root, page);
+                await AttachAsync(root, page);
+                Assert.False(page.PendingActivation.IsCompleted);
                 check.SetResult(new AppUpdateCheckResult.Legacy(new(UpdateCheckStatus.NoUpdate, null, null, null)));
-                await (Task)Field(page, "_pendingOperation")!; await UntilAsync(() => Field(page, "_loadingDesktopSettings") is false);
+                await WaitForSettingsAsync(page);
                 Assert.True(button.IsEnabled); Assert.Equal("检查", button.Content);
-                Assert.True(((AniMeido.Plugin.Base.Views.Controls.DesktopChoice)page.FindName("UpdateChannelCombo")).IsEnabled);
+                Assert.True(((DesktopChoice)page.FindName("UpdateChannelCombo")).IsEnabled);
             }
             finally
             {
@@ -646,9 +796,8 @@ public sealed class DesktopSettingsAdmissionTests
                 await AttachAsync(root, page);
                 await page.PendingActivation;
                 await page.PendingRead;
-                Call(page, "OnEditScreenshotClick");
-                await DialogAsync(page);
-                var dialog = Assert.IsType<ContentDialog>(Field(page, "_dialog"));
+                EditScreenshot(page);
+                var dialog = await WaitForDialogAsync(page);
                 var fields = Assert.IsType<StackPanel>(dialog.Content).Children;
                 fields.OfType<TextBox>().Single(box => box.PlaceholderText == "输入名称搜索其他作品").Text = "搜索词";
                 var search = fields.OfType<Button>().Single(button => button.Content as string == "搜索作品");
@@ -658,7 +807,7 @@ public sealed class DesktopSettingsAdmissionTests
                     text.Visibility == Visibility.Visible && text.Text.Contains("没有找到", StringComparison.Ordinal));
                 fields.OfType<TextBox>().Single(box => box.Header as string == "截图备注").Text = "新备注";
                 Invoke(Find<Button>(dialog, button => button.Name == "PrimaryButton"));
-                await UntilAsync(() => Field(page, "_dialog") is null);
+                await UntilAsync(() => OpenDialog(root) is null);
                 await page.PendingRead;
                 var saved = Assert.Single(await archive.GetScreenshotsAsync());
                 Assert.Equal("新备注", saved.ContextNote);
@@ -667,7 +816,7 @@ public sealed class DesktopSettingsAdmissionTests
             }
             finally
             {
-                (Field(page, "_dialog") as ContentDialog)?.Hide();
+                OpenDialog(root)?.Hide();
                 await DetachAsync(root, page);
                 await page.PendingRead;
             }
@@ -685,8 +834,8 @@ public sealed class DesktopSettingsAdmissionTests
             try
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-                Call(page, "OnEditScreenshotClick"); await DialogAsync(page);
-                var dialog = (ContentDialog)Field(page, "_dialog")!;
+                EditScreenshot(page);
+                var dialog = await WaitForDialogAsync(page);
                 var fields = Assert.IsType<StackPanel>(dialog.Content).Children;
                 fields.OfType<TextBox>().Single(t => t.Header as string == "截图备注").Text = "新备注";
                 var episode = Assert.Single(fields.OfType<NumberBox>());
@@ -694,9 +843,10 @@ public sealed class DesktopSettingsAdmissionTests
                 episode.Value = 3;
                 using (var blocker = await LockDatabaseAsync(fixture))
                 {
-                    Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton")); await Task.Delay(20);
-                    Assert.False(page.PendingOperation.IsCompleted); dialog.Hide(); await Task.Delay(20);
-                    Call(page, "OnEditScreenshotClick"); Call(page, "OnScreenshotSettingsClick");
+                    Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton"));
+                    await UntilAsync(() => !page.PendingOperation.IsCompleted);
+                    Assert.False(page.PendingOperation.IsCompleted); dialog.Hide(); await UntilAsync(() => OpenDialog(root) is null);
+                    EditScreenshot(page); OpenScreenshotSettings(page);
                     Assert.Equal(1, targets); Assert.Equal(0, settings);
                 }
                 await page.PendingOperation; await page.PendingRead;
@@ -707,20 +857,14 @@ public sealed class DesktopSettingsAdmissionTests
             finally { await DetachAsync(root, page); await page.PendingOperation; await page.PendingRead; }
         });
 
-    private sealed class IdlePluginHost : IPluginReloadHost
-    {
-        public event EventHandler? StatusChanged { add { } remove { } }
-        public string StatusText => "未启动";
-        public Task<bool> HasActivePluginUiAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
-        public Task ReloadAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-    }
-
     private static Task SeedShotAsync(Fixture fixture)
         => new ArchiveService(fixture.Factory).InsertScreenshotAsync(new("audit-shot", Path.Combine(Path.GetDirectoryName(fixture.DatabasePath)!, "missing.png"),
             "fixture", DateTimeOffset.Now, "合成窗口", "fixture", 640, 480, null, null, null, null, "原备注", false));
 
     private static void SelectChannel(AppSettingsPage page, int index)
-        => ((ComboBox)Field(page.FindName("UpdateChannelCombo"), "_native")!).SelectedIndex = index;
+        => Find<Microsoft.UI.Xaml.Controls.Primitives.Selector>(
+            (FrameworkElement)page.FindName("UpdateChannelCombo"), control => control.Visibility == Visibility.Visible)
+            .SelectedIndex = index;
 
     private static InstalledAppContext Installed(Fixture fixture)
     {
@@ -735,38 +879,12 @@ public sealed class DesktopSettingsAdmissionTests
         Assert.True(done());
     }
 
-    private static AppSettingsPage TrayPage(DesktopSettingsStore store, ThemeService theme, InstalledAppContext? context = null)
-    {
-        var page = new AppSettingsPage(null!, null!, store, theme, null!, context ?? new InstalledAppContext(null), null!);
-        // 本组只驱动真实开关入口，省去插件与更新服务的启动读取。
-        var loaded = (RoutedEventHandler)Delegate.CreateDelegate(typeof(RoutedEventHandler), page,
-            typeof(AppSettingsPage).GetMethod("OnPageLoaded", BindingFlags.Instance | BindingFlags.NonPublic)!);
-        ((AniMeido.Plugin.Base.Views.Controls.DesktopChoice)page.FindName("UpdateChannelCombo")).SelectedIndex = 0;
-        page.Loaded -= loaded;
-        var unloaded = (RoutedEventHandler)Delegate.CreateDelegate(typeof(RoutedEventHandler), page,
-            typeof(AppSettingsPage).GetMethod("OnPageUnloaded", BindingFlags.Instance | BindingFlags.NonPublic)!);
-        page.Unloaded -= unloaded;
-        page.Unloaded += (_, _) =>
-        {
-            var version = typeof(AppSettingsPage).GetField("_navigationVersion", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            version.SetValue(page, (int)version.GetValue(page)! + 1);
-            (Field(page, "_visitCancellation") as CancellationTokenSource)?.Cancel();
-        };
-        return page;
-    }
-    private static void Ready(AppSettingsPage page)
-    {
-        ((ToggleSwitch)page.FindName("KeepInTrayToggle")).IsEnabled = true;
-        typeof(AppSettingsPage).GetField("_loadingDesktopSettings", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, false);
-        typeof(AppSettingsPage).GetField("_visitCancellation", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, new CancellationTokenSource());
-    }
+    private static Task WaitForSettingsAsync(AppSettingsPage page)
+        => page.PendingActivation.WaitAsync(TimeSpan.FromSeconds(10));
+
     private static ScreenshotSettings Settings(Fixture fixture) => new(false, Path.Combine(Path.GetDirectoryName(fixture.DatabasePath)!, "shots"), false, false);
-    private static object? Field(object page, string name) => page.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page);
-    private static void Call(object page, string name) => page.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [page, new RoutedEventArgs()]);
-    private static async Task DialogAsync(object page)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (Field(page, "_dialog") is null && DateTime.UtcNow < deadline) await Task.Delay(10);
-        Assert.IsType<ContentDialog>(Field(page, "_dialog")); await Task.Delay(20);
-    }
+    private static void OpenScreenshotSettings(ArchivePage page) => InvokeScreenshotMenu(page, "截图设置");
+
+    private static void EditScreenshot(ArchivePage page)
+        => Invoke(Find<Button>(page, button => button.Content as string == "编辑信息"));
 }

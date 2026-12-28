@@ -10,7 +10,7 @@ using Microsoft.Data.Sqlite;
 using System.Reflection;
 using Xunit;
 using Xunit.Abstractions;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -1254,7 +1254,7 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             await page.OnNavigatedToAsync(1); await AttachAsync(root, page); await page.PendingActivation;
             var edit = (Button)page.FindName("PersonalArchiveButton");
             Invoke(edit);
-            var dialog = await DialogAsync(page);
+            var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
             var fields = Assert.IsType<StackPanel>(dialog.Content);
             fields.Children.OfType<NumberBox>().Single().Value = 8.5;
             fields.Children.OfType<TextBox>().First().Text = "科幻，旅行";
@@ -1296,7 +1296,7 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             {
                 await page.PendingActivation;
                 Invoke((Button)page.FindName("PersonalArchiveButton"));
-                var dialog = await DialogAsync(page);
+                var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
                 var fields = Assert.IsType<StackPanel>(dialog.Content).Children;
                 var rating = fields.OfType<NumberBox>().Single();
                 rating.Value = 8.3;
@@ -1341,7 +1341,7 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             try
             {
                 Invoke((Button)page.FindName("PersonalArchiveButton"));
-                var dialog = await DialogAsync(page);
+                var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
                 var fields = Assert.IsType<StackPanel>(dialog.Content);
                 fields.Children.OfType<NumberBox>().Single().Value = 9;
                 fields.Children.OfType<TextBox>().First().Text = "新标签";
@@ -1455,14 +1455,4 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             }
             finally { delayed.TrySetResult(null); await DetachAsync(root, page); await page.PendingActivation; }
         });
-
-    private static async Task<ContentDialog> DialogAsync(AnimeDetailPage page)
-    {
-        var field = typeof(AnimeDetailPage).GetField("_dialog", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (field.GetValue(page) is null && DateTime.UtcNow < deadline) await Task.Delay(10);
-        var dialog = Assert.IsType<ContentDialog>(field.GetValue(page));
-        await Task.Delay(20);
-        return dialog;
-    }
 }

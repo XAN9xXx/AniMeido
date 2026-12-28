@@ -7,12 +7,11 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
-using System.Reflection;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
@@ -49,23 +48,23 @@ public sealed class DesktopPlanDeckMotionTests
                 root.UpdateLayout();
                 Assert.All(page.ViewModel.Plans, entry => Assert.NotNull(entry.Anime));
                 AssertAction("收起计划");
-                Click(button);
+                Invoke(button);
                 AssertAction("还有 6 项");
-                Click(button);
+                Invoke(button);
                 AssertAction("收起计划");
                 PopupInput(root);
                 AssertRestored(page);
                 AssertAction("还有 6 项");
                 // 归位后先恢复布局尺寸，直接触发按钮动作，不等上一轮的 Closed 通知。
                 root.UpdateLayout();
-                Click(button);
+                Invoke(button);
                 Assert.True(page.IsPlanDeckOpen);
                 await page.PendingOperation;
                 await WaitForAsync(() => surface.Clip == null);
                 Assert.True(page.IsPlanDeckOpen);
                 AssertAction("收起计划");
                 setMotion(false);
-                Click(button);
+                Invoke(button);
                 AssertRestored(page);
                 AssertAction("还有 6 项");
             }
@@ -140,15 +139,15 @@ public sealed class DesktopPlanDeckMotionTests
             var button = (Button)page.FindName("DesktopPlanMoreButton");
             var canvas = (Canvas)page.FindName("PlanDismissCanvas");
             var folded = surface.ActualHeight;
-            Click(button);
+            Invoke(button);
             root.UpdateLayout();
             await WaitForAsync(() => surface.Clip == null || surface.Clip.Rect.Bottom > folded + 1);
             Assert.NotNull(surface.Clip);
             var before = surface.Clip.Rect;
-            Click(button);
+            Invoke(button);
             Assert.Equal("还有 6 项", button.Content);
             Assert.Equal(before, surface.Clip.Rect);
-            Click(button);
+            Invoke(button);
             Assert.Equal("收起计划", button.Content);
             Assert.Equal(before, surface.Clip.Rect);
             setMotion(false);
@@ -157,16 +156,16 @@ public sealed class DesktopPlanDeckMotionTests
             Assert.Null(surface.Clip);
             Assert.Null(surface.RenderTransform);
             Assert.Null(button.RenderTransform);
-            Click(button);
+            Invoke(button);
             AssertRestored(page);
 
             root.UpdateLayout();
-            Click(button);
+            Invoke(button);
             root.UpdateLayout();
             Assert.True(page.IsPlanDeckOpen);
             Assert.Null(surface.Clip);
             setMotion(true);
-            Click(button);
+            Invoke(button);
             Assert.NotNull(surface.Clip);
             setMotion(false);
             AssertRestored(page);
@@ -179,7 +178,7 @@ public sealed class DesktopPlanDeckMotionTests
             var button = (Button)page.FindName("DesktopPlanMoreButton");
             var surface = (Grid)page.FindName("PlanVisual");
             var panel = ((ItemsControl)page.FindName("VisiblePlanList")).ItemsPanelRoot;
-            Click(button);
+            Invoke(button);
             root.UpdateLayout();
             var canvas = (Canvas)page.FindName("PlanDismissCanvas");
             await WaitForAsync(() => canvas.IsLoaded && canvas.ActualWidth > 0);
@@ -191,7 +190,7 @@ public sealed class DesktopPlanDeckMotionTests
             Assert.False(clicked);
             AssertRestored(page);
             root.UpdateLayout();
-            Click(button);
+            Invoke(button);
             root.UpdateLayout();
             page.Width = 830;
             root.UpdateLayout();
@@ -205,7 +204,7 @@ public sealed class DesktopPlanDeckMotionTests
             var button = (Button)page.FindName("DesktopPlanMoreButton");
             var mouse = new DesktopTestMouse(root);
             Assert.True(button.Focus(FocusState.Keyboard));
-            Click(button);
+            Invoke(button);
             root.UpdateLayout();
             Assert.NotNull(((Grid)page.FindName("PlanVisual")).Clip);
             var xamlRoot = root.XamlRoot!;
@@ -214,20 +213,20 @@ public sealed class DesktopPlanDeckMotionTests
             AssertRestored(page);
             root.UpdateLayout();
             Assert.Same(button, FocusManager.GetFocusedElement(xamlRoot));
-            Click(button);
+            Invoke(button);
             root.UpdateLayout();
             var canvas = (Canvas)page.FindName("PlanDismissCanvas");
             await WaitForAsync(() => canvas.IsLoaded && canvas.ActualWidth > 0);
             PopupInput(root);
             AssertRestored(page);
             root.UpdateLayout();
-            Click(button);
+            Invoke(button);
             root.UpdateLayout();
             await WaitForAsync(() => canvas.IsLoaded && canvas.ActualWidth > 0);
             PopupInput(root, wheel: true);
             AssertRestored(page);
             root.UpdateLayout();
-            Click(button);
+            Invoke(button);
             try
             {
                 SetScale(xamlRoot, 1.25f);
@@ -237,7 +236,7 @@ public sealed class DesktopPlanDeckMotionTests
             }
             finally { SetScale(xamlRoot, 0); }
             root.UpdateLayout();
-            Click(button);
+            Invoke(button);
             await DetachAsync(root, page);
             AssertRestored(page);
         });
@@ -255,9 +254,6 @@ public sealed class DesktopPlanDeckMotionTests
         Assert.Null(((Button)page.FindName("DesktopPlanMoreButton")).RenderTransform);
         Assert.Null(((StackPanel)page.FindName("PlanFooter")).RenderTransform);
     }
-
-    private static void Click(Button button)
-        => typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(button, null);
 
     private static void PopupInput(Grid root, Button? button = null, bool wheel = false)
     {

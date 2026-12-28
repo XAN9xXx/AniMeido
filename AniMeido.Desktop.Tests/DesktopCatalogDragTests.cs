@@ -15,7 +15,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using VirtualKey = Windows.System.VirtualKey;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
@@ -387,18 +387,16 @@ public sealed class DesktopCatalogDragTests
             scene.Begin(card, .46, .37, .88, .14);
             try { await WaitForAsync(() => scene.Labels.Any(t => t.Contains("松开"))); }
             finally { scene.Mouse.Release(); }
-            ContentDialog? failure = null;
-            await WaitForAsync(() => (failure = VisualTreeHelper.GetOpenPopupsForXamlRoot(scene.Page.XamlRoot)
-                .Select(p => p.Child).OfType<ContentDialog>().SingleOrDefault()) is { IsLoaded: true });
+            var failure = await WaitForDialogAsync(scene.Page);
             try
             {
-                Assert.Equal("拖放未完成", failure!.Title);
+                Assert.Equal("拖放未完成", failure.Title);
                 Assert.Equal(Visibility.Collapsed, scene.Input.Visibility);
                 Assert.DoesNotContain("已追番", scene.Labels);
                 await WaitForAsync(() => scene.Feedback.Children.Count == 0);
                 Assert.Equal(1, card.Opacity);
             }
-            finally { failure!.Hide(); }
+            finally { failure.Hide(); }
             Assert.Null(await scene.Tracking.GetStatusAsync(card.Anime!.ID));
         }, detailed: true);
 

@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System.Reflection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -388,7 +388,7 @@ public sealed class DesktopArchivePageTests
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
                 Invoke(Find<Button>(page, b => b.Content as string == "写感想"));
-                var dialog = await DialogAsync(page);
+                var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
                 Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton"));
                 await page.PendingOperation; await Task.Delay(20);
                 Assert.True(dialog.IsLoaded);
@@ -458,7 +458,7 @@ public sealed class DesktopArchivePageTests
                     ((TextBlock)page.FindName("ScreenshotDetailContext")).Text);
 
                 Invoke(Find<Button>(page, button => button.Content as string == "编辑信息"));
-                var dialog = await DialogAsync(page);
+                var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
                 Assert.Equal(userText, Find<TextBox>(dialog, input => input.Header as string == "截图备注").Text);
                 dialog.Hide();
             }
@@ -636,7 +636,7 @@ public sealed class DesktopArchivePageTests
             var page = fixture.Archives(new Source());
             await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
             Invoke(Find<Button>(page, b => b.Content as string == "编辑档案"));
-            var dialog = await DialogAsync(page);
+            var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
             Assert.IsType<StackPanel>(dialog.Content).Children.OfType<NumberBox>().Single().Value = 9;
             await DetachAsync(root, page); await Task.Delay(20);
             Assert.Equal(6, (await archive.GetArchiveAsync(1))!.PersonalRating);
@@ -661,7 +661,7 @@ public sealed class DesktopArchivePageTests
                 await page.PendingRead;
                 typeof(ArchivePage).GetMethod("OnCleanupScreenshotsClick", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(page, [page, new RoutedEventArgs()]);
-                var dialog = await DialogAsync(page);
+                var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
                 var prompt = Assert.IsType<TextBlock>(dialog.Content).Text;
                 Assert.Contains("2 张", prompt);
                 Assert.Contains("1 张", prompt);
@@ -683,7 +683,7 @@ public sealed class DesktopArchivePageTests
             var page = fixture.Archives(new Source());
             await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
             typeof(ArchivePage).GetMethod("OnScreenshotSettingsClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [page, new RoutedEventArgs()]);
-            var dialog = await DialogAsync(page);
+            var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
             var fields = Assert.IsType<StackPanel>(dialog.Content);
             fields.Children.OfType<ToggleSwitch>().First().IsOn = false;
             var path = Path.Combine(Path.GetDirectoryName(fixture.DatabasePath)!, "screenshots");
@@ -710,12 +710,4 @@ public sealed class DesktopArchivePageTests
 
     private static AnimeScreenshot Shot(Fixture fixture, int id) => new($"shot{id}", Path.Combine(Path.GetDirectoryName(fixture.DatabasePath)!, $"missing{id}.png"),
         "synthetic", DateTimeOffset.Now.AddMinutes(-id), "合成窗口", "test", 800, 450, null, null, null, null, "合成备注", false);
-
-    private static async Task<ContentDialog> DialogAsync(ArchivePage page)
-    {
-        var field = typeof(ArchivePage).GetField("_dialog", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (field.GetValue(page) is null && DateTime.UtcNow < deadline) await Task.Delay(10);
-        var dialog = Assert.IsType<ContentDialog>(field.GetValue(page)); await Task.Delay(20); return dialog;
-    }
 }

@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using System.Reflection;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
@@ -297,11 +297,9 @@ public sealed class DesktopRecommendationMotionTests
             Invoke(button);
             if (action == "不感兴趣")
             {
-                ContentDialog? dialog = null;
-                await WaitForAsync(() => (dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
-                    .Select(popup => popup.Child).OfType<ContentDialog>().FirstOrDefault(d => d.IsLoaded)) != null);
+                var dialog = await WaitForDialogAsync(root);
                 Assert.Null(preview.RenderTransform);
-                Invoke(Find<Button>(dialog!, b => b.Name == "PrimaryButton"));
+                Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton"));
             }
             await page.PendingOperation;
             Assert.Equal(last ? 17 : 9, page.ViewModel.SelectedItem?.Anime.ID);

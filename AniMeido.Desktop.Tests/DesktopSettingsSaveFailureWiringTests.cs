@@ -1,99 +1,157 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.App.Services;
+using AniMeido.App.Views;
+using AniMeido.Plugin.Base.Services;
+using AniMeido.Plugin.Base.Views.Controls;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Xunit;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
-[Trait("Category", "Mechanism")]
+[Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopSettingsSaveFailureWiringTests
 {
-    private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
-
-    [Fact]
-    public void SettingsKeepAnExplicitSaveFailureAndARetryAction()
-    {
-        var page = XDocument.Load(Find("Views/AppSettingsPage.xaml"));
-        var failure = Assert.Single(page.Descendants(), element =>
-            (string?)element.Attribute(Xaml + "Name") == "DesktopSettingsSaveFailure");
-        Assert.Equal("InfoBar", failure.Name.LocalName);
-        Assert.Equal("False", (string?)failure.Attribute("IsClosable"));
-        Assert.Equal("Error", (string?)failure.Attribute("Severity"));
-        Assert.Equal("更改已生效，设置未能保存。", (string?)failure.Attribute("Message"));
-        var retry = Assert.Single(failure.Descendants(), element => element.Name.LocalName == "Button");
-        Assert.Equal("重试", (string?)retry.Attribute("Content"));
-        Assert.Equal("OnRetryDesktopSettingsSave", (string?)retry.Attribute("Click"));
-        var theme = Assert.Single(page.Descendants(), element => (string?)element.Attribute(Xaml + "Name") == "ThemeCombo");
-        Assert.Equal("OnDesktopThemeSelectionChanged", (string?)theme.Attribute("SelectionChanged"));
-    }
-
-    [Fact]
-    public void ThePageObservesPendingSaveStateAndUsesTheSameChangePathForTheme()
-    {
-        var source = File.ReadAllText(Find("Views/AppSettingsPage.Appearance.cs"));
-        Assert.Contains("SettingsSaveStateChanged +=", source);
-        Assert.Contains("SettingsSaveStateChanged -=", source);
-        Assert.Contains("HasSettingsSaveFailure", source);
-        Assert.Contains("DesktopVisualStyle.Paper", source);
-        Assert.Contains("RetrySettingsSaveAsync()", source);
-        Assert.DoesNotContain("ShowFeedback(", source);
-        Assert.Contains("ThemeCombo.SelectedIndex =", source);
-        var start = source.IndexOf("private async void OnDesktopThemeSelectionChanged", StringComparison.Ordinal);
-        Assert.True(start >= 0);
-        var end = source.IndexOf("private ", start + 1, StringComparison.Ordinal);
-        var themeHandler = end < 0 ? source[start..] : source[start..end];
-        Assert.Contains("_syncingAppearance", themeHandler);
-        Assert.Contains("!IsLoaded", themeHandler);
-        Assert.Contains("ChangeAppearanceAsync(", themeHandler);
-    }
-
-    [Fact]
-    public void ErrorToastsExposeARetryAndCanBeDismissedAfterTheSaveSucceeds()
-    {
-        var source = File.ReadAllText(Find("Services/DesktopToastPresenter.cs"));
-        Assert.Contains("Func<Task<bool>>? retry = null", source);
-        Assert.Contains("public void Dismiss(string message, bool error)", source);
-        Assert.Contains("Content = \"重试\"", source);
-        Assert.Contains("await retry()", source);
-        Assert.Contains("retryButton.IsEnabled = false", source);
-        Assert.Contains("retryButton.IsEnabled = true", source);
-        Assert.Contains("Dismiss(message, error)", source);
-    }
-
-    [Fact]
-    public void ChangingVisualStyleRefreshesTheExistingSaveFailurePresentation()
-    {
-        var source = File.ReadAllText(Find("Services/ThemeService.cs"));
-        var start = source.IndexOf("private void OnAppearanceChanged", StringComparison.Ordinal);
-        var end = source.IndexOf("private ", start + 1, StringComparison.Ordinal);
-        var handler = source[start..end];
-        Assert.Contains("SetSettingsSaveFailure(_settingsSaveFailed)", handler);
-        Assert.Contains("if (!failed || CurrentAppearance.VisualStyle != DesktopVisualStyle.Paper)", source);
-    }
+    private const string Failure = "更改已生效，设置未能保存。";
 
     [Theory]
-    [InlineData("OnDesktopThemeSelectionChanged")]
-    [InlineData("OnVisualStyleChanged")]
-    [InlineData("OnFontStyleChanged")]
-    [InlineData("OnCatalogCardsChanged")]
-    public void ChoicesCaptureTheSelectionThenLetThePopupCloseBeforeApplying(string method)
+    [InlineData(DesktopVisualStyle.Fluent10)]
+    [InlineData(DesktopVisualStyle.Fluent11)]
+    [InlineData(DesktopVisualStyle.Paper)]
+    public Task FailedThemeWriteKeepsTheNewPaletteAndLetsTheUserRetryUntilSaved(DesktopVisualStyle visual)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            await store.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Light" });
+            var feedback = new Grid();
+            root.Children.Add(feedback);
+            await using var theme = new ThemeService(store, null, () => false);
+            await theme.InitializeThemeAsync(root, feedback);
+            var page = fixture.AppSettings(store, theme);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var bar = ErrorBar(page);
+                Assert.False(bar.IsOpen);
+                Button retry;
+                using (BlockWrites(fixture))
+                {
+                    var choice = Assert.IsType<DesktopChoice>(page.FindName("ThemeCombo"));
+                    Find<Selector>(choice, item => item.Visibility == Visibility.Visible).SelectedIndex = 1;
+                    Assert.Equal(ElementTheme.Light, theme.GetCurrentTheme());
+                    await WaitForAsync(() => theme.HasSettingsSaveFailure);
+                    Assert.Equal(ElementTheme.Dark, root.ActualTheme);
+                    Assert.Equal("Light", (await store.LoadAsync()).ThemeSetting);
+                    if (visual == DesktopVisualStyle.Paper)
+                    {
+                        Assert.False(bar.IsOpen);
+                        retry = await ToastRetryAsync(feedback);
+                    }
+                    else
+                    {
+                        Assert.True(bar.IsOpen);
+                        Assert.Equal(Visibility.Visible, bar.Visibility);
+                        Assert.Equal(InfoBarSeverity.Error, bar.Severity);
+                        Assert.False(bar.IsClosable);
+                        Assert.Equal(Failure, bar.Message);
+                        Assert.Empty(ToastMessages(feedback));
+                        retry = Assert.IsType<Button>(page.FindName("DesktopSettingsRetryButton"));
+                        Assert.Equal("重试", retry.Content);
+                    }
+
+                    var enabled = new List<bool>();
+                    var token = retry.RegisterPropertyChangedCallback(Control.IsEnabledProperty, (_, _) => enabled.Add(retry.IsEnabled));
+                    try
+                    {
+                        Invoke(retry);
+                        await WaitForAsync(() => enabled.Count >= 2);
+                        Assert.Equal([false, true], enabled);
+                    }
+                    finally { retry.UnregisterPropertyChangedCallback(Control.IsEnabledProperty, token); }
+                    Assert.True(theme.HasSettingsSaveFailure);
+                    if (visual == DesktopVisualStyle.Paper)
+                        Assert.Same(retry, await ToastRetryAsync(feedback));
+                    else
+                        Assert.True(bar.IsOpen);
+                }
+
+                Invoke(retry);
+                await WaitForAsync(() => !theme.HasSettingsSaveFailure && !bar.IsOpen && !ToastMessages(feedback).Any());
+                Assert.Equal(Visibility.Collapsed, bar.Visibility);
+                Assert.Equal("Dark", (await store.LoadAsync()).ThemeSetting);
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                await DesktopUiWork.DrainAsync();
+                root.Children.Remove(feedback);
+            }
+        });
+
+    [Fact]
+    public Task UnsavedPreferencesMoveFromTheBarToOneToastAndBackAcrossReentry()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            var feedback = new Grid();
+            root.Children.Add(feedback);
+            await using var theme = new ThemeService(store, null, () => false);
+            await theme.InitializeThemeAsync(root, feedback);
+            var page = fixture.AppSettings(store, theme);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var bar = ErrorBar(page);
+                using (BlockWrites(fixture))
+                {
+                    await Assert.ThrowsAsync<IOException>(() => theme.SetFontStyleAsync(DesktopFontStyle.Serif));
+                    Assert.True(bar.IsOpen);
+                    await Assert.ThrowsAsync<IOException>(() => theme.SetVisualStyleAsync(DesktopVisualStyle.Paper));
+                    Assert.False(bar.IsOpen);
+                    await ToastRetryAsync(feedback);
+                    await DetachAsync(root, page);
+                    await Assert.ThrowsAsync<IOException>(() => theme.SetVisualStyleAsync(DesktopVisualStyle.Fluent10));
+                    await WaitForAsync(() => !ToastMessages(feedback).Any());
+                    Assert.False(bar.IsOpen);
+                    await AttachAsync(root, page);
+                    await page.PendingActivation;
+                    Assert.True(bar.IsOpen);
+                }
+
+                Invoke(Assert.IsType<Button>(page.FindName("DesktopSettingsRetryButton")));
+                await WaitForAsync(() => !bar.IsOpen && !theme.HasSettingsSaveFailure);
+                var saved = await store.LoadAsync();
+                Assert.Equal("Serif", saved.FontStyle);
+                Assert.Equal("Fluent10", saved.VisualStyle);
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                root.Children.Remove(feedback);
+            }
+        });
+
+    private static InfoBar ErrorBar(AppSettingsPage page)
+        => Assert.IsType<InfoBar>(page.FindName("DesktopSettingsSaveFailure"));
+
+    private static IEnumerable<TextBlock> ToastMessages(Grid host)
+        => Descendants(host).OfType<TextBlock>().Where(text => text.Text == Failure);
+
+    private static async Task<Button> ToastRetryAsync(Grid host)
     {
-        var source = File.ReadAllText(Find("Views/AppSettingsPage.Appearance.cs"));
-        var start = source.IndexOf("private async void " + method, StringComparison.Ordinal);
-        Assert.True(start >= 0);
-        var end = source.IndexOf("private ", start + 1, StringComparison.Ordinal);
-        var handler = end < 0 ? source[start..] : source[start..end];
-        var deferred = handler.IndexOf("await Task.Yield()", StringComparison.Ordinal);
-        Assert.True(deferred > handler.IndexOf("var ", StringComparison.Ordinal));
-        Assert.Contains("!IsLoaded", handler[(deferred + 1)..]);
-        Assert.Contains("ChangeAppearanceAsync(", handler[(deferred + 1)..]);
+        await WaitForAsync(() => ToastMessages(host).Any());
+        Assert.Single(ToastMessages(host));
+        return Assert.Single(Descendants(host).OfType<Button>(), b => Equals(b.Content, "重试"));
     }
 
-    private static string Find(string relative)
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return Path.Combine(directory.FullName, "AniMeido.Desktop", relative);
-        }
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
-    }
+    // 只独占临时写入文件，保留旧设置可读取；释放句柄后由同一个按钮重试。
+    private static FileStream BlockWrites(Fixture fixture) => new(
+        Path.Combine(Path.GetDirectoryName(fixture.DatabasePath)!, "desktop-settings.json.tmp"),
+        FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
 }

@@ -9,7 +9,6 @@ namespace AniMeido.App.Views;
 
 public sealed partial class AppSettingsPage : Page
 {
-    private readonly AppUpdateCheckService _updateChecks;
     private readonly PluginManagementService _plugins;
     private readonly DesktopSettingsStore _desktopSettings;
     private readonly ThemeService _themeService;
@@ -22,14 +21,14 @@ public sealed partial class AppSettingsPage : Page
     private bool _loadingDesktopSettings = true;
     private bool _operationBusy;
     private Task _pendingOperation = Task.CompletedTask;
+    internal Task PendingActivation { get; private set; } = Task.CompletedTask;
     internal Func<bool, Task>? ApplyKeepInTrayAsync { get; set; }
 
     public AppSettingsPage(AppUpdateCheckService updateChecks, PluginManagementService plugins,
         DesktopSettingsStore desktopSettings, ThemeService themeService,
         InstalledUpdateService installedUpdates, InstalledAppContext installedApp, RollbackDataStore rollbackData)
     {
-        _updateChecks = updateChecks;
-        ReadUpdateCheckAsync = token => updateChecks.CheckAsync(token);
+        ReadUpdateCheckAsync = updateChecks.CheckAsync;
         _plugins = plugins;
         _desktopSettings = desktopSettings;
         LoadUpdateChannelSettingsAsync = () => desktopSettings.LoadAsync();
@@ -54,6 +53,12 @@ public sealed partial class AppSettingsPage : Page
         _visitCancellation = new();
         var visit = ++_navigationVersion;
         _plugins.StatusChanged += OnPluginHostStatusChanged;
+        PendingActivation = LoadSettingsAsync(visit);
+        await PendingActivation;
+    }
+
+    private async Task LoadSettingsAsync(int visit)
+    {
         _loadingDesktopSettings = true;
         try
         {

@@ -8,11 +8,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using System.Reflection;
 using Windows.Foundation;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -38,13 +37,12 @@ public sealed class DesktopFinalSettingsVisualTests
             });
             await using var theme = new ThemeService(store);
             await theme.InitializeThemeAsync(root);
-            var page = new AppSettingsPage(null!, null!, store, theme, null!, new InstalledAppContext(null), null!);
-            page.Loaded -= SettingsHandler(page, "OnPageLoaded");
-            page.Unloaded -= SettingsHandler(page, "OnPageUnloaded");
+            var page = fixture.AppSettings(store, theme);
             root.Children.Add(page);
             try
             {
-                await Task.Delay(40);
+                await WaitForAsync(() => page.IsLoaded);
+                await page.PendingActivation;
                 root.UpdateLayout();
                 var brightness = (DesktopChoice)page.FindName("ThemeCombo");
                 Assert.Equal(dark ? ElementTheme.Dark : ElementTheme.Light, page.ActualTheme);
@@ -141,10 +139,6 @@ public sealed class DesktopFinalSettingsVisualTests
             }
             finally { root.Children.Remove(page); await page.PendingOperation; }
         });
-
-    private static RoutedEventHandler SettingsHandler(AppSettingsPage page, string name)
-        => (RoutedEventHandler)Delegate.CreateDelegate(typeof(RoutedEventHandler), page,
-            typeof(AppSettingsPage).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!);
 
     private static Expander? FindExpander(DependencyObject node)
     {

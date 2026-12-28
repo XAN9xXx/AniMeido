@@ -17,7 +17,7 @@ public sealed partial class FeedbackSettingsPage : Page
     internal Func<FileOpenPicker, Task<string?>> ShowPickerAsync { get; set; }
         = async picker => (await picker.PickSingleFileAsync())?.Path;
 
-    public FeedbackSettingsPage() : this(FeedbackSubmission.Client) { }
+    public FeedbackSettingsPage() : this(FeedbackInbox.SharedClient) { }
 
     internal FeedbackSettingsPage(HttpClient http)
     {
@@ -78,12 +78,10 @@ public sealed partial class FeedbackSettingsPage : Page
         var description = DescriptionBox.Text.Trim();
         if (description.Length == 0) { Message("请先填写描述。"); return; }
         var category = CategoryBox.SelectedIndex == 1 ? "idea" : "problem";
-        var files = new[] { _image, _log }.OfType<FeedbackAttachment>().ToArray();
-        // 返回修改但没有更改内容时，保留原请求编号，回执丢失也不会重收一份。
-        if (_draft is null || _draft.Description != description || _draft.Category != category || !_draft.Attachments.SequenceEqual(files))
-            _draft = new(Guid.NewGuid(), category, description, files);
+        _draft = FeedbackSubmission.Review(_draft, category, description, _image, _log);
+        var files = _draft.Attachments;
         ReviewCategory.Text = category == "idea" ? "功能建议" : "遇到问题";
-        ReviewDescription.Text = description;
+        ReviewDescription.Text = _draft.Description;
         ReviewFiles.Text = files.Length == 0 ? "附件：无" : "附件：" + string.Join("、", files.Select(f => f.Name));
         LogPreview.Text = _log?.ReadLog() ?? "";
         LogPreview.Visibility = _log is null ? Visibility.Collapsed : Visibility.Visible;
@@ -117,7 +115,7 @@ public sealed partial class FeedbackSettingsPage : Page
         Status.IsOpen = false;
         try
         {
-            ReceiptBox.Text = await draft.SendAsync(_http);
+            ReceiptBox.Text = await FeedbackInbox.SubmitAsync(_http, draft);
             ShowStep(SuccessPanel);
             Message("已收到反馈。", InfoBarSeverity.Success);
         }

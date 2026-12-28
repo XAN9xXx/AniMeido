@@ -1,4 +1,5 @@
 ﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using AniMeido.Plugin.Base.Views;
@@ -15,6 +16,21 @@ internal static class UnoVisualEvidence
     {
         for (var i = 0; i < 150 && !done(); ++i) await Task.Delay(16);
         Assert.True(done());
+    }
+
+    internal static ContentDialog? OpenDialog(FrameworkElement host)
+        => VisualTreeHelper.GetOpenPopupsForXamlRoot(host.XamlRoot)
+            .Where(popup => popup.IsOpen)
+            .Select(popup => popup.Child)
+            .OfType<ContentDialog>()
+            .SingleOrDefault();
+
+    // 等控件实际进入当前窗口，不等入场动画结束；测试有时需要观察动画的起点。
+    internal static async Task<ContentDialog> WaitForDialogAsync(FrameworkElement host)
+    {
+        ContentDialog? dialog = null;
+        await WaitForAsync(() => (dialog = OpenDialog(host)) is { IsLoaded: true });
+        return dialog!;
     }
 
     internal static async Task WaitForArchiveInputAsync(ArchivePage page)

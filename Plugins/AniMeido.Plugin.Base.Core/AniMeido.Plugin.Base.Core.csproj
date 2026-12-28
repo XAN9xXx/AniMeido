@@ -17,6 +17,7 @@
     <Compile Include="../../Shared/AppDataRoots.cs" Link="Shared/AppDataRoots.cs" />
     <InternalsVisibleTo Include="AniMeido.Plugin.Base" />
     <InternalsVisibleTo Include="AniMeido.Tests" />
+    <InternalsVisibleTo Include="AniMeido.Desktop.Tests" />
     <InternalsVisibleTo Include="AniMeido.Plugin.Base.Core.Tests" />
   </ItemGroup>
 </Project>

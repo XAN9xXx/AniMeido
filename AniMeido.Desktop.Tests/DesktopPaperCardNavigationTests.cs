@@ -1,9 +1,7 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.Contracts.Models;
-using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using AniMeido.Plugin.Base.Views.Controls;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -12,7 +10,7 @@ using Windows.Foundation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -251,10 +249,7 @@ public sealed class DesktopPaperCardNavigationTests
             await theme.InitializeThemeAsync(root);
             var main = new TaskCompletionSource<Anime?>(TaskCreationOptions.RunContinuationsAsynchronously);
             var source = new Source { Seasonal = _ => Task.FromResult(Enumerable.Range(1, deep ? 60 : 2).Select(Item).ToList()), Detail = (_, _) => main.Task };
-            var tracking = new TrackingService(fixture.Factory);
-            var catalog = new PastSeasonPage(source, new CacheService(fixture.Factory),
-                new DragDropService(tracking, new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance),
-                tracking, fixture.Navigation, NullLogger<PastSeasonPage>.Instance);
+            var catalog = fixture.PastSeason(source);
             var detail = fixture.Details(source);
             try
             {

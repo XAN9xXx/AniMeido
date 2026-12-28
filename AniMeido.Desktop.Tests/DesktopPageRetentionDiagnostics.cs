@@ -17,7 +17,7 @@ using System.Reflection;
 using Windows.Foundation;
 using Xunit;
 using Xunit.Abstractions;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -108,8 +108,7 @@ public sealed class DesktopPageRetentionDiagnostics(ITestOutputHelper output)
             using var source = new CatalogSource();
             using var client = new HttpClient(new RatingHandler()) { BaseAddress = new Uri("https://api.animeido.com:38443") };
             var cache = new CacheService(fixture.Factory);
-            var ratings = (MetadataDataSource)Activator.CreateInstance(typeof(MetadataDataSource), Flags, null,
-                [NullLogger<MetadataDataSource>.Instance, client, cache, null], null)!;
+            var ratings = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, cache);
             var tracking = new TrackingService(fixture.Factory);
             NavigationService? navigation = null;
             var services = new ServiceCollection()

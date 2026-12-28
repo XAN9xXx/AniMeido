@@ -11,7 +11,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Foundation;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopBackNavigationTests;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -28,7 +28,7 @@ public sealed partial class DesktopFluentPageTransitionTests
             var card = await OpenCatalogAsync(scene);
             var surface = (Border)card.FindName("CardSurface");
             var bounds = PaperCardPose.Bounds(card, scene.Shell);
-            var mouse = new DesktopTestMouse(scene.Shell);
+            var mouse = scene.Mouse;
             mouse.MoveTo(card);
             mouse.Press();
             try
@@ -51,7 +51,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             var card = await OpenCatalogAsync(scene);
             var original = scene.Frame;
-            new DesktopTestMouse(scene.Shell).Click(card);
+            scene.Mouse.Click(card);
             var detail = Assert.IsType<AnimeDetailPage>(scene.Frame.Content);
             var layer = (Canvas)detail.FindName("PaperMotionLayer");
             var body = (ScrollViewer)detail.FindName("ContentScrollViewer");
@@ -75,7 +75,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             var card = await OpenCatalogAsync(scene);
             var origin = card.MeasurePaperCard(scene.Shell)!.Cover;
-            var mouse = new DesktopTestMouse(scene.Shell);
+            var mouse = scene.Mouse;
             mouse.MoveTo(card);
             mouse.Press();
             try { await UnoVisualEvidence.WaitForAsync(() => card.MeasurePaperCard(scene.Shell)!.Cover.Width < origin.Width * .98); }
@@ -114,7 +114,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             var card = await OpenCatalogAsync(scene);
             var list = scene.Frame;
-            new DesktopTestMouse(scene.Shell).Click(card);
+            scene.Mouse.Click(card);
             var upper = scene.Frame;
             var detail = Assert.IsType<AnimeDetailPage>(upper.Content);
             var layer = (Canvas)detail.FindName("PaperMotionLayer");
@@ -143,7 +143,7 @@ public sealed partial class DesktopFluentPageTransitionTests
             var original = (PastSeasonPage)scene.Frame.Content;
             var listLayer = (Canvas)original.FindName("PaperMotionLayer");
             var origin = PaperCardPose.Bounds(listLayer, scene.Shell);
-            new DesktopTestMouse(scene.Shell).Click(card);
+            scene.Mouse.Click(card);
             var detail = Assert.IsType<AnimeDetailPage>(scene.Frame.Content);
             var layer = (Canvas)detail.FindName("PaperMotionLayer");
             await UnoVisualEvidence.WaitForAsync(() => detail.IsLoaded && layer.Children.Count == 3 && layer.ActualHeight > 0);
@@ -161,7 +161,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             var card = await OpenCatalogAsync(scene);
             var list = scene.Frame;
-            new DesktopTestMouse(scene.Shell).Click(card);
+            scene.Mouse.Click(card);
             var detail = (AnimeDetailPage)scene.Frame.Content;
             var layer = (Canvas)detail.FindName("PaperMotionLayer");
             await UnoVisualEvidence.WaitForAsync(() => list.Content == null &&
@@ -196,7 +196,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             var card = await OpenCatalogAsync(scene);
             var catalog = (PastSeasonPage)scene.Frame.Content;
-            new DesktopTestMouse(scene.Shell).Click(card);
+            scene.Mouse.Click(card);
             var detail = Assert.IsType<AnimeDetailPage>(scene.Frame.Content);
             var layer = (Canvas)detail.FindName("PaperMotionLayer");
             var body = (ScrollViewer)detail.FindName("ContentScrollViewer");
@@ -232,7 +232,7 @@ public sealed partial class DesktopFluentPageTransitionTests
             var card = await OpenCatalogAsync(scene, anime.ID);
             await UnoVisualEvidence.WaitForAsync(() => card.DisplayedCover is BitmapSource { PixelWidth: > 0 });
             var catalog = (PastSeasonPage)scene.Frame.Content;
-            new DesktopTestMouse(scene.Shell).Click(card);
+            scene.Mouse.Click(card);
             var detail = Assert.IsType<AnimeDetailPage>(scene.Frame.Content);
             var layer = (Canvas)detail.FindName("PaperMotionLayer");
             var cover = (Image)detail.FindName("DetailCoverImage");
@@ -350,7 +350,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             var card = await OpenCatalogAsync(scene);
             var list = scene.Frame;
-            new DesktopTestMouse(scene.Shell).Click(card);
+            scene.Mouse.Click(card);
             var details = scene.Frame;
             await scene.UntilMovingAsync(_ => details.Opacity > .35);
             var movement = Assert.IsType<CompositeTransform>(details.RenderTransform);
@@ -379,7 +379,7 @@ public sealed partial class DesktopFluentPageTransitionTests
             var card = await OpenCatalogAsync(scene);
             var original = scene.Frame;
             var list = original.Content;
-            new DesktopTestMouse(scene.Shell).Click(card);
+            scene.Mouse.Click(card);
             var detail = Assert.IsType<AnimeDetailPage>(scene.Frame.Content);
             var layer = (Canvas)detail.FindName("PaperMotionLayer");
             try

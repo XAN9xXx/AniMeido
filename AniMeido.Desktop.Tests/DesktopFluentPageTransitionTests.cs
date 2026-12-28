@@ -10,9 +10,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
-using System.Reflection;
 using Windows.Foundation;
 using Xunit;
 using Xunit.Abstractions;
@@ -21,7 +19,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Media.Imaging;
 using AniMeido.Plugin.Base.Views.Controls;
 using static AniMeido.Desktop.Tests.DesktopBackNavigationTests;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -49,7 +47,7 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
                 AnimeCard? Card() => UnoVisualEvidence.Descendants(catalog).OfType<AnimeCard>().FirstOrDefault(c => c.IsLoaded && c.Anime?.ID == cache.Id
                     && c.DisplayedCover is BitmapSource { PixelWidth: > 0 });
                 await UnoVisualEvidence.WaitForAsync(() => Card() is not null && scene.AtRest);
-                new DesktopTestMouse(scene.Shell).Click(Card()!);
+                scene.Mouse.Click(Card()!);
                 var detail = Assert.IsType<AnimeDetailPage>(scene.Frame.Content);
                 var layer = (Canvas)detail.FindName("PaperMotionLayer");
                 var cover = (Border)detail.FindName("CoverSection");
@@ -784,7 +782,7 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
             var catalog = Assert.IsType<PastSeasonPage>(scene.Frame.Content);
             AnimeCard? Card() => UnoVisualEvidence.Descendants(catalog).OfType<AnimeCard>().FirstOrDefault(c => c.IsLoaded && c.ActualWidth > 0 && c.Anime?.ID == 42);
             await UnoVisualEvidence.WaitForAsync(() => Card() is not null && scene.AtRest);
-            var input = new DesktopTestMouse(scene.Shell);
+            var input = scene.Mouse;
             input.Click(Card()!);
             var detail = Assert.IsType<AnimeDetailPage>(scene.Frame.Content);
             try
@@ -1213,7 +1211,7 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
                 services.AddSingleton(fixture.Factory);
                 services.AddSingleton<AniMeido.Contracts.Desktop.IWindowHandleProvider, HeadlessWindow>();
                 services.AddSingleton<AniMeido.Contracts.Desktop.IAppWindowActivationService, HeadlessWindow>();
-                services.AddSingleton(sp => new ScreenshotArchiveService(sp.GetRequiredService<ArchiveService>(), null!, null!, null!));
+                services.AddSingleton(sp => new HeadlessScreenshots().CreateService(sp.GetRequiredService<ArchiveService>()));
                 services.AddSingleton<IAnimeDataSource>(details);
                 services.AddSingleton(new TrackingService(fixture.Factory));
                 services.AddSingleton(new SavedTagService(fixture.Factory));
@@ -1266,7 +1264,9 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
     private sealed class Scene
     {
         internal bool SystemMotion { get; set; }
+        private DesktopTestMouse? _mouse;
         internal Grid Shell { get; set; } = null!;
+        internal DesktopTestMouse Mouse => _mouse ??= new(Shell);
         internal NavigationService Navigation { get; set; } = null!;
         internal ThemeService Theme { get; set; } = null!;
         internal Frame Frame => Navigation.ActiveFrame!;
@@ -1276,7 +1276,8 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
         {
             var buttons = (StackPanel)Shell.FindName("NavigationItems");
             var button = Assert.IsType<DesktopShellNavigationItem>(buttons.Children[index]);
-            typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(button, null);
+            Shell.UpdateLayout();
+            Mouse.Click(button);
         }
 
         internal async Task BackToAsync(Page previous)

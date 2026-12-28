@@ -8,7 +8,7 @@ using System.Diagnostics;
 using System.Reflection;
 using Xunit;
 using Xunit.Abstractions;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 

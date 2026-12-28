@@ -10,7 +10,7 @@ using AniMeido.App.Views;
 using AniMeido.PluginProtocol;
 using System.Reflection;
 using Microsoft.UI.Xaml;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;

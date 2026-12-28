@@ -23,7 +23,7 @@ using Windows.Foundation;
 using Xunit;
 using Xunit.Abstractions;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
-using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
