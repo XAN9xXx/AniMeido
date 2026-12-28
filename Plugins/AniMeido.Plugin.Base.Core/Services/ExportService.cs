@@ -3,6 +3,7 @@ using System.Text.Json;
 using AniMeido.Plugin.Base.Models;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 
 namespace AniMeido.Plugin.Base.Services
 {
@@ -15,6 +16,8 @@ namespace AniMeido.Plugin.Base.Services
     {
         private readonly SqliteConnectionFactory _dbFactory;
         private readonly PublicIdMigrationService? _migration;
+        private readonly TrackingService? _tracking;
+        private readonly ILogger<ExportService>? _logger;
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
             WriteIndented = true,
@@ -107,10 +110,14 @@ namespace AniMeido.Plugin.Base.Services
 
 
         public ExportService(SqliteConnectionFactory dbFactory,
-            PublicIdMigrationService? migration = null)
+            PublicIdMigrationService? migration = null,
+            TrackingService? tracking = null,
+            ILogger<ExportService>? logger = null)
         {
             _dbFactory = dbFactory;
             _migration = migration;
+            _tracking = tracking;
+            _logger = logger;
         }
 
 
@@ -201,10 +208,13 @@ namespace AniMeido.Plugin.Base.Services
             using var connection = await _dbFactory.OpenAsync();
             using var transaction = connection.BeginTransaction();
 
+            Dictionary<int, AnimeTrackingStatus?> previousPlans;
+            var changed = new Dictionary<int, (AnimeTrackingStatus Status, string Time)>();
+            int trackingCount = 0, configCount = 0, tagCount = 0, actionCenterCount = 0;
             try
             {
                 await ImportLegacyRefsAsync(connection, transaction, export);
-                int trackingCount = 0;
+                previousPlans = await ReadPlanStatusesAsync(connection, transaction, cancellationToken);
                 foreach (var entry in export.Tracking)
                 {
                     if (entry.AnimeId == 0) continue;
@@ -223,10 +233,10 @@ namespace AniMeido.Plugin.Base.Services
                     cmd.Parameters.AddWithValue("@status", (int)entry.Status);
                     cmd.Parameters.AddWithValue("@time", normalizedTime);
                     await cmd.ExecuteNonQueryAsync();
+                    changed[entry.AnimeId] = (entry.Status, normalizedTime);
                     trackingCount++;
                 }
 
-                int configCount = 0;
                 if (export.DragZones is { Count: > 0 })
                 {
                     var validZones = export.DragZones
@@ -245,7 +255,6 @@ namespace AniMeido.Plugin.Base.Services
                     }
                 }
 
-                int tagCount = 0;
                 var seenTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (export.SavedTags is { Count: > 0 })
                 {
@@ -265,7 +274,6 @@ namespace AniMeido.Plugin.Base.Services
                     }
                 }
 
-                var actionCenterCount = 0;
                 if (export.P4Tables is not null)
                 {
                     actionCenterCount = await ImportP4TablesAsync(
@@ -274,24 +282,62 @@ namespace AniMeido.Plugin.Base.Services
                         export.P4Tables);
                 }
 
+                // 完整档案中的已归档计划必须原样保留；只有单独导入标记时才重新激活旧计划。
+                var importedPlans = export.P4Tables?.GetValueOrDefault("anime_plans")?
+                    .Select(row => MigrationInput.Id(row.GetValueOrDefault("AnimeId"))).ToHashSet() ?? [];
+                foreach (var (id, (status, time)) in changed)
+                {
+                    var hadPlan = previousPlans.TryGetValue(id, out var previous);
+                    if (!hadPlan && !importedPlans.Contains(id)) continue;
+                    if (status == AnimeTrackingStatus.PlanToWatch && importedPlans.Contains(id)) continue;
+                    await TrackingService.SynchronizePlanAsync(
+                        connection, transaction, id, previous, status, time, cancellationToken);
+                }
+
                 if (importScreenshots is not null)
                     await importScreenshots(connection, transaction);
 
                 cancellationToken.ThrowIfCancellationRequested();
                 transaction.Commit();
-                return (
-                    trackingCount,
-                    configCount,
-                    tagCount,
-                    actionCenterCount);
             }
             catch
             {
                 transaction.Rollback();
                 throw;
             }
+
+            if (_tracking is not null)
+            {
+                foreach (var (id, change) in changed)
+                {
+                    if (change.Status == AnimeTrackingStatus.PlanToWatch || !previousPlans.ContainsKey(id)) continue;
+                    try
+                    {
+                        await _tracking.CancelPlanNotificationsAsync(id);
+                    }
+#pragma warning disable CA1031 // 数据已提交；通知故障不能使外层误删已登记的截图。
+                    catch (Exception ex)
+                    {
+                        _logger?.LogWarning(ex, "Failed to cancel imported plan notifications for {AnimeId}", id);
+                    }
+#pragma warning restore CA1031
+                }
+            }
+            return (trackingCount, configCount, tagCount, actionCenterCount);
         }
 
+        private static async Task<Dictionary<int, AnimeTrackingStatus?>> ReadPlanStatusesAsync(
+            SqliteConnection connection, SqliteTransaction transaction, CancellationToken ct)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT p.AnimeId, t.Status FROM anime_plans p LEFT JOIN tracking t ON p.AnimeId = t.AnimeId";
+            var result = new Dictionary<int, AnimeTrackingStatus?>();
+            using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                result.Add(reader.GetInt32(0), reader.IsDBNull(1) ? null : (AnimeTrackingStatus)reader.GetInt32(1));
+            return result;
+        }
 
         /// <summary>
         /// 仅预览导入数据，不实际写入。与 ImportAsync 共用同一套校验逻辑。

@@ -395,6 +395,17 @@ public sealed class PersonalAnimeDataGateway : IPersonalAnimeDataGateway
             }
         }
 
+        // 命中过往回执的重试不再核对旧值。首次写入必须在同一个写事务内比较，不能沿用插件的网络请求前快照。
+        if (change.Expected is { } expected && !await MatchesPreviewAsync(
+            connection, (SqliteTransaction)transaction, change, expected, cancellationToken))
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new PersonalAnimeChangeResult(change.ChangeId, false, false, "预览后本地记录已变化，请重新核对。")
+            {
+                PreviewChanged = true,
+            };
+        }
+
         await ApplyDomainChangeAsync(
             connection,
             (SqliteTransaction)transaction,
@@ -425,6 +436,33 @@ public sealed class PersonalAnimeDataGateway : IPersonalAnimeDataGateway
             true,
             false,
             message);
+    }
+
+    private static async Task<bool> MatchesPreviewAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        PersonalAnimeChange change,
+        PersonalAnimeExpectation expected,
+        CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("@id", change.AnimeId);
+        // 标量子查询将无记录和字段为 NULL 统一为“尚未设置”。IS 允许两侧同时为 NULL。
+        switch (change.Kind)
+        {
+            case PersonalAnimeChangeKind.SetTrackingStatus:
+                command.CommandText = "SELECT (SELECT Status FROM tracking WHERE AnimeId = @id) IS @expected";
+                command.Parameters.AddWithValue("@expected", (object?)(int?)expected.TrackingStatus ?? DBNull.Value);
+                break;
+            case PersonalAnimeChangeKind.SetPersonalRating:
+                command.CommandText = "SELECT (SELECT PersonalRating FROM anime_archives WHERE AnimeId = @id) IS @expected";
+                command.Parameters.AddWithValue("@expected", (object?)expected.Rating ?? DBNull.Value);
+                break;
+            default:
+                throw new ArgumentException("仅标记或评分变更支持预览核对。", nameof(change));
+        }
+        return await command.ExecuteScalarAsync(cancellationToken) is 1L;
     }
 
     private async Task<string> CompleteCommittedChangeAsync(PersonalAnimeChange change)

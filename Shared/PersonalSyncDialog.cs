@@ -24,6 +24,7 @@ internal sealed class SyncDestination
 internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
 {
     private readonly SqliteConnectionFactory _db;
+    private readonly TrackingService? _tracking;
     private readonly MetadataDataSource? _catalog;
     private readonly string _directory, _platform;
     private readonly SyncCredentialFile _secret;
@@ -41,11 +42,12 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
 
     internal PersonalSyncDialog(XamlRoot root, SqliteConnectionFactory db, MetadataDataSource? catalog,
         string directory, string platform, SyncDestination destination, Func<byte[], byte[]> protect,
-        Func<byte[], byte[]> unprotect, HttpMessageHandler? transport = null)
+        Func<byte[], byte[]> unprotect, HttpMessageHandler? transport = null, TrackingService? tracking = null)
     {
         _http = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseProxy = !destination.Address.IsLoopback })
             { BaseAddress = destination.Address, Timeout = TimeSpan.FromSeconds(15) };
         XamlRoot = root; _db = db; _catalog = catalog; _platform = platform;
+        _tracking = tracking;
         _directory = destination.DirectoryFor(directory);
         _secret = new(Path.Combine(_directory, "connection"), protect, unprotect);
         Title = "设备同步"; CloseButtonText = "关闭";
@@ -252,7 +254,7 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
             var decisions = new Dictionary<(int, SyncField), bool>(_choices);
             preview.ValidateHabitChoices(decisions);
             Home();
-            await DeviceSyncClient.ConfirmAsync(_http, _db, preview, decisions);
+            await DeviceSyncClient.ConfirmAsync(_http, _db, preview, decisions, tracking: _tracking);
             Applied = true; Home("同步完成。");
         }));
         Action("取消", () => Show(() => Home()));

@@ -134,6 +134,9 @@ public enum PersonalAnimeChangeKind
     SetPersonalRating = 4,
 }
 
+/// <summary>确认预览时的本地旧值。只比较本次写入的字段；该字段为 null 表示预期尚未标记或评分。</summary>
+public sealed record PersonalAnimeExpectation(AnimeTrackingStatus? TrackingStatus = null, double? Rating = null);
+
 /// <summary>用户已确认的一项业务变更及幂等标识，不直接表示已经提交。</summary>
 /// <param name="ChangeId">跨来源全局唯一的变更 ID；同一 ID 的重试须保持变更正文不变。</param>
 /// <param name="AnimeId">当前写入能力只接受正公共 ID；本地保留作品的写入支持另行规划。</param>
@@ -153,6 +156,10 @@ public sealed record PersonalAnimeChange(
     /// <summary>评分变更的新值（0.5–10，半分步进）；null 表示清除。旧变更的序列化内容保持不变。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public double? Rating { get; init; }
+
+    /// <summary>标记或评分的写入条件。未提供时沿用无条件写入，旧回执的序列化内容保持不变。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PersonalAnimeExpectation? Expected { get; init; }
 }
 
 /// <summary>同一来源提交的一批变更，各项仍独立提交。</summary>
@@ -167,7 +174,12 @@ public sealed record PersonalAnimeChangeResult(
     string ChangeId,
     bool Applied,
     bool WasAlreadyApplied,
-    string Message);
+    string Message)
+{
+    /// <summary>预览后被写字段发生变化，本项未提交，需重新确认。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PreviewChanged { get; init; }
+}
 
 /// <summary>本批逐项写回结果，允许同时包含成功与失败。</summary>
 public sealed record PersonalAnimeChangeApplyResult(

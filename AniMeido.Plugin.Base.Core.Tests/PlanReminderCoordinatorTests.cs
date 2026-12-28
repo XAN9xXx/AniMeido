@@ -78,6 +78,51 @@ public sealed class PlanReminderCoordinatorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MovingTargetEarlier_RemovesTheOldScheduleWithoutTouchingOtherReminders()
+    {
+        var action = new ActionCenterService(DbFactory);
+        var notifications = new FakeNotificationService();
+        using var coordinator = new PlanReminderCoordinator(action, notifications, new FakeNavigator());
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        await action.UpsertPlanAsync(15, "提前补番", AnimePlanPriority.Normal, today.AddDays(10), 0);
+        var plan = (await action.GetPlanAsync(15))!;
+        var relative = await coordinator.AddRelativeReminderAsync(plan, -5, new TimeOnly(12, 0));
+        var absolute = await coordinator.AddAbsoluteReminderAsync(plan, DateTimeOffset.Now.AddDays(2));
+
+        await action.UpsertPlanAsync(15, plan.TitleSnapshot, plan.Priority, today.AddDays(1), plan.SortOrder);
+        await coordinator.RescheduleAnimeAsync((await action.GetPlanAsync(15))!);
+        await coordinator.ReconcileAsync();
+
+        Assert.Equal(absolute.ReminderId, Assert.Single(notifications.Scheduled));
+        var moved = Assert.Single(await action.GetRemindersAsync(15), r => r.ReminderId == relative.ReminderId);
+        Assert.Equal(today.AddDays(-4), DateOnly.FromDateTime(moved.ScheduledFor.LocalDateTime));
+    }
+
+    [Fact]
+    public async Task ChangingOnlyPriority_DoesNotRepeatACatchUp()
+    {
+        var action = new ActionCenterService(DbFactory);
+        var notifications = new FakeNotificationService();
+        using var coordinator = new PlanReminderCoordinator(action, notifications, new FakeNavigator());
+        var past = DateTimeOffset.Now.AddHours(-2);
+        var target = DateOnly.FromDateTime(past.LocalDateTime);
+        await action.UpsertPlanAsync(16, "修改优先级", AnimePlanPriority.Normal, target, 0);
+        var relative = new PlanReminder("relative", 16, PlanReminderKind.RelativeToTargetDate, 0,
+            TimeOnly.FromDateTime(past.LocalDateTime), null, past, PlanReminderState.Pending, null, null);
+        await action.AddReminderAsync(relative);
+        await coordinator.ReconcileAsync();
+        var first = Assert.Single(await action.GetRemindersAsync(16));
+        Assert.NotNull(first.CatchUpSentAt);
+
+        await action.UpsertPlanAsync(16, "修改优先级", AnimePlanPriority.High, target, 0);
+        await coordinator.RescheduleAnimeAsync((await action.GetPlanAsync(16))!);
+        await coordinator.ReconcileAsync();
+
+        Assert.Single(notifications.Requests);
+        Assert.Equal(first.CatchUpSentAt, Assert.Single(await action.GetRemindersAsync(16)).CatchUpSentAt);
+    }
+
+    [Fact]
     public async Task LegacyStartAction_OnlyOpensPlan()
     {
         var actionCenter = new ActionCenterService(DbFactory);
@@ -294,7 +339,10 @@ public sealed class PlanReminderCoordinatorTests : IAsyncLifetime
             string group,
             string tag,
             CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
+        {
+            if (Requests.Any(item => item.Group == group && item.Tag == tag)) Scheduled.Remove(tag);
+            return Task.CompletedTask;
+        }
 
         public Task CancelGroupAsync(
             string group,

@@ -1,4 +1,5 @@
 using AniMeido.Contracts.Models;
+using AniMeido.Contracts.Notifications;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using System.Net;
@@ -139,14 +140,105 @@ public class DeviceSyncTests
         Assert.Equal([HttpMethod.Get], handler.Requests);
     }
 
+    [Fact]
+    public async Task Confirm_CancelsOnlyPlansLeftByTheCommittedSync()
+    {
+        using var paths = new MockAppDataPaths();
+        var db = (await Mobile.MobileLibrary.OpenAsync(paths)).Database;
+        var notifications = new PlanNotifications();
+        var tracking = new TrackingService(db, notifications);
+        var plans = new ActionCenterService(db);
+        var when = DateTimeOffset.Now.AddDays(2);
+        foreach (var id in new[] { 1, 2, 3 })
+        {
+            await tracking.SetStatusAsync(id, AnimeTrackingStatus.PlanToWatch);
+            await plans.UpsertPlanAsync(id, $"作品 {id}", AnimePlanPriority.Normal, null, 0);
+            await plans.AddReminderAsync(new($"reminder-{id}", id, PlanReminderKind.Absolute, null, null,
+                when, when, PlanReminderState.Pending, null, null));
+        }
+
+        var space = Guid.NewGuid().ToString("N");
+        await File.WriteAllTextAsync(Path.Combine(paths.RootDirectory, space + ".json"),
+            System.Text.Json.JsonSerializer.Serialize(await DeviceSync.ReadAsync(db)));
+        var handler = new Receiver(new
+        {
+            space, revision = 1, protocol = 2,
+            works = new Dictionary<int, SyncWork> { [1] = new(5, null), [3] = new(2, 8.5), [4] = new(1, null) },
+            profile = new PreferenceSnapshot(default, new Dictionary<int, WorkPreference>())
+        });
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1/") };
+        var preview = await DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory);
+        handler.BeforeReply = () => tracking.SetStatusAsync(9, AnimeTrackingStatus.PlanToWatch);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DeviceSyncClient.ConfirmAsync(client, db, preview, new(), tracking: tracking));
+        Assert.Empty(notifications.Cancelled);
+        Assert.Equal(3, (await plans.GetRemindersAsync(state: PlanReminderState.Pending)).Count);
+
+        handler.BeforeReply = null;
+        preview = await DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory);
+        await DeviceSyncClient.ConfirmAsync(client, db, preview, new(), tracking: tracking);
+        Assert.Equal(3, Assert.Single(await plans.GetRemindersAsync(state: PlanReminderState.Pending)).AnimeId);
+        Assert.Equal(["anime-plan-1", "anime-plan-2"], notifications.Cancelled.Order());
+    }
+
+    [Fact]
+    public async Task Confirm_ShutdownWaitsForInFlightUploadAndLocalBaseline()
+    {
+        using var paths = new MockAppDataPaths();
+        var db = (await Mobile.MobileLibrary.OpenAsync(paths)).Database;
+        var handler = new Receiver(new
+        {
+            space = Guid.NewGuid().ToString("N"), revision = 1, protocol = 2,
+            works = new Dictionary<int, SyncWork> { [7] = new(1, null) },
+            profile = new PreferenceSnapshot(default, new Dictionary<int, WorkPreference>())
+        });
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1/") };
+        var preview = await DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory);
+        var posted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        handler.BeforeReply = () => { posted.SetResult(); return resume.Task; };
+        var sync = DeviceSyncClient.ConfirmAsync(client, db, preview, new());
+        await posted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var stopping = db.StopAsync();
+        var stoppedDuringUpload = stopping.IsCompleted;
+        resume.SetResult();
+        var error = await Record.ExceptionAsync(() => sync);
+        Assert.False(stoppedDuringUpload);
+        Assert.Null(error);
+        await stopping.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(File.Exists(preview.HistoryFile));
+        Assert.Equal(new SyncWork(1, null), (await DeviceSync.ReadAsync(new(paths)))[7]);
+    }
+
+    private sealed class PlanNotifications : IAppNotificationService
+    {
+        public List<string> Cancelled { get; } = [];
+        public bool IsSupported => true;
+        public bool NotificationsEnabled => true;
+
+        public Task CancelGroupAsync(string group, CancellationToken cancellationToken = default)
+        {
+            Cancelled.Add(group);
+            return Task.CompletedTask;
+        }
+
+        public Task CancelAsync(string group, string tag, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task ScheduleAsync(AppNotificationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IDisposable RegisterActivationHandler(string category, Func<AppNotificationActivation, CancellationToken, Task> handler)
+            => throw new NotSupportedException();
+        public Task OpenNotificationSettingsAsync() => throw new NotSupportedException();
+    }
+
     private sealed class Receiver(object response, HttpStatusCode postStatus = HttpStatusCode.OK) : HttpMessageHandler
     {
         public List<HttpMethod> Requests { get; } = [];
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        public Func<Task>? BeforeReply { get; set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request.Method);
+            if (request.Method == HttpMethod.Post && BeforeReply is { } before) await before();
             var status = request.Method == HttpMethod.Post ? postStatus : HttpStatusCode.OK;
-            return Task.FromResult(new HttpResponseMessage(status) { Content = JsonContent.Create(response) });
+            return new HttpResponseMessage(status) { Content = JsonContent.Create(response) };
         }
     }
 

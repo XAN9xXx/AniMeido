@@ -169,17 +169,17 @@ public sealed class PlanReminderCoordinator : IDisposable
                     continue;
                 }
 
-                updated = reminder with
-                {
-                    ScheduledFor = ToLocalDateTimeOffset(
-                        plan.TargetStartDate.Value.AddDays(
-                            reminder.RelativeDays.Value),
-                        reminder.TimeOfDay.Value),
-                    CatchUpSentAt = null,
-                };
-                await _actionCenter.AddReminderAsync(
-                    updated,
-                    cancellationToken);
+                var scheduled = ToLocalDateTimeOffset(
+                    plan.TargetStartDate.Value.AddDays(reminder.RelativeDays.Value),
+                    reminder.TimeOfDay.Value);
+                // 相对提醒的时分秒按整秒保存。只改优先级或排序时保留已补发记录。
+                if (scheduled.ToUnixTimeSeconds() == reminder.ScheduledFor.ToUnixTimeSeconds())
+                    continue;
+
+                updated = reminder with { ScheduledFor = scheduled, CatchUpSentAt = null };
+                await _actionCenter.AddReminderAsync(updated, cancellationToken);
+                // 新时刻可能已过，不能只靠重新排期覆盖旧通知。
+                await _notifications.CancelAsync(GetNotificationGroup(plan.AnimeId), reminder.ReminderId);
             }
 
             if (updated.ScheduledFor > DateTimeOffset.Now)

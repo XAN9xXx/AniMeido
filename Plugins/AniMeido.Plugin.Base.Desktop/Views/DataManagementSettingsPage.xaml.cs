@@ -12,6 +12,7 @@ namespace AniMeido.Plugin.Base.Views;
 public sealed partial class DataManagementSettingsPage : Page
 {
     private readonly SqliteConnectionFactory _database;
+    private readonly TrackingService? _tracking;
     private readonly MetadataDataSource? _catalog;
     private readonly CacheService _cache;
     private readonly PersonalDataTransferService _transfer;
@@ -28,9 +29,10 @@ public sealed partial class DataManagementSettingsPage : Page
     internal Func<Task<(int count, double sizeKB)>> ReadCacheStatsAsync { get; set; }
 
     public DataManagementSettingsPage(CacheService cacheService, PersonalDataTransferService transfer,
-        IAppDataPaths paths, IWindowHandleProvider windowHandleProvider, ILogger<DataManagementSettingsPage> logger, SqliteConnectionFactory database, MetadataDataSource? catalog = null)
+        IAppDataPaths paths, IWindowHandleProvider windowHandleProvider, ILogger<DataManagementSettingsPage> logger,
+        SqliteConnectionFactory database, MetadataDataSource? catalog = null, TrackingService? tracking = null)
     {
-        _database = database; _catalog = catalog;
+        _database = database; _catalog = catalog; _tracking = tracking;
         _cache = cacheService; _transfer = transfer; _paths = paths; _window = windowHandleProvider; _logger = logger;
         SelectFileAsync = PickFileAsync;
         ReadCacheStatsAsync = cacheService.GetCacheStatsAsync;
@@ -47,7 +49,7 @@ public sealed partial class DataManagementSettingsPage : Page
         var destination = AniMeido.Shared.SyncDestination.ForWindows(AppDataRoots.IsIsolated, Environment.GetEnvironmentVariable("ANIMEIDO_SYNC_LOOPBACK"));
         using var sync = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _database, _catalog, root, "Windows", destination,
             bytes => AniMeido.Shared.WindowsUserProtection.Transform(bytes, true),
-            bytes => AniMeido.Shared.WindowsUserProtection.Transform(bytes, false));
+            bytes => AniMeido.Shared.WindowsUserProtection.Transform(bytes, false), tracking: _tracking);
         sync.Style = (Style)Application.Current.Resources[typeof(ContentDialog)];
         _dialog = sync;
         try { await sync.ShowAsync(); }

@@ -256,6 +256,33 @@ namespace AniMeido.Tests
             Assert.Equal(["anime-plan-44"], notifications.CancelledGroups);
         }
 
+        [Fact]
+        public async Task ImportTracking_ArchivesLocalPlanAndCancelsOnlyAffectedReminders()
+        {
+            await RunProductionMigrationAsync();
+            var notifications = new FakeNotificationService();
+            var tracking = new TrackingService(DbFactory, notifications);
+            var plans = new ActionCenterService(DbFactory);
+            var when = DateTimeOffset.UtcNow.AddDays(1);
+            foreach (var id in new[] { 44, 45 })
+            {
+                await tracking.SetStatusAsync(id, AnimeTrackingStatus.PlanToWatch);
+                await plans.UpsertPlanAsync(id, "计划", AnimePlanPriority.Normal, null, 0);
+                await plans.AddReminderAsync(new($"reminder-{id}", id, PlanReminderKind.Absolute, null, null,
+                    when, when, PlanReminderState.Pending, null, null));
+            }
+
+            await new ExportService(DbFactory, tracking: tracking).ImportAsync("""
+                {"schemaVersion":7,"idSpace":"animeido-public","tracking":[{"animeId":44,"status":5}]}
+                """);
+
+            Assert.NotNull((await plans.GetPlanAsync(44))!.ArchivedAt);
+            Assert.Null((await plans.GetPlanAsync(45))!.ArchivedAt);
+            Assert.Equal(45, Assert.Single(await plans.GetRemindersAsync(state: PlanReminderState.Pending)).AnimeId);
+            Assert.Equal(["anime-plan-44"], notifications.CancelledGroups);
+            Assert.Equal(2, (await tracking.GetTrackingEventsAsync()).Count);
+        }
+
         private sealed class FakeNotificationService :
             IAppNotificationService
         {

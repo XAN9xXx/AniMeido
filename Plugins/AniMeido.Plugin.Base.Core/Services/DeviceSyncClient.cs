@@ -1,3 +1,4 @@
+using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using System.Net;
 using System.Net.Http.Json;
@@ -108,8 +109,11 @@ public static class DeviceSyncClient
 
     // 只在两边都完成后更新私有目录内的基线。断线或冲突重新预览，不自动重发。
     public static async Task<Dictionary<int, SyncWork>> ConfirmAsync(HttpClient paired, SqliteConnectionFactory db,
-        DeviceSyncPreview preview, Dictionary<(int, SyncField), bool> useRemote, CancellationToken ct = default)
+        DeviceSyncPreview preview, Dictionary<(int, SyncField), bool> useRemote, CancellationToken ct = default,
+        TrackingService? tracking = null)
     {
+        // 退出与独占导入要等整次确认完成；网络往返期间不持有数据库连接或事务。
+        using var operation = db.Access.BeginWrite();
         var resolved = DeviceSync.ResolveLibrary(preview.Local, preview.Rows, useRemote);
         if (resolved.Works.Count > MaxEntries || resolved.Profile.Works.Count > MaxEntries)
             throw new InvalidOperationException($"合并后的记录超出同步容量。标记和评分合计、作品偏好各最多同步 {MaxEntries} 部。");
@@ -124,6 +128,14 @@ public static class DeviceSyncClient
             throw new InvalidOperationException("另一台设备已更新数据，请重新预览。");
         response.EnsureSuccessStatusCode();
         await DeviceSync.ApplyLibraryAsync(db, preview.Local, resolved, ct);
+        if (tracking is not null)
+        {
+            // Windows 通知独立于数据库排期，只在本机事务提交后撤销。
+            const int plan = (int)AnimeTrackingStatus.PlanToWatch;
+            foreach (var (id, work) in current.Works)
+                if (work.Mark == plan && resolved.Works.GetValueOrDefault(id).Mark != plan)
+                    await tracking.CancelPlanNotificationsAsync(id);
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(preview.HistoryFile)!);
         var temporary = preview.HistoryFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

@@ -202,9 +202,10 @@ public static class DeviceSync
             ArchiveService.ValidateRating(after.Rating);
             if (before.Mark != after.Mark)
             {
+                // 设备同步只传当前标记，不含标记发生时间。同步时间不能作为回忆和时间线的事件时间。
                 if (after.Mark is int mark)
                     await TrackingService.SetStatusInTransactionAsync(conn, tx, id, (AnimeTrackingStatus)mark,
-                        now, true, true, null, ct);
+                        now, recordEvent: false, recordOnlyOnChange: true, eventId: null, cancellationToken: ct);
                 else
                     await TrackingService.RemoveStatusInTransactionAsync(conn, tx, id, ct);
             }

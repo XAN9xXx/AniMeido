@@ -8,6 +8,34 @@ using Xunit;
 namespace AniMeido.Plugin.Bangumi;
 public class TransferServiceTests
 {
+    [Fact]
+    public async Task ImportPageAdvancesByEveryRemoteItemEvenWhenSomeAreUnmapped()
+    {
+        using var f = new Fixture();
+        var page = await f.Service.PageAsync(true, f.Tokens, "me", 12, default);
+
+        Assert.Equal(new TransferRow(5, 17, "条目 17", null), Assert.Single(page.Rows));
+        Assert.Equal(1, page.Skipped);
+        Assert.Equal(14, page.Next);
+    }
+
+    [Fact]
+    public async Task PushPageAdvancesPastFilteredTailAndKeepsLocalTitleWhenMetadataIsMissing()
+    {
+        using var f = new Fixture();
+        f.Gateway.Selection = Enumerable.Range(5, 24).Select(id => new PersonalAnimeSelectionItem(
+            id, "本地标题", id == 5 ? AnimeTrackingStatus.Watching : AnimeTrackingStatus.Blocked,
+            false, false, null, DateTimeOffset.UnixEpoch)).ToArray();
+
+        var page = await f.Service.PageAsync(false, f.Tokens, "me", 4, default);
+
+        Assert.Equal(new TransferRow(5, 17, "本地标题", new DateOnly(2026, 1, 1)), Assert.Single(page.Rows));
+        Assert.Equal(23, page.Skipped);
+        Assert.Equal(28, page.Next);
+        Assert.Equal(4, f.Gateway.LastQuery?.AfterTrackingId);
+        Assert.Equal(24, f.Gateway.LastQuery?.Limit);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -41,6 +69,72 @@ public class TransferServiceTests
         Assert.Empty(f.WriteMethods);
         Assert.Equal(new LocalMark(AnimeTrackingStatus.Completed,8),f.Book.Find(5,17)!.Local);
     }
+    [Fact]
+    public async Task ImportCarriesTheConfirmedOldValueForEachChange()
+    {
+        using var f = new Fixture();
+        var preview = await f.Service.PreviewAsync(f.Tokens, "me", f.Row, default);
+        await f.Service.ApplyAsync(true, f.Tokens, "me", preview,
+            new(true, true, AnimeTrackingStatus.Watching, null), default);
+
+        var changes = f.Gateway.Applied.Select(change => JsonSerializer.SerializeToElement(change)).ToArray();
+        Assert.Equal(2, changes.Length);
+        Assert.Equal((int)AnimeTrackingStatus.Completed, changes[0].GetProperty("Expected").GetProperty("TrackingStatus").GetInt32());
+        Assert.Equal(8.5, changes[1].GetProperty("Expected").GetProperty("Rating").GetDouble());
+    }
+
+    [Fact]
+    public async Task RejectedStaleImportDoesNotLeaveAnUnconfirmedWriteOrAdvanceBaseline()
+    {
+        using var f = new Fixture();
+        var preview = await f.Service.PreviewAsync(f.Tokens, "me", f.Row, default);
+        f.Gateway.PreviewChanged = true;
+
+        await Assert.ThrowsAsync<PreviewChangedException>(() =>
+            f.Service.ApplyAsync(true, f.Tokens, "me", preview, new(false, true, null, null), default));
+
+        Assert.Empty(f.Book.Pending);
+        Assert.Null(f.Book.Find(5, 17));
+    }
+
+    [Fact]
+    public async Task ScoreOnlyImportKeepsPreAirProjectionForNextPush()
+    {
+        using var f = new Fixture();
+        f.Gateway.Status = AnimeTrackingStatus.Watching;
+        var beforeAir = f.Row with { Air = DateOnly.MaxValue };
+        var push = await f.Service.PreviewAsync(f.Tokens, "me", beforeAir, default);
+        await f.Service.ApplyAsync(false, f.Tokens, "me", push, new(true, true, null, 1), default);
+        Assert.Equal(1, f.Book.Find(5, 17)!.ProjectedType);
+
+        // 导入列表只有远端条目信息，不携带开播日期。
+        f.Type = 1;
+        var import = await f.Service.PreviewAsync(f.Tokens, "me", f.Row with { Air = null }, default);
+        await f.Service.ApplyAsync(true, f.Tokens, "me", import, new(false, true, null, null), default);
+
+        var saved = new SyncBook(f.Dir, 123).Find(5, 17)!;
+        var afterAir = TransferRules.Push(saved.Local, 3, saved, f.Type, f.Rate);
+        Assert.True(afterAir.Status);
+        Assert.False(afterAir.Conflict);
+        Assert.False(afterAir.Score);
+        Assert.Equal(8, saved.Local.Rating);
+    }
+
+    [Fact]
+    public async Task StatusOnlyImportKeepsOutstandingScoreChange()
+    {
+        using var f = new Fixture();
+        f.Book.Put(5, new SyncStamp(17, new(AnimeTrackingStatus.Completed, 7), 2, 7));
+        var import = await f.Service.PreviewAsync(f.Tokens, "me", f.Row with { Air = null }, default);
+        await f.Service.ApplyAsync(true, f.Tokens, "me", import, new(true, false, AnimeTrackingStatus.PlanToWatch, null), default);
+
+        var saved = f.Book.Find(5, 17)!;
+        var push = TransferRules.Push(import.Local with { Status = AnimeTrackingStatus.PlanToWatch }, 3, saved, f.Type, f.Rate);
+        Assert.False(push.Status);
+        Assert.True(push.Score);
+        Assert.True(push.Conflict);
+    }
+
     [Fact]
     public async Task UnknownWriteOutcomeIsRecordedBeforeSendAndNeverAutomaticallyReplayed()
     {
@@ -98,7 +192,7 @@ public class TransferServiceTests
         internal readonly SyncBook Book;
         internal readonly TransferService Service;
         internal readonly List<string> WriteMethods=[];
-        internal int Rate=8,WrittenRate;
+        internal int Type = 3, Rate = 8, WrittenRate;
         internal bool DropReply,Refused;
         internal string Dir=>_dir.FullName;
         private readonly DirectoryInfo _dir=Directory.CreateTempSubdirectory();
@@ -109,16 +203,32 @@ public class TransferServiceTests
             if(req.RequestUri!.Host=="api.animeido.com")
             {
                 Assert.Null(req.Headers.Authorization);
-                return new(HttpStatusCode.OK){Content=JsonContent.Create(new{items=new[]{new{publicId=5,status="active",sourceIds=new[]{"17"}}}})};
+                if (req.RequestUri.AbsolutePath == "/v1/works")
+                    return new(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"items":[{"id":5,"names":[],"firstDate":"2026-01-01"}]}"""),
+                    };
+                return new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"items":[{"publicId":5,"status":"active","sourceId":"17","sourceIds":["17"]}]}"""),
+                };
             }
             Assert.Equal("api.bgm.tv",req.RequestUri.Host);
+            if (req.RequestUri.AbsolutePath.EndsWith("/collections", StringComparison.Ordinal))
+            {
+                Assert.Contains("offset=12", req.RequestUri.Query);
+                return new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"total":20,"data":[{"subject_id":17,"type":3,"rate":7},{"subject_id":18,"type":1,"rate":0}]}"""),
+                };
+            }
             if(req.RequestUri.AbsolutePath.EndsWith("/episodes"))
             {
                 if(req.Method==HttpMethod.Get)return new(HttpStatusCode.OK){Content=new StringContent("""{"total":1,"data":[{"type":0,"episode":{"id":411,"type":0,"sort":2}}]}""")};
                 WriteMethods.Add(req.Method.Method);
                 return new(HttpStatusCode.NoContent);
             }
-            if(req.Method==HttpMethod.Get)return new(HttpStatusCode.OK){Content=JsonContent.Create(new{type=3,rate=Rate,subject_id=17,subject_type=2,@private=true})};
+            if(req.Method==HttpMethod.Get)return new(HttpStatusCode.OK){Content=JsonContent.Create(new{type=Type,rate=Rate,subject_id=17,subject_type=2,@private=true})};
             WriteMethods.Add(req.Method.Method);
             if(Refused)return new(HttpStatusCode.Forbidden);
             if(DropReply)throw new HttpRequestException("reply lost");
@@ -133,13 +243,35 @@ public class TransferServiceTests
     {
         internal List<PersonalAnimeChange> Applied=[];
         internal int CurrentEpisode=4;
-        public Task<IReadOnlyList<PersonalAnimeSelectionItem>> QuerySelectionAsync(PersonalAnimeSelectionQuery q,CancellationToken ct=default)=>throw new NotSupportedException();
+        internal AnimeTrackingStatus Status = AnimeTrackingStatus.Completed;
+        internal bool PreviewChanged;
+        internal IReadOnlyList<PersonalAnimeSelectionItem> Selection = [];
+        internal PersonalAnimeSelectionQuery? LastQuery;
+        public Task<IReadOnlyList<PersonalAnimeSelectionItem>> QuerySelectionAsync(
+            PersonalAnimeSelectionQuery query, CancellationToken ct = default)
+        {
+            LastQuery = query;
+            return Task.FromResult(Selection);
+        }
         public Task<PersonalAnimeContextSnapshot> BuildContextAsync(PersonalAnimeContextRequest r,CancellationToken ct=default)
         {
-            PersonalAnimeContextItem row=new(5,"work",null,null,null,[],[],[],AnimeTrackingStatus.Completed,null,new(CurrentEpisode,0,0,DateTimeOffset.UnixEpoch),8.5,null,[],[],null);
+            PersonalAnimeContextItem row=new(5,"work",null,null,null,[],[],[],Status,null,new(CurrentEpisode,0,0,DateTimeOffset.UnixEpoch),8.5,null,[],[],null);
             return Task.FromResult(new PersonalAnimeContextSnapshot("snapshot",r.Purpose,r.Categories,DateTimeOffset.UtcNow,[row],[],[]));
         }
         public Task<PersonalAnimeChangeApplyResult> ApplyChangesAsync(PersonalAnimeChangeSet changes,CancellationToken ct=default)
-        {Applied.AddRange(changes.Changes);return Task.FromResult(new PersonalAnimeChangeApplyResult(changes.Changes.Select(c=>new PersonalAnimeChangeResult(c.ChangeId,true,false,"ok")).ToArray()));}
+        {
+            if (PreviewChanged)
+            {
+                var conflict = JsonSerializer.SerializeToElement(new
+                {
+                    changes.Changes.Single().ChangeId, Applied = false, WasAlreadyApplied = false,
+                    Message = "conflict", PreviewChanged = true,
+                }).Deserialize<PersonalAnimeChangeResult>()!;
+                return Task.FromResult(new PersonalAnimeChangeApplyResult([conflict]));
+            }
+            Applied.AddRange(changes.Changes);
+            return Task.FromResult(new PersonalAnimeChangeApplyResult(
+                changes.Changes.Select(c => new PersonalAnimeChangeResult(c.ChangeId, true, false, "ok")).ToArray()));
+        }
     }
 }

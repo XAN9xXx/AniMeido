@@ -350,7 +350,7 @@ namespace AniMeido.Plugin.Base.Services
                 return events;
             }, cancellationToken);
 
-        private static async Task SynchronizePlanAsync(
+        internal static async Task SynchronizePlanAsync(
             SqliteConnection connection,
             SqliteTransaction transaction,
             int animeId,
@@ -429,7 +429,7 @@ namespace AniMeido.Plugin.Base.Services
             await reminders.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        private Task CancelPlanNotificationsAsync(int animeId)
+        internal Task CancelPlanNotificationsAsync(int animeId)
             => _notifications?.CancelGroupAsync(
                 PlanReminderCoordinator.GetNotificationGroup(animeId))
                 ?? Task.CompletedTask;
