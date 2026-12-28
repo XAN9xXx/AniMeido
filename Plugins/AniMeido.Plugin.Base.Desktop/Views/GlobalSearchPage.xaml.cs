@@ -81,7 +81,7 @@ public sealed partial class GlobalSearchPage : Page
         var activation = _action + 1;
         var feedback = new CatalogDragFeedback(DragFeedback, WorkHost,
             _ => ViewModel.RefreshStatusesAsync(), _posters.Cards, FilterGroups: [PersonalHeading, ResultsHeading, ResultFilters]);
-        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, feedback, DragAction.PlanToWatch);
+        _dropHost = _dragDrop.AttachCatalogDragHost(RootGrid, DragOverlay, feedback);
         PendingActivation = ObserveAsync(async () =>
         {
             if (InParticipantMode) { await Participants.ResumeAsync(); return; }

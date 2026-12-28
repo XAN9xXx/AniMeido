@@ -79,51 +79,6 @@ public sealed class DesktopDataDragPageTests
             }
         });
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    [Trait("Category", "Mechanism")]
-    public Task EnteringDropZonesRespectsTheMotionPreferenceForTheCurrentHint(bool animate)
-        => UnoHeadlessTestHost.RunAsync(async root =>
-        {
-            await using var fixture = await Fixture.CreateAsync();
-            var drag = new DragDropService(new TrackingService(fixture.Factory),
-                new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance);
-            var overlay = new Canvas();
-            root.Children.Add(overlay);
-            using var host = drag.AttachStandardDragHost(root, overlay);
-            var resources = Application.Current.Resources;
-            var previous = resources["DesktopMotionEnabled"];
-            resources["DesktopMotionEnabled"] = animate;
-            try
-            {
-                var showHint = typeof(DragDropService).GetMethod("ShowTailPreview", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .CreateDelegate<Action<string, Windows.Foundation.Point>>(drag);
-                foreach (var (zone, action) in new[] { ("tl", DragAction.NotInterested), ("tr", DragAction.Watching) })
-                {
-                    showHint(zone, new(60, 60));
-                    var panel = Assert.IsType<Grid>(Assert.Single(overlay.Children));
-                    var pill = Assert.IsType<Border>(Assert.Single(panel.Children));
-                    var hint = Assert.IsType<TextBlock>(pill.Child);
-                    Assert.Equal(DragDropService.GetActionHint(action), hint.Text);
-                    var surface = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(pill);
-                    var label = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(hint);
-                    bool FullyShown() => surface.Scale.X == 1f && surface.Opacity == 1f && label.Opacity == 1f;
-                    if (animate)
-                    {
-                        Assert.False(FullyShown());
-                        await UnoVisualEvidence.WaitForAsync(FullyShown);
-                    }
-                    else Assert.True(FullyShown(), $"提示未立即展开：宽度比例 {surface.Scale.X}，底板和文字的不透明度 {surface.Opacity}/{label.Opacity}");
-                }
-            }
-            finally
-            {
-                resources["DesktopMotionEnabled"] = previous;
-                root.Children.Remove(overlay);
-            }
-        });
-
     [Fact]
     public Task DragZonesReadOnlyAfterMounting()
         => UnoHeadlessTestHost.RunAsync(async _ =>
@@ -160,6 +115,63 @@ public sealed class DesktopDataDragPageTests
                 Assert.Equal(0.5, zone.XPercent); Assert.Equal(0.5, zone.YPercent);
                 Assert.Equal(0.5, zone.WidthPercent);
                 Assert.Equal(4, ((ItemsControl)page.FindName("ZoneConfigList")).Items.Count);
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
+    public Task DragZoneSettingsShowOnlyUsableActionsAndKeepOldAssignmentsUntilEdited()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new PersonalFeatureStateStore(fixture.Factory);
+            await store.SaveDragZoneConfigAsync([new() { Id = "old", Action = DragAction.PlanToWatch }]);
+            var page = new DragZoneSettingsPage(store, NullLogger<DragZoneSettingsPage>.Instance);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                root.UpdateLayout();
+                var choice = Find<ComboBox>(page, _ => true);
+                var actions = choice.Items.Cast<string>().ToList();
+                Assert.DoesNotContain("补番", actions);
+                Assert.Equal("禁用", choice.SelectedItem);
+                var visual = Assert.IsType<Border>(Assert.Single(((Canvas)page.FindName("PreviewCanvas")).Children));
+                Assert.Equal("禁用", Assert.IsType<TextBlock>(visual.Child).Text);
+                Assert.Equal(DragAction.PlanToWatch, (await store.LoadDragZoneConfigAsync()).Single().Action);
+
+                choice.SelectedIndex = actions.IndexOf("不感兴趣");
+                await page.PendingOperation;
+                Assert.Equal(DragAction.NotInterested, (await store.LoadDragZoneConfigAsync()).Single().Action);
+                Assert.Equal("不感兴趣", Assert.IsType<TextBlock>(visual.Child).Text);
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
+    [Fact]
+    public Task DragZoneSettingsStopAtTwentyAndReenableAddingAfterDeletion()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new PersonalFeatureStateStore(fixture.Factory);
+            await store.SaveDragZoneConfigAsync(Enumerable.Range(1, 19)
+                .Select(i => new DragZoneConfig { Id = $"zone{i}" }).ToList());
+            var page = new DragZoneSettingsPage(store, NullLogger<DragZoneSettingsPage>.Instance);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var add = (Button)page.FindName("AddZoneButton");
+                Assert.True(add.IsEnabled);
+                Invoke(add);
+                await page.PendingOperation;
+                Assert.Equal(20, (await store.LoadDragZoneConfigAsync()).Count);
+                Assert.False(add.IsEnabled);
+                root.UpdateLayout();
+                Invoke(Find<Button>(page, b => Equals(b.Content, "删除")));
+                await page.PendingOperation;
+                Assert.True(add.IsEnabled);
+                Assert.Equal(19, (await store.LoadDragZoneConfigAsync()).Count);
             }
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });

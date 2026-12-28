@@ -241,7 +241,7 @@ namespace AniMeido.Plugin.Base.Services
                 {
                     var validZones = export.DragZones
                         .Where(IsValidDragZone)
-                        .Take(MaxDragZones)
+                        .Take(DragZoneConfig.MaxCount)
                         .ToList();
                     if (validZones.Count > 0)
                     {
@@ -359,7 +359,6 @@ namespace AniMeido.Plugin.Base.Services
         }
 
 
-        private const int MaxDragZones = 20;
         private const int MaxTagLength = 100;
         private const int MaxTrackingRecords = 10000;
         private const int MaxP4Records = 100000;

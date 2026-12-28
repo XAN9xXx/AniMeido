@@ -14,6 +14,8 @@ namespace AniMeido.Plugin.Base.Models
 
     public class DragZoneConfig
     {
+        public const int MaxCount = 20;
+
         public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
 
         public string Label { get; set; } = "新区域";
@@ -36,7 +38,7 @@ namespace AniMeido.Plugin.Base.Models
         {
             new() { Id = "tl", Label = "左上角", XPercent = 0.0, YPercent = 0.0, WidthPercent = 0.25, HeightPercent = 0.25, Action = DragAction.NotInterested },
             new() { Id = "tr", Label = "右上角", XPercent = 0.75, YPercent = 0.0, WidthPercent = 0.25, HeightPercent = 0.25, Action = DragAction.Watching },
-            new() { Id = "bl", Label = "左下角", XPercent = 0.0, YPercent = 0.75, WidthPercent = 0.25, HeightPercent = 0.25, Action = DragAction.PlanToWatch },
+            new() { Id = "bl", Label = "左下角", XPercent = 0.0, YPercent = 0.75, WidthPercent = 0.25, HeightPercent = 0.25, Action = DragAction.None },
             new() { Id = "br", Label = "右下角", XPercent = 0.75, YPercent = 0.75, WidthPercent = 0.25, HeightPercent = 0.25, Action = DragAction.None },
         };
     }

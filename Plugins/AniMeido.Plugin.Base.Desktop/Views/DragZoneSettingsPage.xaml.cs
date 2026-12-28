@@ -91,7 +91,9 @@ public sealed partial class DragZoneSettingsPage : Page
                 visual.KeyDown += OnZoneKeyDown;
                 _visuals.Add(zone.Id, visual); PreviewCanvas.Children.Add(visual);
             }
-            ZoneConfigList.ItemsSource = _dragZones.Select(zone => new ZoneRow(zone.Id, zone.Label, (int)zone.Action)).ToArray();
+            ZoneConfigList.ItemsSource = _dragZones.Select(zone => new ZoneRow(zone.Id, zone.Label, zone.Action)).ToArray();
+            AddZoneButton.IsEnabled = _dragZones.Count < DragZoneConfig.MaxCount;
+            AddZoneButton.Content = AddZoneButton.IsEnabled ? "添加区域" : $"最多添加 {DragZoneConfig.MaxCount} 个区域";
             PositionZones();
         }
         finally { _applying = false; }
@@ -124,11 +126,12 @@ public sealed partial class DragZoneSettingsPage : Page
     {
         visual.CornerRadius = (CornerRadius)Application.Current.Resources["DesktopControlRadius"];
         var dark = ActualTheme == ElementTheme.Dark;
+        action = ZoneRow.Actions[ZoneRow.IndexOf(action)];
         var (fill, edge) = DragZonePalette.For(action, dark);
         visual.Background = Paint(fill);
         visual.BorderBrush = Paint(edge);
         var label = (TextBlock)visual.Child;
-        label.Text = Label(action);
+        label.Text = DragActionDefinition.For(action).Label;
         label.Foreground = action == DragAction.None
             ? Paint(dark ? 0xC2C0B9u : 0x595952u)
             : new SolidColorBrush(dark ? Colors.White : Colors.Black);
@@ -211,19 +214,30 @@ public sealed partial class DragZoneSettingsPage : Page
     private void Cycle(string id)
     {
         if (_dragZones.FirstOrDefault(z => z.Id == id) is not { } zone) return;
-        zone.Action = (DragAction)(((int)zone.Action + 1) % Enum.GetValues<DragAction>().Length);
-        UpdateZoneAction(zone);
-        if (ZoneConfigList.ItemsSource is ZoneRow[] rows && rows.FirstOrDefault(r => r.Id == id) is { } row) row.ActionIndex = (int)zone.Action;
-        _ = QueueSaveAsync();
+        SetAction(zone, (ZoneRow.IndexOf(zone.Action) + 1) % ZoneRow.Actions.Length);
     }
     private void OnConfigChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_applying || !IsLoaded || sender is not ComboBox { DataContext: ZoneRow row } combo || combo.SelectedIndex < 0) return;
-        if (_dragZones.FirstOrDefault(z => z.Id == row.Id) is not { } zone || (int)zone.Action == combo.SelectedIndex) return;
-        zone.Action = (DragAction)combo.SelectedIndex; UpdateZoneAction(zone); _ = QueueSaveAsync();
+        if (_dragZones.FirstOrDefault(z => z.Id == row.Id) is { } zone)
+            SetAction(zone, combo.SelectedIndex);
+    }
+    private void SetAction(DragZoneConfig zone, int index)
+    {
+        if (ZoneRow.IndexOf(zone.Action) == index) return;
+        zone.Action = ZoneRow.Actions[index];
+        UpdateZoneAction(zone);
+        if (ZoneConfigList.ItemsSource is ZoneRow[] rows && rows.FirstOrDefault(r => r.Id == zone.Id) is { } row)
+            row.ActionIndex = index;
+        _ = QueueSaveAsync();
     }
     private void OnAddZone(object sender, RoutedEventArgs e)
-    { _dragZones.Add(new() { Label = $"区域 {_dragZones.Count + 1}", XPercent = 0.3, YPercent = 0.3 }); Rebuild(); _ = QueueSaveAsync(); }
+    {
+        if (_dragZones.Count >= DragZoneConfig.MaxCount) return;
+        _dragZones.Add(new() { Label = $"区域 {_dragZones.Count + 1}", XPercent = 0.3, YPercent = 0.3 });
+        Rebuild();
+        _ = QueueSaveAsync();
+    }
     private void OnDeleteZone(object sender, RoutedEventArgs e)
     { if (sender is Button { DataContext: ZoneRow row }) DeleteZone(row.Id); }
     private void DeleteZone(string id)
@@ -257,16 +271,20 @@ public sealed partial class DragZoneSettingsPage : Page
     }
     private static DragZoneConfig Clone(DragZoneConfig zone) => new() { Id = zone.Id, Label = zone.Label, Action = zone.Action,
         XPercent = zone.XPercent, YPercent = zone.YPercent, WidthPercent = zone.WidthPercent, HeightPercent = zone.HeightPercent };
-    private static string Label(DragAction action) => action switch
-    { DragAction.Watching => "追番", DragAction.PlanToWatch => "补番", DragAction.NotInterested => "不感兴趣",
-        DragAction.Following => "关注", DragAction.Completed => "已看完", DragAction.Dropped => "已弃番", DragAction.Blocked => "屏蔽", _ => "禁用" };
     private sealed record Gesture(string Id, DragZoneConfig Original, Point Start, string Edge);
 }
 
-internal sealed class ZoneRow(string id, string label, int action) : ObservableObject
+internal sealed class ZoneRow(string id, string label, DragAction action) : ObservableObject
 {
+    internal static readonly DragAction[] Actions = DragDropService.CatalogActions.ToArray();
+    private static readonly string[] Labels = Actions.Select(action => DragActionDefinition.For(action).Label).ToArray();
+
+    // 老配置可能包含“补番”。实际落区不接受它，编辑器按禁用显示，用户改选前保留原值。
+    internal static int IndexOf(DragAction action) => Math.Max(0, Array.IndexOf(Actions, action));
+
+    public IReadOnlyList<string> ActionLabels => Labels;
     public string Id { get; } = id;
     public string Label { get; } = label;
-    private int _action = action;
+    private int _action = IndexOf(action);
     public int ActionIndex { get => _action; set => SetProperty(ref _action, value); }
 }

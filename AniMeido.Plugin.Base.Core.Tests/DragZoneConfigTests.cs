@@ -12,12 +12,11 @@ namespace AniMeido.Tests
         }
 
         [Fact]
-        public void GetDefaults_AllActionsAreDistinct()
+        public void GetDefaults_OnlyOfferActionsAvailableInTheCatalog()
         {
             var defaults = DragZoneConfig.GetDefaults();
-            var actions = defaults.Select(z => z.Action).Distinct().ToList();
-            // 4 zones, each with a distinct action (None/Watching/PlanToWatch/NotInterested)
-            Assert.Equal(4, actions.Count);
+            Assert.Equal([DragAction.NotInterested, DragAction.Watching, DragAction.None, DragAction.None],
+                defaults.Select(z => z.Action));
         }
 
         [Fact]

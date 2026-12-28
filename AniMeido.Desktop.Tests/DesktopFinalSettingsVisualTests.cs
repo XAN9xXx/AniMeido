@@ -1,5 +1,6 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.App.Views;
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using AniMeido.Plugin.Base.Views.Controls;
@@ -114,7 +115,12 @@ public sealed class DesktopFinalSettingsVisualTests
             await store.SaveAsync(new DesktopSettings { VisualStyle = style, ThemeSetting = dark ? "Dark" : "Light", FontStyle = "Serif" });
             await using var theme = new ThemeService(store);
             await theme.InitializeThemeAsync(root);
-            var page = new DragZoneSettingsPage(new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragZoneSettingsPage>.Instance);
+            // 这里核对不同动作的配色；默认布局中两个禁用区域本就应该同色。
+            var features = new PersonalFeatureStateStore(fixture.Factory);
+            var layout = DragZoneConfig.GetDefaults();
+            layout.Single(zone => zone.Id == "bl").Action = DragAction.Following;
+            await features.SaveDragZoneConfigAsync(layout);
+            var page = new DragZoneSettingsPage(features, NullLogger<DragZoneSettingsPage>.Instance);
             root.Children.Add(page);
             try
             {

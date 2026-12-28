@@ -240,7 +240,12 @@ public sealed class DesktopCatalogDragTests
         {
             var card = scene.Card;
             var cover = Assert.IsType<Image>(card.FindName("CoverImage"));
-            await WaitForAsync(() => cover.Source is BitmapSource { PixelWidth: > 0 });
+            var id = card.Anime!.ID;
+            await WaitForAsync(() => ManagedImageLoader.DisplayedCoverId(cover) == id
+                && cover is { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0, Source: BitmapSource { PixelWidth: > 0 } });
+            // 解码尺寸可能比首帧早到。只在按下前等封面本身画出来，页面中心点和归位后的颜色仍独立取样。
+            await DesktopManagedImageLifetimeTests.CachedImage.WaitForBlueAreaAsync(
+                cover, (int)(cover.ActualWidth * cover.ActualHeight / 2), style);
             var center = cover.TransformToVisual(scene.Page).TransformPoint(new(cover.ActualWidth / 2, cover.ActualHeight / 2));
             // 夹具封面是纯深蓝。归位后若有浅色底板从两张相同的图之间透出，红通道会短暂抬高。
             async Task<int> ReadRedAsync()

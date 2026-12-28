@@ -85,7 +85,7 @@ public sealed partial class PersonSearchResultPage : Page, INavigationAware, IDe
         _restoreScroll = true;
         var feedback = new CatalogDragFeedback(DragFeedback, ResultScroller,
             action => action == DragAction.Blocked ? ViewModel.RefreshBlockedAsync() : Task.CompletedTask);
-        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, feedback, DragAction.PlanToWatch);
+        _dropHost = _dragDrop.AttachCatalogDragHost(RootGrid, DragOverlay, feedback);
         ViewModel.PropertyChanged += OnViewModelChanged;
         ViewModel.Results.CollectionChanged += OnResultsChanged;
         UpdatePresentation();

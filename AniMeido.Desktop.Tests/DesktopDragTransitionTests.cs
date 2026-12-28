@@ -1,15 +1,11 @@
 ﻿using AniMeido.App.Services;
-using AniMeido.Contracts.DragDrop;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using System.Reflection;
-using Windows.ApplicationModel.DataTransfer;
-using Windows.ApplicationModel.DataTransfer.DragDrop.Core;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTodayRecommendationPageTests;
 
@@ -25,8 +21,6 @@ public sealed class DesktopDragTransitionTests
             var (first, canvas) = await MountAsync(root);
             using var original = drag.AttachStandardDragHost(first, canvas, DragAction.Watching);
             var mouse = new DesktopTestMouse(root);
-            PointerRoutedEventArgs? pointer = null;
-            first.PointerPressed += (_, args) => pointer = args;
             await CheckDragAsync(10);
             var (next, overlay) = await MountAsync(root);
             using var incoming = drag.AttachStandardDragHost(next, overlay, DragAction.NotInterested);
@@ -38,28 +32,64 @@ public sealed class DesktopDragTransitionTests
 
             async Task CheckDragAsync(int x)
             {
-                pointer = null;
-                mouse.Click(first, x, 20);
-                var data = new DataPackage();
-                data.SetText(AnimeCardDragPayloadSerializer.Serialize(new AnimeCardDragPayload { AnimeId = 42, Title = "合成作品" }));
-                // 离屏环境没有系统拖放循环。用实际指针位置构造 Uno 事件，调用主窗使用的标准入口。
-                var info = Create<CoreDragInfo>(Assert.IsType<PointerRoutedEventArgs>(pointer), data.GetView(), DataPackageOperation.Copy, null!);
-                var args = Create<DragEventArgs>(first, info, Create<DragUIOverride>(new CoreDragUIOverride()));
+                var args = new DesktopTestDrag(mouse, first).At(x);
                 drag.HandleStandardDragOver(args, first);
                 // 一次移动就进入左上角并松手，首个 DragOver 和 Drop 之间没有布局帧。
                 Assert.Equal(Visibility.Visible, canvas.Visibility);
-                Assert.Equal(["bl", "tl"], canvas.Children.OfType<Border>().Select(zone => (string)zone.Tag).Order().ToArray());
-                var topLeft = canvas.Children.OfType<Border>().Single(zone => zone.Tag is "tl");
+                // 默认只有上方两个落区启用；原宿主排除右上角的“追番”。
+                var topLeft = Assert.Single(canvas.Children.OfType<Border>());
+                Assert.Equal("tl", topLeft.Tag);
                 var hint = Assert.Single(UnoVisualEvidence.Descendants(topLeft).OfType<TextBlock>(),
-                    text => text.Text == DragDropService.GetActionHint(DragAction.NotInterested));
+                    text => text.Text == "释放以设为不感兴趣");
                 Assert.Equal(Visibility.Visible, hint.Visibility);
                 Assert.True(await drag.HandleStandardDropAsync(args, first));
                 Assert.Equal(Visibility.Collapsed, canvas.Visibility);
                 Assert.Empty(canvas.Children);
             }
+        });
 
-            static T Create<T>(params object[] args) => (T)Activator.CreateInstance(typeof(T),
-                BindingFlags.Instance | BindingFlags.NonPublic, null, args, null)!;
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "Mechanism")]
+    public Task EnteringDropZonesRespectsTheMotionPreferenceForTheCurrentHint(bool animate)
+        => WithDragAsync(async (root, drag) =>
+        {
+            var (host, overlay) = await MountAsync(root);
+            using var registration = drag.AttachStandardDragHost(host, overlay);
+            var gesture = new DesktopTestDrag(new DesktopTestMouse(root), host);
+            var resources = Application.Current.Resources;
+            var previous = resources["DesktopMotionEnabled"];
+            resources["DesktopMotionEnabled"] = animate;
+            try
+            {
+                foreach (var (x, expected) in new[]
+                {
+                    (20d, "释放以设为不感兴趣"),
+                    (host.ActualWidth - 20, "释放以标记为追番"),
+                })
+                {
+                    drag.HandleStandardDragOver(gesture.At(x), host);
+                    var panel = Assert.Single(overlay.Children.OfType<Grid>());
+                    var pill = Assert.IsType<Border>(Assert.Single(panel.Children));
+                    var hint = Assert.IsType<TextBlock>(pill.Child);
+                    Assert.Equal(expected, hint.Text);
+                    var surface = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(pill);
+                    var label = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(hint);
+                    bool FullyShown() => surface.Scale.X == 1f && surface.Opacity == 1f && label.Opacity == 1f;
+                    if (animate)
+                    {
+                        Assert.False(FullyShown());
+                        await UnoVisualEvidence.WaitForAsync(FullyShown);
+                    }
+                    else Assert.True(FullyShown(), $"提示未立即展开：宽度比例 {surface.Scale.X}，底板和文字的不透明度 {surface.Opacity}/{label.Opacity}");
+                }
+            }
+            finally
+            {
+                resources["DesktopMotionEnabled"] = previous;
+                drag.CancelStandardDrag();
+            }
         });
 
     [Fact]

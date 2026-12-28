@@ -3,17 +3,14 @@ using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging;
-using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.UI;
-using System.Numerics;
 
 namespace AniMeido.Plugin.Base.Services
 {
@@ -47,6 +44,7 @@ namespace AniMeido.Plugin.Base.Services
         private int _zoneRequest;
         private DragTarget[]? _targets;
         private CatalogDragPreview? _preview;
+        private DragTokenHint? _tokenHint;
         private readonly Dictionary<string, ZoneVisual> _overlayZones = new();
 
         private UIElement? _standardPageRoot;
@@ -110,9 +108,10 @@ namespace AniMeido.Plugin.Base.Services
 
             foreach (var config in _targets)
             {
+                var action = DragActionDefinition.For(config.Action);
                 var label = new TextBlock
                 {
-                    Text = GetActionLabel(config.Action),
+                    Text = action.Label,
                     FontSize = 16,
                     FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                     Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
@@ -121,7 +120,7 @@ namespace AniMeido.Plugin.Base.Services
                 // 提示文字：拖放时才显示（如"释放以标记为追番"）
                 var hint = new TextBlock
                 {
-                    Text = GetActionHint(config.Action),
+                    Text = action.Hint,
                     FontSize = 12,
                     Foreground = new SolidColorBrush(Color.FromArgb(200, 220, 210, 240)),
                     Visibility = Visibility.Collapsed,
@@ -197,54 +196,8 @@ namespace AniMeido.Plugin.Base.Services
             _overlayZones.Clear();
         }
 
-        public static AnimeTrackingStatus DragActionToStatus(DragAction action) => action switch
-        {
-            DragAction.Watching => AnimeTrackingStatus.Watching,
-            DragAction.PlanToWatch => AnimeTrackingStatus.PlanToWatch,
-            DragAction.NotInterested => AnimeTrackingStatus.NotInterested,
-            DragAction.Following => AnimeTrackingStatus.Following,
-            DragAction.Completed => AnimeTrackingStatus.Completed,
-            DragAction.Dropped => AnimeTrackingStatus.Dropped,
-            DragAction.Blocked => AnimeTrackingStatus.Blocked,
-            _ => AnimeTrackingStatus.None
-        };
-
-        public static string GetActionLabel(DragAction action) => action switch
-        {
-            DragAction.Watching => "追番",
-            DragAction.PlanToWatch => "补番",
-            DragAction.NotInterested => "不感兴趣",
-            DragAction.Following => "关注",
-            DragAction.Completed => "已看完",
-            DragAction.Dropped => "已弃番",
-            DragAction.Blocked => "屏蔽",
-            _ => "禁用"
-        };
-
-        /// <summary>
-        /// 获取拖放提示文字（用于 DropZone 悬停时的第二行提示）。
-        /// 纯视觉提示，不参与业务逻辑。
-        /// </summary>
-        public static string GetActionHint(DragAction action) => action switch
-        {
-            DragAction.Watching => "释放以标记为追番",
-            DragAction.PlanToWatch => "释放以标记为补番",
-            DragAction.NotInterested => "释放以设为不感兴趣",
-            DragAction.Following => "释放以加入关注",
-            DragAction.Completed => "释放以标记为已看完",
-            DragAction.Dropped => "释放以标记为已弃番",
-            DragAction.Blocked => "释放以加入屏蔽",
-            _ => "释放至此区域"
-        };
-
         public static void HandleZoneDragOver(object sender, DragEventArgs e)
-        {
-            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
-            if (sender is Border zone && zone.Tag is string id)
-            {
-                // Zone 的可视反馈由页面自己的事件来处理
-            }
-        }
+            => e.AcceptedOperation = DataPackageOperation.Copy;
 
         /// <summary>
         /// 供 AnimeCardDropHost 调用的外部 Drop 路由。
@@ -414,38 +367,31 @@ namespace AniMeido.Plugin.Base.Services
                 return;
             }
 
-            var hitZoneId = target?.Id;
-
-            if (hitZoneId != null)
+            if (target?.Id == _standardCurrentZoneId)
             {
-                if (hitZoneId != _standardCurrentZoneId)
-                {
-                    if (_standardCurrentZoneId != null && _overlayZones.TryGetValue(_standardCurrentZoneId, out var oldZone))
-                        UnhighlightZone(oldZone);
-
-                    if (_overlayZones.TryGetValue(hitZoneId, out var newZone))
-                    {
-                        HighlightZone(newZone);
-                    }
-
-                    ShowTailPreview(hitZoneId, overlayPt);
-                    _standardCurrentZoneId = hitZoneId;
-                }
-                else
-                {
-                    UpdateTailPreviewPosition(overlayPt);
-                }
+                if (target != null) _tokenHint?.Move(overlayPt);
+                return;
             }
-            else
-            {
-                if (_standardCurrentZoneId != null
-                    && _overlayZones.TryGetValue(_standardCurrentZoneId, out var oldZone))
-                {
-                    UnhighlightZone(oldZone);
-                }
 
-                HideTailPreview();
-                _standardCurrentZoneId = null;
+            if (_standardCurrentZoneId != null && _overlayZones.TryGetValue(_standardCurrentZoneId, out var previous))
+                UnhighlightZone(previous);
+
+            _standardCurrentZoneId = target?.Id;
+            if (target == null)
+            {
+                _tokenHint?.Hide();
+                return;
+            }
+
+            if (_overlayZones.TryGetValue(target.Id, out var zone))
+                HighlightZone(zone);
+
+            if (_standardOverlay is Canvas canvas)
+            {
+                var config = _dragZones.Find(c => c.Id == target.Id);
+                var text = config != null ? DragActionDefinition.For(config.Action).Hint : "释放以标记";
+                _tokenHint ??= new DragTokenHint(canvas);
+                _tokenHint.Show(text, overlayPt);
             }
         }
 
@@ -516,7 +462,7 @@ namespace AniMeido.Plugin.Base.Services
         private async Task<bool> MarkAsync(AnimeCardDragPayload payload, DragTarget? target)
         {
             if (target == null) return false;
-            var status = DragActionToStatus(target.Action);
+            var status = DragActionDefinition.For(target.Action).Status;
             if (status == AnimeTrackingStatus.None) return false;
             await _tracking.SetStatusAsync(payload.AnimeId, status);
             return true;
@@ -546,219 +492,6 @@ namespace AniMeido.Plugin.Base.Services
             zone.HintText.Visibility = Visibility.Collapsed;
         }
 
-        // 展开尾条（进入 DropZone 时从标准圆形 DragToken 后方伸出）
-        private FrameworkElement? _dragTokenTailPreview;
-        private string? _dragTokenTailZoneId;
-        private bool _dragTokenTailExpanded;
-        private Border? _dragTokenTailPill;
-        private TextBlock? _dragTokenTailHintLabel;
-
-        private Visual? _dragTokenTailRootVisual;   // Offset 跟随光标
-        private Visual? _dragTokenTailPillVisual;   // Scale.X + Opacity 展开
-        private Visual? _dragTokenTailHintVisual;   // Opacity 展开
-
-        private const double TailExpandedWidth = 230;
-        private const double TailHeight = 52;
-        private const double DragTokenRadius = 36;
-        private const double TailStartOverlap = 4;
-        private const double TailVerticalOffset = 26;
-
-        private void EnsureTailPreviewCreated(Canvas canvas, string hintText)
-        {
-            if (_dragTokenTailPreview != null)
-                return;
-
-            _dragTokenTailHintLabel = new TextBlock
-            {
-                Text = hintText,
-                FontSize = 15,
-                Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false,
-                Opacity = 0,
-            };
-
-            _dragTokenTailPill = new Border
-            {
-                Child = _dragTokenTailHintLabel,
-                Padding = new Thickness(76, 0, 18, 0),
-                Width = TailExpandedWidth,
-                Height = TailHeight,
-                CornerRadius = new CornerRadius(TailHeight / 2),
-                Background = new SolidColorBrush(Color.FromArgb(210, 0x22, 0x66, 0xDD)),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false,
-                Opacity = 0,
-            };
-
-            var root = new Grid
-            {
-                Width = TailExpandedWidth,
-                Height = TailHeight,
-                IsHitTestVisible = false,
-                Children = { _dragTokenTailPill },
-            };
-
-            Canvas.SetLeft(root, 0);
-            Canvas.SetTop(root, 0);
-            Canvas.SetZIndex(root, 9999);
-            canvas.Children.Add(root);
-            _dragTokenTailPreview = root;
-            DesktopPresentationPreferences.AppearanceChanged += OnTailAppearanceChanged;
-
-            _dragTokenTailRootVisual = ElementCompositionPreview.GetElementVisual(root);
-            _dragTokenTailRootVisual.Offset = Vector3.Zero;
-
-            _dragTokenTailPillVisual = ElementCompositionPreview.GetElementVisual(_dragTokenTailPill);
-            _dragTokenTailPillVisual.CenterPoint = new Vector3(0f, (float)TailHeight / 2f, 0f);
-            _dragTokenTailPillVisual.Scale = new Vector3(0f, 1f, 1f);
-            _dragTokenTailPillVisual.Opacity = 0f;
-
-            _dragTokenTailHintVisual = ElementCompositionPreview.GetElementVisual(_dragTokenTailHintLabel);
-            _dragTokenTailHintVisual.Opacity = 0f;
-
-            _dragTokenTailExpanded = false;
-        }
-
-        /// <summary>使用 Composition Visual.Offset 立即更新尾条位置。</summary>
-        private void UpdateTailPreviewPosition(Point overlayPointerPos)
-        {
-            if (_dragTokenTailRootVisual == null || _dragTokenTailPillVisual == null || _dragTokenTailPill == null
-                || _dragTokenTailHintLabel == null
-                || _standardOverlay is not { ActualWidth: > 0, ActualHeight: > 0 } overlay) return;
-
-            // 在右半边朝左展开，文字留在圆形拖拽图之外，不能只把整条平移回窗口内。
-            var leftward = overlayPointerPos.X > overlay.ActualWidth / 2;
-            if (leftward != (_dragTokenTailHintLabel.HorizontalAlignment == HorizontalAlignment.Right))
-            {
-                _dragTokenTailHintLabel.HorizontalAlignment = leftward ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-                _dragTokenTailPill.Padding = leftward ? new Thickness(18, 0, 76, 0) : new Thickness(76, 0, 18, 0);
-                _dragTokenTailPillVisual.CenterPoint = new Vector3(leftward ? (float)TailExpandedWidth : 0, (float)TailHeight / 2, 0);
-            }
-            const double overlap = DragTokenRadius - TailStartOverlap;
-            var x = overlayPointerPos.X - (leftward ? TailExpandedWidth - overlap : overlap);
-            _dragTokenTailRootVisual.Offset = new Vector3(
-                (float)Math.Clamp(x, 0, Math.Max(0, overlay.ActualWidth - TailExpandedWidth)),
-                (float)Math.Clamp(overlayPointerPos.Y - TailVerticalOffset, 0, Math.Max(0, overlay.ActualHeight - TailHeight)),
-                0);
-        }
-
-        private static bool MotionEnabled => Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled)
-            && enabled is true;
-
-        private void OnTailAppearanceChanged(object? sender, EventArgs args)
-        {
-            if (_dragTokenTailExpanded && !MotionEnabled) SetTailState(expanded: true);
-        }
-
-        private void SetTailState(bool expanded)
-        {
-            if (_dragTokenTailPillVisual == null || _dragTokenTailHintVisual == null) return;
-            _dragTokenTailPillVisual.StopAnimation("Scale.X");
-            _dragTokenTailPillVisual.StopAnimation("Opacity");
-            _dragTokenTailHintVisual.StopAnimation("Opacity");
-            _dragTokenTailPillVisual.Scale = expanded ? Vector3.One : new Vector3(0, 1, 1);
-            _dragTokenTailPillVisual.Opacity = _dragTokenTailHintVisual.Opacity = expanded ? 1 : 0;
-        }
-
-        private void ExpandTailPreview()
-        {
-            if (_dragTokenTailPillVisual == null || _dragTokenTailHintVisual == null)
-                return;
-
-            var animate = MotionEnabled;
-            SetTailState(expanded: !animate);
-            if (!animate) return;
-            var compositor = _dragTokenTailPillVisual.Compositor;
-
-            var easing = compositor.CreateCubicBezierEasingFunction(
-                new Vector2(0.2f, 0.0f),
-                new Vector2(0.0f, 1.0f));
-
-            var scaleAnim = compositor.CreateScalarKeyFrameAnimation();
-            scaleAnim.InsertKeyFrame(0f, 0f);
-            scaleAnim.InsertKeyFrame(1f, 1f, easing);
-            scaleAnim.Duration = TimeSpan.FromMilliseconds(110);
-
-            var pillOpacity = compositor.CreateScalarKeyFrameAnimation();
-            pillOpacity.InsertKeyFrame(0f, 0f);
-            pillOpacity.InsertKeyFrame(1f, 1f);
-            pillOpacity.Duration = TimeSpan.FromMilliseconds(70);
-
-            var hintOpacity = compositor.CreateScalarKeyFrameAnimation();
-            hintOpacity.InsertKeyFrame(0f, 0f);
-            hintOpacity.InsertKeyFrame(1f, 1f);
-            hintOpacity.Duration = TimeSpan.FromMilliseconds(110);
-
-            _dragTokenTailPillVisual.StartAnimation("Scale.X", scaleAnim);
-            _dragTokenTailPillVisual.StartAnimation("Opacity", pillOpacity);
-            _dragTokenTailHintVisual.StartAnimation("Opacity", hintOpacity);
-        }
-
-        /// <summary>显示并展开尾条（或 zone 切换时重置并重播动画）。</summary>
-        private void ShowTailPreview(string zoneId, Point overlayPointerPos)
-        {
-            if (_standardOverlay is not Canvas canvas)
-                return;
-
-            var cfg = _dragZones.Find(c => c.Id == zoneId);
-            var hintText = cfg != null ? GetActionHint(cfg.Action) : "释放以标记";
-
-            EnsureTailPreviewCreated(canvas, hintText);
-
-            // zone 切换时更新文案并重置 Composition 状态
-            if (_dragTokenTailZoneId != zoneId)
-            {
-                if (_dragTokenTailHintLabel != null)
-                    _dragTokenTailHintLabel.Text = hintText;
-
-                _dragTokenTailExpanded = false;
-            }
-
-            if (_dragTokenTailPreview != null)
-                _dragTokenTailPreview.Visibility = Visibility.Visible;
-
-            UpdateTailPreviewPosition(overlayPointerPos);
-
-            _dragTokenTailZoneId = zoneId;
-
-            if (!_dragTokenTailExpanded)
-            {
-                _dragTokenTailExpanded = true;
-                ExpandTailPreview();
-            }
-        }
-
-        private void HideTailPreview()
-        {
-            if (_dragTokenTailPreview != null)
-                _dragTokenTailPreview.Visibility = Visibility.Collapsed;
-
-            SetTailState(expanded: false);
-            _dragTokenTailZoneId = null;
-            _dragTokenTailExpanded = false;
-        }
-
-        private void RemoveTailPreview()
-        {
-            if (_dragTokenTailPreview == null) return;
-            DesktopPresentationPreferences.AppearanceChanged -= OnTailAppearanceChanged;
-            HideTailPreview();
-            if (_standardOverlay is Panel panel)
-                panel.Children.Remove(_dragTokenTailPreview);
-
-            _dragTokenTailPreview = null;
-            _dragTokenTailPill = null;
-            _dragTokenTailHintLabel = null;
-            _dragTokenTailRootVisual = null;
-            _dragTokenTailPillVisual = null;
-            _dragTokenTailHintVisual = null;
-            _dragTokenTailZoneId = null;
-            _dragTokenTailExpanded = false;
-        }
-
         /// <summary>
         /// 取消标准拖拽并清理 DropZone 覆盖层、高亮、提示文字和拖拽状态。
         /// </summary>
@@ -778,7 +511,8 @@ namespace AniMeido.Plugin.Base.Services
         {
             StopWatchingSource();
             HideAllZoneHints();
-            RemoveTailPreview();
+            _tokenHint?.Dispose();
+            _tokenHint = null;
 
             if (_standardOverlay != null)
             {
@@ -831,8 +565,14 @@ namespace AniMeido.Plugin.Base.Services
             params DragAction[] excludeActions)
             => AttachStandardDragHost(host, overlay, null, excludeActions);
 
-        internal IDisposable AttachStandardDragHost(UIElement host, Panel overlay, CatalogDragFeedback? feedback,
-            params DragAction[] excludeActions)
+        private static readonly DragAction[] CatalogExclusions = [DragAction.PlanToWatch];
+        internal static IEnumerable<DragAction> CatalogActions => Enum.GetValues<DragAction>().Except(CatalogExclusions);
+
+        internal IDisposable AttachCatalogDragHost(UIElement host, Panel overlay, CatalogDragFeedback feedback)
+            => AttachStandardDragHost(host, overlay, feedback, CatalogExclusions);
+
+        private IDisposable AttachStandardDragHost(UIElement host, Panel overlay, CatalogDragFeedback? feedback,
+            DragAction[] excludeActions)
         {
             var lease = new StandardDragHostLease(this);
             RegisterHost(new(host, overlay, excludeActions, lease, feedback));

@@ -159,7 +159,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
         // 番剧库已在 UpdateRows 延迟重排，数据和计数可以先更新。
         var feedback = new CatalogDragFeedback(DragFeedback, SeasonBody,
             _ => ReloadPersonalStateAsync(visit), _realizedCards, RefreshWhileDragging: true);
-        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, feedback, DragAction.PlanToWatch);
+        _dropHost = _dragDrop.AttachCatalogDragHost(RootGrid, DragOverlay, feedback);
         ViewModel.PropertyChanged += OnViewModelChanged;
         DesktopPresentationPreferences.Changed += OnPreferencesChanged;
         DesktopPresentationPreferences.AppearanceChanged += OnFilterAppearanceChanged;

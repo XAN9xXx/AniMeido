@@ -534,13 +534,7 @@ public sealed class DesktopManagementResultMotionTests
                     return top >= 0 && top + card.ActualHeight <= grid.ActualHeight;
                 }) >= 4);
                 // 解码尺寸可能早于实际绘制。只在点击前确认网格基准，切换后仍从第一帧取样。
-                var original = await CachedImage.BluePixelsAsync(body);
-                for (var i = 0; original <= 50_000 && i < 8; ++i)
-                {
-                    await Task.Delay(16);
-                    original = await CachedImage.BluePixelsAsync(body);
-                }
-                Assert.True(original > 50_000, $"{style} 初始网格封面面积 {original}，视口 {grid.ActualWidth} × {grid.ActualHeight}");
+                await CachedImage.WaitForBlueAreaAsync(body, 50_000, style);
                 var reads = source.DetailCalls;
                 CompositionTarget.Rendering += Capture;
                 var button = (FrameworkElement)page.FindName("ListLayoutButton");

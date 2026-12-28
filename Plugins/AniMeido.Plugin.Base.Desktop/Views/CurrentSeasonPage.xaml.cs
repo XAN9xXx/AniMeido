@@ -70,7 +70,7 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
         DesktopPresentationPreferences.AppearanceChanged += OnAppearanceChanged;
         var feedback = new CatalogDragFeedback(DragFeedback, BodyScroller,
             _ => RefreshAfterDropAsync(), _posters.Cards, FilterGroups: [WeekStrip, DayHeading]);
-        _dropHost = _dragDrop.AttachStandardDragHost(RootGrid, DragOverlay, feedback, DragAction.PlanToWatch);
+        _dropHost = _dragDrop.AttachCatalogDragHost(RootGrid, DragOverlay, feedback);
         UpdateControls();
         PendingActivation = ActivateAsync(visit);
     }

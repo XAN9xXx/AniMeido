@@ -1,5 +1,4 @@
-﻿using AniMeido.Plugin.Base.Models;
-using AniMeido.Plugin.Base.Services;
+﻿using AniMeido.Plugin.Base.Services;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -22,7 +21,7 @@ internal sealed class CatalogDropPocket : SKCanvasElement
     private readonly FontIcon _icon;
     private readonly SolidColorBrush _hintFill = new();
     private readonly TranslateTransform _position = new();
-    private readonly string _label, _prompt, _confirmation, _glyph;
+    private readonly DragActionDefinition _action;
     private readonly float _corner, _depth;
     private SKColor _page, _wash, _ink;
     private SKRect _stamp;
@@ -48,18 +47,7 @@ internal sealed class CatalogDropPocket : SKCanvasElement
         _corner = classic ? 0 : paper ? 20 : 12;
         _depth = classic ? 4 : paper ? 14 : 8;
         Anchor = new(target.Bounds.Left + Width / 2, target.Bounds.Top + Height / 2);
-        _label = DragDropService.GetActionLabel(target.Action);
-        (_glyph, _prompt, _confirmation) = target.Action switch
-        {
-            DragAction.Watching => ("\uE768", "松开追番", "已追番"),
-            DragAction.Following => ("\uE1CE", "松开关注", "已关注"),
-            DragAction.Blocked => ("\uE25B", "松开屏蔽", "已屏蔽"),
-            DragAction.PlanToWatch => ("\uE823", "松开补番", "已加入补番"),
-            DragAction.Completed => ("\uE930", "松开标记看完", "已标记看完"),
-            DragAction.Dropped => ("\uE71A", "松开弃番", "已弃番"),
-            DragAction.NotInterested => ("\uE711", "松开设为不感兴趣", "已设为不感兴趣"),
-            _ => ("", _label, _label),
-        };
+        _action = DragActionDefinition.For(target.Action);
         _icon = new FontIcon { FontFamily = (FontFamily)resources["DesktopSymbolFontFamily"], FontSize = 16 };
         _text = new TextBlock
         {
@@ -157,17 +145,17 @@ internal sealed class CatalogDropPocket : SKCanvasElement
         Canvas.SetZIndex(_badge, active ? 2 : 0);
         var caption = state switch
         {
-            PocketState.Idle => _label,
+            PocketState.Idle => _action.Label,
             PocketState.Saving => "正在保存…",
-            PocketState.Saved => _confirmation,
-            _ => _prompt,
+            PocketState.Saved => _action.Confirmation,
+            _ => _action.Prompt,
         };
         var compact = !active && Width < 110;
         _icon.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         _badge.Padding = compact ? default : new Thickness(7, 0, 7, 0);
         _text.FontSize = compact ? Math.Clamp((Width - 6) / caption.Length, 11, 15) : 15;
         _text.Text = caption;
-        _icon.Glyph = state == PocketState.Saved ? "\uE73E" : _glyph;
+        _icon.Glyph = state == PocketState.Saved ? "\uE73E" : _action.Glyph;
         _badge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
     }
 
