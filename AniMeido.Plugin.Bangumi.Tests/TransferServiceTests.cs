@@ -37,43 +37,130 @@ public class TransferServiceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PreviewIsReadOnlyAndChangedRemoteCannotBeOverwritten(bool drift)
+    [InlineData(4, 1)]
+    [InlineData(5, 25)]
+    public async Task PushPageRejectsRepeatedCursorOrOversizedSelectionBeforeLookup(int start, int count)
     {
-        using var f=new Fixture();
-        var preview=await f.Service.PreviewAsync(f.Tokens,"me",f.Row,default);
-        Assert.Empty(f.WriteMethods);
-        if(drift)f.Rate=7;
-        if(drift)
-        {
-            await Assert.ThrowsAsync<PreviewChangedException>(()=>f.Service.ApplyAsync(false,f.Tokens,"me",preview,new(true,true,null,2),default));
-            Assert.Empty(f.WriteMethods);
-        }
-        else
-        {
-            await f.Service.ApplyAsync(false,f.Tokens,"me",preview,new(true,true,null,2),default);
-            Assert.Equal(new[]{"PATCH"},f.WriteMethods);
-            Assert.Equal(9,f.WrittenRate);
-            Assert.NotNull(f.Book.Find(5,17));
-        }
+        using var f = new Fixture();
+        f.Gateway.Selection = Enumerable.Range(start, count).Select(id => new PersonalAnimeSelectionItem(
+            id, "本地标题", AnimeTrackingStatus.Watching, false, false, null, DateTimeOffset.UnixEpoch)).ToArray();
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => f.Service.PageAsync(false, f.Tokens, "me", 4, default));
+
+        Assert.Equal(0, f.Requests);
     }
+
+    [Fact]
+    public async Task EmptyChoicesRequireNoTransferOrRevalidation()
+    {
+        using var f = new Fixture();
+        var preview = await f.PreviewAsync();
+        var requests = f.Requests;
+
+        await f.Service.ApplyAsync(false, f.Tokens, "me", preview, new(false, false, null, null), default);
+        await f.Service.ApplyEpisodesAsync(f.Tokens, "me", preview, 4, 0, [], default);
+
+        Assert.Equal(requests, f.Requests);
+        Assert.Empty(f.Gateway.Applied);
+        Assert.Empty(f.Book.Pending);
+        Assert.Null(f.Book.Find(5, 17));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LosingMappingAfterPreviewBlocksBothDirections(bool import)
+    {
+        using var f = new Fixture();
+        var preview = await f.PreviewAsync();
+        f.MappingAvailable = false;
+
+        await Assert.ThrowsAsync<PreviewChangedException>(() => f.Service.ApplyAsync(
+            import, f.Tokens, "me", preview, new(true, true, AnimeTrackingStatus.Watching, 2), default));
+
+        Assert.Empty(f.Writes);
+        Assert.Empty(f.Gateway.Applied);
+        Assert.Empty(f.Book.Pending);
+        Assert.Null(f.Book.Find(5, 17));
+    }
+
+    [Fact]
+    public async Task PreviewIsReadOnlyAndChangedRemoteCannotBeOverwritten()
+    {
+        using var f = new Fixture();
+        var preview = await f.PreviewAsync();
+        Assert.Empty(f.Writes);
+
+        f.Rate = 7;
+        await Assert.ThrowsAsync<PreviewChangedException>(() => f.PushAsync(preview));
+
+        Assert.Empty(f.Writes);
+        Assert.Empty(f.Book.Pending);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PushCreatesPrivateCollectionButDoesNotChangePrivacyOnEdit(bool create)
+    {
+        using var f = new Fixture { Missing = create };
+        var preview = await f.PreviewAsync();
+        Assert.Equal(create, preview.Remote is null);
+
+        await f.PushAsync(preview);
+
+        var write = Assert.Single(f.Writes);
+        Assert.Equal(create ? HttpMethod.Post : HttpMethod.Patch, write.Method);
+        Assert.Equal("/v0/users/-/collections/17", write.Path);
+        var expected = create
+            ? JsonSerializer.SerializeToElement(new { type = 2, rate = 9, @private = true })
+            : JsonSerializer.SerializeToElement(new { type = 2, rate = 9 });
+        Assert.True(JsonElement.DeepEquals(expected, write.Body), write.Body.ToString());
+
+        var saved = new SyncBook(f.Dir, 123);
+        Assert.Empty(saved.Pending);
+        Assert.Equal(new SyncStamp(17, preview.Local, 2, 9, ProjectedType: 2), saved.Find(5, 17));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(AnimeTrackingStatus.Blocked)]
+    [InlineData(AnimeTrackingStatus.NotInterested)]
+    [InlineData((AnimeTrackingStatus)999)]
+    public async Task InvalidImportTargetDoesNotStartAnyWrite(AnimeTrackingStatus? target)
+    {
+        using var fixture = new Fixture();
+        var preview = await fixture.Service.PreviewAsync(fixture.Tokens, "me", fixture.Row, default);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.ApplyAsync(
+            true, fixture.Tokens, "me", preview, new(true, true, target, null), default));
+
+        Assert.Empty(fixture.Gateway.Applied);
+        Assert.Empty(fixture.Writes);
+        Assert.Empty(fixture.Book.Pending);
+        Assert.Null(fixture.Book.Find(fixture.Row.Id, fixture.Row.Subject));
+    }
+
     [Fact]
     public async Task ImportOnlyApprovedScoreLeavesExistingTrackingAndDoesNotWriteRemote()
     {
-        using var f=new Fixture();
-        var p=await f.Service.PreviewAsync(f.Tokens,"me",f.Row,default);
-        await f.Service.ApplyAsync(true,f.Tokens,"me",p,new(false,true,null,null),default);
-        var c=Assert.Single(f.Gateway.Applied);
-        Assert.Equal(PersonalAnimeChangeKind.SetPersonalRating,c.Kind);Assert.Equal((double?)8,c.Rating);
-        Assert.Empty(f.WriteMethods);
-        Assert.Equal(new LocalMark(AnimeTrackingStatus.Completed,8),f.Book.Find(5,17)!.Local);
+        using var f = new Fixture();
+        var preview = await f.PreviewAsync();
+
+        await f.Service.ApplyAsync(true, f.Tokens, "me", preview, new(false, true, null, null), default);
+
+        var change = Assert.Single(f.Gateway.Applied);
+        Assert.Equal(PersonalAnimeChangeKind.SetPersonalRating, change.Kind);
+        Assert.Equal(8, change.Rating);
+        Assert.Empty(f.Writes);
+        Assert.Equal(new LocalMark(AnimeTrackingStatus.Completed, 8), f.Book.Find(5, 17)!.Local);
     }
+
     [Fact]
     public async Task ImportCarriesTheConfirmedOldValueForEachChange()
     {
         using var f = new Fixture();
-        var preview = await f.Service.PreviewAsync(f.Tokens, "me", f.Row, default);
+        var preview = await f.PreviewAsync();
         await f.Service.ApplyAsync(true, f.Tokens, "me", preview,
             new(true, true, AnimeTrackingStatus.Watching, null), default);
 
@@ -87,7 +174,7 @@ public class TransferServiceTests
     public async Task RejectedStaleImportDoesNotLeaveAnUnconfirmedWriteOrAdvanceBaseline()
     {
         using var f = new Fixture();
-        var preview = await f.Service.PreviewAsync(f.Tokens, "me", f.Row, default);
+        var preview = await f.PreviewAsync();
         f.Gateway.PreviewChanged = true;
 
         await Assert.ThrowsAsync<PreviewChangedException>(() =>
@@ -95,6 +182,25 @@ public class TransferServiceTests
 
         Assert.Empty(f.Book.Pending);
         Assert.Null(f.Book.Find(5, 17));
+    }
+
+    [Fact]
+    public async Task PartialImportKeepsPendingWithoutAdvancingEitherField()
+    {
+        using var f = new Fixture();
+        var baseline = new SyncStamp(17, new(AnimeTrackingStatus.Following, 6), 1, 6);
+        f.Book.Put(5, baseline);
+        var preview = await f.PreviewAsync();
+        f.Gateway.MaxApplied = 1;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.ApplyAsync(
+            true, f.Tokens, "me", preview, new(true, true, AnimeTrackingStatus.Watching, null), default));
+
+        Assert.Equal(PersonalAnimeChangeKind.SetTrackingStatus, Assert.Single(f.Gateway.Applied).Kind);
+        var saved = new SyncBook(f.Dir, 123);
+        Assert.Equal(5, Assert.Single(saved.Pending).Id);
+        Assert.Equal(baseline, saved.Find(5, 17));
+        Assert.Empty(f.Writes);
     }
 
     [Fact]
@@ -138,71 +244,102 @@ public class TransferServiceTests
     [Fact]
     public async Task UnknownWriteOutcomeIsRecordedBeforeSendAndNeverAutomaticallyReplayed()
     {
-        using var f=new Fixture();
-        var p=await f.Service.PreviewAsync(f.Tokens,"me",f.Row,default);
-        f.DropReply=true;
-        await Assert.ThrowsAsync<HttpRequestException>(()=>f.Service.ApplyAsync(false,f.Tokens,"me",p,new(true,true,null,2),default));
-        var entry=Assert.Single(new SyncBook(f.Dir,123).Pending);
-        Assert.Equal(17,entry.Subject);
-        Assert.Empty(new SyncBook(f.Dir,987).Pending);
-        await f.Service.PreviewAsync(f.Tokens,"me",f.Row,default);
-        Assert.Single(f.WriteMethods);
+        using var f = new Fixture { DropReply = true };
+        var preview = await f.PreviewAsync();
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => f.PushAsync(preview));
+
+        var atSend = Assert.Single(Assert.Single(f.Writes).Pending);
+        Assert.Equal(17, atSend.Subject);
+        Assert.Equal(atSend, Assert.Single(new SyncBook(f.Dir, 123).Pending));
+        Assert.Empty(new SyncBook(f.Dir, 987).Pending);
+
+        var retry = await f.PreviewAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.PushAsync(retry));
+        Assert.Single(f.Writes);
     }
 
     [Fact]
     public async Task ExplicitRefusalStopsWithoutPendingOrAutomaticRetry()
     {
-        using var f=new Fixture{Refused=true};
-        var p=await f.Service.PreviewAsync(f.Tokens,"me",f.Row,default);
-        var ex=await Assert.ThrowsAsync<HttpRequestException>(()=>f.Service.ApplyAsync(false,f.Tokens,"me",p,new(true,true,null,2),default));
-        Assert.Equal(HttpStatusCode.Forbidden,ex.StatusCode);
+        using var f = new Fixture { Refused = true };
+        var preview = await f.PreviewAsync();
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => f.PushAsync(preview));
+
+        Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
         Assert.Empty(f.Book.Pending);
-        Assert.Null(f.Book.Find(5,17));
-        Assert.Single(f.WriteMethods);
+        Assert.Null(f.Book.Find(5, 17));
+        Assert.Single(f.Writes);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task EpisodeProgressIsRecheckedBeforeSaving(bool newer)
+    [Fact]
+    public async Task EpisodeProgressIsRecheckedBeforeSaving()
     {
-        using var f=new Fixture();
-        var p=await f.Service.PreviewAsync(f.Tokens,"me",f.Row,default);
-        var count=await f.Service.ProgressAsync(f.Row,default);
-        EpisodeMark[] choice=[new(411,"2",0,2,0)];
-        if(newer)f.Gateway.CurrentEpisode++;
-        if(newer)
-        {
-            await Assert.ThrowsAsync<PreviewChangedException>(()=>f.Service.ApplyEpisodesAsync(f.Tokens,"me",p,count,0,choice,default));
-            Assert.Empty(f.WriteMethods);
-        }
-        else
-        {
-            await f.Service.ApplyEpisodesAsync(f.Tokens,"me",p,count,0,choice,default);
-            Assert.Equal(new[]{"PATCH"},f.WriteMethods);
-        }
+        using var f = new Fixture();
+        var preview = await f.PreviewAsync();
+        var count = await f.Service.ProgressAsync(f.Row, default);
+        f.Gateway.CurrentEpisode++;
+
+        await Assert.ThrowsAsync<PreviewChangedException>(() => f.Service.ApplyEpisodesAsync(
+            f.Tokens, "me", preview, count, 0, [new(411, "2", 0, 2, 0)], default));
+
+        Assert.Empty(f.Writes);
         Assert.Empty(f.Book.Pending);
     }
 
-    private sealed class Fixture:HttpMessageHandler
+    [Fact]
+    public async Task EpisodePushOnlyMarksTheConfirmedEpisode()
     {
-        internal readonly Tokens Tokens=new("fake","unused",DateTimeOffset.MaxValue);
-        internal readonly TransferRow Row=new(5,17,"work",new DateOnly(2020,1,1));
-        internal readonly FakeGateway Gateway=new();
+        using var f = new Fixture();
+        var preview = await f.PreviewAsync();
+        var count = await f.Service.ProgressAsync(f.Row, default);
+
+        await f.Service.ApplyEpisodesAsync(f.Tokens, "me", preview, count, 0, [new(411, "2", 0, 2, 0)], default);
+
+        var write = Assert.Single(f.Writes);
+        Assert.Equal(HttpMethod.Patch, write.Method);
+        Assert.Equal("/v0/users/-/collections/17/episodes", write.Path);
+        Assert.Equal(411, Assert.Single(write.Body.GetProperty("episode_id").EnumerateArray()).GetInt32());
+        Assert.Equal(2, write.Body.GetProperty("type").GetInt32());
+        Assert.Empty(f.Book.Pending);
+    }
+
+    private sealed class Fixture : HttpMessageHandler
+    {
+        internal readonly Tokens Tokens = new("fake", "unused", DateTimeOffset.MaxValue);
+        internal readonly TransferRow Row = new(5, 17, "work", new DateOnly(2020, 1, 1));
+        internal readonly FakeGateway Gateway = new();
         internal readonly SyncBook Book;
         internal readonly TransferService Service;
-        internal readonly List<string> WriteMethods=[];
-        internal int Type = 3, Rate = 8, WrittenRate;
-        internal bool DropReply,Refused;
-        internal string Dir=>_dir.FullName;
-        private readonly DirectoryInfo _dir=Directory.CreateTempSubdirectory();
+        internal readonly List<(HttpMethod Method, string Path, JsonElement Body, PendingTransfer[] Pending)> Writes = [];
+        internal int Type = 3, Rate = 8, Requests;
+        internal bool DropReply, Refused, Missing;
+        internal bool MappingAvailable = true;
+        internal string Dir => _dir.FullName;
+        private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory();
         private readonly HttpClient _http;
-        public Fixture(){_http=new(this,false);Book=new(_dir.FullName,123);Service=new(Gateway,new AccountClient(_http),new MappingClient(_http),Book);}
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct)
+
+        internal Fixture()
         {
-            if(req.RequestUri!.Host=="api.animeido.com")
+            _http = new(this, false);
+            Book = new(Dir, 123);
+            Service = new(Gateway, new AccountClient(_http), new MappingClient(_http), Book);
+        }
+
+        internal Task<TransferPreview> PreviewAsync() => Service.PreviewAsync(Tokens, "me", Row, default);
+
+        internal Task PushAsync(TransferPreview preview)
+            => Service.ApplyAsync(false, Tokens, "me", preview, new(true, true, null, 2), default);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            Requests++;
+            if (req.RequestUri!.Host == "api.animeido.com")
             {
                 Assert.Null(req.Headers.Authorization);
+                if (!MappingAvailable)
+                    return new(HttpStatusCode.OK) { Content = new StringContent("""{"items":[]}""") };
                 if (req.RequestUri.AbsolutePath == "/v1/works")
                     return new(HttpStatusCode.OK)
                     {
@@ -213,7 +350,15 @@ public class TransferServiceTests
                     Content = new StringContent("""{"items":[{"publicId":5,"status":"active","sourceId":"17","sourceIds":["17"]}]}"""),
                 };
             }
-            Assert.Equal("api.bgm.tv",req.RequestUri.Host);
+            Assert.Equal("api.bgm.tv", req.RequestUri.Host);
+            if (req.Method != HttpMethod.Get)
+            {
+                var body = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                Writes.Add((req.Method, req.RequestUri.AbsolutePath, body, Book.Pending));
+                if (Refused) return new(HttpStatusCode.Forbidden);
+                if (DropReply) throw new HttpRequestException("reply lost");
+                return new(HttpStatusCode.NoContent);
+            }
             if (req.RequestUri.AbsolutePath.EndsWith("/collections", StringComparison.Ordinal))
             {
                 Assert.Contains("offset=12", req.RequestUri.Query);
@@ -222,29 +367,36 @@ public class TransferServiceTests
                     Content = new StringContent("""{"total":20,"data":[{"subject_id":17,"type":3,"rate":7},{"subject_id":18,"type":1,"rate":0}]}"""),
                 };
             }
-            if(req.RequestUri.AbsolutePath.EndsWith("/episodes"))
+            if (req.RequestUri.AbsolutePath.EndsWith("/episodes", StringComparison.Ordinal))
+                return new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"total":1,"data":[{"type":0,"episode":{"id":411,"type":0,"sort":2}}]}"""),
+                };
+            if (Missing) return new(HttpStatusCode.NotFound);
+            return new(HttpStatusCode.OK)
             {
-                if(req.Method==HttpMethod.Get)return new(HttpStatusCode.OK){Content=new StringContent("""{"total":1,"data":[{"type":0,"episode":{"id":411,"type":0,"sort":2}}]}""")};
-                WriteMethods.Add(req.Method.Method);
-                return new(HttpStatusCode.NoContent);
-            }
-            if(req.Method==HttpMethod.Get)return new(HttpStatusCode.OK){Content=JsonContent.Create(new{type=Type,rate=Rate,subject_id=17,subject_type=2,@private=true})};
-            WriteMethods.Add(req.Method.Method);
-            if(Refused)return new(HttpStatusCode.Forbidden);
-            if(DropReply)throw new HttpRequestException("reply lost");
-            using var doc=JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));
-            WrittenRate=doc.RootElement.GetProperty("rate").GetInt32();
-            Assert.False(doc.RootElement.TryGetProperty("private",out _));
-            return new(HttpStatusCode.NoContent);
+                Content = JsonContent.Create(new { type = Type, rate = Rate, subject_id = 17, subject_type = 2, @private = true }),
+            };
         }
-        protected override void Dispose(bool disposing){if(disposing){_http.Dispose();_dir.Delete(true);}base.Dispose(disposing);}
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _http.Dispose();
+                _dir.Delete(true);
+            }
+            base.Dispose(disposing);
+        }
     }
-    private sealed class FakeGateway:IPersonalAnimeDataGateway
+
+    private sealed class FakeGateway : IPersonalAnimeDataGateway
     {
-        internal List<PersonalAnimeChange> Applied=[];
-        internal int CurrentEpisode=4;
+        internal readonly List<PersonalAnimeChange> Applied = [];
+        internal int CurrentEpisode = 4;
         internal AnimeTrackingStatus Status = AnimeTrackingStatus.Completed;
         internal bool PreviewChanged;
+        internal int MaxApplied = int.MaxValue;
         internal IReadOnlyList<PersonalAnimeSelectionItem> Selection = [];
         internal PersonalAnimeSelectionQuery? LastQuery;
         public Task<IReadOnlyList<PersonalAnimeSelectionItem>> QuerySelectionAsync(
@@ -253,25 +405,31 @@ public class TransferServiceTests
             LastQuery = query;
             return Task.FromResult(Selection);
         }
-        public Task<PersonalAnimeContextSnapshot> BuildContextAsync(PersonalAnimeContextRequest r,CancellationToken ct=default)
+
+        public Task<PersonalAnimeContextSnapshot> BuildContextAsync(
+            PersonalAnimeContextRequest request, CancellationToken ct = default)
         {
-            PersonalAnimeContextItem row=new(5,"work",null,null,null,[],[],[],Status,null,new(CurrentEpisode,0,0,DateTimeOffset.UnixEpoch),8.5,null,[],[],null);
-            return Task.FromResult(new PersonalAnimeContextSnapshot("snapshot",r.Purpose,r.Categories,DateTimeOffset.UtcNow,[row],[],[]));
+            PersonalAnimeContextItem row = new(5, "work", null, null, null, [], [], [], Status, null,
+                new(CurrentEpisode, 0, 0, DateTimeOffset.UnixEpoch), 8.5, null, [], [], null);
+            return Task.FromResult(new PersonalAnimeContextSnapshot(
+                "snapshot", request.Purpose, request.Categories, DateTimeOffset.UnixEpoch, [row], [], []));
         }
-        public Task<PersonalAnimeChangeApplyResult> ApplyChangesAsync(PersonalAnimeChangeSet changes,CancellationToken ct=default)
+
+        public Task<PersonalAnimeChangeApplyResult> ApplyChangesAsync(
+            PersonalAnimeChangeSet changes, CancellationToken ct = default)
         {
             if (PreviewChanged)
             {
-                var conflict = JsonSerializer.SerializeToElement(new
+                var conflict = new PersonalAnimeChangeResult(changes.Changes.Single().ChangeId, false, false, "conflict")
                 {
-                    changes.Changes.Single().ChangeId, Applied = false, WasAlreadyApplied = false,
-                    Message = "conflict", PreviewChanged = true,
-                }).Deserialize<PersonalAnimeChangeResult>()!;
+                    PreviewChanged = true,
+                };
                 return Task.FromResult(new PersonalAnimeChangeApplyResult([conflict]));
             }
-            Applied.AddRange(changes.Changes);
+            var accepted = changes.Changes.Take(MaxApplied).ToArray();
+            Applied.AddRange(accepted);
             return Task.FromResult(new PersonalAnimeChangeApplyResult(
-                changes.Changes.Select(c => new PersonalAnimeChangeResult(c.ChangeId, true, false, "ok")).ToArray()));
+                accepted.Select(c => new PersonalAnimeChangeResult(c.ChangeId, true, false, "ok")).ToArray()));
         }
     }
 }

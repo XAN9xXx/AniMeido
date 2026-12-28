@@ -99,20 +99,7 @@ namespace AniMeido.Plugin.Base.Services
                 }
             }
 
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = """
-                INSERT INTO tracking (AnimeId, Status, UpdatedAt)
-                VALUES (@animeId, @status, @updatedAt)
-                ON CONFLICT(AnimeId) DO UPDATE SET
-                    Status = excluded.Status,
-                    UpdatedAt = excluded.UpdatedAt
-                """;
-            command.Parameters.AddWithValue("@animeId", animeId);
-            command.Parameters.AddWithValue("@status", (int)status);
-            command.Parameters.AddWithValue("@updatedAt", updatedAt);
-
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            await UpsertStatusAsync(connection, transaction, animeId, status, updatedAt, cancellationToken);
             if (recordEvent
                 && (!recordOnlyOnChange || previousStatus != status))
             {
@@ -144,6 +131,27 @@ namespace AniMeido.Plugin.Base.Services
                 status,
                 updatedAt,
                 cancellationToken);
+        }
+
+        // 批量导入会在计划和提醒合并后统一同步，不在逐行写标记时提前变更计划。
+        internal static async Task UpsertStatusAsync(
+            SqliteConnection connection, SqliteTransaction transaction, int animeId,
+            AnimeTrackingStatus status, string updatedAt, CancellationToken cancellationToken)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO tracking (AnimeId, Status, UpdatedAt)
+                VALUES (@animeId, @status, @updatedAt)
+                ON CONFLICT(AnimeId) DO UPDATE SET
+                    Status = excluded.Status,
+                    UpdatedAt = excluded.UpdatedAt
+                """;
+            command.Parameters.AddWithValue("@animeId", animeId);
+            command.Parameters.AddWithValue("@status", (int)status);
+            command.Parameters.AddWithValue("@updatedAt", updatedAt);
+
+            await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
         /// <summary>Toggle only the Following mark without replacing another tracking status.</summary>

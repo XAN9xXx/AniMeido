@@ -4,6 +4,8 @@ using AniMeido.Plugin.Base.Models;
 
 namespace AniMeido.Plugin.Base.Services;
 
+internal readonly record struct PendingSchedule(int AnimeId, string ReminderId, string ScheduledFor);
+
 public sealed class PlanReminderCoordinator : IDisposable
 {
     public const string NotificationCategory = "anime-plan";
@@ -60,6 +62,28 @@ public sealed class PlanReminderCoordinator : IDisposable
         => _enabled && (!_notifications.IsSupported || !_notifications.NotificationsEnabled)
             ? Task.CompletedTask
             : RunScheduledOperationAsync(() => ReconcileCoreAsync(cancellationToken), cancellationToken);
+
+    internal Task ReconcileImportAsync(
+        IReadOnlySet<int> archived, HashSet<PendingSchedule> before, HashSet<PendingSchedule> after)
+    {
+        if (archived.Count == 0 && before.SetEquals(after)) return Task.CompletedTask;
+
+        return RunScheduledOperationAsync(async () =>
+        {
+            foreach (var id in archived)
+                await _notifications.CancelGroupAsync(GetNotificationGroup(id));
+
+            // 同一计划内其他提醒可能仍有效，改期和单条取消只撤销原来的那一条。
+            foreach (var old in before)
+                if (!archived.Contains(old.AnimeId) && !after.Contains(old))
+                    await _notifications.CancelAsync(GetNotificationGroup(old.AnimeId), old.ReminderId);
+
+            if (!NotificationsAvailable) return;
+            var added = after.Where(s => !before.Contains(s)).Select(s => (s.AnimeId, s.ReminderId)).ToHashSet();
+            if (added.Count > 0)
+                await ReconcileCoreAsync(CancellationToken.None, added);
+        }, CancellationToken.None);
+    }
 
     private async Task RunScheduledOperationAsync(Func<Task> action, CancellationToken token)
     {
@@ -190,7 +214,8 @@ public sealed class PlanReminderCoordinator : IDisposable
     }
 
     private async Task ReconcileCoreAsync(
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken,
+        IReadOnlySet<(int AnimeId, string ReminderId)>? imported = null)
     {
         if (!_enabled)
         {
@@ -206,7 +231,8 @@ public sealed class PlanReminderCoordinator : IDisposable
             state: PlanReminderState.Pending,
             cancellationToken: cancellationToken);
         foreach (var reminder in pending.Where(
-            item => item.ScheduledFor > DateTimeOffset.Now))
+            item => item.ScheduledFor > DateTimeOffset.Now
+                && (imported is null || imported.Contains((item.AnimeId, item.ReminderId)))))
         {
             if (plans.TryGetValue(reminder.AnimeId, out var plan))
             {
@@ -221,6 +247,7 @@ public sealed class PlanReminderCoordinator : IDisposable
                 cancellationToken);
         foreach (var reminder in catchUps)
         {
+            if (imported is not null && !imported.Contains((reminder.AnimeId, reminder.ReminderId))) continue;
             if (!plans.TryGetValue(reminder.AnimeId, out var plan))
             {
                 continue;

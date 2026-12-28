@@ -100,7 +100,7 @@ public sealed partial class AccountPane
         int local=import?2:1,remote=import?1:2;
         Cell(0,local,"本地",true);Cell(0,remote,"Bangumi",true);
         Cell(1,0,"标记");Cell(2,0,"评分");
-        Cell(1,local,LocalLabel(preview.Local.Status));Cell(2,local,ScoreLabel(preview.Local.Rating));
+        Cell(1,local,TransferRules.LocalLabel(preview.Local.Status));Cell(2,local,ScoreLabel(preview.Local.Rating));
         Cell(1,remote,preview.Remote==null?"未收藏":AccountClient.CollectionFilters[preview.Remote.Type]);
         Cell(2,remote,ScoreLabel(preview.Remote?.Rate));
         return grid;

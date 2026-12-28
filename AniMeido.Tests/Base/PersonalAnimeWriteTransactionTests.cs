@@ -31,17 +31,8 @@ public sealed partial class PersonalAnimeWriteTransactionTests : DbTestBase
             await ScalarAsync(
                 "SELECT UpdatedAt FROM tracking WHERE AnimeId = 70"));
 
-        var gateway = new PersonalAnimeDataGateway(
-            DbFactory,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            new NoOpNotificationService());
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService());
+        var gateway = fixture.Gateway;
         var gatewayChange = new PersonalAnimeChange(
             "gateway-event-1",
             PersonalAnimeChangeKind.SetTrackingStatus,
@@ -140,22 +131,38 @@ public sealed partial class PersonalAnimeWriteTransactionTests : DbTestBase
     }
 
     [Fact]
+    public async Task GatewayPlanUpdatePreservesListOrderAndMovesTheExistingRelativeReminder()
+    {
+        await RunProductionMigrationAsync();
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService());
+        var target = DateOnly.FromDateTime(DateTime.Today).AddDays(14);
+        await fixture.Action.UpsertPlanAsync(74, "原计划", AnimePlanPriority.Normal, target, sortOrder: 7);
+        var initial = Assert.IsType<AnimePlan>(await fixture.Action.GetPlanAsync(74));
+        var reminder = await fixture.Reminders.AddRelativeReminderAsync(initial, -1, new TimeOnly(12, 30));
+        var change = new PersonalAnimeChange("plan", PersonalAnimeChangeKind.UpsertPlan, 74,
+            "新计划", "调整日期", PlanPriority: (int)AnimePlanPriority.High, PlanTargetStartDate: target.AddDays(3));
+
+        var result = await fixture.Gateway.ApplyChangesAsync(new("test", [change]));
+
+        Assert.True(Assert.Single(result.Results).Applied);
+        var updated = Assert.IsType<AnimePlan>(await fixture.Action.GetPlanAsync(74));
+        Assert.Equal(7, updated.SortOrder);
+        Assert.Equal(AnimePlanPriority.High, updated.Priority);
+        Assert.Equal(change.PlanTargetStartDate, updated.TargetStartDate);
+        var moved = Assert.Single(await fixture.Action.GetRemindersAsync(74, PlanReminderState.Pending));
+        Assert.Equal(reminder.ReminderId, moved.ReminderId);
+        Assert.Equal(target.AddDays(2), DateOnly.FromDateTime(moved.ScheduledFor.LocalDateTime));
+        Assert.Equal(new TimeOnly(12, 30), TimeOnly.FromDateTime(moved.ScheduledFor.LocalDateTime));
+    }
+
+    [Fact]
     public async Task GatewayAppend_PreservesArchiveFieldsAndDeduplicatesPayload()
     {
         await RunProductionMigrationAsync();
         var archive = new ArchiveService(DbFactory);
         await archive.UpsertArchiveAsync(74, "原档案", 6.5, "保留摘要");
-        var gateway = new PersonalAnimeDataGateway(
-            DbFactory,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            new NoOpNotificationService());
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService());
+        var gateway = fixture.Gateway;
         var change = new PersonalAnimeChange(
             "gateway-append-1",
             PersonalAnimeChangeKind.AppendArchiveEntry,
@@ -211,17 +218,8 @@ public sealed partial class PersonalAnimeWriteTransactionTests : DbTestBase
             await command.ExecuteNonQueryAsync();
         }
 
-        var gateway = new PersonalAnimeDataGateway(
-            DbFactory,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            null!,
-            new NoOpNotificationService());
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService());
+        var gateway = fixture.Gateway;
         var change = new PersonalAnimeChange(
             "conflicting-entry",
             PersonalAnimeChangeKind.AppendArchiveEntry,
@@ -241,6 +239,10 @@ public sealed partial class PersonalAnimeWriteTransactionTests : DbTestBase
             "SELECT COUNT(*) FROM external_change_receipts "
             + "WHERE ChangeId = 'conflicting-entry'"));
     }
+
+    private static PersonalAnimeChange AppendChange(string changeId)
+        => new(changeId, PersonalAnimeChangeKind.AppendArchiveEntry, 81, "写入标题", "确认追加",
+            Text: "原感想", EpisodeNumber: 3, OccurredAt: new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero));
 
     private async Task<int> CountAsync(string sql)
     {

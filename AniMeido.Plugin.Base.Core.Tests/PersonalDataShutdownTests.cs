@@ -124,13 +124,12 @@ public sealed class PersonalDataShutdownTests
     }
 
     [Fact]
-    public async Task Stop_AfterRecoveryFails_StillWaitsForTheAcceptedExclusiveOperation()
+    public async Task Stop_WaitsForAnAcceptedExclusiveOperationEvenWithoutAnOpenConnection()
     {
         using var paths = new MockAppDataPaths();
         var factory = new SqliteConnectionFactory(paths);
         using var exclusive = factory.Access.BeginExclusive();
         await exclusive.WaitForDrainAsync(default);
-        exclusive.MarkRecoveryFailed();
 
         var stopping = factory.StopAsync();
         Assert.False(stopping.IsCompleted);

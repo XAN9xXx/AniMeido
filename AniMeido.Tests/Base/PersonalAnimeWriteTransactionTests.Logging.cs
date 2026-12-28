@@ -1,5 +1,4 @@
 ﻿using AniMeido.Contracts.Models;
-using AniMeido.Contracts.Notifications;
 using AniMeido.Contracts.PersonalAnime;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Data.Sqlite;
@@ -25,8 +24,9 @@ public sealed partial class PersonalAnimeWriteTransactionTests
                 """;
             await command.ExecuteNonQueryAsync();
         }
-        var logger = new GatewayLogger();
-        var gateway = GatewayWithLogger(logger);
+        var logger = new RecordingLogger<PersonalAnimeDataGateway>();
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService(), logger);
+        var gateway = fixture.Gateway;
         var change = AppendChange("failed-entry");
 
         var result = Assert.Single((await gateway.ApplyChangesAsync(new("test-source", [change]))).Results);
@@ -47,8 +47,9 @@ public sealed partial class PersonalAnimeWriteTransactionTests
     public async Task GatewayInputRejection_DoesNotLogAnExpectedValidationError()
     {
         await RunProductionMigrationAsync();
-        var logger = new GatewayLogger();
-        var gateway = GatewayWithLogger(logger);
+        var logger = new RecordingLogger<PersonalAnimeDataGateway>();
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService(), logger);
+        var gateway = fixture.Gateway;
         var change = AppendChange("invalid-entry") with { EpisodeNumber = 0 };
 
         var result = Assert.Single((await gateway.ApplyChangesAsync(new("test-source", [change]))).Results);
@@ -63,8 +64,9 @@ public sealed partial class PersonalAnimeWriteTransactionTests
     public async Task GatewayPayloadConflict_DoesNotLogAnExpectedDuplicateRejection()
     {
         await RunProductionMigrationAsync();
-        var logger = new GatewayLogger();
-        var gateway = GatewayWithLogger(logger);
+        var logger = new RecordingLogger<PersonalAnimeDataGateway>();
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService(), logger);
+        var gateway = fixture.Gateway;
         var change = AppendChange("duplicate-entry");
         Assert.True(Assert.Single((await gateway.ApplyChangesAsync(new("test-source", [change]))).Results).Applied);
 
@@ -83,8 +85,9 @@ public sealed partial class PersonalAnimeWriteTransactionTests
         await RunProductionMigrationAsync();
         var failure = new InvalidOperationException("synthetic notification failure");
         var notifications = new NoOpNotificationService(() => throw failure);
-        var logger = new GatewayLogger();
-        var gateway = GatewayWithLogger(logger, notifications);
+        var logger = new RecordingLogger<PersonalAnimeDataGateway>();
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, notifications, logger);
+        var gateway = fixture.Gateway;
         var change = new PersonalAnimeChange("committed-status", PersonalAnimeChangeKind.SetTrackingStatus,
             81, "作品", "确认状态", TrackingStatus: AnimeTrackingStatus.Watching);
 
@@ -99,25 +102,5 @@ public sealed partial class PersonalAnimeWriteTransactionTests
         Assert.Equal(LogLevel.Warning, logged.Level);
         Assert.Same(failure, logged.Exception);
         Assert.Contains(change.ChangeId, logged.Message);
-    }
-
-    private PersonalAnimeDataGateway GatewayWithLogger(
-        GatewayLogger logger, IAppNotificationService? notifications = null)
-        => new(DbFactory, dataSource: null!, tracking: null!, actionCenter: null!, archive: null!,
-            savedTags: null!, browseHistory: null!, recommendations: null!, reminders: null!,
-            notifications: notifications ?? new NoOpNotificationService(), logger: logger);
-
-    private static PersonalAnimeChange AppendChange(string changeId)
-        => new(changeId, PersonalAnimeChangeKind.AppendArchiveEntry, 81, "写入标题", "确认追加",
-            Text: "原感想", EpisodeNumber: 3, OccurredAt: new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero));
-
-    private sealed class GatewayLogger : ILogger<PersonalAnimeDataGateway>
-    {
-        internal List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, exception, formatter(state, exception)));
     }
 }

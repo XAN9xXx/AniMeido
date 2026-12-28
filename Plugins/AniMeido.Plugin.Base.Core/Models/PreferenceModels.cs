@@ -8,6 +8,12 @@ public enum WorkAttitude { Dislike = -1, Neutral = 0, Like = 1 }
 /// <summary>在没有明确表态和个人评分时，怎样看待“看完”。</summary>
 public enum CompletionHabit { Reference = 0, UsuallyLike = 1, Ignore = 2 }
 
+internal static class PersonalRatingScale
+{
+    public static bool IsHalfPoint(double score)
+        => score is >= 0.5 and <= 10 && double.IsInteger(score * 2);
+}
+
 /// <summary>个人选择的看完习惯和评分分界。没有设置的分界不用于判断态度。</summary>
 public readonly record struct PreferenceHabits(
     CompletionHabit Completion = CompletionHabit.Reference,
@@ -26,7 +32,7 @@ public readonly record struct PreferenceHabits(
 
     private static void ValidateThreshold(double? value, string name)
     {
-        if (value is { } score && (!double.IsFinite(score) || score is < 0.5 or > 10 || score * 2 != Math.Truncate(score * 2)))
+        if (value is { } score && !PersonalRatingScale.IsHalfPoint(score))
             throw new ArgumentOutOfRangeException(name, "评分分界应为 0.5 到 10 之间的半分值。");
     }
 }

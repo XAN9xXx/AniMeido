@@ -1,12 +1,81 @@
 using AniMeido.Contracts.Models;
+using System.Collections.Immutable;
 using System.Text.Json;
+
 namespace AniMeido.Plugin.Bangumi;
 
 internal sealed record LocalMark(AnimeTrackingStatus? Status,double? Rating);
 internal sealed record SyncStamp(int Subject,LocalMark Local,int RemoteType,int RemoteRate,bool StatusTracked=true,bool RatingTracked=true,int? ProjectedType=null);
 internal sealed record PushFields(bool Status,bool Score,bool Conflict);
+
+internal sealed record ImportPlan(LocalMark Local, RemoteMark Remote)
+{
+    internal AnimeTrackingStatus? SuggestedStatus => Remote.Type switch
+    {
+        2 => AnimeTrackingStatus.Completed,
+        5 => AnimeTrackingStatus.Dropped,
+        _ => null,
+    };
+
+    internal bool SelectStatus => Local.Status is null && SuggestedStatus.HasValue;
+    internal bool CanSetScore => (Local.Rating ?? 0) != Remote.Rate;
+    internal bool SelectScore => CanSetScore && Local.Rating is null;
+
+    internal static bool CanConfirm(bool status, bool score, AnimeTrackingStatus? mapping)
+        => (status || score) && (!status || TransferRules.IsTransferable(mapping));
+}
+
+/// <summary>预览和实际推送分别用当时的日期计算；跨过开播日后不能沿用旧的目标标记。</summary>
+internal sealed record PushPlan(int? Target, int Rate, bool NeedsMapping, PushFields Fields, RemoteMark? Remote)
+{
+    internal static ImmutableArray<int> WatchingTargets { get; } = [1, 3];
+
+    internal static PushPlan For(TransferPreview preview, DateOnly today, int? mapping = null)
+    {
+        var local = preview.Local;
+        var remote = preview.Remote;
+        var target = TransferRules.RemoteType(local.Status, preview.Row.Air, today);
+        var needsMapping = local.Status == AnimeTrackingStatus.Watching && preview.Row.Air is null;
+        if (needsMapping && mapping is { } chosen && WatchingTargets.Contains(chosen))
+            target = mapping;
+
+        var fields = TransferRules.Push(local, target ?? 0, preview.Last, remote?.Type, remote?.Rate);
+        return new(target, TransferRules.Score(local.Rating), needsMapping, fields, remote);
+    }
+
+    internal bool CanSetStatus => Target.HasValue && Fields.Status;
+    internal bool CanSetScore => Target.HasValue && Fields.Score;
+
+    private bool IncludesOnlyAvailableFields(bool status, bool score)
+        => (!status || CanSetStatus) && (!score || CanSetScore);
+
+    internal bool CanConfirm(bool status, bool score)
+        => (status || score) && (status || Remote is not null) && IncludesOnlyAvailableFields(status, score);
+
+    internal (int Type, int Rate) Resolve(TransferChoice choice)
+    {
+        if (Target is not { } target)
+            throw new ArgumentException();
+        if ((choice.Status && choice.PushAs != target) || !IncludesOnlyAvailableFields(choice.Status, choice.Score))
+            throw new PreviewChangedException();
+
+        var type = choice.Status ? target : Remote?.Type ?? throw new ArgumentException("新建远端收藏需要状态。");
+        var rate = choice.Score ? Rate : Remote?.Rate ?? 0;
+        return (type, rate);
+    }
+}
+
 internal static class TransferRules
 {
+    internal static ImmutableArray<AnimeTrackingStatus> LocalStates { get; } =
+    [
+        AnimeTrackingStatus.Following, AnimeTrackingStatus.Watching, AnimeTrackingStatus.PlanToWatch,
+        AnimeTrackingStatus.Completed, AnimeTrackingStatus.Dropped,
+    ];
+
+    internal static bool IsTransferable(AnimeTrackingStatus? status)
+        => status is { } value && LocalStates.Contains(value);
+
     internal static string LocalLabel(AnimeTrackingStatus? s)=>s switch
     {
         AnimeTrackingStatus.Following=>"关注",AnimeTrackingStatus.Watching=>"追番中",AnimeTrackingStatus.PlanToWatch=>"补番中",

@@ -12,8 +12,8 @@ public partial class ExportService
     internal async Task<PreparedImport> PrepareImportAsync(string json, IEnumerable<AnimeScreenshot>? screenshots = null,
         CancellationToken ct = default)
     {
-        var export = ParseAndValidate(json);
-        if (export.SchemaVersion >= PublicIdSchemaVersion) return new PreparedImport(export, new Dictionary<int, int>());
+        var export = PersonalBackupFormat.Read(json);
+        if (PersonalBackupFormat.UsesPublicIds(export)) return new PreparedImport(export, new Dictionary<int, int>());
         var input = new MigrationInput();
         input.Tables["tracking"] = export.Tracking.Select(t => new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         { ["AnimeId"] = t.AnimeId.ToString(CultureInfo.InvariantCulture) }).ToList();
@@ -50,7 +50,7 @@ public partial class ExportService
         export.SavedTags = plan.Tags.Select(t => new SavedTagEntry { TagName = t.Name, Invalid = t.Invalid }).ToList();
         export.LegacyAnimeRefs = plan.LegacyRefs;
         export.SchemaVersion = SchemaVersion;
-        export.IdSpace = "animeido-public";
+        export.IdSpace = PersonalBackupFormat.PublicIdSpace;
         export.VocabularyNames = plan.HasVocabulary ? plan.VocabularyNames.ToList() : null;
         return new PreparedImport(export, plan.WorkIds);
     }
@@ -91,7 +91,7 @@ public partial class ExportService
             using var command = connection.CreateCommand(); command.Transaction = tx;
             command.CommandText = "INSERT INTO config(Key,Value) VALUES(@key,@value) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value";
             command.Parameters.AddWithValue("@key", PublicIdMigrationService.VocabConfigKey);
-            command.Parameters.AddWithValue("@value", JsonSerializer.Serialize(data.VocabularyNames, JsonOptions));
+            command.Parameters.AddWithValue("@value", JsonSerializer.Serialize(data.VocabularyNames, VocabularyJsonOptions));
             await command.ExecuteNonQueryAsync();
         }
     }

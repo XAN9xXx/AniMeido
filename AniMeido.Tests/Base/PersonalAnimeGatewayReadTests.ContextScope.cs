@@ -1,11 +1,50 @@
-﻿using AniMeido.Contracts.PersonalAnime;
-
-using AniMeido.Contracts.Models;
+﻿using AniMeido.Contracts.Models;
+using AniMeido.Contracts.PersonalAnime;
 
 namespace AniMeido.Tests;
 
 public sealed partial class PersonalAnimeGatewayReadTests
 {
+    [Theory]
+    [InlineData(0, PersonalAnimeDataCategory.PublicMetadata)]
+    [InlineData(51, PersonalAnimeDataCategory.PublicMetadata | PersonalAnimeDataCategory.RecommendationProfile)]
+    public async Task Context_RejectsAnInvalidScopeBeforeFetchingAnyDetails(int count, PersonalAnimeDataCategory categories)
+    {
+        await RunProductionMigrationAsync();
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
+        var ids = Enumerable.Range(1, count).Append(-1).Append(0).ToArray();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Gateway.BuildContextAsync(new("scope", ids, categories)));
+
+        Assert.Equal(0, fixture.MetadataCalls);
+    }
+
+    [Fact]
+    public async Task Context_LimitAppliesToDistinctPositiveIdsInRequestedOrder()
+    {
+        await RunProductionMigrationAsync();
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
+        await SeedAsync(fixture);
+        var order = Enumerable.Range(1, 50).Reverse().ToArray();
+
+        var snapshot = await fixture.Gateway.BuildContextAsync(new("scope",
+            [0, -1, 50, .. order, 17], PersonalAnimeDataCategory.Tracking | PersonalAnimeDataCategory.PersonalRating));
+
+        Assert.Equal(order, snapshot.Items.Select(item => item.AnimeId));
+        var tracked = snapshot.Items.Single(item => item.AnimeId == 17);
+        Assert.Equal("Alpha Series", tracked.Title);
+        Assert.Equal(AnimeTrackingStatus.Watching, tracked.TrackingStatus);
+        Assert.Equal(8.5, tracked.PersonalRating);
+        Assert.Null(tracked.ArchiveSummary);
+        Assert.Empty(tracked.ArchiveEntries);
+        Assert.Null(tracked.Plan);
+        var browsed = snapshot.Items.Single(item => item.AnimeId == 20);
+        Assert.Equal("Gamma History", browsed.Title);
+        Assert.Null(browsed.BrowseSummary);
+        Assert.Equal(0, fixture.MetadataCalls);
+    }
+
     [Theory]
     [InlineData(PersonalAnimeDataCategory.None)]
     [InlineData(PersonalAnimeDataCategory.PublicMetadata)]
@@ -19,7 +58,7 @@ public sealed partial class PersonalAnimeGatewayReadTests
     public async Task Context_ReadsTrackingAndProgressOnlyWhenRequested(PersonalAnimeDataCategory category)
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         await SeedAsync(fixture);
         var needsTracking = category.HasFlag(PersonalAnimeDataCategory.Tracking);
         var needsProgress = category.HasFlag(PersonalAnimeDataCategory.PlansAndProgress);
@@ -75,7 +114,7 @@ public sealed partial class PersonalAnimeGatewayReadTests
     public async Task ProfileOnlyContext_DoesNotReadPerAnimeTables(PersonalAnimeDataCategory category)
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         await fixture.Cache.CleanExpiredAsync();
         await fixture.Saved.SaveTagAsync("Saved Tag");
         using (var connection = await DbFactory.OpenAsync())
@@ -97,14 +136,14 @@ public sealed partial class PersonalAnimeGatewayReadTests
         Assert.Empty(result.PreferenceProfile);
         Assert.Equal(category == PersonalAnimeDataCategory.SavedBangumiTags ? new[] { "Saved Tag" } : [],
             result.SavedBangumiTags);
-        Assert.Equal(0, fixture.Source.Calls);
+        Assert.Equal(0, fixture.MetadataCalls);
     }
 
     [Fact]
     public async Task ProfileOnlyContext_PreCancelledRequestRemainsCancelled()
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 

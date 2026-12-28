@@ -1,3 +1,4 @@
+using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.UI.Xaml;
@@ -214,26 +215,14 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
         {
             var title = Text(row.IsHabit ? "个人习惯" : _titles.GetValueOrDefault(row.AnimeId) ?? $"作品 {row.AnimeId}");
             title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; _body.Children.Add(title);
-            string field = row.Field switch
-            {
-                SyncField.Mark => "标记",
-                SyncField.Rating => "评分",
-                SyncField.Attitude => "整体态度",
-                SyncField.ExcludeFromLearning => "用这部推测口味",
-                SyncField.Completion => "看完习惯",
-                SyncField.LikeFrom => "喜欢的最低分",
-                SyncField.DislikeThrough => "不喜欢的最高分",
-                _ => throw new InvalidOperationException("请升级应用后重新预览。")
-            };
-            string Local() => Value(row.Field, row.Local);
-            string Remote() => Value(row.Field, row.Remote);
-            _body.Children.Add(Text($"{field}　　本机：{Local()}　　同步空间：{Remote()}"));
-            if (!row.Conflict)
-                _body.Children.Add(Text(row.Proposed == null ? $"将清除{field}" : $"同步后：{Value(row.Field, row.Proposed)}"));
+            var text = new SyncDifferencePresentation(row);
+            _body.Children.Add(Text(text.Comparison));
+            if (text.Outcome is { } outcome)
+                _body.Children.Add(Text(outcome));
             else
             {
                 var key = (row.AnimeId, row.Field);
-                var choice = new ComboBox { PlaceholderText = "选择要保留的值", Items = { $"保留本机：{Local()}", $"采用同步空间：{Remote()}" },
+                var choice = new ComboBox { PlaceholderText = "选择要保留的值", Items = { text.LocalOption, text.RemoteOption },
                     SelectedIndex = _choices.TryGetValue(key, out var remote) ? remote ? 1 : 0 : -1 };
                 choice.SelectionChanged += (_, _) =>
                 {
@@ -261,6 +250,40 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
 
     }
 
+    public new void Dispose() { _disposed = true; _http.Dispose(); base.Dispose(); }
+}
+
+internal sealed class SyncDifferencePresentation
+{
+    private readonly string _local;
+    private readonly string _remote;
+
+    public string Comparison { get; }
+    public string? Outcome { get; }
+    public string LocalOption => $"保留本机：{_local}";
+    public string RemoteOption => $"采用同步空间：{_remote}";
+
+    public SyncDifferencePresentation(SyncDifference row)
+    {
+        var field = row.Field switch
+        {
+            SyncField.Mark => "标记",
+            SyncField.Rating => "评分",
+            SyncField.Attitude => "整体态度",
+            SyncField.ExcludeFromLearning => "用这部推测口味",
+            SyncField.Completion => "看完习惯",
+            SyncField.LikeFrom => "喜欢的最低分",
+            SyncField.DislikeThrough => "不喜欢的最高分",
+            _ => throw new InvalidOperationException("请升级应用后重新预览。")
+        };
+
+        _local = Value(row.Field, row.Local);
+        _remote = Value(row.Field, row.Remote);
+        Comparison = $"{field}　　本机：{_local}　　同步空间：{_remote}";
+        if (!row.Conflict)
+            Outcome = row.Proposed == null ? $"将清除{field}" : $"同步后：{Value(row.Field, row.Proposed)}";
+    }
+
     private static string Value(SyncField field, double? value) => value == null ? "未设置" : field switch
     {
         SyncField.Rating or SyncField.LikeFrom or SyncField.DislikeThrough => $"{value:0.#} 分",
@@ -273,8 +296,17 @@ internal sealed class PersonalSyncDialog : ContentDialog, IDisposable
         {
             CompletionHabit.UsuallyLike => "看完通常代表喜欢", CompletionHabit.Ignore => "不据此推测", _ => "仅作参考"
         },
-        _ => (int)value switch { 1 => "追番", 2 => "补番", 3 => "不感兴趣", 4 => "关注", 5 => "看完", 6 => "弃坑", 7 => "屏蔽", _ => "未知标记" }
+        SyncField.Mark => (AnimeTrackingStatus)(int)value switch
+        {
+            AnimeTrackingStatus.Watching => "追番",
+            AnimeTrackingStatus.PlanToWatch => "补番",
+            AnimeTrackingStatus.NotInterested => "不感兴趣",
+            AnimeTrackingStatus.Following => "关注",
+            AnimeTrackingStatus.Completed => "看完",
+            AnimeTrackingStatus.Dropped => "弃坑",
+            AnimeTrackingStatus.Blocked => "屏蔽",
+            _ => "未知标记",
+        },
+        _ => throw new InvalidOperationException("请升级应用后重新预览。")
     };
-
-    public new void Dispose() { _disposed = true; _http.Dispose(); base.Dispose(); }
 }

@@ -12,7 +12,7 @@ public sealed partial class PersonalAnimeGatewayReadTests
     public async Task ContextCost_UnrequestedTrackingAndProgressDoNotChangeTheSnapshot(int count)
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         await fixture.Cache.CleanExpiredAsync();
         using (var connection = await DbFactory.OpenAsync())
         using (var transaction = connection.BeginTransaction())
@@ -66,7 +66,7 @@ public sealed partial class PersonalAnimeGatewayReadTests
             count,
             samples.Select(sample => sample.Milliseconds).Order().ElementAt(2),
             samples.Select(sample => sample.Bytes).Order().ElementAt(2));
-        Assert.Equal(0, fixture.Source.Calls);
+        Assert.Equal(0, fixture.MetadataCalls);
         Assert.Equal(before, await SnapshotAsync());
     }
 }

@@ -8,7 +8,6 @@ internal sealed class PersonalDataAccess
     private Operation? _exclusive;
     private int _writers;
     private int _connections;
-    private bool _recoveryFailed;
     private TaskCompletionSource? _stopped;
 
     internal Task StopAsync()
@@ -25,7 +24,6 @@ internal sealed class PersonalDataAccess
     {
         lock (_sync)
         {
-            ThrowIfRecoveryFailed();
             var parent = _current.Value;
             if (parent is { IsActive: true })
             {
@@ -45,7 +43,6 @@ internal sealed class PersonalDataAccess
     {
         lock (_sync)
         {
-            ThrowIfRecoveryFailed();
             if (_exclusive is not null && _current.Value is { IsActive: true } current
                 && ReferenceEquals(current.Root, _exclusive))
                 return BeginWrite();
@@ -64,7 +61,6 @@ internal sealed class PersonalDataAccess
     {
         lock (_sync)
         {
-            ThrowIfRecoveryFailed();
             var operation = _current.Value;
             ObjectDisposedException.ThrowIf(_stopped is not null && operation is not { IsActive: true }, this);
             if (_exclusive is not null)
@@ -122,12 +118,6 @@ internal sealed class PersonalDataAccess
         }
     }
 
-    private void ThrowIfRecoveryFailed()
-    {
-        if (_recoveryFailed)
-            throw new InvalidOperationException("数据恢复未完成，已暂停修改。请保留备份并重启后处理恢复。");
-    }
-
     internal sealed class Operation : IDisposable
     {
         private readonly PersonalDataAccess _owner;
@@ -147,12 +137,6 @@ internal sealed class PersonalDataAccess
 
         internal Task WaitForDrainAsync(CancellationToken cancellationToken)
             => Root.Drained.Task.WaitAsync(cancellationToken);
-
-        internal void MarkRecoveryFailed()
-        {
-            lock (_owner._sync)
-                _owner._recoveryFailed = true;
-        }
 
         public void Dispose() => _owner.End(this);
     }

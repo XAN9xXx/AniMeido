@@ -91,16 +91,28 @@ public sealed class PersonalDataAccessTests : DbTestBase
     }
 
     [Fact]
-    public async Task RecoveryFailure_LeavesDatabaseBlockedAfterImportScopeEnds()
+    public async Task FailedTransaction_ReleasesExclusiveScopeForSubsequentWritesAndImports()
     {
-        using (var import = DbFactory.Access.BeginExclusive())
+        await RunProductionMigrationAsync();
+        await Assert.ThrowsAsync<InvalidDataException>(async () =>
         {
+            using var import = DbFactory.Access.BeginExclusive();
             await import.WaitForDrainAsync(default);
-            import.MarkRecoveryFailed();
-        }
-        Assert.Throws<InvalidOperationException>(() => DbFactory.Access.BeginWrite());
-        await Assert.ThrowsAsync<InvalidOperationException>(() => DbFactory.OpenAsync());
-        Assert.Throws<InvalidOperationException>(() => DbFactory.Access.BeginExclusive());
+            using var connection = await DbFactory.OpenAsync();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "INSERT INTO tracking(AnimeId, Status, UpdatedAt) VALUES(42, 1, '2026-01-01')";
+            await command.ExecuteNonQueryAsync();
+            throw new InvalidDataException();
+        });
+
+        var tracking = new TrackingService(DbFactory);
+        Assert.Null(await tracking.GetStatusAsync(42));
+        await tracking.SetStatusAsync(42, AnimeTrackingStatus.Completed);
+        using var next = DbFactory.Access.BeginExclusive();
+        await next.WaitForDrainAsync(default).WaitAsync(Budget);
+        Assert.Equal(AnimeTrackingStatus.Completed, await tracking.GetStatusAsync(42));
     }
 
     [Fact]

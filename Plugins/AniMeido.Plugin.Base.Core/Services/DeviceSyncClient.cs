@@ -9,25 +9,23 @@ namespace AniMeido.Plugin.Base.Services;
 
 public sealed class DeviceSyncPreview
 {
-    internal DeviceSyncPreview(string space, string historyFile, long revision, SyncLibrary local,
-        int localOnlyCount, IReadOnlyList<SyncDifference> rows)
+    internal DeviceSyncPreview(string space, string historyFile, long revision, SyncMergePlan plan, int localOnlyCount)
     {
         Space = space;
         HistoryFile = historyFile;
         Revision = revision;
-        Local = local;
+        Plan = plan;
         LocalOnlyCount = localOnlyCount;
-        Rows = rows;
     }
     internal string Space { get; }
     internal string HistoryFile { get; }
     internal long Revision { get; }
-    internal SyncLibrary Local { get; }
+    internal SyncMergePlan Plan { get; }
     public int LocalOnlyCount { get; }
-    public IReadOnlyList<SyncDifference> Rows { get; }
+    public IReadOnlyList<SyncDifference> Rows => Plan.Rows;
 
     public void ValidateHabitChoices(Dictionary<(int, SyncField), bool> choices)
-        => DeviceSync.ResolveHabits(Local.Profile.Habits, Rows, choices);
+        => Plan.ResolveHabits(choices);
 }
 
 public static class DeviceSyncClient
@@ -66,7 +64,8 @@ public static class DeviceSyncClient
         string file = prefix + ".v2.json";
         var baseline = await ReadBaselineAsync(file, prefix + ".json", ct);
         Validate(baseline);
-        return new(remote.Space, file, remote.Revision.Value, local, localOnlyCount, DeviceSync.PreviewLibrary(baseline, local, server));
+        var plan = SyncMergePlan.Preview(baseline, local, server);
+        return new(remote.Space, file, remote.Revision.Value, plan, localOnlyCount);
     }
 
     private static async Task<SyncLibrary> ReadBaselineAsync(string file, string oldFile, CancellationToken ct)
@@ -114,12 +113,12 @@ public static class DeviceSyncClient
     {
         // 退出与独占导入要等整次确认完成；网络往返期间不持有数据库连接或事务。
         using var operation = db.Access.BeginWrite();
-        var resolved = DeviceSync.ResolveLibrary(preview.Local, preview.Rows, useRemote);
+        var resolved = preview.Plan.Resolve(useRemote);
         if (resolved.Works.Count > MaxEntries || resolved.Profile.Works.Count > MaxEntries)
             throw new InvalidOperationException($"合并后的记录超出同步容量。标记和评分合计、作品偏好各最多同步 {MaxEntries} 部。");
         Validate(resolved);
         var (current, _) = await DeviceSync.ReadSnapshotAsync(db, ct);
-        preview.Local.CheckUnchanged(current);
+        preview.Plan.Local.CheckUnchanged(current);
         using var response = await paired.PostAsJsonAsync("state",
             new { preview.Space, preview.Revision, resolved.Works, protocol = 2, resolved.Profile }, ct);
         if (response.StatusCode == HttpStatusCode.RequestEntityTooLarge)
@@ -127,7 +126,7 @@ public static class DeviceSyncClient
         if (response.StatusCode == HttpStatusCode.Conflict)
             throw new InvalidOperationException("另一台设备已更新数据，请重新预览。");
         response.EnsureSuccessStatusCode();
-        await DeviceSync.ApplyLibraryAsync(db, preview.Local, resolved, ct);
+        await DeviceSync.ApplyLibraryAsync(db, preview.Plan.Local, resolved, ct);
         if (tracking is not null)
         {
             // Windows 通知独立于数据库排期，只在本机事务提交后撤销。

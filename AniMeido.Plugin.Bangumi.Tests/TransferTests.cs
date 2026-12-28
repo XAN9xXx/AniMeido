@@ -18,9 +18,71 @@ public class TransferTests
     {
         var today=new DateOnly(2026,11,26);
         Assert.Equal(expected,TransferRules.RemoteType(status,today.AddDays(days),today));
-        Assert.Null(TransferRules.RemoteType(AnimeTrackingStatus.Watching,null,today));
-        Assert.Equal(9,TransferRules.Score(8.5));
     }
+
+    [Fact]
+    public void WatchingWithNoAirDateCannotBeProjectedAutomatically()
+        => Assert.Null(TransferRules.RemoteType(AnimeTrackingStatus.Watching, null, new DateOnly(2026, 11, 26)));
+
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData(0.5, 1)]
+    [InlineData(8.5, 9)]
+    [InlineData(10.0, 10)]
+    public void OnlyMissingScoresClearTheRemoteRating(double? score, int expected)
+    {
+        Assert.Equal(expected, TransferRules.Score(score));
+    }
+    [Theory]
+    [InlineData(1, null)]
+    [InlineData(2, AnimeTrackingStatus.Completed)]
+    [InlineData(3, null)]
+    [InlineData(4, null)]
+    [InlineData(5, AnimeTrackingStatus.Dropped)]
+    [InlineData(99, null)]
+    public void ImportSuggestsOnlyUnambiguousMarksAndNeverChecksAnOverwrite(int type, AnimeTrackingStatus? suggested)
+    {
+        var mark = new RemoteMark(type, 8, "", [], true);
+        var empty = new ImportPlan(new(null, null), mark);
+        var existing = new ImportPlan(new(AnimeTrackingStatus.Following, 9), mark);
+
+        Assert.Equal(suggested, empty.SuggestedStatus);
+        Assert.Equal(suggested.HasValue, empty.SelectStatus);
+        Assert.Equal(suggested, existing.SuggestedStatus);
+        Assert.False(existing.SelectStatus);
+        Assert.True(empty.SelectScore);
+        Assert.True(existing.CanSetScore);
+        Assert.False(existing.SelectScore);
+    }
+
+    [Theory]
+    [InlineData(null, 0, false, false)]
+    [InlineData(8.0, 0, true, false)]
+    [InlineData(null, 8, true, true)]
+    [InlineData(8.0, 8, false, false)]
+    public void ImportOnlyChecksNewScoresAndOffersClearingAsAnExplicitChoice(
+        double? local, int remote, bool available, bool selected)
+    {
+        var plan = new ImportPlan(new(null, local), new(3, remote, "", [], true));
+
+        Assert.Equal(available, plan.CanSetScore);
+        Assert.Equal(selected, plan.SelectScore);
+    }
+
+    [Fact]
+    public void ImportRequiresAnAllowedMappingOnlyWhenChangingStatus()
+    {
+        Assert.Equal(
+            [AnimeTrackingStatus.Following, AnimeTrackingStatus.Watching, AnimeTrackingStatus.PlanToWatch,
+                AnimeTrackingStatus.Completed, AnimeTrackingStatus.Dropped],
+            TransferRules.LocalStates.ToArray());
+        Assert.False(ImportPlan.CanConfirm(false, false, null));
+        Assert.True(ImportPlan.CanConfirm(false, true, null));
+        Assert.False(ImportPlan.CanConfirm(true, true, null));
+        Assert.False(ImportPlan.CanConfirm(true, false, AnimeTrackingStatus.Blocked));
+        Assert.All(TransferRules.LocalStates, state => Assert.True(ImportPlan.CanConfirm(true, false, state)));
+    }
+
     [Fact]
     public void BaselineIsPerAccountAndImportedDifferencesDoNotEcho()
     {

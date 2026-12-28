@@ -141,6 +141,10 @@ public sealed class PreferenceStorageTests : IAsyncLifetime
     [InlineData(7, """{"work_preferences":[{"AnimeId":"42","Attitude":"7","ExcludeFromLearning":"0"}]}""")]
     [InlineData(7, """{"work_preferences":[{"AnimeId":"42","Attitude":null,"ExcludeFromLearning":"2"}]}""")]
     [InlineData(7, """{"preference_habits":[{"Id":"1","Completion":"0","LikeFrom":"7","DislikeThrough":"8"}]}""")]
+    [InlineData(7, """{"preference_habits":[{"Id":"1","Completion":"0"},{"Id":"1","Completion":"0"}]}""")]
+    [InlineData(7, """{"preference_habits":[{"Id":"2","Completion":"0"}]}""")]
+    [InlineData(7, """{"preference_habits":[{"Id":"1","Completion":"x"}]}""")]
+    [InlineData(7, """{"preference_habits":[{"Id":"1","Completion":"0","LikeFrom":"7,5"}]}""")]
     public async Task InvalidPreferencesAreRejectedAtPreviewAndBeforeAnyImport(int version, string tables)
     {
         var json = $$"""

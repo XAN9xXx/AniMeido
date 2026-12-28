@@ -1,5 +1,4 @@
-﻿using AniMeido.Plugin.Base.Services;
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace AniMeido.Mobile;
@@ -67,7 +66,6 @@ public sealed partial class MobileShell
                 await DataMessageAsync("恢复完成", "记录已合并到本机。");
             }
         }
-        catch (ArchiveBundleRollbackException ex) { await DataMessageAsync("恢复中断，请保留本机备份", ex.Message); }
         catch (Exception ex) when (CanRetry(ex) || ex is InvalidDataException or ArgumentException or FormatException
             or Java.Lang.RuntimeException or Java.IO.IOException or NotSupportedException)
         {

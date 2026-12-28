@@ -35,7 +35,7 @@ internal sealed class TransferService(IPersonalAnimeDataGateway gateway,AccountC
             previousId = item.AnimeId;
         }
 
-        var candidates = marked.Where(item => IsTransferable(item.TrackingStatus)).ToArray();
+        var candidates = marked.Where(item => TransferRules.IsTransferable(item.TrackingStatus)).ToArray();
         var matches = await mapping.MatchAsync(candidates.Select(item => item.AnimeId), fromBangumi: false, ct);
         var info = await mapping.InfoAsync(matches.Keys, ct);
         var rows = new List<TransferRow>();
@@ -50,10 +50,6 @@ internal sealed class TransferService(IPersonalAnimeDataGateway gateway,AccountC
         // 被过滤的尾项也必须推进游标，否则后续页面会重复读取这些标记。
         return new([.. rows], marked.Count == limit ? previousId : null, marked.Count - rows.Count);
     }
-
-    private static bool IsTransferable(AnimeTrackingStatus? status)
-        => status is AnimeTrackingStatus.Watching or AnimeTrackingStatus.PlanToWatch
-            or AnimeTrackingStatus.Completed or AnimeTrackingStatus.Following or AnimeTrackingStatus.Dropped;
 
     internal async Task<TransferPreview> PreviewAsync(Tokens tokens,string user,TransferRow row,CancellationToken ct)
     {
@@ -127,7 +123,7 @@ internal sealed class TransferService(IPersonalAnimeDataGateway gateway,AccountC
         var summary = new List<string>(2);
         if (choice.Status)
         {
-            if (!IsTransferable(choice.ImportAs))
+            if (!TransferRules.IsTransferable(choice.ImportAs))
                 throw new ArgumentException("请选择本地标记。");
             changes.Add(new(Guid.NewGuid().ToString("N"), PersonalAnimeChangeKind.SetTrackingStatus,
                 row.Id, row.Title, "从 Bangumi 导入", TrackingStatus: choice.ImportAs)
@@ -170,22 +166,8 @@ internal sealed class TransferService(IPersonalAnimeDataGateway gateway,AccountC
         var row = current.Row;
         var local = current.Local;
         var remote = current.Remote;
-        var target = TransferRules.RemoteType(local.Status, row.Air, DateOnly.FromDateTime(DateTime.Today));
-        if (target is null)
-        {
-            if (local.Status != AnimeTrackingStatus.Watching || row.Air.HasValue || choice.PushAs is not (1 or 3))
-                throw new ArgumentException();
-            target = choice.PushAs.Value;
-        }
-        if (choice.Status && choice.PushAs != target)
-            throw new PreviewChangedException();
-
-        var fields = TransferRules.Push(local, target.Value, current.Last, remote?.Type, remote?.Rate);
-        if ((choice.Status && !fields.Status) || (choice.Score && !fields.Score))
-            throw new PreviewChangedException();
-
-        var type = choice.Status ? target.Value : remote?.Type ?? throw new ArgumentException("新建远端收藏需要状态。");
-        var rate = choice.Score ? TransferRules.Score(local.Rating) : remote?.Rate ?? 0;
+        var plan = PushPlan.For(current, DateOnly.FromDateTime(DateTime.Today), choice.PushAs);
+        var (type, rate) = plan.Resolve(choice);
         var summary = new List<string>(2);
         if (choice.Status)
             summary.Add($"Bangumi 标记：{AccountClient.CollectionFilters[type]}");
@@ -198,7 +180,7 @@ internal sealed class TransferService(IPersonalAnimeDataGateway gateway,AccountC
 
         // 首次推送只开始跟踪已写入的字段。
         return new(row.Subject, new(choice.Status ? local.Status : null, choice.Score ? local.Rating : null),
-            type, rate, choice.Status, choice.Score, choice.Status ? target : null);
+            type, rate, choice.Status, choice.Score, choice.Status ? plan.Target : null);
     }
 
     private static SyncStamp AdvanceStamp(SyncStamp? previous, SyncStamp next, TransferChoice choice)

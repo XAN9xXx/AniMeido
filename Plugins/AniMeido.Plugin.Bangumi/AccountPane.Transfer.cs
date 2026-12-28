@@ -6,9 +6,6 @@ namespace AniMeido.Plugin.Bangumi;
 
 public sealed partial class AccountPane
 {
-    private static readonly AnimeTrackingStatus[] ImportStates=[AnimeTrackingStatus.Following,AnimeTrackingStatus.Watching,
-        AnimeTrackingStatus.PlanToWatch,AnimeTrackingStatus.Completed,AnimeTrackingStatus.Dropped];
-    private static string LocalLabel(AnimeTrackingStatus? s)=>TransferRules.LocalLabel(s);
     private static string ScoreLabel(double? value)=>value is null or 0?"无评分":$"{value:0.#} 分";
     private static TextBlock Line(string text)=>new(){Text=text,TextWrapping=TextWrapping.Wrap};
     private async void ImportClick(object sender,RoutedEventArgs e)=>await TransferAsync(true);
@@ -56,7 +53,7 @@ public sealed partial class AccountPane
                 var preview=await service.PreviewAsync(await CurrentTokensAsync(),profile.Username,row,op.Token);
                 var pending=book.Pending.FirstOrDefault(x=>x.Id==row.Id);
                 if(pending!=null){await ReviewPendingAsync(book,pending,preview,op.Token);continue;}
-                var selection=await ConfirmTransferAsync(import,preview);
+                var selection = import ? await ConfirmImportAsync(preview) : await ConfirmPushAsync(preview);
                 if(selection==null)continue;
                 op.Token.ThrowIfCancellationRequested();
                 if(selection.Episodes)
@@ -81,71 +78,115 @@ public sealed partial class AccountPane
         }
         finally{_operation=null;_transferBusy=false;FinishTask();}
     }
-    private async Task<TransferChoice?> ConfirmTransferAsync(bool import,TransferPreview p)
+
+    private async Task<TransferChoice?> ConfirmImportAsync(TransferPreview preview)
     {
-        var remote=p.Remote;var local=p.Local;
-        if(import && remote==null){await Step("导入收藏","Bangumi 上已没有这条收藏。","返回").ShowAsync();return null;}
-        var panel=new StackPanel{Spacing=8};
-        panel.Children.Add(Comparison(p,import));
-        var state=new CheckBox();var score=new CheckBox();ComboBox? mapping=null;
-        bool unknownDate=false;
-        int? push=TransferRules.RemoteType(local.Status,p.Row.Air,DateOnly.FromDateTime(DateTime.Today));
-        if(import)
+        if (preview.Remote is not { } remote)
         {
-            int suggested=remote!.Type switch{2=>3,5=>4,_=>-1};
-            state.Content="导入标记";state.IsChecked=local.Status==null && suggested>=0;
-            score.Content=$"本地评分改为 {ScoreLabel(remote.Rate)}";score.IsEnabled=(local.Rating??0)!=remote.Rate;
-            score.IsChecked=score.IsEnabled && !local.Rating.HasValue;
-            mapping=Choice("本地标记",ImportStates.Select(s=>LocalLabel(s)).ToArray(),suggested);
+            await Step("导入收藏", "Bangumi 上已没有这条收藏。").ShowAsync();
+            return null;
+        }
+
+        var plan = new ImportPlan(preview.Local, remote);
+        var options = TransferRules.LocalStates;
+        int suggested = plan.SuggestedStatus is { } status ? options.IndexOf(status) : -1;
+        var mapping = Choice("本地标记", options.Select(s => TransferRules.LocalLabel(s)).ToArray(), suggested);
+        var state = new CheckBox { Content = "导入标记", IsChecked = plan.SelectStatus };
+        var score = new CheckBox
+        {
+            Content = $"本地评分改为 {ScoreLabel(remote.Rate)}",
+            IsEnabled = plan.CanSetScore,
+            IsChecked = plan.SelectScore,
+        };
+        var panel = new StackPanel { Spacing = 8, Children = { Comparison(preview, true), mapping } };
+        if (suggested < 0)
+            panel.Children.Add(Line("这个状态没有唯一对应，请手动选择，或只导入评分。"));
+        panel.Children.Add(state);
+        panel.Children.Add(score);
+        var dialog = Step(preview.Row.Title, panel);
+        dialog.PrimaryButtonText = "确认写入本地";
+
+        AnimeTrackingStatus? Selected() => mapping.SelectedIndex >= 0 ? options[mapping.SelectedIndex] : null;
+        void Update() => dialog.IsPrimaryButtonEnabled =
+            ImportPlan.CanConfirm(state.IsChecked == true, score.IsChecked == true, Selected());
+
+        mapping.SelectionChanged += (_, _) =>
+        {
+            state.IsChecked = mapping.SelectedIndex >= 0;
+            Update();
+        };
+        state.Click += (_, _) => Update();
+        score.Click += (_, _) => Update();
+        Update();
+
+        return await dialog.ShowAsync() == ContentDialogResult.Primary
+            ? new(state.IsChecked == true, score.IsChecked == true, Selected(), null)
+            : null;
+    }
+
+    private async Task<TransferChoice?> ConfirmPushAsync(TransferPreview preview)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var plan = PushPlan.For(preview, today);
+        var panel = new StackPanel { Spacing = 8, Children = { Comparison(preview, false) } };
+        panel.Children.Add(Line(preview.Remote switch
+        {
+            null => "将在 Bangumi 新建收藏，仅自己可见。",
+            { Private: true } => "保留「仅自己可见」。",
+            _ => "保留公开状态。",
+        }));
+
+        var state = new CheckBox();
+        var score = new CheckBox();
+        var note = Line("");
+        var dialog = Step(preview.Row.Title, panel);
+        dialog.PrimaryButtonText = "确认写入 Bangumi";
+        if (preview.Remote != null)
+            dialog.SecondaryButtonText = "核对分集";
+
+        void Update() => dialog.IsPrimaryButtonEnabled =
+            plan.CanConfirm(state.IsChecked == true, score.IsChecked == true);
+
+        void Refresh()
+        {
+            state.Content = plan.Target is { } target
+                ? $"Bangumi 状态改为「{AccountClient.CollectionFilters[target]}」"
+                : "选择目标状态";
+            score.Content = $"Bangumi 评分改为 {ScoreLabel(plan.Rate)}";
+            state.IsEnabled = plan.CanSetStatus;
+            score.IsEnabled = plan.CanSetScore;
+            state.IsChecked = state.IsEnabled && !plan.Fields.Conflict;
+            score.IsChecked = score.IsEnabled && !plan.Fields.Conflict;
+            note.Text = plan.Fields.Conflict ? "Bangumi 记录在上次同步后改过。只有勾选的字段会被覆盖。"
+                : !plan.Fields.Status && !plan.Fields.Score ? "没有需要推送的变化。" : "";
+            Update();
+        }
+
+        if (plan.NeedsMapping)
+        {
+            var options = PushPlan.WatchingTargets;
+            var mapping = Choice("开播日期不明，请选目标状态",
+                options.Select(type => AccountClient.CollectionFilters[type]).ToArray(), -1);
             panel.Children.Add(mapping);
-            if(suggested<0)panel.Children.Add(Line("这个状态没有唯一对应，请手动选择，或只导入评分。"));
-        }
-        else
-        {
-            if(remote==null)panel.Children.Add(Line("将在 Bangumi 新建收藏，仅自己可见。"));
-            else panel.Children.Add(Line(remote.Private?"保留「仅自己可见」。":"保留公开状态。"));
-            unknownDate=push==null && local.Status==AnimeTrackingStatus.Watching;
-            if(unknownDate)
+            mapping.SelectionChanged += (_, _) =>
             {
-                mapping=Choice("开播日期不明，请选目标状态",new[]{"想看","在看"},-1);
-                panel.Children.Add(mapping);
-            }
+                int? chosen = mapping.SelectedIndex >= 0 ? options[mapping.SelectedIndex] : null;
+                plan = PushPlan.For(preview, today, chosen);
+                Refresh();
+            };
         }
-        panel.Children.Add(state);panel.Children.Add(score);
-        var note=Line("");panel.Children.Add(note);
-        var dialog=Step(p.Row.Title,panel,"返回");
-        dialog.PrimaryButtonText=import?"确认写入本地":"确认写入 Bangumi";
-        if(!import && remote!=null)dialog.SecondaryButtonText="核对分集";
-        bool configuring=false;
-        void Update()
+        panel.Children.Add(state);
+        panel.Children.Add(score);
+        panel.Children.Add(note);
+        state.Click += (_, _) => Update();
+        score.Click += (_, _) => Update();
+        Refresh();
+
+        return await dialog.ShowAsync() switch
         {
-            if(configuring)return;
-            if(import)
-                dialog.IsPrimaryButtonEnabled=(state.IsChecked==true || score.IsChecked==true) &&
-                    (state.IsChecked!=true || mapping!.SelectedIndex>=0);
-            else dialog.IsPrimaryButtonEnabled=(score.IsChecked==true || state.IsChecked==true) &&
-                    (remote!=null||state.IsChecked==true) && push.HasValue;
-        }
-        void RefreshPush()
-        {
-            configuring=true;
-            if(unknownDate)push=mapping!.SelectedIndex switch{0=>1,1=>3,_=>null};
-            var fields=TransferRules.Push(local,push??0,p.Last,remote?.Type,remote?.Rate);
-            state.Content=push.HasValue?$"Bangumi 状态改为「{AccountClient.CollectionFilters[push.Value]}」":"选择目标状态";
-            score.Content=$"Bangumi 评分改为 {ScoreLabel(TransferRules.Score(local.Rating))}";
-            state.IsEnabled=push.HasValue&&fields.Status;
-            score.IsEnabled=push.HasValue&&fields.Score;
-            state.IsChecked=state.IsEnabled&&!fields.Conflict;score.IsChecked=score.IsEnabled&&!fields.Conflict;
-            note.Text=fields.Conflict?"Bangumi 记录在上次同步后改过。只有勾选的字段会被覆盖。":
-                !fields.Status&&!fields.Score?"没有需要推送的变化。":"";
-            configuring=false;Update();
-        }
-        if(!import)RefreshPush();
-        if(mapping!=null)mapping.SelectionChanged+=(_,_)=>{if(import){state.IsChecked=mapping.SelectedIndex>=0;Update();}else RefreshPush();};
-        state.Click+=(_,_)=>Update();score.Click+=(_,_)=>Update();Update();
-        var result=await dialog.ShowAsync();
-        if(result==ContentDialogResult.Secondary)return new(false,false,null,null,true);
-        if(result!=ContentDialogResult.Primary)return null;
-        return new(state.IsChecked==true,score.IsChecked==true,import&&mapping!.SelectedIndex>=0?ImportStates[mapping.SelectedIndex]:null,push);
+            ContentDialogResult.Primary => new(state.IsChecked == true, score.IsChecked == true, null, plan.Target),
+            ContentDialogResult.Secondary => new(false, false, null, null, Episodes: true),
+            _ => null,
+        };
     }
 }

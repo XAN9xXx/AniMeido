@@ -16,9 +16,9 @@ namespace AniMeido.Plugin.Base.Services
     {
         private readonly SqliteConnectionFactory _dbFactory;
         private readonly PublicIdMigrationService? _migration;
-        private readonly TrackingService? _tracking;
+        private readonly PlanReminderCoordinator? _reminders;
         private readonly ILogger<ExportService>? _logger;
-        private static readonly JsonSerializerOptions JsonOptions = new()
+        private static readonly JsonSerializerOptions VocabularyJsonOptions = new()
         {
             WriteIndented = true,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -28,8 +28,8 @@ namespace AniMeido.Plugin.Base.Services
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         };
 
-        private const int PublicIdSchemaVersion = 6;
-        public const int SchemaVersion = 7;
+        private const int MaxTagLength = 100;
+        public const int SchemaVersion = PersonalBackupFormat.CurrentVersion;
         private static readonly IReadOnlyDictionary<string, string[]> PersonalDataTableColumns =
             new Dictionary<string, string[]>(StringComparer.Ordinal)
             {
@@ -111,12 +111,12 @@ namespace AniMeido.Plugin.Base.Services
 
         public ExportService(SqliteConnectionFactory dbFactory,
             PublicIdMigrationService? migration = null,
-            TrackingService? tracking = null,
+            PlanReminderCoordinator? reminders = null,
             ILogger<ExportService>? logger = null)
         {
             _dbFactory = dbFactory;
             _migration = migration;
-            _tracking = tracking;
+            _reminders = reminders;
             _logger = logger;
         }
 
@@ -153,7 +153,7 @@ namespace AniMeido.Plugin.Base.Services
             var export = new ExportData
             {
                 SchemaVersion = SchemaVersion,
-                IdSpace = "animeido-public",
+                IdSpace = PersonalBackupFormat.PublicIdSpace,
                 LegacyAnimeRefs = await ExportLegacyRefsAsync(connection, transaction),
                 VocabularyNames = (await MetadataTagAvailability.ReadNamesAsync(connection, transaction, default))?.ToList(),
                 ExportedAt = DateTime.UtcNow.ToString("O"),
@@ -169,10 +169,7 @@ namespace AniMeido.Plugin.Base.Services
                 P4Tables = p4Tables,
             };
 
-            ValidateRecords(export);
-            var json = JsonSerializer.Serialize(export, JsonOptions);
-            ValidateJsonSize(json);
-            return json;
+            return PersonalBackupFormat.Write(export);
         }
 
 
@@ -205,125 +202,143 @@ namespace AniMeido.Plugin.Base.Services
             CancellationToken cancellationToken = default)
         {
             using var operation = _dbFactory.Access.BeginWrite();
-            using var connection = await _dbFactory.OpenAsync();
-            using var transaction = connection.BeginTransaction();
+            var changes = new Dictionary<int, (AnimeTrackingStatus Status, string Time)>();
+            HashSet<PendingSchedule> before = [], after = [];
+            HashSet<int> archived;
+            int trackingCount, configCount, tagCount, actionCenterCount;
 
-            Dictionary<int, AnimeTrackingStatus?> previousPlans;
-            var changed = new Dictionary<int, (AnimeTrackingStatus Status, string Time)>();
-            int trackingCount = 0, configCount = 0, tagCount = 0, actionCenterCount = 0;
-            try
+            using (var connection = await _dbFactory.OpenAsync(cancellationToken))
+            using (var transaction = connection.BeginTransaction())
             {
                 await ImportLegacyRefsAsync(connection, transaction, export);
-                previousPlans = await ReadPlanStatusesAsync(connection, transaction, cancellationToken);
-                foreach (var entry in export.Tracking)
-                {
-                    if (entry.AnimeId == 0) continue;
-                    if (!IsValidTrackingStatus(entry.Status)) continue;
+                var previousPlans = await ReadPlanStatusesAsync(connection, transaction, cancellationToken);
+                if (_reminders is not null)
+                    before = await ReadPendingSchedulesAsync(connection, transaction, cancellationToken);
 
-                    var normalizedTime = NormalizeTimestamp(entry.UpdatedAt);
-                    using var cmd = connection.CreateCommand();
-                    cmd.Transaction = transaction;
-                    cmd.CommandText = """
-                        INSERT INTO tracking (AnimeID, Status, UpdatedAt)
-                        VALUES (@id, @status, @time)
-                        ON CONFLICT(AnimeID) DO UPDATE SET
-                            Status = excluded.Status, UpdatedAt = excluded.UpdatedAt
-                        """;
-                    cmd.Parameters.AddWithValue("@id", entry.AnimeId);
-                    cmd.Parameters.AddWithValue("@status", (int)entry.Status);
-                    cmd.Parameters.AddWithValue("@time", normalizedTime);
-                    await cmd.ExecuteNonQueryAsync();
-                    changed[entry.AnimeId] = (entry.Status, normalizedTime);
-                    trackingCount++;
-                }
-
-                if (export.DragZones is { Count: > 0 })
-                {
-                    var validZones = export.DragZones
-                        .Where(IsValidDragZone)
-                        .Take(DragZoneConfig.MaxCount)
-                        .ToList();
-                    if (validZones.Count > 0)
-                    {
-                        var zonesJson = JsonSerializer.Serialize(validZones, ConfigJsonOptions);
-                        using var cmd = connection.CreateCommand();
-                        cmd.Transaction = transaction;
-                        cmd.CommandText = "INSERT INTO config (Key, Value) VALUES ('drag_zones', @value) ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value";
-                        cmd.Parameters.AddWithValue("@value", zonesJson);
-                        await cmd.ExecuteNonQueryAsync();
-                        configCount = validZones.Count;
-                    }
-                }
-
-                var seenTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                if (export.SavedTags is { Count: > 0 })
-                {
-                    foreach (var st in export.SavedTags)
-                    {
-                        var tagName = st.TagName?.Trim() ?? "";
-                        if (tagName.Length == 0 || tagName.Length > MaxTagLength) continue;
-                        if (!seenTags.Add(tagName)) continue;
-
-                        using var cmd = connection.CreateCommand();
-                        cmd.Transaction = transaction;
-                        cmd.CommandText = "INSERT INTO saved_tags (TagName,Invalid) VALUES (@tag,@invalid) ON CONFLICT(TagName) DO NOTHING";
-                        cmd.Parameters.AddWithValue("@tag", tagName);
-                        cmd.Parameters.AddWithValue("@invalid", st.Invalid ? 1 : 0);
-                        await cmd.ExecuteNonQueryAsync();
-                        tagCount++;
-                    }
-                }
-
-                if (export.P4Tables is not null)
-                {
-                    actionCenterCount = await ImportP4TablesAsync(
-                        connection,
-                        transaction,
-                        export.P4Tables);
-                }
-
-                // 完整档案中的已归档计划必须原样保留；只有单独导入标记时才重新激活旧计划。
-                var importedPlans = export.P4Tables?.GetValueOrDefault("anime_plans")?
-                    .Select(row => MigrationInput.Id(row.GetValueOrDefault("AnimeId"))).ToHashSet() ?? [];
-                foreach (var (id, (status, time)) in changed)
-                {
-                    var hadPlan = previousPlans.TryGetValue(id, out var previous);
-                    if (!hadPlan && !importedPlans.Contains(id)) continue;
-                    if (status == AnimeTrackingStatus.PlanToWatch && importedPlans.Contains(id)) continue;
-                    await TrackingService.SynchronizePlanAsync(
-                        connection, transaction, id, previous, status, time, cancellationToken);
-                }
-
+                trackingCount = await ImportTrackingAsync(connection, transaction, export.Tracking, changes, cancellationToken);
+                configCount = await ImportDragZonesAsync(connection, transaction, export.DragZones, cancellationToken);
+                tagCount = await ImportSavedTagsAsync(connection, transaction, export.SavedTags, cancellationToken);
+                actionCenterCount = export.P4Tables is null ? 0
+                    : await ImportP4TablesAsync(connection, transaction, export.P4Tables);
+                archived = await SynchronizePlansAsync(connection, transaction, previousPlans, changes,
+                    export.P4Tables?.GetValueOrDefault("anime_plans"), cancellationToken);
                 if (importScreenshots is not null)
                     await importScreenshots(connection, transaction);
 
+                if (_reminders is not null)
+                    after = await ReadPendingSchedulesAsync(connection, transaction, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 transaction.Commit();
             }
-            catch
-            {
-                transaction.Rollback();
-                throw;
-            }
 
-            if (_tracking is not null)
+            if (_reminders is not null)
             {
-                foreach (var (id, change) in changed)
+                try
                 {
-                    if (change.Status == AnimeTrackingStatus.PlanToWatch || !previousPlans.ContainsKey(id)) continue;
-                    try
-                    {
-                        await _tracking.CancelPlanNotificationsAsync(id);
-                    }
-#pragma warning disable CA1031 // 数据已提交；通知故障不能使外层误删已登记的截图。
-                    catch (Exception ex)
-                    {
-                        _logger?.LogWarning(ex, "Failed to cancel imported plan notifications for {AnimeId}", id);
-                    }
-#pragma warning restore CA1031
+                    await _reminders.ReconcileImportAsync(archived, before, after);
                 }
+#pragma warning disable CA1031 // 数据已提交；通知故障不能使外层误删已登记的截图。
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex, "Failed to reconcile plan notifications after import.");
+                }
+#pragma warning restore CA1031
             }
             return (trackingCount, configCount, tagCount, actionCenterCount);
+        }
+
+        private static async Task<int> ImportTrackingAsync(
+            SqliteConnection connection, SqliteTransaction transaction, List<TrackingEntry> entries,
+            Dictionary<int, (AnimeTrackingStatus Status, string Time)> changes, CancellationToken ct)
+        {
+            var count = 0;
+            foreach (var entry in entries)
+            {
+                if (entry.AnimeId == 0 || !IsValidTrackingStatus(entry.Status)) continue;
+                var time = NormalizeTimestamp(entry.UpdatedAt);
+                await TrackingService.UpsertStatusAsync(connection, transaction, entry.AnimeId, entry.Status, time, ct);
+                changes[entry.AnimeId] = (entry.Status, time);
+                count++;
+            }
+            return count;
+        }
+
+        private static async Task<int> ImportDragZonesAsync(
+            SqliteConnection connection, SqliteTransaction transaction, List<DragZoneConfig>? zones, CancellationToken ct)
+        {
+            var valid = zones?.Where(IsValidDragZone).Take(DragZoneConfig.MaxCount).ToList();
+            if (valid is not { Count: > 0 }) return 0;
+
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO config (Key, Value) VALUES ('drag_zones', @value)
+                ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value
+                """;
+            command.Parameters.AddWithValue("@value", JsonSerializer.Serialize(valid, ConfigJsonOptions));
+            await command.ExecuteNonQueryAsync(ct);
+            return valid.Count;
+        }
+
+        private static async Task<int> ImportSavedTagsAsync(
+            SqliteConnection connection, SqliteTransaction transaction, List<SavedTagEntry>? tags, CancellationToken ct)
+        {
+            if (tags is not { Count: > 0 }) return 0;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var tag in tags)
+            {
+                var name = tag.TagName?.Trim();
+                if (name is not { Length: > 0 and <= MaxTagLength } || !seen.Add(name)) continue;
+
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = """
+                    INSERT INTO saved_tags (TagName, Invalid) VALUES (@tag, @invalid)
+                    ON CONFLICT(TagName) DO NOTHING
+                    """;
+                command.Parameters.AddWithValue("@tag", name);
+                command.Parameters.AddWithValue("@invalid", tag.Invalid ? 1 : 0);
+                await command.ExecuteNonQueryAsync(ct);
+            }
+            return seen.Count;
+        }
+
+        private static async Task<HashSet<int>> SynchronizePlansAsync(
+            SqliteConnection connection, SqliteTransaction transaction,
+            Dictionary<int, AnimeTrackingStatus?> previousPlans,
+            Dictionary<int, (AnimeTrackingStatus Status, string Time)> changes,
+            List<Dictionary<string, string?>>? plans, CancellationToken ct)
+        {
+            // 完整档案中的已归档计划必须原样保留；只有单独导入标记时才重新激活旧计划。
+            var imported = plans?.Select(row => MigrationInput.Id(row.GetValueOrDefault("AnimeId"))).ToHashSet() ?? [];
+            var archived = new HashSet<int>();
+            foreach (var (id, (status, time)) in changes)
+            {
+                var hadPlan = previousPlans.TryGetValue(id, out var previous);
+                if (!hadPlan && !imported.Contains(id)) continue;
+                if (status == AnimeTrackingStatus.PlanToWatch && imported.Contains(id)) continue;
+                if (hadPlan && status != AnimeTrackingStatus.PlanToWatch) archived.Add(id);
+                await TrackingService.SynchronizePlanAsync(connection, transaction, id, previous, status, time, ct);
+            }
+            return archived;
+        }
+
+        private static async Task<HashSet<PendingSchedule>> ReadPendingSchedulesAsync(
+            SqliteConnection connection, SqliteTransaction transaction, CancellationToken ct)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                SELECT r.AnimeId, r.ReminderId, r.ScheduledFor
+                FROM plan_reminders r JOIN anime_plans p ON p.AnimeId = r.AnimeId
+                WHERE p.ArchivedAt IS NULL AND r.State = @pending
+                """;
+            command.Parameters.AddWithValue("@pending", (int)PlanReminderState.Pending);
+            var result = new HashSet<PendingSchedule>();
+            using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                result.Add(new(reader.GetInt32(0), reader.GetString(1), reader.GetString(2)));
+            return result;
         }
 
         private static async Task<Dictionary<int, AnimeTrackingStatus?>> ReadPlanStatusesAsync(
@@ -346,7 +361,7 @@ namespace AniMeido.Plugin.Base.Services
         {
             try
             {
-                return ParseAndValidate(json);
+                return PersonalBackupFormat.Read(json);
             }
             catch (InvalidDataException)
             {
@@ -355,128 +370,6 @@ namespace AniMeido.Plugin.Base.Services
             catch (JsonException)
             {
                 return null;
-            }
-        }
-
-
-        private const int MaxTagLength = 100;
-        private const int MaxTrackingRecords = 10000;
-        private const int MaxP4Records = 100000;
-        private const int MaxJsonDepth = 32;
-
-        private static void ValidateJsonSize(string json)
-        {
-            if (json.Length > 10 * 1024 * 1024)
-                throw new InvalidDataException("档案数据超过 10 MB 上限。");
-        }
-
-        private static ExportData ParseAndValidate(string json)
-        {
-            ValidateJsonSize(json);
-            var options = new JsonSerializerOptions(JsonOptions)
-            {
-                MaxDepth = MaxJsonDepth,
-                AllowTrailingCommas = false,
-            };
-
-            ExportData? export;
-            try
-            {
-                export = JsonSerializer.Deserialize<ExportData>(json, options);
-            }
-            catch (JsonException ex) when (ex.Path is null && ex.StackTrace?.Contains("MaxDepth") == true)
-            {
-                throw new InvalidDataException("导入文件 JSON 嵌套过深。");
-            }
-
-            if (export?.Tracking == null)
-                throw new InvalidDataException("导入文件格式无效");
-
-            ValidateRecords(export);
-            return export;
-        }
-
-        private static void ValidateRecords(ExportData export)
-        {
-            if (export.Tracking.Any(t => t is null) || export.LegacyAnimeRefs?.Any(r => r is null) == true
-                || export.P4Tables?.Values.Any(rows => rows is null || rows.Any(row => row is null)) == true
-                || export.SavedTags?.Any(tag => tag is null) == true || export.DragZones?.Any(zone => zone is null) == true)
-                throw new InvalidDataException("备份包含空记录。");
-            if (export.SchemaVersion <= 0 || export.SchemaVersion > SchemaVersion)
-                throw new InvalidDataException(
-                    $"不支持的导出文件版本：{export.SchemaVersion}。当前版本：{SchemaVersion}。");
-            if (export.SchemaVersion >= PublicIdSchemaVersion && export.IdSpace != "animeido-public")
-                throw new InvalidDataException("v6 及以后的导出文件必须声明 animeido-public ID 空间。");
-            foreach (var reference in export.LegacyAnimeRefs ?? [])
-                if (reference.LegacyBangumiId <= 0 || reference.LocalId != -reference.LegacyBangumiId
-                    || reference.Reason is not ("not_found" or "deactivated" or "conflict"))
-                    throw new InvalidDataException("旧条目引用登记无效。");
-            var legacyIds = (export.LegacyAnimeRefs ?? []).Select(r => r.LocalId).ToHashSet();
-            if (legacyIds.Count != (export.LegacyAnimeRefs?.Count ?? 0))
-                throw new InvalidDataException("旧条目引用登记重复。");
-            if (export.SchemaVersion >= PublicIdSchemaVersion)
-            {
-                var workIds = export.Tracking.Select(t => t.AnimeId).Concat(
-                    (export.P4Tables ?? []).Where(t => PersonalRecordReader.WorkTables.Contains(t.Key))
-                    .SelectMany(t => t.Value).Select(r => r.TryGetValue("AnimeId", out var id) ? MigrationInput.Id(id) : 0));
-                if (workIds.Any(id => id < 0 && !legacyIds.Contains(id)))
-                    throw new InvalidDataException("负数作品 ID 缺少旧条目引用登记。");
-            }
-
-            if (export.Tracking.Count > MaxTrackingRecords)
-                throw new InvalidDataException(
-                    $"追番记录数量 {export.Tracking.Count} 超过上限 {MaxTrackingRecords}。");
-
-            var p4RecordCount =
-                export.P4Tables?.Values.Sum(rows => rows.Count) ?? 0;
-            if (p4RecordCount > MaxP4Records)
-                throw new InvalidDataException(
-                    $"行动中心记录数量 {p4RecordCount} 超过上限 {MaxP4Records}。");
-
-            ValidatePreferences(export);
-        }
-
-        private static void ValidatePreferences(ExportData export)
-        {
-            var habits = export.P4Tables?.GetValueOrDefault("preference_habits");
-            var works = export.P4Tables?.GetValueOrDefault("work_preferences");
-            if (habits is not { Count: > 0 } && works is not { Count: > 0 }) return;
-            if (export.SchemaVersion < 7)
-                throw new InvalidDataException("此版本的备份不应包含作品态度或评分习惯。");
-            if (habits is { Count: > 1 })
-                throw new InvalidDataException("备份包含多份评分习惯。");
-            if (habits is [var row])
-            {
-                if (row.GetValueOrDefault("Id") != "1"
-                    || !int.TryParse(row.GetValueOrDefault("Completion"), NumberStyles.None, CultureInfo.InvariantCulture, out var completion))
-                    throw new InvalidDataException("看完习惯无效。");
-                try
-                {
-                    new PreferenceHabits((CompletionHabit)completion,
-                        Threshold(row.GetValueOrDefault("LikeFrom")),
-                        Threshold(row.GetValueOrDefault("DislikeThrough"))).Validate();
-                }
-                catch (ArgumentException ex)
-                {
-                    throw new InvalidDataException("备份中的评分习惯无效。", ex);
-                }
-            }
-            HashSet<int> ids = [];
-            foreach (var work in works ?? [])
-            {
-                int id = MigrationInput.Id(work.GetValueOrDefault("AnimeId"));
-                string? attitude = work.GetValueOrDefault("Attitude");
-                string? exclude = work.GetValueOrDefault("ExcludeFromLearning");
-                if (id == 0 || !ids.Add(id) || attitude is not (null or "-1" or "0" or "1")
-                    || exclude is not ("0" or "1") || (attitude is null && exclude == "0"))
-                    throw new InvalidDataException("备份中的作品态度或偏好设置无效。");
-            }
-
-            static double? Threshold(string? value)
-            {
-                if (value is null) return null;
-                return double.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var score)
-                    ? score : throw new InvalidDataException("评分分界无效。");
             }
         }
 
@@ -664,38 +557,5 @@ namespace AniMeido.Plugin.Base.Services
 
             return DateTime.UtcNow.ToString("O");
         }
-    }
-
-
-
-    public class ExportData
-    {
-        public int SchemaVersion { get; set; }
-        public string? IdSpace { get; set; }
-        public List<LegacyAnimeReference>? LegacyAnimeRefs { get; set; }
-        public List<string>? VocabularyNames { get; set; }
-        public string ExportedAt { get; set; } = "";
-        public string AppVersion { get; set; } = "";
-        public List<TrackingEntry> Tracking { get; set; } = new();
-        public List<DragZoneConfig>? DragZones { get; set; }
-        public List<SavedTagEntry>? SavedTags { get; set; }
-        public Dictionary<string, List<Dictionary<string, string?>>>? P4Tables
-        {
-            get;
-            set;
-        }
-    }
-
-    public class TrackingEntry
-    {
-        public int AnimeId { get; set; }
-        public AniMeido.Contracts.Models.AnimeTrackingStatus Status { get; set; }
-        public string UpdatedAt { get; set; } = "";
-    }
-
-    public class SavedTagEntry
-    {
-        public string TagName { get; set; } = "";
-        public bool Invalid { get; set; }
     }
 }

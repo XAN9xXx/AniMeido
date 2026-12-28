@@ -1,11 +1,8 @@
-﻿using AniMeido.Contracts;
-using AniMeido.Contracts.Models;
-using AniMeido.Contracts.Notifications;
+﻿using AniMeido.Contracts.Models;
 using AniMeido.Contracts.PersonalAnime;
 using AniMeido.Contracts.Playback;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
-using Microsoft.Extensions.Logging.Abstractions;
 using System.Text.Json;
 using Xunit.Abstractions;
 
@@ -19,7 +16,7 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
     public async Task Query_SearchStatusAndLimitFilterConcreteFieldsAndDeduplicateSources()
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         await SeedAsync(fixture);
         await GuardAgainstWritesAsync();
         var before = await SnapshotAsync();
@@ -41,7 +38,7 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
         Assert.Null(all.Single(value => value.AnimeId == 20).TrackingStatus);
         Assert.Equal(new[] { 17 }, (await fixture.Gateway.QuerySelectionAsync(new(PlansOnly: true))).Select(value => value.AnimeId));
         Assert.Equal(new[] { 17, 18, 19 }, (await fixture.Gateway.QuerySelectionAsync(new(ArchivesOnly: true))).Select(value => value.AnimeId).Order());
-        Assert.Equal(0, fixture.Source.Calls);
+        Assert.Equal(0, fixture.MetadataCalls);
         Assert.Equal(before, await SnapshotAsync());
     }
 
@@ -51,7 +48,7 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
     public async Task Query_ClampsLimitToContractBounds(int requested, int expected)
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         await fixture.Cache.CleanExpiredAsync();
         for (var id = 1; id <= 210; id++)
             await fixture.Tracking.SetStatusWithTimestampAsync(id, AnimeTrackingStatus.Watching, At.ToString("O"));
@@ -80,7 +77,7 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
     public async Task Context_OnlyRequestedCategoryIsIncludedAndDuplicateIdsAreRemoved(PersonalAnimeDataCategory category)
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         await SeedAsync(fixture);
         await GuardAgainstWritesAsync();
         var before = await SnapshotAsync();
@@ -132,7 +129,7 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
         else Assert.Null(item.BrowseSummary);
         Assert.Empty(snapshot.SavedBangumiTags);
         Assert.Empty(snapshot.PreferenceProfile);
-        Assert.Equal(publicData ? 4 : 0, fixture.Source.Calls);
+        Assert.Equal(publicData ? 4 : 0, fixture.MetadataCalls);
         Assert.Equal(before, await SnapshotAsync());
     }
 
@@ -142,7 +139,7 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
     public async Task Context_ProfileOnlyRequestsExcludeUnrequestedGlobalCategory(PersonalAnimeDataCategory category)
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         await SeedAsync(fixture);
         using (var connection = await DbFactory.OpenAsync())
         using (var command = connection.CreateCommand())
@@ -174,7 +171,7 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
             Assert.Equal(0, feature.InferredScore);
             Assert.Empty(feature.EvidenceTitles);
         }
-        Assert.Equal(0, fixture.Source.Calls);
+        Assert.Equal(0, fixture.MetadataCalls);
         Assert.Equal(before, await SnapshotAsync());
     }
 
@@ -182,7 +179,7 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
     public async Task Context_MissingPublicAndPersonalDataReturnsPlaceholderRatherThanDroppingId()
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         await fixture.Cache.CleanExpiredAsync();
         await GuardAgainstWritesAsync();
         var before = await SnapshotAsync();
@@ -198,11 +195,11 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
         Assert.Null(item.PersonalRating); Assert.Null(item.ArchiveSummary); Assert.Null(item.BrowseSummary);
         Assert.Empty(item.BangumiTags); Assert.Empty(item.Studios); Assert.Empty(item.VoiceActors);
         Assert.Empty(item.ArchiveEntries); Assert.Empty(item.WatchHistory);
-        Assert.Equal(4, fixture.Source.Calls);
+        Assert.Equal(4, fixture.MetadataCalls);
         Assert.Equal(before, await SnapshotAsync());
     }
 
-    private static async Task SeedAsync(ReadFixture f)
+    private static async Task SeedAsync(PersonalAnimeGatewayFixture f)
     {
         await f.Cache.CleanExpiredAsync();
         await f.Archive.UpsertArchiveAsync(17, "Alpha Series", 8.5, "私人笔记");
@@ -262,71 +259,5 @@ public sealed partial class PersonalAnimeGatewayReadTests(ITestOutputHelper outp
             result.Add(name + ":" + string.Join("|", rows.Order(StringComparer.Ordinal)));
         }
         return string.Join("\n", result);
-    }
-
-    private sealed class ReadFixture : IAsyncDisposable
-    {
-        public MetadataSource Source { get; } = new();
-        public TrackingService Tracking { get; }
-        public ArchiveService Archive { get; }
-        public ActionCenterService Action { get; }
-        public BrowseHistoryService History { get; }
-        public SavedTagService Saved { get; }
-        public CacheService Cache { get; }
-        public PersonalAnimeDataGateway Gateway { get; }
-        private readonly RecommendationCandidateProvider _candidates;
-        private readonly RecommendationService _recommendations;
-        private readonly PlanReminderCoordinator _reminders;
-        public ReadFixture(SqliteConnectionFactory factory)
-        {
-            Tracking = new(factory); Archive = new(factory); Action = new(factory);
-            History = new(factory); Saved = new(factory); Cache = new(factory);
-            _candidates = new RecommendationCandidateProvider(Source, NullLogger<RecommendationCandidateProvider>.Instance);
-            _recommendations = new RecommendationService(factory, Tracking, Saved, Archive, History, Action, Cache, _candidates);
-            var notifications = new NoWriteNotifications();
-            _reminders = new PlanReminderCoordinator(Action, notifications, new NoNavigation());
-            Gateway = new PersonalAnimeDataGateway(factory, Source, Tracking, Action, Archive, Saved, History, _recommendations, _reminders, notifications);
-        }
-        public async ValueTask DisposeAsync()
-        {
-            _reminders.Dispose();
-            await _recommendations.DisposeAsync();
-            await _candidates.DisposeAsync();
-        }
-    }
-
-    private sealed class MetadataSource : IAnimeDataSource
-    {
-        public int Calls { get; private set; }
-        public Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
-        {
-            Calls++;
-            return Task.FromResult<Anime?>(id == 17 ? new Anime(17, "Public Alpha", null, [], new DateOnly(2025, 1, 1), null, "公开简介", 2025, 1, Score: 7.5) : null);
-        }
-        public Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct) { Calls++; return Task.FromResult<List<Tag>>(id == 17 ? [new Tag("公开标签")] : []); }
-        public Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct) { Calls++; return Task.FromResult<List<Studio>>(id == 17 ? [new Studio(1, "公开公司", null)] : []); }
-        public Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct) { Calls++; return Task.FromResult<List<VoiceActor>>(id == 17 ? [new VoiceActor(1, "公开声优", null)] : []); }
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct, string? airDateFrom = null, string? airDateTo = null) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct) => throw new NotSupportedException();
-    }
-
-    private sealed class NoWriteNotifications : IAppNotificationService, IDisposable
-    {
-        public bool IsSupported => false;
-        public bool NotificationsEnabled => false;
-        public IDisposable RegisterActivationHandler(string category, Func<AppNotificationActivation, CancellationToken, Task> handler) => this;
-        public Task ScheduleAsync(AppNotificationRequest request, CancellationToken ct = default) => throw new InvalidOperationException("Read invoked notification write");
-        public Task CancelAsync(string group, string tag, CancellationToken ct = default) => throw new InvalidOperationException("Read invoked notification write");
-        public Task CancelGroupAsync(string group, CancellationToken ct = default) => throw new InvalidOperationException("Read invoked notification write");
-        public Task OpenNotificationSettingsAsync() => throw new InvalidOperationException("Read invoked settings");
-        public void Dispose() { }
-    }
-    private sealed class NoNavigation : IPlanReminderNavigation
-    {
-        public void OpenPlan(int animeId) => throw new InvalidOperationException("Read invoked navigation");
     }
 }

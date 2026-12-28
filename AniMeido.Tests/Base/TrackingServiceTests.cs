@@ -272,7 +272,8 @@ namespace AniMeido.Tests
                     when, when, PlanReminderState.Pending, null, null));
             }
 
-            await new ExportService(DbFactory, tracking: tracking).ImportAsync("""
+            using var coordinator = new PlanReminderCoordinator(plans, notifications, new NoNavigation());
+            await new ExportService(DbFactory, reminders: coordinator).ImportAsync("""
                 {"schemaVersion":7,"idSpace":"animeido-public","tracking":[{"animeId":44,"status":5}]}
                 """);
 
@@ -283,6 +284,65 @@ namespace AniMeido.Tests
             Assert.Equal(2, (await tracking.GetTrackingEventsAsync()).Count);
         }
 
+        [Fact]
+        public async Task ImportReminders_UpdatesOnlyChangedSchedulesWhileThePlanStaysActive()
+        {
+            await RunProductionMigrationAsync();
+            var notifications = new FakeNotificationService();
+            var tracking = new TrackingService(DbFactory, notifications);
+            var plans = new ActionCenterService(DbFactory);
+            await tracking.SetStatusAsync(44, AnimeTrackingStatus.PlanToWatch);
+            await plans.UpsertPlanAsync(44, "计划", AnimePlanPriority.Normal, null, 0);
+            var when = DateTimeOffset.UtcNow.AddDays(1);
+            foreach (var id in new[] { "cancel", "move", "keep" })
+                await plans.AddReminderAsync(new(id, 44, PlanReminderKind.Absolute, null, null,
+                    when, when, PlanReminderState.Pending, null, null));
+
+            using var coordinator = new PlanReminderCoordinator(plans, notifications, new NoNavigation());
+            var service = new ExportService(DbFactory, reminders: coordinator);
+            var export = System.Text.Json.Nodes.JsonNode.Parse(await service.ExportAsync())!;
+            var rows = export["p4Tables"]!["plan_reminders"]!.AsArray();
+            rows.Single(r => (string?)r!["ReminderId"] == "cancel")!["State"] = ((int)PlanReminderState.Cancelled).ToString();
+            var moved = rows.Single(r => (string?)r!["ReminderId"] == "move")!;
+            moved["ScheduledFor"] = when.AddDays(1).ToString("O");
+            moved["AbsoluteAt"] = when.AddDays(1).ToString("O");
+            var json = export.ToJsonString();
+
+            await service.ImportAsync(json);
+            await service.ImportAsync(json);
+
+            Assert.Empty(notifications.CancelledGroups);
+            Assert.Equal(["cancel", "move"], notifications.CancelledTags.Order());
+            var scheduled = Assert.Single(notifications.Scheduled);
+            Assert.Equal("move", scheduled.Tag);
+            Assert.Equal(when.AddDays(1), scheduled.DeliveryTime);
+        }
+
+        [Fact]
+        public async Task ImportTracking_NotificationFailureDoesNotReportTheCommittedImportAsFailed()
+        {
+            await RunProductionMigrationAsync();
+            var plans = new ActionCenterService(DbFactory);
+            var notifications = new FakeNotificationService { FailCancellation = true };
+            using var coordinator = new PlanReminderCoordinator(plans, notifications, new NoNavigation());
+            var tracking = new TrackingService(DbFactory);
+            await tracking.SetStatusAsync(44, AnimeTrackingStatus.PlanToWatch);
+            await plans.UpsertPlanAsync(44, "计划", AnimePlanPriority.Normal, null, 0);
+
+            var result = await new ExportService(DbFactory, reminders: coordinator).ImportAsync("""
+                {"schemaVersion":7,"idSpace":"animeido-public","tracking":[{"animeId":44,"status":5}]}
+                """);
+
+            Assert.Equal(1, result.trackingCount);
+            Assert.Equal(["anime-plan-44"], notifications.CancelledGroups);
+            Assert.Equal(AnimeTrackingStatus.Completed, await tracking.GetStatusAsync(44));
+        }
+
+        private sealed class NoNavigation : IPlanReminderNavigation
+        {
+            public void OpenPlan(int animeId) => throw new NotSupportedException();
+        }
+
         private sealed class FakeNotificationService :
             IAppNotificationService
         {
@@ -290,24 +350,34 @@ namespace AniMeido.Tests
 
             public bool NotificationsEnabled => true;
 
+            public bool FailCancellation { get; init; }
             public List<string> CancelledGroups { get; } = [];
+            public List<string> CancelledTags { get; } = [];
+            public List<AppNotificationRequest> Scheduled { get; } = [];
 
             public Task ScheduleAsync(
                 AppNotificationRequest request,
                 CancellationToken cancellationToken = default)
-                => Task.CompletedTask;
+            {
+                Scheduled.Add(request);
+                return Task.CompletedTask;
+            }
 
             public Task CancelAsync(
                 string group,
                 string tag,
                 CancellationToken cancellationToken = default)
-                => Task.CompletedTask;
+            {
+                CancelledTags.Add(tag);
+                return Task.CompletedTask;
+            }
 
             public Task CancelGroupAsync(
                 string group,
                 CancellationToken cancellationToken = default)
             {
                 CancelledGroups.Add(group);
+                if (FailCancellation) throw new InvalidOperationException("Notification service is unavailable.");
                 return Task.CompletedTask;
             }
 

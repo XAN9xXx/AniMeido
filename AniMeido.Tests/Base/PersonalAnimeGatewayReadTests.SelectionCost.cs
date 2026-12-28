@@ -12,7 +12,7 @@ public sealed partial class PersonalAnimeGatewayReadTests
     public async Task SelectionCost_ReturnsCompleteSelectionWithoutLoadingArchiveText(int count)
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new ReadFixture(DbFactory);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory);
         await fixture.Cache.CleanExpiredAsync();
         using (var connection = await DbFactory.OpenAsync())
         using (var transaction = connection.BeginTransaction())

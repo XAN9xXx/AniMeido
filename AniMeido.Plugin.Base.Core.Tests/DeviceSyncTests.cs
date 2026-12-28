@@ -20,11 +20,12 @@ public class DeviceSyncTests
         static SyncLibrary Library(double like, double dislike) => new(
             new(), new(new(CompletionHabit.Reference, like, dislike), new Dictionary<int, WorkPreference>()));
         var local = Library(localLike, localDislike);
-        var rows = DeviceSync.PreviewLibrary(Library(8, 3), local, Library(remoteLike, remoteDislike));
+        var plan = SyncMergePlan.Preview(Library(8, 3), local, Library(remoteLike, remoteDislike));
+        var rows = plan.Rows;
         Assert.Equal(conflict, Assert.Single(rows, row => row.Conflict).Field);
         Assert.Equal(automatic, Assert.Single(rows, row => !row.Conflict).Proposed);
         foreach (bool remote in new[] { false, true })
-            DeviceSync.ResolveLibrary(local, rows, new() { [(0, conflict)] = remote }).Profile.Habits.Validate();
+            plan.Resolve(new() { [(0, conflict)] = remote }).Profile.Habits.Validate();
     }
 
     [Theory]
@@ -264,6 +265,92 @@ public class DeviceSyncTests
         await archive.SetPersonalRatingAsync(12, "合成作品", null);
         Assert.Equal("私人笔记", (await archive.GetArchiveAsync(12))!.SummaryNote);
         Assert.Empty(await DeviceSync.ReadAsync(b));
+    }
+
+    [Fact]
+    public void PreviewAndResolve_SeparateClearingAnAttitudeFromOptingOutOfLearning()
+    {
+        var baseline = Library(new(WorkAttitude.Like, false));
+        var local = Library(new(null, false));
+        var remote = Library(new(WorkAttitude.Like, true));
+
+        var plan = SyncMergePlan.Preview(baseline, local, remote);
+        var rows = plan.Rows;
+        Assert.All(rows, row => Assert.False(row.Conflict));
+        var combined = plan.Resolve(new());
+        Assert.Equal(new WorkPreference(null, true), combined.Profile.Works[7]);
+        Assert.Empty(combined.Works);
+
+        var reverse = SyncMergePlan.Preview(baseline, remote, local);
+        var reversed = reverse.Resolve(new());
+        Assert.Equal(combined.Profile.Works[7], reversed.Profile.Works[7]);
+        var clear = SyncMergePlan.Preview(remote, combined, baseline);
+        Assert.Empty(clear.Resolve(new()).Profile.Works);
+        Assert.Equal(new WorkPreference(WorkAttitude.Like, true), remote.Profile.Works[7]);
+
+        static SyncLibrary Library(WorkPreference choice) =>
+            new([], new(default, choice == default
+                ? new Dictionary<int, WorkPreference>()
+                : new Dictionary<int, WorkPreference> { [7] = choice }));
+    }
+
+    [Fact]
+    public void ConflictingFieldsUseIndependentChoicesAndKeepAnExplicitNeutralAttitude()
+    {
+        var baseline = Library(1, 6, WorkAttitude.Like);
+        var local = Library(2, 8.5, WorkAttitude.Neutral);
+        var remote = Library(5, 9, WorkAttitude.Dislike);
+        var plan = SyncMergePlan.Preview(baseline, local, remote);
+        var rows = plan.Rows;
+
+        Assert.Equal([SyncField.Mark, SyncField.Rating, SyncField.Attitude], rows.Select(row => row.Field));
+        Assert.All(rows, row => Assert.True(row.Conflict));
+        Dictionary<(int, SyncField), bool> choices = new()
+        {
+            [(7, SyncField.Mark)] = true,
+            [(7, SyncField.Rating)] = false,
+        };
+        Assert.Throws<InvalidOperationException>(() => plan.Resolve(choices));
+        choices[(7, SyncField.Attitude)] = false;
+
+        var result = plan.Resolve(choices);
+        Assert.Equal(new SyncWork(5, 8.5), result.Works[7]);
+        Assert.Equal(WorkAttitude.Neutral, result.Profile.Works[7].Attitude);
+        Assert.Equal(new SyncWork(2, 8.5), local.Works[7]);
+        Assert.Empty(SyncMergePlan.Preview(baseline, result, result).Rows);
+
+        static SyncLibrary Library(int mark, double rating, WorkAttitude attitude) =>
+            new(new() { [7] = new(mark, rating) },
+                new(default, new Dictionary<int, WorkPreference> { [7] = new(attitude) }));
+    }
+
+    [Theory]
+    [InlineData(false, false, 5, 3)]
+    [InlineData(true, true, 8, 6)]
+    [InlineData(true, false, 8, 3)]
+    [InlineData(false, true, null, null)]
+    public void CrossDeviceThresholdsRejectOnlyTheOverlappingCombination(
+        bool remoteLike, bool remoteDislike, int? expectedLike, int? expectedDislike)
+    {
+        var local = Library(5, 3);
+        var plan = SyncMergePlan.Preview(Library(8, 3), local, Library(8, 6));
+        var rows = plan.Rows;
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.True(row.IsHabit && row.Conflict));
+        Dictionary<(int, SyncField), bool> choices = new()
+        {
+            [(0, SyncField.LikeFrom)] = remoteLike,
+            [(0, SyncField.DislikeThrough)] = remoteDislike,
+        };
+
+        if (expectedLike is null)
+            Assert.Throws<InvalidOperationException>(() => plan.Resolve(choices));
+        else
+            Assert.Equal(new PreferenceHabits(CompletionHabit.Reference, expectedLike, expectedDislike),
+                plan.Resolve(choices).Profile.Habits);
+
+        static SyncLibrary Library(int like, int dislike) =>
+            new([], new(new(CompletionHabit.Reference, like, dislike), new Dictionary<int, WorkPreference>()));
     }
 
     [Fact]

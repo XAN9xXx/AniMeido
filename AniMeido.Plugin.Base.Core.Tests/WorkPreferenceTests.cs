@@ -11,6 +11,7 @@ public sealed class WorkPreferenceTests
     [InlineData(7d, 7d)]
     [InlineData(6d, 8d)]
     [InlineData(6.1, null)]
+    [InlineData(7.50001, null)]
     [InlineData(null, 10.5)]
     [InlineData(null, double.NaN)]
     [InlineData(double.PositiveInfinity, null)]
@@ -18,6 +19,16 @@ public sealed class WorkPreferenceTests
     {
         Assert.ThrowsAny<ArgumentException>(() =>
             new PreferenceHabits(LikeFrom: like, DislikeThrough: dislike).Validate());
+    }
+
+    [Fact]
+    public void EveryHalfPointIncludingBothEndpointsCanBeAThreshold()
+    {
+        for (var step = 1; step <= 20; step++)
+        {
+            new PreferenceHabits(LikeFrom: step / 2d).Validate();
+            new PreferenceHabits(DislikeThrough: step / 2d).Validate();
+        }
     }
 
     [Fact]

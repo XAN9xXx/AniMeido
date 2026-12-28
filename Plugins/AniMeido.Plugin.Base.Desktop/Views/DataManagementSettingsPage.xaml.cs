@@ -84,11 +84,11 @@ public sealed partial class DataManagementSettingsPage : Page
             try { await operation(visit); }
             catch (PersonalDataBusyException error) { if (Current(visit)) Feedback(error.Message, true); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or SqliteException
-                or InvalidOperationException or InvalidDataException or ArchiveBundleRollbackException or System.Text.Json.JsonException or HttpRequestException
+                or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException or HttpRequestException
                 or System.Runtime.InteropServices.COMException)
             {
                 _logger.LogError(error, "Data management operation failed");
-                if (Current(visit)) Feedback(error is ArchiveBundleRollbackException ? error.Message : "操作未完成，请检查文件后重试。", true);
+                if (Current(visit)) Feedback("操作未完成，请检查文件后重试。", true);
             }
             finally { _busy = false; SetBusy(false); }
         }

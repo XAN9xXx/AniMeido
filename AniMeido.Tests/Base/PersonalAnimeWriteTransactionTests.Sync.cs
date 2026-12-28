@@ -12,8 +12,8 @@ public sealed partial class PersonalAnimeWriteTransactionTests
     public async Task SyncGateway_RejectsChangesSincePreviewIncludingOriginallyAbsentFields(bool initiallyEmpty)
     {
         await RunProductionMigrationAsync();
-        var gateway = new PersonalAnimeDataGateway(DbFactory, null!, null!, null!, null!, null!,
-            null!, null!, null!, new NoOpNotificationService());
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService());
+        var gateway = fixture.Gateway;
         var tracking = new TrackingService(DbFactory);
         var archive = new ArchiveService(DbFactory);
         var status = new PersonalAnimeChange("mark", PersonalAnimeChangeKind.SetTrackingStatus,
@@ -46,8 +46,8 @@ public sealed partial class PersonalAnimeWriteTransactionTests
     public async Task SyncGateway_OnlyChecksWrittenFieldAndHonorsReceiptBeforeCheckingAgain()
     {
         await RunProductionMigrationAsync();
-        var gateway = new PersonalAnimeDataGateway(DbFactory, null!, null!, null!, null!, null!,
-            null!, null!, null!, new NoOpNotificationService());
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService());
+        var gateway = fixture.Gateway;
         var status = new PersonalAnimeChange("mark", PersonalAnimeChangeKind.SetTrackingStatus,
             5, "test", "test", TrackingStatus: AnimeTrackingStatus.Watching);
         var score = new PersonalAnimeChange("score", PersonalAnimeChangeKind.SetPersonalRating, 5, "test", "test")
@@ -75,20 +75,26 @@ public sealed partial class PersonalAnimeWriteTransactionTests
     public async Task SyncGateway_PagesPositiveTrackedIdsAndPreservesNotesWhenRatingIsImported()
     {
         await RunProductionMigrationAsync();
-        var gateway=new PersonalAnimeDataGateway(DbFactory,null!,null!,null!,null!,null!,null!,null!,null!,new NoOpNotificationService());
-        var tracking=new TrackingService(DbFactory);
-        foreach(var id in new[]{5,3,12}) await tracking.SetStatusAsync(id,AnimeTrackingStatus.Watching);
-        var first=await gateway.QuerySelectionAsync(new(Limit:2){AfterTrackingId=0});
-        Assert.Equal(new[]{3,5},first.Select(x=>x.AnimeId));
-        var second=await gateway.QuerySelectionAsync(new(Limit:2){AfterTrackingId=5});
-        Assert.Equal(12,Assert.Single(second).AnimeId);
-        var note=new PersonalAnimeChange("note",PersonalAnimeChangeKind.ReplaceArchiveSummary,5,"test","test",Text:"keep");
-        var rate=new PersonalAnimeChange("rate",PersonalAnimeChangeKind.SetPersonalRating,5,"test","test"){Rating=7.5};
-        var result=await gateway.ApplyChangesAsync(new("test",[note,rate]));
-        Assert.All(result.Results,r=>Assert.True(r.Applied,r.Message));
-        Assert.Equal("keep",await ScalarAsync("SELECT SummaryNote FROM anime_archives WHERE AnimeId=5"));
-        Assert.Equal(7.5,(await gateway.QuerySelectionAsync(new(){AfterTrackingId=3})).First().PersonalRating);
-        Assert.True((await gateway.ApplyChangesAsync(new("test",[rate]))).Results.Single().WasAlreadyApplied);
-        Assert.False((await gateway.ApplyChangesAsync(new("test",[rate with{ChangeId="bad",Rating=7.2}]))).Results.Single().Applied);
+        await using var fixture = new PersonalAnimeGatewayFixture(DbFactory, new NoOpNotificationService());
+        var gateway = fixture.Gateway;
+        foreach (var id in new[] { 5, 3, 12 })
+            await fixture.Tracking.SetStatusAsync(id, AnimeTrackingStatus.Watching);
+
+        var first = await gateway.QuerySelectionAsync(new(Limit: 2) { AfterTrackingId = 0 });
+        Assert.Equal([3, 5], first.Select(x => x.AnimeId));
+        var second = await gateway.QuerySelectionAsync(new(Limit: 2) { AfterTrackingId = 5 });
+        Assert.Equal(12, Assert.Single(second).AnimeId);
+
+        var note = new PersonalAnimeChange("note", PersonalAnimeChangeKind.ReplaceArchiveSummary, 5, "test", "test", Text: "keep");
+        var rate = new PersonalAnimeChange("rate", PersonalAnimeChangeKind.SetPersonalRating, 5, "test", "test") { Rating = 7.5 };
+        var result = await gateway.ApplyChangesAsync(new("test", [note, rate]));
+
+        Assert.All(result.Results, r => Assert.True(r.Applied, r.Message));
+        Assert.Equal("keep", (await fixture.Archive.GetArchiveAsync(5))!.SummaryNote);
+        Assert.Equal(7.5, (await gateway.QuerySelectionAsync(new() { AfterTrackingId = 3 })).First().PersonalRating);
+        var replay = await gateway.ApplyChangesAsync(new("test", [rate]));
+        Assert.True(Assert.Single(replay.Results).WasAlreadyApplied);
+        var invalid = await gateway.ApplyChangesAsync(new("test", [rate with { ChangeId = "bad", Rating = 7.2 }]));
+        Assert.False(Assert.Single(invalid.Results).Applied);
     }
 }
