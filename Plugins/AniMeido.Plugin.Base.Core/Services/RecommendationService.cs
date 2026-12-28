@@ -17,9 +17,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
     private readonly RecommendationCandidateProvider _candidates;
     private readonly SemaphoreSlim _refreshGate = new(1);
     private readonly SemaphoreSlim _personalWriteGate = new(1);
-    private RecommendationCandidateProvider.CandidateRound? _round;
-    private DateTimeOffset _roundGeneratedAt;
-    private RecommendationSnapshot? _committedSnapshot;
+    private readonly RecommendationSession _session = new();
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
     private readonly ServiceOperationLifetime _lifetime = new();
 
@@ -109,27 +107,16 @@ public sealed partial class RecommendationService : IAsyncDisposable
         await _refreshGate.WaitAsync(cancellationToken);
         try
         {
-            snapshot = RestoreCommittedSnapshot(snapshot);
+            snapshot = _session.Restore(snapshot);
             var excluded = await ReadUnavailableIdsAsync(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var filtered = snapshot with { Items = snapshot.Items.Where(item => !excluded.Contains(item.Anime.ID)).ToArray() };
-            RememberFilteredSnapshot(filtered);
-            if (_roundGeneratedAt == snapshot.GeneratedAt) _round?.Exclude(excluded);
+            _session.RememberFiltered(filtered);
+            _session.FindRound(snapshot)?.Exclude(excluded);
             return filtered;
         }
         finally { _refreshGate.Release(); }
     }
-
-    private void RememberFilteredSnapshot(RecommendationSnapshot snapshot)
-    {
-        if (_committedSnapshot is null || (_committedSnapshot.GeneratedAt == snapshot.GeneratedAt
-            && _committedSnapshot.SchemaVersion == snapshot.SchemaVersion))
-            Volatile.Write(ref _committedSnapshot, snapshot);
-    }
-
-    private RecommendationSnapshot RestoreCommittedSnapshot(RecommendationSnapshot snapshot)
-        => Volatile.Read(ref _committedSnapshot) is { } committed && committed.GeneratedAt == snapshot.GeneratedAt
-            && committed.SchemaVersion == snapshot.SchemaVersion ? committed : snapshot;
 
     public async Task<RecommendationGeneration?> RefreshAsync(
         CancellationToken cancellationToken = default,
@@ -202,7 +189,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
             {
                 // 同一天、同一口味下，换一批和下拉共用游标。只排除上一屏会让第三批又回到第一批。
                 if (previousSnapshot is { IsPersonalized: true, HasMore: true }
-                    && _round is { HasMore: true } active && _roundGeneratedAt == previousSnapshot.GeneratedAt
+                    && _session.FindRound(previousSnapshot) is { HasMore: true } active
                     && active.Today == roundDate)
                 {
                     active.Exclude(excluded);
@@ -275,10 +262,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
                 snapshotRevision, cancellationToken))
                 return null;
             LastProfile = profile;
-            newRound?.Consume(items.Select(item => item.Anime.ID));
-            _round = newRound;
-            _roundGeneratedAt = snapshot.GeneratedAt;
-            Volatile.Write(ref _committedSnapshot, snapshot);
+            _session.Commit(snapshot, newRound);
             return new RecommendationGeneration(snapshot, profile);
         }
         finally
@@ -306,7 +290,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
         try
         {
             var suppliedIds = snapshot.Items.Select(item => item.Anime.ID).ToHashSet();
-            snapshot = RestoreCommittedSnapshot(snapshot);
+            snapshot = _session.Restore(snapshot);
             var snapshotRevision = _snapshots.Revision;
             var cacheGeneration = _snapshots.CaptureCacheGeneration();
             var completed = new HashSet<int>();
@@ -318,7 +302,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
                 return new RecommendationPageBatch(snapshot with { HasMore = false }, []);
             if (!snapshot.IsPersonalized || !snapshot.HasMore)
             {
-                RememberFilteredSnapshot(snapshot);
+                _session.RememberFiltered(snapshot);
                 return new RecommendationPageBatch(snapshot, snapshot.Items.Where(item => !suppliedIds.Contains(item.Anime.ID)).ToArray());
             }
 
@@ -327,24 +311,17 @@ public sealed partial class RecommendationService : IAsyncDisposable
                 return new RecommendationPageBatch(snapshot with { HasMore = false }, []);
             var excluded = unavailable.Concat(shownIds)
                 .ToHashSet();
-            if (_round is null || _roundGeneratedAt != snapshot.GeneratedAt)
-            {
-                _round = _candidates.CreateRound(profile, excluded,
-                    DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(snapshot.GeneratedAt, Clock.LocalTimeZone).DateTime),
-                    new TasteRanking(snapshot.RoundTaste ?? new([], 0)));
-                _roundGeneratedAt = snapshot.GeneratedAt;
-            }
-            _round.Exclude(excluded);
-            var items = await GenerateBatchAsync(_round, profile, completed, snapshot, cancellationToken);
+            var round = _session.Resume(snapshot, _candidates, excluded, Clock.LocalTimeZone);
+            var items = await GenerateBatchAsync(round, profile, completed, snapshot, cancellationToken);
             var currentUnavailable = await ReadUnavailableIdsAsync(cancellationToken);
-            _round.Exclude(currentUnavailable);
+            round.Exclude(currentUnavailable);
             items = items.Where(item => !currentUnavailable.Contains(item.Anime.ID)).ToArray();
             snapshot = snapshot with { Items = snapshot.Items.Where(item => !currentUnavailable.Contains(item.Anime.ID)).ToArray() };
             var updated = snapshot with
             {
                 Items = snapshot.Items.Concat(items)
                     .DistinctBy(item => item.Anime.ID).ToArray(),
-                HasMore = _round.HasMoreAfterConsuming(items.Select(item => item.Anime.ID)),
+                HasMore = round.HasMoreAfterConsuming(items.Select(item => item.Anime.ID)),
             };
             // An invalidated cache must stay removed, but this page can keep
             // browsing its existing round (including edits to next-round preferences).
@@ -352,13 +329,13 @@ public sealed partial class RecommendationService : IAsyncDisposable
                 && await _snapshots.MatchesRoundAsync(snapshot.GeneratedAt, cancellationToken))
             {
                 if (await _snapshots.TryWriteAsync(updated, cacheGeneration, snapshotRevision, cancellationToken))
-                    return CommitBatch(_round, updated, suppliedIds);
+                    return CommitBatch(round, updated, suppliedIds);
             }
             if (snapshotRevision != _snapshots.Revision)
             {
                 var currentExcluded = await ReadUnavailableIdsAsync(cancellationToken);
                 currentExcluded.UnionWith(unavailable);
-                _round.Exclude(currentExcluded);
+                round.Exclude(currentExcluded);
                 items = items.Where(item => !currentExcluded.Contains(item.Anime.ID))
                     .ToArray();
                 updated = updated with
@@ -366,11 +343,11 @@ public sealed partial class RecommendationService : IAsyncDisposable
                     Items = snapshot.Items.Concat(items)
                         .Where(item => !currentExcluded.Contains(item.Anime.ID))
                         .DistinctBy(item => item.Anime.ID).ToArray(),
-                    HasMore = _round.HasMoreAfterConsuming(items.Select(item => item.Anime.ID)),
+                    HasMore = round.HasMoreAfterConsuming(items.Select(item => item.Anime.ID)),
                 };
             }
             cancellationToken.ThrowIfCancellationRequested();
-            return CommitBatch(_round, updated, suppliedIds);
+            return CommitBatch(round, updated, suppliedIds);
         }
         finally
         {
@@ -381,9 +358,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
     private RecommendationPageBatch CommitBatch(RecommendationCandidateProvider.CandidateRound round,
         RecommendationSnapshot snapshot, IReadOnlySet<int> suppliedIds)
     {
-        // 缓存一旦完成写入，同步提交消费和恢复状态；离页由 ViewModel 决定是否展示。
-        round.Consume(snapshot.Items.Select(item => item.Anime.ID));
-        Volatile.Write(ref _committedSnapshot, snapshot);
+        _session.Commit(snapshot, round);
         return new(snapshot, snapshot.Items.Where(item => !suppliedIds.Contains(item.Anime.ID)).ToArray());
     }
 

@@ -166,6 +166,24 @@ public sealed partial class RecommendationRoundIntegrityTests
     }
 
     [Fact]
+    public async Task FilteringAnotherGenerationDoesNotReplaceTheCommittedPage()
+    {
+        await using var provider = Provider(new Source { Ids = Enumerable.Range(1, 21).ToArray() });
+        await using var service = RecommendationTestServices.CreateService(_db.Factory, provider);
+        await service.SetFeaturePreferenceAsync(Tag.Feature, RecommendationAdjustment.Like);
+        var first = (await service.RefreshAsync())!.Snapshot;
+        var next = await service.LoadMoreAsync(first, new HashSet<int>());
+        Assert.Single(next.Items);
+
+        var older = first with { GeneratedAt = first.GeneratedAt.AddDays(-1) };
+        Assert.Equal(20, (await service.FilterRatedItemsAsync(older)).Items.Count);
+        var resumed = await service.LoadMoreAsync(first, new HashSet<int>());
+        Assert.Equal(next.Snapshot.Items.Select(i => i.Anime.ID), resumed.Snapshot.Items.Select(i => i.Anime.ID));
+        Assert.Equal(next.Items.Single().Anime.ID, Assert.Single(resumed.Items).Anime.ID);
+        Assert.False(resumed.Snapshot.HasMore);
+    }
+
+    [Fact]
     public async Task RemovingRatingDoesNotRestoreAFilteredWorkInTheSameRound()
     {
         await using var provider = Provider(new Source { Ids = [1, 2] });
