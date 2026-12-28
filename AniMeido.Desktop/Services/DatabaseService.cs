@@ -1,5 +1,6 @@
 using AniMeido.Contracts;
 using AniMeido.Plugin.Base.Services;
+using AniMeido.Updates.Install;
 using Microsoft.Data.Sqlite;
 
 namespace AniMeido.App.Services
@@ -10,6 +11,7 @@ namespace AniMeido.App.Services
     public class DatabaseService
     {
         private readonly SqliteConnectionFactory _dbFactory;
+        private readonly BackupService _backups;
         private readonly InstalledAppContext? _installedApp;
 
         public string DbPath { get; }
@@ -18,11 +20,7 @@ namespace AniMeido.App.Services
 
         public string BackupDir { get; }
 
-        private const int MaxBackups = 10;
-        private const int MaxUpdateBackups = 2;
         private const string PublicIdMigrationBackupKey = "public-id-migration-backup";
-
-        private string UpdateBackupDir => Path.Combine(BackupDir, "update");
 
         private const int RestoreStepMaxAttempts = 20;
         private const int RestoreStepRetryDelayMilliseconds = 100;
@@ -44,11 +42,12 @@ namespace AniMeido.App.Services
             BackupDir = paths.BackupDirectory;
             Directory.CreateDirectory(Path.GetDirectoryName(DbPath)!);
             Directory.CreateDirectory(LogDir);
-            Directory.CreateDirectory(BackupDir);
+            _backups = new BackupService(dbFactory, paths);
         }
 
         public async Task InitializeAsync()
         {
+            DatabaseRollback.EnsureDatabaseReady(DbPath);
             try
             {
                 using var connection = await _dbFactory.OpenAsync();
@@ -98,64 +97,22 @@ namespace AniMeido.App.Services
             await BackupAsync();
         }
 
-        public Task BackupAsync(bool throwOnFailure = false)
-            => BackupCoreAsync(throwOnFailure);
-
-        private async Task<string?> BackupCoreAsync(bool throwOnFailure, int? previousVersion = null)
+        public async Task BackupAsync(bool throwOnFailure = false)
         {
             try
             {
-                var isUpdateBackup = previousVersion.HasValue;
-                var backupDirectory = isUpdateBackup ? UpdateBackupDir : BackupDir;
-                Directory.CreateDirectory(backupDirectory);
-                using (var checkpointCmd = await _dbFactory.OpenAsync())
-                {
-                    using var cmd = checkpointCmd.CreateCommand();
-                    cmd.CommandText = "PRAGMA wal_checkpoint(FULL)";
-                    await cmd.ExecuteNonQueryAsync();
-                }
-                var suffix = Guid.NewGuid().ToString("N")[..8];
-                var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                var fileName = isUpdateBackup
-                    ? $"AniMeido-before-v{previousVersion}-to-v{DatabaseSchema.CurrentVersion}-{timestamp}-{suffix}.db"
-                    : $"AniMeido-{timestamp}-{suffix}.db";
-                var backupPath = Path.Combine(backupDirectory, fileName);
-                using (var source = await _dbFactory.OpenAsync())
-                using (var dest = new SqliteConnection(
-                    new SqliteConnectionStringBuilder { DataSource = backupPath, Pooling = false }.ToString()))
-                {
-                    await dest.OpenAsync();
-                    source.BackupDatabase(dest);
-                }
-                // 滚动备份只枚举顶层，不能清理 update 或 corrupt 子目录。
-                var backups = (isUpdateBackup
-                    ? GetUpdateBackups()
-                    : Directory.GetFiles(BackupDir, "AniMeido-*.db", SearchOption.TopDirectoryOnly)
-                        .OrderByDescending(f => f)).ToList();
-                var maxBackups = isUpdateBackup ? MaxUpdateBackups : MaxBackups;
-                while (backups.Count > maxBackups)
-                {
-                    var oldest = backups.Last();
-                    try { File.Delete(oldest); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        Serilog.Log.Warning(ex, "Failed to delete old database backup {Backup}.", oldest);
-                    }
-                    backups.RemoveAt(backups.Count - 1);
-                }
-                return backupPath;
+                await _backups.BackupAsync(previousVersion: null, onDeleteFailure: LogBackupDeletionFailure);
             }
-#pragma warning disable CA1031 // 备份失败不影响主流程
-            catch (Exception ex)
+#pragma warning disable CA1031 // 常规启动备份失败时仍可使用当前数据库；升级前备份不走此降级路径。
+            catch (Exception ex) when (!throwOnFailure)
             {
-                if (throwOnFailure)
-                    throw;
-
                 Serilog.Log.Warning(ex, "Database backup failed; initialization can continue.");
-                return null;
             }
 #pragma warning restore CA1031
         }
+
+        private static void LogBackupDeletionFailure(string path, Exception error)
+            => Serilog.Log.Warning(error, "Failed to delete old database backup {Backup}.", path);
 
         public async Task<bool> TryRestoreFromBackupAsync()
         {
@@ -181,7 +138,7 @@ namespace AniMeido.App.Services
                                 DefaultTimeout = RestoreSqliteTimeoutSeconds,
                             }.ToString());
                             await test.OpenAsync();
-                            validBackup = await CheckIntegrityAsync(test);
+                            validBackup = await BackupService.HasSnapshotTablesAsync(test) && await CheckIntegrityAsync(test);
                         }, "Open and check backup", backup);
                     }
                     catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
@@ -211,6 +168,8 @@ namespace AniMeido.App.Services
                                 DefaultTimeout = RestoreSqliteTimeoutSeconds,
                             }.ToString());
                             await connection.OpenAsync();
+                            if (!await BackupService.HasSnapshotTablesAsync(connection))
+                                return;
                             await DatabaseSchema.CreateInitialBusinessTablesBeforeConfigAsync(connection);
                             await CreateConfigTableAsync(connection);
                             await DatabaseSchema.CreateInitialBusinessTablesAfterConfigAsync(connection);
@@ -271,8 +230,7 @@ namespace AniMeido.App.Services
                 return null;
 
             var backupPath = await FindMigrationBackupAsync(connection, previousVersion)
-                ?? await BackupCoreAsync(throwOnFailure: true, previousVersion)
-                ?? throw new IOException("未能创建升级前备份，数据库尚未升级。");
+                ?? await _backups.BackupAsync(previousVersion, LogBackupDeletionFailure);
 
             // 复用旧备份也要重新登记；配置标记不能证明启动器已保存恢复路径。
             _installedApp?.RecordMigration(backupPath);
@@ -300,7 +258,8 @@ namespace AniMeido.App.Services
             try
             {
                 await backup.OpenAsync();
-                if (!await CheckIntegrityAsync(backup)
+                if (!await BackupService.HasSnapshotTablesAsync(backup)
+                    || !await CheckIntegrityAsync(backup)
                     || await DatabaseSchema.GetSchemaVersionAsync(backup) > previousVersion)
                     throw new InvalidDataException("升级前备份不可用，数据库尚未升级。请先检查备份。");
                 return path;
@@ -321,19 +280,12 @@ namespace AniMeido.App.Services
             await command.ExecuteNonQueryAsync();
         }
 
-        private IEnumerable<string> GetUpdateBackups()
-            => Directory.GetFiles(UpdateBackupDir, "AniMeido-before-*.db", SearchOption.TopDirectoryOnly)
-                // 文件名前面的结构版本不表示新旧；最后三段是日期、时间与随机后缀。
-                .OrderByDescending(path => string.Join("-",
-                    Path.GetFileNameWithoutExtension(path).Split('-').TakeLast(3)), StringComparer.Ordinal);
-
         private async IAsyncEnumerable<string> EnumerateRestoreBackupsAsync()
         {
             string[] backups = [];
             await RetryRestoreStepAsync(() =>
             {
-                backups = Directory.GetFiles(BackupDir, "AniMeido-*.db", SearchOption.TopDirectoryOnly)
-                    .OrderByDescending(f => f).ToArray();
+                backups = _backups.EnumerateBackups(beforeMigration: false).ToArray();
                 return Task.CompletedTask;
             }, "Enumerate backups", BackupDir);
             foreach (var backup in backups)
@@ -342,10 +294,10 @@ namespace AniMeido.App.Services
             // 只有顶层候选全部不可用才枚举更新备份；目录不存在属于正常的旧安装状态。
             await RetryRestoreStepAsync(() =>
             {
-                try { backups = GetUpdateBackups().ToArray(); }
+                try { backups = _backups.EnumerateBackups(beforeMigration: true).ToArray(); }
                 catch (DirectoryNotFoundException) { backups = []; }
                 return Task.CompletedTask;
-            }, "Enumerate update backups", UpdateBackupDir);
+            }, "Enumerate update backups", _backups.UpdateBackupDirectory);
             foreach (var backup in backups)
                 yield return backup;
         }
@@ -373,6 +325,7 @@ namespace AniMeido.App.Services
             var corruptPath = Path.Combine(corruptDirectory,
                 $"AniMeido-corrupt-{DateTime.Now:yyyyMMdd-HHmmss-fffffff}-{Guid.NewGuid():N}.db");
             var moved = new List<(string Original, string Archived)>();
+            var marker = DatabaseRollback.BeginReplacement(DbPath, corruptPath);
             try
             {
                 foreach (var suffix in new[] { "", "-wal", "-shm", "-journal" })
@@ -399,6 +352,7 @@ namespace AniMeido.App.Services
 #pragma warning disable CA1031 // 替换失败时逐项重试回滚；某项回滚仍失败不能阻止其他项恢复原位
             catch
             {
+                var recovered = true;
                 foreach (var (original, archived) in moved.AsEnumerable().Reverse())
                 {
                     try
@@ -411,17 +365,22 @@ namespace AniMeido.App.Services
                     }
                     catch (DatabaseRestoreUnavailableException)
                     {
-                        // 重试用尽已经记录 Warning；继续回滚其余文件，最后重新抛出替换失败的异常。
+                        // 重试用尽已经记录 Warning；继续回滚其余文件，保留恢复标记。
+                        recovered = false;
                     }
                     catch (Exception ex)
                     {
+                        recovered = false;
                         Serilog.Log.Warning(ex, "Failed to return {Archived} to {Original} after restore failure.", archived, original);
                     }
                 }
 
+                if (recovered)
+                    File.Delete(marker);
                 throw;
             }
 #pragma warning restore CA1031
+            File.Delete(marker);
         }
 
         private static async Task DeleteRestoreTemporaryFilesAsync(string dbPath, bool includeMainFile = true)

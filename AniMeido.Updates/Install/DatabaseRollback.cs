@@ -13,6 +13,33 @@ public static class DatabaseRollback
     private static readonly byte[] SqliteHeader = Encoding.ASCII.GetBytes("SQLite format 3\0");
     private static readonly string[] Suffixes = ["", "-wal", "-shm"];
 
+    // 主文件、WAL 和 SHM 无法一次性替换。进程若中途退出，不能让下次启动
+    // 把缺失的文件组当作全新安装，或者只打开已移入的部分数据。
+    public static void EnsureDatabaseReady(string databasePath)
+    {
+        var marker = databasePath + ".restore-in-progress";
+        string archive;
+        try
+        {
+            archive = File.ReadAllText(marker);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
+        }
+        throw new InstallException($"上次恢复未完成，已停止打开数据库。请先核对并恢复原数据：{archive}\n恢复标记：{marker}");
+    }
+
+    /// <summary>在移出首个文件前登记归档位置；仅在替换成功或完整放回后清除标记。</summary>
+    public static string BeginReplacement(string databasePath, string archive)
+    {
+        var marker = databasePath + ".restore-in-progress";
+        using var file = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        file.Write(Encoding.UTF8.GetBytes(archive));
+        file.Flush(flushToDisk: true);
+        return marker;
+    }
+
     public static string GetArchiveDirectory(string dataDirectory, string version)
     {
         SemanticVersion.Parse(version);
@@ -92,6 +119,8 @@ public static class DatabaseRollback
         var installedFiles = new List<string>();
         var cleanupErrors = new List<CleanupError>();
         DatabaseRollbackResult? result = null;
+        string? marker = null;
+        var recoveryFailed = false;
         var archived = false;
         var stagingCreated = false;
         try
@@ -128,6 +157,7 @@ public static class DatabaseRollback
                 output.Flush(flushToDisk: true);
             }
             // 主库与 sidecar 都暂时移走；任何一步失败都能放回，且不覆盖意外出现的文件。
+            marker = BeginReplacement(database, archive);
             foreach (var suffix in Suffixes.Skip(1).Append(""))
             {
                 var original = database + suffix;
@@ -151,7 +181,6 @@ public static class DatabaseRollback
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             var error = ex.Message;
-            var recoveryFailed = false;
             foreach (var installed in installedFiles.AsEnumerable().Reverse())
             {
                 try
@@ -196,6 +225,8 @@ public static class DatabaseRollback
                 TryDeleteTemporary(temporary, isDirectory: false, cleanupErrors);
         }
 
+        if (marker is not null && !recoveryFailed)
+            File.Delete(marker);
         return result with { CleanupErrors = cleanupErrors.AsReadOnly() };
     }
 

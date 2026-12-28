@@ -41,6 +41,51 @@ public sealed class DatabaseRestoreTests : DbTestBase
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(DbPath)!, ".AniMeido-restore-*.db*"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restore_SkipsEmptySnapshotBeforeCreatingMissingTables(bool hasSqliteHeader)
+    {
+        var service = new DatabaseService(DbFactory, Paths);
+        await CreateBackupAsync(Path.Combine(Paths.BackupDirectory, "AniMeido-20260901.db"), 42);
+        var incomplete = Path.Combine(Paths.BackupDirectory, "AniMeido-20260902.db");
+        if (hasSqliteHeader)
+        {
+            using var empty = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = incomplete, Pooling = false,
+            }.ToString());
+            await empty.OpenAsync();
+            using var command = empty.CreateCommand();
+            command.CommandText = "PRAGMA user_version = 1";
+            await command.ExecuteNonQueryAsync();
+        }
+        else
+        {
+            await File.WriteAllBytesAsync(incomplete, []);
+        }
+        CorruptDatabase();
+
+        Assert.True(await service.TryRestoreFromBackupAsync());
+
+        using var restored = await DbFactory.OpenAsync();
+        using var verify = restored.CreateCommand();
+        verify.CommandText = "SELECT AnimeId FROM tracking";
+        Assert.Equal(42L, await verify.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task Initialize_InterruptedReplacementBlocksOpeningEvenWithoutLauncher()
+    {
+        var service = new DatabaseService(DbFactory, Paths);
+        await File.WriteAllTextAsync(DbPath + ".restore-in-progress", Paths.BackupDirectory);
+
+        await Assert.ThrowsAnyAsync<IOException>(service.InitializeAsync);
+
+        Assert.False(File.Exists(DbPath));
+        Assert.Empty(Directory.GetFiles(Paths.BackupDirectory, "AniMeido-*.db"));
+    }
+
     [Fact]
     public async Task Restore_PrefersRollingBackupOverNewerUpdateBackup()
     {

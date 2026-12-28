@@ -138,6 +138,19 @@ public sealed class BackupServiceTests : DbTestBase
     }
 
     [Fact]
+    public async Task Restore_EmptyBackupCannotReplaceExistingUserData()
+    {
+        await RunProductionMigrationAsync();
+        var tracking = new TrackingService(DbFactory);
+        await tracking.SetStatusAsync(17, AnimeTrackingStatus.Watching);
+        var empty = Path.Combine(Paths.BackupDirectory, "empty.db");
+        await File.WriteAllBytesAsync(empty, []);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => new BackupService(DbFactory, Paths).RestoreAsync(empty));
+        Assert.Equal(AnimeTrackingStatus.Watching, await tracking.GetStatusAsync(17));
+    }
+
+    [Fact]
     public async Task Restore_MissingFileThrowsWithItsPath()
     {
         await RunProductionMigrationAsync();

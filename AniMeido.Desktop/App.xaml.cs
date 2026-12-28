@@ -1,5 +1,6 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.Contracts;
+using AniMeido.Updates.Install;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
@@ -66,7 +67,7 @@ namespace AniMeido.App
             catch (Exception ex)
             {
                 GlobalExceptionHandler.ShowFatalError(
-                    "AniMeido 启动失败，请查看错误日志。", IntPtr.Zero, ex);
+                    ex is InstallException ? ex.Message : "AniMeido 启动失败，请查看错误日志。", IntPtr.Zero, ex);
                 Exit();
             }
 #pragma warning restore CA1031
@@ -74,6 +75,12 @@ namespace AniMeido.App
 
         private async Task InitializeApplicationAsync()
         {
+            if (!_installedApp.CanStartWithPendingRestore(
+                new AniMeido.App.Services.AppDataPaths().DatabasePath, ConfirmCancelPendingRestore))
+            {
+                Exit();
+                return;
+            }
             ShowRestoreNoticeBeforeDatabaseInitialization();
             var services = new ServiceCollection()
                 .AddAppServices(_installedApp);
@@ -164,6 +171,17 @@ namespace AniMeido.App
             }
         }
 
+        private static bool ConfirmCancelPendingRestore(PendingRestoreRequest request)
+        {
+            var message = $"以下恢复请求尚未执行：\n{request.Directory}\n\n"
+                + "是否取消恢复并继续使用当前数据？\n"
+                + "选“否”会保留请求并退出。请关闭所有 AniMeido 实例，再从开始菜单启动。"
+                + "如果仍有此提示，请更新启动器。";
+            // 默认选择“否”；弹窗失败也保留请求。
+            return GlobalExceptionHandler.NativeMethods.MessageBox(IntPtr.Zero, message,
+                "AniMeido - 数据恢复未执行", 0x00000134u) == 6;
+        }
+
         private void ShowRestoreNoticeBeforeDatabaseInitialization()
         {
             try
@@ -179,14 +197,6 @@ namespace AniMeido.App
                         notice.Success ? "AniMeido - 数据已恢复" : "AniMeido - 数据恢复失败",
                         notice.Success ? 0x00000040u : 0x00000030u) == 0)
                         throw new InvalidOperationException("无法显示数据恢复结果，结果已保留。");
-                });
-                _installedApp.ShowUnprocessedRestoreRequest(request =>
-                {
-                    var message = $"上次请求的数据恢复没有执行：\n{request.Directory}\n\n"
-                        + "启动器可能版本过旧，不支持恢复。当前数据库未变；请安装最新版 AniMeido 后在设置页重新恢复。";
-                    if (GlobalExceptionHandler.NativeMethods.MessageBox(IntPtr.Zero, message,
-                        "AniMeido - 数据恢复未执行", 0x00000030u) == 0)
-                        throw new InvalidOperationException("无法显示恢复未执行的提示，请求已保留。");
                 });
             }
 #pragma warning disable CA1031 // 结果提示失败保留通知，不阻止正常数据库初始化。

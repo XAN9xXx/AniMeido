@@ -274,6 +274,51 @@ public sealed class DatabaseRestoreTests
         Assert.Empty(Directory.GetFiles(temp.PathFor("data"), "*.restore-tmp*"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("-wal")]
+    public void InterruptedReplacementStopsNextLaunchEvenIfMainFileWasAlreadyInstalled(string interruptedAt)
+    {
+        using var temp = new InstallTestRoot();
+        temp.Save();
+        var data = temp.PathFor("data");
+        var database = MakeDatabase(temp, "data/AniMeido.db", 7);
+        var source = MakeWalSource(temp, 7, 8, includeSharedMemory: false);
+        temp.Manager.RequestRestore(data, source, 8);
+        var archive = DatabaseRollback.GetRestoreArchiveDirectory(data);
+
+        // 非 I/O 异常跳过补偿，模拟进程在文件组替换中断开。
+        Assert.Throws<InvalidOperationException>(() => DatabaseRollback.RestoreArchived(data, source, archive, 8,
+            suffix => { if (suffix == interruptedAt) throw new InvalidOperationException("interrupted"); }));
+        Assert.Equal(interruptedAt == "-wal", File.Exists(database));
+        var started = false;
+        var failure = Assert.Throws<InstallException>(() =>
+            temp.Manager.Launch(() => false, _ => started = true, _ => RollbackChoice.Keep, data, _ => 8));
+
+        Assert.False(started);
+        Assert.Contains(archive, failure.Message);
+        Assert.NotNull(temp.Manager.ReadPendingRestore());
+        Assert.True(File.Exists(Path.Combine(archive, "AniMeido.db")));
+    }
+
+    [Fact]
+    public void MissingCurrentDatabaseWithPendingRestoreDoesNotCreateANewDatabase()
+    {
+        using var temp = new InstallTestRoot();
+        temp.Save();
+        var data = temp.PathFor("data");
+        var source = MakeSource(temp, 8);
+        temp.Manager.RequestRestore(data, source, 8);
+        var started = false;
+
+        Assert.Throws<InstallException>(() =>
+            temp.Manager.Launch(() => false, _ => started = true, _ => RollbackChoice.Keep, data, _ => 8));
+
+        Assert.False(started);
+        Assert.NotNull(temp.Manager.ReadPendingRestore());
+        Assert.False(File.Exists(Path.Combine(data, "AniMeido.db")));
+    }
+
     [Fact]
     public void UnexpectedFileIsNeverOverwrittenAndOriginalIsKeptInArchive()
     {
@@ -288,6 +333,12 @@ public sealed class DatabaseRestoreTests
         Assert.Contains("无法放回", result.Error);
         Assert.Equal("unexpected external file", File.ReadAllText(database));
         Assert.Equal(original, File.ReadAllBytes(Path.Combine(archive, "AniMeido.db.detached")));
+
+        temp.Save();
+        var started = false;
+        Assert.Throws<InstallException>(() => temp.Manager.Launch(
+            () => false, _ => started = true, _ => RollbackChoice.Keep, temp.PathFor("data")));
+        Assert.False(started);
     }
 
     [WindowsFileSharingFact]
@@ -327,10 +378,19 @@ public sealed class DatabaseRestoreTests
         temp.Manager.RequestRestore(temp.PathFor("data"), source, 8);
         var before = Snapshot(temp.Root);
         var checks = 0;
-        temp.Manager.Launch(() => runningAtFirstCheck || ++checks > 1, _ => { }, _ => RollbackChoice.Keep,
-            temp.PathFor("data"), _ => throw new InvalidOperationException("must not read version while app runs"));
+        var starts = 0;
+        var blocked = Assert.Throws<InstallException>(() => temp.Manager.Launch(
+            () => runningAtFirstCheck || ++checks > 1, _ => starts++, _ => RollbackChoice.Keep,
+            temp.PathFor("data"), _ => throw new InvalidOperationException("must not read version while app runs")));
+        Assert.Contains("关闭", blocked.Message);
+        Assert.Equal(0, starts);
         Assert.Equal(before, Snapshot(temp.Root));
         Assert.NotNull(temp.Store.Read().PendingRestore);
+
+        temp.Manager.Launch(() => false, _ => starts++, _ => RollbackChoice.Keep, temp.PathFor("data"), _ => 8);
+        Assert.Equal(1, starts);
+        Assert.Null(temp.Store.Read().PendingRestore);
+        Assert.True(temp.Store.Read().LastRestore!.Success);
     }
 
     [Fact]

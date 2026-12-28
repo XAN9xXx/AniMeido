@@ -4,6 +4,8 @@ public sealed record CleanupError(string Path, string Message);
 
 public sealed class InstallManager(InstallStateStore store, Action<string>? log = null)
 {
+    private const string RestoreBlockedByRunningApp = "恢复请求已保留。请先关闭所有 AniMeido 窗口并从托盘退出，再重新启动以恢复数据。";
+
     public InstallState ReadState() => store.Read();
 
     /// <summary>
@@ -36,10 +38,15 @@ public sealed class InstallManager(InstallStateStore store, Action<string>? log 
         Func<RollbackRequest, RollbackChoice> choose, string dataDirectory,
         Func<string, int>? readDatabaseVersion = null) => store.WithLock(() =>
     {
+        DatabaseRollback.EnsureDatabaseReady(Path.Combine(dataDirectory, "AniMeido.db"));
         string current;
         if (hasRunningApp())
         {
-            current = store.ReadExistingLocked().Current;
+            var state = store.ReadExistingLocked();
+            // 新实例会把未处理的恢复请求当作启动器不兼容并撤销；先等现有实例全部退出。
+            if (state.PendingRestore is not null)
+                throw new InstallException(RestoreBlockedByRunningApp);
+            current = state.Current;
             log?.Invoke("本安装根下已有 App 运行，按 current 多开，不更改安装状态。");
         }
         else
@@ -57,8 +64,13 @@ public sealed class InstallManager(InstallStateStore store, Action<string>? log 
         Func<string, int> readDatabaseVersion)
     {
         var state = store.ReadLocked();
-        if (state.PendingRestore is not { } request || !noAppRunning())
+        if (state.PendingRestore is not { } request)
             return;
+        if (!noAppRunning())
+            throw new InstallException(RestoreBlockedByRunningApp);
+        var database = Path.Combine(dataDirectory, "AniMeido.db");
+        if (!File.Exists(database))
+            throw new InstallException("待恢复数据尚未处理，找不到当前数据库。请先检查数据目录，未启动应用。");
         DatabaseRollbackResult result;
         try
         {
@@ -73,6 +85,8 @@ public sealed class InstallManager(InstallStateStore store, Action<string>? log 
         {
             result = new(false, null, ex.Message);
         }
+        // 即使底层已经返回失败，原文件也可能没能全部放回。这时保留请求并停止启动。
+        DatabaseRollback.EnsureDatabaseReady(database);
         store.WriteLocked(state with
         {
             PendingRestore = null,

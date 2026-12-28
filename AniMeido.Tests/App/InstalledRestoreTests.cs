@@ -102,6 +102,71 @@ public sealed class InstalledRestoreTests
     }
 
     [Fact]
+    public async Task StartupKeepsUnprocessedRequestUntilUserExplicitlyCancels()
+    {
+        using var fixture = new Fixture();
+        var database = fixture.Paths.DatabasePath;
+        File.WriteAllText(database, "current");
+        var source = fixture.MakeSource(DatabaseSchema.CurrentVersion);
+        await fixture.Context.RequestRestoreAsync(fixture.Data, source);
+        var request = fixture.Store.Read().PendingRestore!;
+        var shown = 0;
+
+        Assert.False(fixture.Context.CanStartWithPendingRestore(database, actual =>
+        {
+            Assert.Equal(request, actual);
+            shown++;
+            return false;
+        }));
+        Assert.Equal(1, shown);
+        Assert.Equal(request, fixture.Store.Read().PendingRestore);
+        Assert.Equal("current", File.ReadAllText(database));
+
+        Assert.True(fixture.Context.CanStartWithPendingRestore(database, _ => true));
+        Assert.Null(fixture.Store.Read().PendingRestore);
+        Assert.Equal("current", File.ReadAllText(database));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartupDoesNotCancelPendingRestoreIfDatabaseMayBeIncomplete(bool missing)
+    {
+        using var fixture = new Fixture();
+        var database = fixture.Paths.DatabasePath;
+        if (!missing)
+        {
+            File.WriteAllText(database, "partially installed database");
+            File.WriteAllText(database + ".restore-in-progress", fixture.Paths.BackupDirectory);
+        }
+        var source = fixture.MakeSource(DatabaseSchema.CurrentVersion);
+        await fixture.Context.RequestRestoreAsync(fixture.Data, source);
+
+        Assert.Throws<InstallException>(() => fixture.Context.CanStartWithPendingRestore(
+            database, _ => throw new InvalidOperationException("must not offer cancellation")));
+
+        Assert.Equal(source, fixture.Store.Read().PendingRestore?.Directory);
+        Assert.Equal(!missing, File.Exists(database));
+    }
+
+    [Fact]
+    public async Task StartupDoesNotCancelNewerRequestDuringPrompt()
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(fixture.Paths.DatabasePath, "current");
+        var source = fixture.MakeSource(DatabaseSchema.CurrentVersion);
+        await fixture.Context.RequestRestoreAsync(fixture.Data, source);
+        var newer = fixture.Store.Read().PendingRestore! with { Directory = Path.Combine(fixture.Data, "newer") };
+
+        Assert.False(fixture.Context.CanStartWithPendingRestore(fixture.Paths.DatabasePath, _ =>
+        {
+            fixture.Store.Write(fixture.Store.Read() with { PendingRestore = newer });
+            return true;
+        }));
+        Assert.Equal(newer, fixture.Store.Read().PendingRestore);
+    }
+
+    [Fact]
     public async Task PortableModeCannotRequestRestoreAndHasNoRestoreNotice()
     {
         using var paths = new MockAppDataPaths();

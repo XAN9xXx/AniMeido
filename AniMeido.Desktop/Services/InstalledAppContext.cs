@@ -114,13 +114,20 @@ public sealed class InstalledAppContext
         _manager.ClearRestoreNotice(notice);
     }
 
-    internal void ShowUnprocessedRestoreRequest(Action<PendingRestoreRequest> show)
+    internal bool CanStartWithPendingRestore(string databasePath, Func<PendingRestoreRequest, bool> confirmCancel)
     {
         if (_manager?.ReadPendingRestore() is not { } request)
-            return;
-        show(request);
-        // 提示后撤销请求，用户可在更新启动器后重新发起；若期间写入了新请求则不清除。
+            return true;
+
+        // 直接打开主程序或从旧启动器启动时，不能把中断的恢复误当成可以撤销的请求。
+        DatabaseRollback.EnsureDatabaseReady(databasePath);
+        if (!File.Exists(databasePath))
+            throw new InstallException("待恢复数据尚未处理，找不到当前数据库。请先检查数据目录，未启动应用。");
+        if (!confirmCancel(request))
+            return false;
+
         _manager.ClearPendingRestore(request);
+        return _manager.ReadPendingRestore() is null;
     }
 
     private InstallManager RequireManager() => _manager
