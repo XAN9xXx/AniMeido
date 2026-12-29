@@ -7,13 +7,14 @@ public sealed class ForegroundWindowCaptureFrameTests
     [Fact]
     public async Task EmptyFramesLeaveCapturePendingUntilTheFirstRealFrameArrives()
     {
-        var completion = NewCapture();
-        ForegroundWindowCaptureService.PublishFrame(completion, null);
-        Assert.False(completion.Task.IsCompleted);
+        var capture = new FirstCaptureFrame<Frame>();
+        var reading = capture.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+        capture.Publish(null);
+        Assert.False(reading.IsCompleted);
 
         var first = new Frame();
-        ForegroundWindowCaptureService.PublishFrame(completion, first);
-        using var received = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        capture.Publish(first);
+        using var received = await reading.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Same(first, received);
         Assert.Equal(0, first.DisposeCount);
     }
@@ -21,11 +22,12 @@ public sealed class ForegroundWindowCaptureFrameTests
     [Fact]
     public async Task ConcurrentFramesTransferOnlyOneOwnerAndReleaseEveryUnclaimedFrame()
     {
-        var completion = NewCapture();
+        var capture = new FirstCaptureFrame<Frame>();
+        var reading = capture.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
         var frames = Enumerable.Range(0, 16).Select(_ => new Frame()).ToArray();
-        Parallel.ForEach(frames, frame => ForegroundWindowCaptureService.PublishFrame(completion, frame));
+        Parallel.ForEach(frames, capture.Publish);
 
-        using (var received = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5)))
+        using (var received = await reading.WaitAsync(TimeSpan.FromSeconds(5)))
         {
             Assert.Contains(received, frames);
             Assert.Equal(0, received.DisposeCount);
@@ -34,23 +36,36 @@ public sealed class ForegroundWindowCaptureFrameTests
         Assert.All(frames, frame => Assert.Equal(1, frame.DisposeCount));
     }
 
-    [Fact]
-    public async Task FramesArrivingAfterCancellationAreDisposedWithoutReplacingTheCancellation()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LateFrameIsReleasedWhetherTheCallerOrTheDeadlineCanceledTheWait(bool callerCancels)
     {
-        var completion = NewCapture();
-        var token = new CancellationToken(canceled: true);
-        completion.SetCanceled(token);
+        var capture = new FirstCaptureFrame<Frame>();
+        using var caller = new CancellationTokenSource();
+        var reading = capture.WaitAsync(callerCancels ? Timeout.InfiniteTimeSpan : TimeSpan.Zero, caller.Token);
+        if (callerCancels) caller.Cancel();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => reading.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(error.CancellationToken.IsCancellationRequested);
+        Assert.Equal(callerCancels, caller.IsCancellationRequested);
+
         var late = new Frame();
-
-        ForegroundWindowCaptureService.PublishFrame(completion, late);
-
+        capture.Publish(late);
         Assert.Equal(1, late.DisposeCount);
-        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => completion.Task);
-        Assert.Equal(token, error.CancellationToken);
+        Assert.True(reading.IsCanceled);
     }
 
-    private static TaskCompletionSource<Frame> NewCapture()
-        => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    [Fact]
+    public async Task FramePublishedDuringStartWinsBeforeCancellationIsRegistered()
+    {
+        var capture = new FirstCaptureFrame<Frame>();
+        var early = new Frame();
+        capture.Publish(early);
+        using var received = await capture.WaitAsync(TimeSpan.Zero, new CancellationToken(canceled: true));
+        Assert.Same(early, received);
+        Assert.Equal(0, early.DisposeCount);
+    }
 
     private sealed class Frame : IDisposable
     {

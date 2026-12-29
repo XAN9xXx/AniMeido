@@ -151,6 +151,7 @@ public sealed class TrayIconSessionTests
     [InlineData("open")]
     [InlineData("exit")]
     [InlineData("unavailable")]
+    [InlineData("restore")]
     public async Task ActionsRunOutsideTheSessionLock(string action)
     {
         TrayIconSession? session = null;
@@ -179,6 +180,9 @@ public sealed class TrayIconSessionTests
                     break;
                 case "exit":
                     session.InvokeExit();
+                    break;
+                case "restore":
+                    session.RecoverIcon(ReenterFromAnotherThread, () => Assert.Fail("Recovery should not stop the loop."));
                     break;
                 default:
                     Assert.True(session.Complete());

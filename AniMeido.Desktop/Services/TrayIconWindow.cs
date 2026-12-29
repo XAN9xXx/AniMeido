@@ -101,15 +101,8 @@ internal sealed class TrayIconWindow : ITrayIconLoop
                     "无法加载托盘图标。");
             }
 
-            var data = CreateIconData(_window, icon);
-            _iconData = data;
-            if (!ShellNotifyIcon(NimAdd, ref data))
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Windows 拒绝添加托盘图标。");
-            }
-
+            _iconData = CreateIconData(_window, icon);
+            AddIcon("Windows 拒绝添加托盘图标。");
             iconAdded = true;
             session.MarkReady();
             while (session.IsRunning)
@@ -160,8 +153,8 @@ internal sealed class TrayIconWindow : ITrayIconLoop
         var session = _session;
         if (_taskbarCreatedMessage != 0 && message == _taskbarCreatedMessage)
         {
-            if (window == _window && session.IsRunning)
-                HandleTaskbarCreated(session);
+            if (window == _window)
+                session.RecoverIcon(() => AddIcon("无法恢复托盘图标。"), static () => PostQuitMessage(0));
 
             return 0;
         }
@@ -197,21 +190,11 @@ internal sealed class TrayIconWindow : ITrayIconLoop
         return DefWindowProc(window, message, wParam, lParam);
     }
 
-    private void HandleTaskbarCreated(TrayIconSession session)
+    private void AddIcon(string failure)
     {
-        try
-        {
-            var data = _iconData;
-            if (!ShellNotifyIcon(NimAdd, ref data))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法恢复托盘图标。");
-        }
-#pragma warning disable CA1031 // 原生回调不抛出故障；消息线程退出后统一通知应用恢复窗口。
-        catch (Exception ex)
-        {
-            session.RecordFailure(ex);
-            PostQuitMessage(0);
-        }
-#pragma warning restore CA1031
+        var data = _iconData;
+        if (!ShellNotifyIcon(NimAdd, ref data))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), failure);
     }
 
     private void ShowMenu(nint window)

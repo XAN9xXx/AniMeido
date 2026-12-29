@@ -23,6 +23,7 @@ public sealed class TrayIconServiceTests
         loop.Ready.SetResult();
         await Task.WhenAll(first, second).WaitAsync(Budget);
         Assert.True(service.IsRunning);
+        Assert.Empty(tray.Clock.OpenTimerPeriods);
         loop.Open();
         loop.Exit();
         Assert.Empty(actions);
@@ -82,10 +83,37 @@ public sealed class TrayIconServiceTests
         Assert.True(service.IsRunning);
     }
 
+    [Fact]
+    public async Task EachTaskbarRestartOnlyRestoresTheRunningSession()
+    {
+        var tray = new TrayIconHarness();
+        await using var service = tray.CreateService();
+        var restores = 0;
+        var starting = service.StartAsync(Noop, Noop);
+        var loop = Assert.Single(tray.Loops);
+        await loop.Started.Task.WaitAsync(Budget);
+        loop.TaskbarCreated(() => ++restores);
+        Assert.Equal(0, restores);
+
+        loop.Ready.SetResult();
+        await starting.WaitAsync(Budget);
+        loop.TaskbarCreated(() => ++restores);
+        loop.TaskbarCreated(() => ++restores);
+        Assert.Equal(2, restores);
+        Assert.True(service.IsRunning);
+
+        await service.StopAsync().WaitAsync(Budget);
+        loop.TaskbarCreated(() => ++restores);
+        Assert.Equal(2, restores);
+        Assert.False(tray.HasPostedActions);
+    }
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RuntimeFailureNotifiesAfterCleanupUnlessAReplacementHasTakenOver(bool replace)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RuntimeFailureNotifiesAfterCleanupUnlessAReplacementHasTakenOver(bool replace, bool recovering)
     {
         var tray = new TrayIconHarness();
         await using var service = tray.CreateService();
@@ -101,7 +129,12 @@ public sealed class TrayIconServiceTests
         loop.PauseCleanup();
         try
         {
-            loop.End.SetException(failure);
+            if (recovering)
+            {
+                loop.TaskbarCreated(() => throw failure);
+                Assert.False(service.IsRunning);
+            }
+            else loop.End.SetException(failure);
             await loop.Cleaning.Task.WaitAsync(Budget);
             Assert.False(tray.HasPostedActions);
         }
@@ -167,8 +200,18 @@ public sealed class TrayIconServiceTests
     {
         var tray = new TrayIconHarness();
         await using var service = tray.CreateService();
-        await Assert.ThrowsAsync<TimeoutException>(() => service.StartAsync(Noop, Noop));
-        await Assert.Single(tray.Loops).Cleaning.Task.WaitAsync(Budget);
+        var starting = service.StartAsync(Noop, Noop);
+        var loop = Assert.Single(tray.Loops);
+        await loop.Started.Task.WaitAsync(Budget);
+
+        tray.Clock.Advance(TimeSpan.FromMilliseconds(1999));
+        Assert.False(starting.IsCompleted);
+        Assert.False(loop.Cleaning.Task.IsCompleted);
+        tray.Clock.Advance(TimeSpan.FromMilliseconds(1));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => starting).WaitAsync(Budget);
+        await loop.Cleaning.Task.WaitAsync(Budget);
+        Assert.Empty(tray.Clock.OpenTimerPeriods);
         Assert.False(service.IsRunning);
         Assert.False(tray.HasPostedActions);
     }

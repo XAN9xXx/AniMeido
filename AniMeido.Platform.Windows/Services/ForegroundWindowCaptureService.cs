@@ -51,20 +51,13 @@ public sealed class ForegroundWindowCaptureService :
             item.Size);
         using var session = framePool.CreateCaptureSession(item);
         session.IsCursorCaptureEnabled = false;
-        var completion =
-            new TaskCompletionSource<Direct3D11CaptureFrame>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new FirstCaptureFrame<Direct3D11CaptureFrame>();
         void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
-            => PublishFrame(completion, sender.TryGetNextFrame());
+            => first.Publish(sender.TryGetNextFrame());
 
         framePool.FrameArrived += OnFrameArrived;
         session.StartCapture();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(5));
-        using var registration = timeout.Token.Register(() =>
-            completion.TrySetCanceled(timeout.Token));
-        using var capturedFrame = await completion.Task;
+        using var capturedFrame = await first.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
         framePool.FrameArrived -= OnFrameArrived;
 
         using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(
@@ -89,14 +82,6 @@ public sealed class ForegroundWindowCaptureService :
             capturedFrame.ContentSize.Width,
             capturedFrame.ContentSize.Height,
             DateTimeOffset.UtcNow);
-    }
-
-    // 帧池的通知不保证能取到帧。只有胜过超时和其他回调的那一帧交给调用方释放。
-    internal static void PublishFrame<TFrame>(TaskCompletionSource<TFrame> completion, TFrame? frame)
-        where TFrame : class, IDisposable
-    {
-        if (frame is not null && !completion.TrySetResult(frame))
-            frame.Dispose();
     }
 
     private static GraphicsCaptureItem CreateCaptureItem(nint window)

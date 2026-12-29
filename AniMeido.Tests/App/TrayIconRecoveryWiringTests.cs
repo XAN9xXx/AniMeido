@@ -25,26 +25,15 @@ public sealed class TrayIconRecoveryWiringTests
     }
 
     [Fact]
-    public void BroadcastForTheRunningWindowReaddsTheIconAndContainsRecoveryFailures()
+    public void TaskbarBroadcastIsBoundToTheOwningWindowAndTheSessionsRecoveryPath()
     {
         var source = ReadSource("Services", "TrayIconWindow.cs");
         var window = MethodBody(source, "WindowProc");
-        var recovery = Regex.Match(window, @"HandleTaskbarCreated\(\s*session\s*\)");
-        Assert.True(recovery.Success);
-        var route = window[..recovery.Index];
-        Assert.Contains("_taskbarCreatedMessage", route, StringComparison.Ordinal);
-        Assert.Matches(@"(?:window\s*==\s*_window|_window\s*==\s*window)", route);
-        Assert.Contains("session.IsRunning", route, StringComparison.Ordinal);
+        Assert.Contains("message == _taskbarCreatedMessage", window, StringComparison.Ordinal);
+        Assert.Matches(@"if\s*\(window\s*==\s*_window\)\s*session\.RecoverIcon\(", window);
         Assert.Contains("session.InvokeOpen", window, StringComparison.Ordinal);
         Assert.Contains("session.InvokeExit", window, StringComparison.Ordinal);
-
-        var handle = MethodBody(source, "HandleTaskbarCreated");
-        Assert.Matches(@"!\s*ShellNotifyIcon\(\s*NimAdd\s*,\s*ref\s+\w+\s*\)", handle);
-        var caught = handle.IndexOf("catch", StringComparison.Ordinal);
-        var failed = handle.IndexOf("session.RecordFailure(", StringComparison.Ordinal);
-        var quit = handle.IndexOf("PostQuitMessage(", StringComparison.Ordinal);
-        Assert.True(caught >= 0 && failed > caught && quit > failed);
-        Assert.DoesNotMatch(@"\bthrow\b", handle[caught..]);
+        Assert.Contains("ShellNotifyIcon(NimAdd", MethodBody(source, "AddIcon"), StringComparison.Ordinal);
     }
 
     [Fact]

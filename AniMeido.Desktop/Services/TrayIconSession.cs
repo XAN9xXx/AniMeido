@@ -65,6 +65,24 @@ internal sealed class TrayIconSession(Action open, Action exit, Action unavailab
             _failure ??= exception;
     }
 
+    internal void RecoverIcon(Action restore, Action quitLoop)
+    {
+        if (!IsRunning) return;
+
+        try
+        {
+            restore();
+        }
+#pragma warning disable CA1031 // 错误不能逃出原生回调。消息线程清理完成后，由所有者通知应用。
+        catch (Exception error)
+        {
+            // 不能标为主动停止，否则托盘不可用的通知也会被抑制。
+            RecordFailure(error);
+            quitLoop();
+        }
+#pragma warning restore CA1031
+    }
+
     internal bool Complete()
     {
         lock (_sync)

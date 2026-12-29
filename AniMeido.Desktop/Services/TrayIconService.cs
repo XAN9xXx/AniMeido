@@ -11,6 +11,8 @@ internal interface ITrayIconLoop
 
 public sealed class TrayIconService : IAsyncDisposable
 {
+    private static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(2);
+    private readonly TimeProvider _time;
     private readonly ILogger<TrayIconService> _logger;
     private readonly Action<Action> _dispatch;
     private readonly Func<TrayIconSession, Action<Action>, ITrayIconLoop> _createLoop;
@@ -20,13 +22,14 @@ public sealed class TrayIconService : IAsyncDisposable
     private bool _disposed;
 
     public TrayIconService(ILogger<TrayIconService> logger)
-        : this(logger, CaptureDispatcher(), static (session, post) => new TrayIconWindow(session, post))
+        : this(logger, CaptureDispatcher(), static (session, post) => new TrayIconWindow(session, post), TimeProvider.System)
     {
     }
 
     internal TrayIconService(ILogger<TrayIconService> logger, Action<Action> dispatch,
-        Func<TrayIconSession, Action<Action>, ITrayIconLoop> createLoop)
+        Func<TrayIconSession, Action<Action>, ITrayIconLoop> createLoop, TimeProvider time)
     {
+        _time = time;
         _logger = logger;
         _dispatch = dispatch;
         _createLoop = createLoop;
@@ -81,7 +84,7 @@ public sealed class TrayIconService : IAsyncDisposable
 
         try
         {
-            await session.Ready.WaitAsync(TimeSpan.FromSeconds(2));
+            await session.Ready.WaitAsync(ReadyTimeout, _time);
         }
         catch (TimeoutException)
         {
