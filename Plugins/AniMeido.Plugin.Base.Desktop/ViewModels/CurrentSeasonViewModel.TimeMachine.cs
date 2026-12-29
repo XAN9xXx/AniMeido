@@ -34,10 +34,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         long ISeasonEntry.StatusWriteStamp { get; set; }
 
-        /// <summary>写入中按钮变淡；按钮仍接住点击，不禁用，避免焦点被挤走。</summary>
-        public double ActionOpacity => IsSavingStatus
-            ? CurrentSeasonViewModel.SavingActionOpacity
-            : 1;
+        public double ActionOpacity => TrackingActionDescriptor.ActionOpacity(IsSavingStatus);
 
         partial void OnIsSavingStatusChanged(bool value) => OnPropertyChanged(nameof(ActionOpacity));
 
@@ -46,9 +43,9 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         public bool HasStatus => StatusText.Length > 0;
 
-        public string PlanLabel => Status == AnimeTrackingStatus.PlanToWatch ? "补番中 ✓" : "补番";
+        public string PlanLabel => TrackingActionDescriptor.ToggleLabel(AnimeTrackingStatus.PlanToWatch, Status);
 
-        public string FollowLabel => Status == AnimeTrackingStatus.Following ? "关注中 ✓" : "关注";
+        public string FollowLabel => TrackingActionDescriptor.ToggleLabel(AnimeTrackingStatus.Following, Status);
 
         partial void OnStatusChanged(AnimeTrackingStatus value)
         {

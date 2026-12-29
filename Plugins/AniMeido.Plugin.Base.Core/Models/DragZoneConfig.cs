@@ -15,6 +15,8 @@ namespace AniMeido.Plugin.Base.Models
     public class DragZoneConfig
     {
         public const int MaxCount = 20;
+        internal const double MinExtent = 0.08;
+        internal const double MaxExtent = 0.60;
 
         public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
 

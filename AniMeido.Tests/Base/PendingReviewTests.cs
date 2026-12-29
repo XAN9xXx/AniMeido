@@ -267,7 +267,9 @@ public sealed class PendingReviewTests : DbTestBase
         Assert.Contains(items, i => i.AnimeId == 3 && i.Reason == "deactivated");
         var wrapper = new PersonalAnimeDataSource(Metadata(http), DbFactory); var paths = handler.Paths.Count;
         var anime = await wrapper.GetAnimeDetailAsync(3, default);
-        Assert.Equal("作品3", anime!.Title); Assert.Equal("资料不可用", MineBrowse.MetaText(anime)); Assert.Null(anime.CoverURL);
+        Assert.Equal("作品3", anime!.Title);
+        Assert.Equal("资料不可用", new MineEntry(anime, AnimeTrackingStatus.None, null, null, "").MetaText);
+        Assert.Null(anime.CoverURL);
         Assert.Empty(await wrapper.GetTagsAsync(3, default)); Assert.Equal(paths, handler.Paths.Count);
         Assert.True((await new ArchiveService(DbFactory).GetArchiveListAsync()).Single(a => a.Archive.AnimeId == 3).Unavailable);
     }

@@ -21,6 +21,47 @@ public sealed class CurrentSeasonStatusReloadTests : DbTestBase
         CurrentSeasonViewModel.ResetTimeMachineSession();
     }
 
+    [Theory]
+    [InlineData(AnimeTrackingStatus.None, "追番", "补番", "关注")]
+    [InlineData(AnimeTrackingStatus.Watching, "追番中 ✓", "补番", "关注")]
+    [InlineData(AnimeTrackingStatus.PlanToWatch, "追番", "补番中 ✓", "关注")]
+    [InlineData(AnimeTrackingStatus.Following, "追番", "补番", "关注中 ✓")]
+    [InlineData(AnimeTrackingStatus.Completed, "追番", "补番", "关注")]
+    public void QuickMarksShowOnlyTheMatchingCheckAndKeepTheirLabelsWhileSaving(
+        AnimeTrackingStatus status, string watch, string plan, string follow)
+    {
+        var vm = CreateViewModel(new ScheduleSource(), new TrackingService(DbFactory));
+        var anime = new Anime(1, "作品", null, [], null, null, "", 2026, 7, 1);
+        var daily = new CalendarEntry(anime) { Status = status };
+        vm.DailyPick = daily;
+        var past = new TimeMachineEntry(1, anime) { Status = status };
+        var theme = new TodayThemeItem(anime, "", "", TodayThemeRowKind.Mark) { Status = status };
+        foreach (var saving in new[] { false, true, false })
+        {
+            daily.IsSavingStatus = past.IsSavingStatus = theme.IsSavingStatus = saving;
+            Assert.Equal((watch, follow), (vm.DailyPickWatchLabel, vm.DailyPickFollowLabel));
+            Assert.Equal((plan, follow), (past.PlanLabel, past.FollowLabel));
+            Assert.Equal((plan, follow), (theme.PrimaryLabel, theme.SecondaryLabel));
+            Assert.Equal(saving ? .55 : 1, vm.DailyPickActionOpacity);
+            Assert.Equal(vm.DailyPickActionOpacity, past.ActionOpacity);
+            Assert.Equal(past.ActionOpacity, theme.ActionOpacity);
+        }
+    }
+
+    [Fact]
+    public void SundayIsTheSeventhCalendarDayAndOtherWorksHaveTheirOwnFinalSlot()
+    {
+        var sunday = new CalendarTestTime(new(2026, 4, 5));
+        var vm = new CurrentSeasonViewModel(new ScheduleSource(), new TrackingService(DbFactory),
+            _featureState, sunday, NullLogger.Instance);
+
+        Assert.Equal(["周一", "周二", "周三", "周四", "周五", "周六", "周日", "其他"],
+            vm.Days.Select(day => day.Label));
+        Assert.Equal(7, vm.SelectedWeekday);
+        Assert.Equal(7, Assert.Single(vm.Days, day => day.IsToday).Weekday);
+        Assert.Equal(CalendarDay.OtherKey, vm.Days[^1].Weekday);
+    }
+
     [Fact]
     public async Task ReloadStatuses_UpdatesOnlyTheDayWhoseDotsChanged()
     {

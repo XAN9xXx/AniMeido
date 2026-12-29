@@ -52,6 +52,28 @@ public sealed class PersonalFeatureStateStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ImportedZonesAcceptBothSizeLimitsAndRejectOutOfBoundsWithoutClamping()
+    {
+        var export = new ExportService(_database.Factory);
+        await export.ImportAsync("""
+            {
+              "schemaVersion":6,"idSpace":"animeido-public","tracking":[],
+              "dragZones":[
+                {"id":"narrow","widthPercent":0.08,"heightPercent":0.60,"xPercent":0.92,"yPercent":0.40},
+                {"id":"too-wide","widthPercent":0.601},
+                {"id":"too-short","heightPercent":0.079},
+                {"id":"over-right","xPercent":0.76,"widthPercent":0.25},
+                {"id":"over-bottom","yPercent":0.76,"heightPercent":0.25},
+                {"id":"flat","widthPercent":0.60,"heightPercent":0.08}]
+            }
+            """).WaitAsync(TestBudget);
+
+        var zones = await new PersonalFeatureStateStore(_database.Factory).LoadDragZoneConfigAsync();
+        Assert.Equal(new[] { "narrow", "flat" }, zones.Select(zone => zone.Id));
+        Assert.Equal((.08, .60, .92, .40), (zones[0].WidthPercent, zones[0].HeightPercent, zones[0].XPercent, zones[0].YPercent));
+    }
+
+    [Fact]
     public async Task SnapshotDragZoneReaderUsesTheCallersTransactionWithoutCommittingIt()
     {
         using var connection = await _database.Factory.OpenAsync().WaitAsync(TestBudget);

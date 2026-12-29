@@ -1060,6 +1060,18 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
                 Assert.Equal(Visibility.Collapsed, ((Button)page.FindName("OnlinePlayButton")).Visibility);
                 Assert.False(page.ViewModel.IsLoading);
                 Assert.True(page.ViewModel.HasRatingData);
+                var ratings = Assert.IsType<StackPanel>(page.FindName("RatingsSection"));
+                Assert.Equal(Visibility.Visible, ratings.Visibility);
+                IEnumerable<string> Text() => UnoVisualEvidence.Descendants(ratings).OfType<TextBlock>()
+                    .Where(block => block.Visibility == Visibility.Visible).Select(block => block.Text);
+                await UnoVisualEvidence.WaitForAsync(() => Text().Contains("MyAnimeList"));
+                var labels = Text().ToArray();
+                Assert.Contains(page.ViewModel.CompositeRatingText, labels);
+                Assert.Contains("Bangumi", labels);
+                Assert.Contains("8.1", labels);
+                Assert.Contains("12,000", labels);
+                Assert.Contains("8.40", labels);
+                Assert.Contains("18,000", labels);
                 Assert.Equal(2, page.ViewModel.RatingRows.Count);
             }
             finally { delayed.TrySetResult(null); await DetachAsync(root, page); await page.PendingActivation; await page.PendingOperation; }

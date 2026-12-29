@@ -138,9 +138,6 @@ namespace AniMeido.Plugin.Base.ViewModels
 
     public partial class CurrentSeasonViewModel : ObservableObject
     {
-        /// <summary>标记写入中按钮的不透明度（与卡片上的快捷按钮一致）。</summary>
-        public const double SavingActionOpacity = 0.55;
-
         private readonly IAnimeDataSource _animeDataSource;
         private readonly TrackingService _tracking;
         private readonly PersonalFeatureStateStore _featureState;

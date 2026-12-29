@@ -45,6 +45,26 @@ public sealed class CurrentSeasonCalendarTests
     }
 
     [Fact]
+    public void SearchingAcrossDaysMatchesTrimmedTitlesWithoutReintroducingBlockedWorks()
+    {
+        var calendar = new SeasonCalendar(TimeProvider.System);
+        calendar.SetSchedule([
+            Item(1, 7, 8) with { Title = "Alpha" },
+            Item(2, 1, 9) with { Title = "ALPHA blocked" },
+            Item(3, 1, 7) with { Title = "Beta" },
+        ]);
+        calendar.Supplement([Movie(4, null) with { Title = "Alpha Movie" }]);
+        calendar.ApplyStatuses(new Dictionary<int, AnimeTrackingStatus> { [2] = AnimeTrackingStatus.Blocked });
+
+        var results = new CalendarProjection(calendar, CalendarCatalogState.Loaded, 1, " alpha ", mineOnly: false);
+
+        Assert.Equal([1, 4], results.Ordered(CalendarSort.Title).Select(entry => entry.Anime.ID));
+        Assert.Equal("0 / 1 部", results.CountText(1));
+        Assert.Equal("1 / 1 部", results.CountText(7));
+        Assert.Equal("1 / 1 部", results.CountText(CalendarDay.OtherKey));
+    }
+
+    [Fact]
     public void BuildEntries_ExcludesBlockedAndCarriesLocalStatus()
     {
         var entries = BuildEntries(

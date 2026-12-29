@@ -64,7 +64,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         public string PrimaryLabel => RowKind switch
         {
-            TodayThemeRowKind.Mark => Status == AnimeTrackingStatus.PlanToWatch ? "补番中 ✓" : "补番",
+            TodayThemeRowKind.Mark => TrackingActionDescriptor.ToggleLabel(AnimeTrackingStatus.PlanToWatch, Status),
             TodayThemeRowKind.Rate => "评分",
             TodayThemeRowKind.Finish => "看完了",
             _ => "",
@@ -72,7 +72,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         public string SecondaryLabel => RowKind switch
         {
-            TodayThemeRowKind.Mark => Status == AnimeTrackingStatus.Following ? "关注中 ✓" : "关注",
+            TodayThemeRowKind.Mark => TrackingActionDescriptor.ToggleLabel(AnimeTrackingStatus.Following, Status),
             TodayThemeRowKind.Finish => "弃番",
             _ => "",
         };
@@ -90,10 +90,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         public bool HasActions => HasPrimary || HasSecondary;
 
-        /// <summary>写入中按钮变淡；按钮仍接住点击，不禁用，避免焦点被挤走。</summary>
-        public double ActionOpacity => IsSavingStatus
-            ? CurrentSeasonViewModel.SavingActionOpacity
-            : 1;
+        public double ActionOpacity => TrackingActionDescriptor.ActionOpacity(IsSavingStatus);
 
         partial void OnStatusChanged(AnimeTrackingStatus value)
         {

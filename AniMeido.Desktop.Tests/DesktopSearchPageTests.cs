@@ -135,6 +135,7 @@ public sealed class DesktopSearchPageTests
                     Assert.True(list.ActualHeight >= 80);
                     Assert.True(list.TransformToVisual(page).TransformPoint(default).Y + list.ActualHeight <= (wide ? page.ActualHeight : top));
                     Assert.True(DescendantsAndSelf<ScrollViewer>(list).First().ScrollableHeight > 0);
+                    Assert.Contains(DescendantsAndSelf<TextBlock>(list), label => label.Text == "追番中" && label.ActualHeight > 0);
                 }
                 var mouse = new DesktopTestMouse(root);
                 foreach (var count in new[] { 20, 40, 60 })

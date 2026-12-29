@@ -49,8 +49,6 @@ namespace AniMeido.App
             InitializeComponent();
         }
 
-        public static IServiceProvider? Services { get; private set; }
-        public static Window? MainWindow { get; private set; }
         public static IReadOnlyList<IPlugin>? Plugins { get; private set; }
 
         protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
@@ -90,7 +88,6 @@ namespace AniMeido.App
 
             var provider = services.BuildServiceProvider();
             _serviceProvider = provider;
-            Services = provider;
             var notificationInitialization = provider
                 .GetRequiredService<WindowsAppNotificationService>()
                 .InitializeAsync(isolated: AppDataRoots.IsIsolated);
@@ -117,7 +114,6 @@ namespace AniMeido.App
                     AniMeido.Plugin.Base.Services.PublicIdMigrationService>().MigrateAsync(ct)),
                 provider.GetRequiredService<DatabaseService>().BackupDir,
                 closeRequested: OnMainAppWindowClosing);
-            MainWindow = _window;
 
             _activationService =
                 provider.GetRequiredService<AppWindowActivationService>();
@@ -306,11 +302,7 @@ namespace AniMeido.App
 
         private async void OnMainAppWindowClosing(WindowEventArgs args)
         {
-            if (_lifetime.IsClosed)
-            {
-                MainWindow = null;
-                return;
-            }
+            if (_lifetime.IsClosed) return;
 
             args.Handled = true;
             await _lifetime.CloseAsync(TryHideInTray, BeginShutdown, FinishShutdown);
@@ -334,7 +326,6 @@ namespace AniMeido.App
 
         private void FinishShutdown()
         {
-            Services = null;
             _activationService?.Detach();
             _activationService = null;
             _trayPreference = null;

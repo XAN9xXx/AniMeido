@@ -2,7 +2,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -11,13 +10,8 @@ public sealed class DesktopThemeResourceTests
 {
     [Fact]
     public Task NativeAndPluginControlsKeepTheSameBrushesAcrossLiveThemeChanges()
-        => UnoHeadlessTestHost.RunAsync(async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent11, false, async (_, theme) =>
         {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new DesktopSettingsStore(fixture);
-            await store.SaveAsync(new DesktopSettings { VisualStyle = "Fluent11", ThemeSetting = "Light" });
-            await using var theme = new ThemeService(store, null, () => true);
-            await theme.InitializeThemeAsync(root);
             var resources = Application.Current.Resources;
             (string Key, string Source)[] aliases =
             [
@@ -56,7 +50,7 @@ public sealed class DesktopThemeResourceTests
             await theme.SetThemeAsync(ElementTheme.Light);
             CheckBindings();
             Assert.Equal("#FFFFFF", ColorOf("ApplicationPageBackgroundThemeBrush"));
-        });
+        }, animations: () => true);
 
     [Theory]
     [InlineData(DesktopVisualStyle.Fluent10, false, "#EEEEEE", "#E8E8E8", "#006CBE", "#005A9E", "#005A9E")]
@@ -118,14 +112,10 @@ public sealed class DesktopThemeResourceTests
     [InlineData(DesktopVisualStyle.Paper, 6, 6, 1, 1)]
     public Task GeometryButtonEdgesAndMotionFollowTheVisualStyle(
         DesktopVisualStyle style, double radius, double dialogRadius, double fieldInset, double fieldBottom)
-        => UnoHeadlessTestHost.RunAsync(async root =>
+    {
+        var animationsEnabled = true;
+        return DesktopTestTheme.RunAsync(style, false, (_, theme) =>
         {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new DesktopSettingsStore(fixture);
-            await store.SaveAsync(new DesktopSettings { VisualStyle = style.ToString(), ThemeSetting = "Light" });
-            var animationsEnabled = true;
-            await using var theme = new ThemeService(store, null, () => animationsEnabled);
-            await theme.InitializeThemeAsync(root);
             var resources = Application.Current.Resources;
 
             Assert.Equal(new CornerRadius(radius), resources["ControlCornerRadius"]);
@@ -146,17 +136,14 @@ public sealed class DesktopThemeResourceTests
             Assert.Equal(false, resources["DesktopPaperCardMotionEnabled"]);
             Assert.Equal(false, resources["DesktopFluentPageMotionEnabled"]);
             Assert.Same(edge, resources["ButtonBorderBrush"]);
-        });
+            return Task.CompletedTask;
+        }, animations: () => animationsEnabled);
+    }
 
     [Fact]
     public Task SwitchingBackFromPaperRestoresTheNativeSwitchAndKeepsTheChosenFont()
-        => UnoHeadlessTestHost.RunAsync(async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent11, false, async (_, theme) =>
         {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new DesktopSettingsStore(fixture);
-            await store.SaveAsync(new DesktopSettings { VisualStyle = "Fluent11", FontStyle = "System" });
-            await using var theme = new ThemeService(store, null, () => true);
-            await theme.InitializeThemeAsync(root);
             var resources = Application.Current.Resources;
             Style? SwitchBase() => Assert.IsType<Style>(resources["DesktopToggleSwitchStyle"]).BasedOn;
             var native = SwitchBase();
@@ -173,22 +160,14 @@ public sealed class DesktopThemeResourceTests
             Assert.Equal(font.BodySize * font.BodyLineHeight, resources["DesktopBodyLineHeight"]);
             Assert.Equal(font.Family, Assert.IsType<FontFamily>(resources["ContentControlThemeFontFamily"]).Source);
             Assert.Equal(font.TitleWeight, Assert.IsType<Windows.UI.Text.FontWeight>(resources["DesktopTitleWeight"]).Weight);
-        });
+        }, animations: () => true);
 
     private static Task WithThemeAsync(DesktopVisualStyle style, bool dark, Action check)
-        => UnoHeadlessTestHost.RunAsync(async root =>
+        => DesktopTestTheme.RunAsync(style, dark, (_, _) =>
         {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new DesktopSettingsStore(fixture);
-            await store.SaveAsync(new DesktopSettings
-            {
-                VisualStyle = style.ToString(),
-                ThemeSetting = dark ? "Dark" : "Light",
-            });
-            await using var theme = new ThemeService(store, null, () => true);
-            await theme.InitializeThemeAsync(root);
             check();
-        });
+            return Task.CompletedTask;
+        }, animations: () => true);
 
     private static SolidColorBrush Brush(string key)
         => Assert.IsType<SolidColorBrush>(Application.Current.Resources[key]);

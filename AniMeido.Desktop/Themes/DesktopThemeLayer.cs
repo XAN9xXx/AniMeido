@@ -237,8 +237,9 @@ internal sealed class DesktopThemeLayer
         Resources["DesktopSectionSize"] = font.SectionSize;
         Resources["DesktopTitleWeight"] = new Windows.UI.Text.FontWeight { Weight = font.TitleWeight };
         Resources["DesktopSectionWeight"] = new Windows.UI.Text.FontWeight { Weight = font.SectionWeight };
-        Resources["DesktopEmphasisWeight"] = fontStyle == DesktopFontStyle.Serif
-            ? FontWeights.Normal : FontWeights.SemiBold;
+        var regularOnly = fontStyle == DesktopFontStyle.Serif;
+        Resources["DesktopForceRegularWeight"] = regularOnly;
+        Resources["DesktopEmphasisWeight"] = regularOnly ? FontWeights.Normal : FontWeights.SemiBold;
         Resources["DesktopUiFontFamily"] = new FontFamily(font.Family);
         Resources["DesktopReadingFontFamily"] = new FontFamily(font.ReadingFamily);
         Resources["ContentControlThemeFontFamily"] = Resources["DesktopUiFontFamily"];

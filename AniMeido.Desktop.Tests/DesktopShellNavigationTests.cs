@@ -30,6 +30,51 @@ public sealed class DesktopShellNavigationTests
         Assert.Null(MainWindow.SelectInitialPage([settings, missing]));
     }
 
+    [Fact]
+    public Task SidebarRebuildKeepsOneSettingsButtonAndCommandsDoNotReplaceTheSelectedPage()
+        => DesktopTestShell.InShellAsync(DesktopVisualStyle.Fluent11, motion: false, async scene =>
+        {
+            var menu = (StackPanel)scene.Shell.FindName("NavigationItems");
+            var footer = (StackPanel)scene.Shell.FindName("SettingsItems");
+            var registry = scene.Contributions;
+            var home = registry.NavigationItems[0];
+            var list = registry.NavigationItems[1];
+            scene.ClickSidebar(1);
+            await UnoVisualEvidence.WaitForAsync(() => scene.Frame.Content is DesktopTestPages.SearchStatePage);
+            var selected = scene.Frame.Content;
+
+            var calls = new List<(string Plugin, string Command)>();
+            registry.CommandInvoker = (plugin, command) =>
+            {
+                calls.Add((plugin, command));
+                return Task.CompletedTask;
+            };
+            registry.SetBuiltInItems([list,
+                PluginNavigationItem.CreatePage("插件设置", "", "Settings", typeof(Page), isSettingsPage: true),
+                PluginNavigationItem.CreatePage("暂不可用", "", "Missing"), home]);
+            await UnoVisualEvidence.WaitForAsync(() => menu.Children.Count == 3);
+            registry.SetHostedContributions([new("fixture", "refresh", "同步", "\uE895")],
+                [new("fixture", "合成插件", "options", "偏好", "")]);
+            await UnoVisualEvidence.WaitForAsync(() => menu.Children.Count == 4);
+
+            scene.Shell.UpdateLayout();
+            var buttons = menu.Children.Cast<DesktopShellNavigationItem>().ToList();
+            Assert.Equal(new[] { "列表", "暂不可用", "首页", "同步" }, buttons.Select(button => button.Caption));
+            Assert.False(buttons[1].IsEnabled);
+            Assert.Equal("设置", Assert.IsType<DesktopShellNavigationItem>(Assert.Single(footer.Children)).Caption);
+            Assert.Equal("\uE895", DesktopTestPages.Find<FontIcon>(buttons[3], _ => true).Glyph);
+            scene.ClickSidebar(3);
+            Assert.Equal(("fixture", "refresh"), Assert.Single(calls));
+            Assert.Same(selected, scene.Frame.Content);
+            Assert.Same(buttons[0], Assert.Single(buttons, button => button.IsChecked == true));
+
+            registry.SetHostedContributions([], []);
+            await UnoVisualEvidence.WaitForAsync(() => menu.Children.Count == 3);
+            var active = Assert.Single(menu.Children.Cast<DesktopShellNavigationItem>(), button => button.IsChecked == true);
+            Assert.Same(list, active.Tag);
+            Assert.Single(footer.Children);
+        });
+
     [Theory]
     [InlineData(DesktopVisualStyle.Fluent10, 4, 0)]
     [InlineData(DesktopVisualStyle.Fluent11, 3, 4)]
@@ -45,8 +90,7 @@ public sealed class DesktopShellNavigationTests
                 VerticalAlignment = VerticalAlignment.Top, IsChecked = true,
             };
             item.ApplyAppearance(visual, expanded: true, Application.Current.Resources);
-            root.Children.Add(item);
-            await Task.Delay(30);
+            await DesktopTestPages.AttachAsync(root, item);
             root.UpdateLayout();
 
             Assert.Equal(indicatorWidth, item.SelectionIndicatorWidth);
@@ -74,8 +118,7 @@ public sealed class DesktopShellNavigationTests
                 VerticalAlignment = VerticalAlignment.Top, IsChecked = true,
             };
             item.ApplyAppearance(DesktopVisualStyle.Paper, expanded: true, Application.Current.Resources);
-            root.Children.Add(item);
-            await Task.Delay(30);
+            await DesktopTestPages.AttachAsync(root, item);
             root.UpdateLayout();
             Assert.True(double.IsNaN(item.Height));
             Assert.True(item.ActualHeight > 44);

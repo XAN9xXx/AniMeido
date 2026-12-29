@@ -9,6 +9,7 @@ using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
@@ -129,6 +130,19 @@ internal static class DesktopTestPages
                 page.Height = bounds.Height;
             }
             return page;
+        }
+
+        internal SeasonGuidePage SeasonGuide(Func<HttpMessageHandler> responses,
+            double width = double.NaN, double height = double.NaN)
+        {
+            var services = new ServiceCollection().AddLogging().AddSingleton(Factory);
+            services.AddMetadataService();
+            services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(responses);
+            var provider = services.BuildServiceProvider();
+            _services.Add(provider);
+            return new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(),
+                provider.GetRequiredService<TrackingService>(), Navigation, NullLogger<SeasonGuidePage>.Instance)
+                { Width = width, Height = height };
         }
 
         internal TodayPage Today(Source source)

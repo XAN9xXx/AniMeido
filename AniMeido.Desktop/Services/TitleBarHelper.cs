@@ -16,24 +16,20 @@ public static class TitleBarHelper
         window.AppWindow.SetIcon(iconPath);
     }
 
-    /// <summary>
-    /// 系统标题栏按钮改用高 48 的样式，与自定义标题栏（含返回按钮）等高。
-    /// 需在 ExtendsContentIntoTitleBar 之后调用。
-    /// </summary>
-    public static void UseTallTitleBar(Window window)
-    {
-        window.AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-    }
-
-    public static void UpdateButtonColors(AppWindow appWindow, ElementTheme theme)
+    internal static void Apply(AppWindow appWindow, DesktopVisualStyle style, ElementTheme theme)
     {
         var titleBar = appWindow.TitleBar;
+        titleBar.PreferredHeightOption = style == DesktopVisualStyle.Fluent10
+            ? TitleBarHeightOption.Standard : TitleBarHeightOption.Tall;
+        titleBar.ButtonBackgroundColor = titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+
         var isLightTheme = theme == ElementTheme.Light ||
             (theme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
 
-        titleBar.ButtonForegroundColor = isLightTheme ? Colors.Black : Colors.White;
-        titleBar.ButtonHoverForegroundColor = isLightTheme ? Colors.Black : Colors.White;
-        titleBar.ButtonPressedForegroundColor = isLightTheme ? Colors.Gray : Colors.Gray;
+        var foreground = isLightTheme ? Colors.Black : Colors.White;
+        titleBar.ButtonForegroundColor = foreground;
+        titleBar.ButtonHoverForegroundColor = foreground;
+        titleBar.ButtonPressedForegroundColor = Colors.Gray;
         titleBar.ButtonHoverBackgroundColor = isLightTheme
             ? Color.FromArgb(0x20, 0, 0, 0)
             : Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);

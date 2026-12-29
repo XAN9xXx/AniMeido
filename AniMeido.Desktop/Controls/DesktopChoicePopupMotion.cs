@@ -9,11 +9,6 @@ namespace AniMeido.App.Controls;
 
 public sealed class DesktopChoicePopupMotion : DependencyObject
 {
-    private static readonly DependencyProperty OwnerProperty = DependencyProperty.RegisterAttached(
-        "Owner", typeof(Control), typeof(DesktopChoicePopupMotion), new PropertyMetadata(null));
-
-    internal static Control? OwnerOf(FrameworkElement surface) => (Control?)surface.GetValue(OwnerProperty);
-
     public static readonly DependencyProperty EnableProperty = DependencyProperty.RegisterAttached(
         "Enable", typeof(bool), typeof(DesktopChoicePopupMotion), new PropertyMetadata(false, OnEnableChanged));
 
@@ -38,7 +33,7 @@ public sealed class DesktopChoicePopupMotion : DependencyObject
             || DesktopFlyoutMotion.GetEnable(surface)) return;
 
         PrepareOpening(owner, popup, surface);
-        surface.SetValue(OwnerProperty, owner);
+        DesktopInvocation.SetPopupOwner(surface, owner);
         if (owner is not ComboBox combo)
         {
             DesktopFlyoutMotion.SetEnable(surface, true);

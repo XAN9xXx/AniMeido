@@ -227,7 +227,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
         var source = new PersonalAnimeDataSource(remote, DbFactory);
         var anime = Assert.IsType<UnavailableAnime>(await source.GetAnimeDetailAsync(-9, default));
         Assert.Equal("未命名作品", anime.Title); Assert.Null(anime.CoverURL); Assert.Empty(anime.CVs);
-        Assert.Equal("资料不可用", MineBrowse.MetaText(anime));
+        Assert.Equal("资料不可用", new MineEntry(anime, AnimeTrackingStatus.None, null, null, "").MetaText);
         Assert.Equal(count, handler.Paths.Count);
         Assert.Contains("资料不可用", new TodayBrowseEntry(anime, "刚刚").DisplaySubtitle);
         Assert.Contains("资料不可用", new TodayAnimeEntry(anime, "最近播放").DisplaySubtitle);

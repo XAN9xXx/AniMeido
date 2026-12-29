@@ -9,24 +9,36 @@ public sealed class MineBrowseTests
     private static readonly DateOnly Today = new(2026, 9, 24);
 
     [Fact]
-    public void Statuses_CoverEveryManagedStatusOnce()
+    public void SectionsCoverAllManagedStatusesInOrderAndMatchTheRowLabels()
     {
-        var all = MineBrowse.MainStatuses.Concat(MineBrowse.HiddenStatuses).ToList();
-
+        var sections = TrackingStatusSection.CreateDefaults();
+        Assert.Equal(Enum.GetValues<AnimeTrackingStatus>().Where(s => s != AnimeTrackingStatus.None).Order(),
+            sections.Select(section => section.Status).Order());
         Assert.Equal(
-            Enum.GetValues<AnimeTrackingStatus>().Where(status => status != AnimeTrackingStatus.None).Order(),
-            all.Order());
-        Assert.Equal(AnimeTrackingStatus.Watching, MineBrowse.MainStatuses[0]);
-        Assert.True(MineBrowse.IsHidden(AnimeTrackingStatus.Blocked));
-        Assert.False(MineBrowse.IsHidden(AnimeTrackingStatus.Dropped));
+        [
+            AnimeTrackingStatus.Watching, AnimeTrackingStatus.PlanToWatch, AnimeTrackingStatus.Following,
+            AnimeTrackingStatus.Completed, AnimeTrackingStatus.Dropped, AnimeTrackingStatus.NotInterested,
+            AnimeTrackingStatus.Blocked,
+        ], sections.Select(section => section.Status));
+        Assert.All(sections, section =>
+            Assert.Equal(section.Label, (Entry(1) with { Status = section.Status }).StatusLabel));
+        Assert.Empty((Entry(1) with { Status = AnimeTrackingStatus.None }).StatusLabel);
     }
 
     [Fact]
-    public void StatusSections_KeepMainStatusesFirst()
+    public void SectionCountsAndSelectionBelongToOnePage()
     {
-        var order = TrackingStatusSection.CreateDefaults().Select(section => section.Status);
+        var selected = TrackingStatusSection.CreateDefaults()[0];
+        selected.Count = 2;
+        selected.IsSelected = true;
 
-        Assert.Equal(MineBrowse.MainStatuses.Concat(MineBrowse.HiddenStatuses), order);
+        var other = TrackingStatusSection.CreateDefaults()[0];
+
+        Assert.True(selected.HasItems);
+        Assert.Equal("追番中 (2)", selected.Header);
+        Assert.False(other.HasItems);
+        Assert.False(other.IsSelected);
+        Assert.Equal("追番中 (0)", other.Header);
     }
 
     [Theory]
@@ -55,12 +67,12 @@ public sealed class MineBrowseTests
     [Fact]
     public void MetaText_ListsDateFormatAndScore()
     {
-        Assert.Equal(
-            "2026/7/11 · TV动画 · 评分 7.8",
-            MineBrowse.MetaText(Anime(1, "甲", 7.8, new DateOnly(2026, 7, 11), AnimeMediaFormat.Television)));
-        Assert.Equal(
-            "开播日期未定 · 暂无评分",
-            MineBrowse.MetaText(Anime(2, "乙", null, null, AnimeMediaFormat.Unknown)));
+        var tv = Anime(1, "甲", 7.8, new DateOnly(2026, 7, 11), AnimeMediaFormat.Television);
+        var unknown = Anime(2, "乙", null, null, AnimeMediaFormat.Unknown);
+
+        Assert.Equal("2026/7/11 · TV动画 · 评分 7.8", (Entry(1) with { Anime = tv }).MetaText);
+        Assert.Equal("开播日期未定 · 暂无评分", (Entry(2) with { Anime = unknown }).MetaText);
+        Assert.Empty((Entry(1) with { Anime = tv, IsPending = true }).MetaText);
     }
 
     [Fact]
@@ -95,21 +107,27 @@ public sealed class MineBrowseTests
             Entry(1, marked: new DateTimeOffset(2026, 9, 1, 0, 0, 0, TimeSpan.Zero)),
             Entry(2, marked: null),
             Entry(3, marked: new DateTimeOffset(2026, 9, 20, 0, 0, 0, TimeSpan.Zero)),
+            Entry(4, marked: null),
+            Entry(5, marked: new DateTimeOffset(2026, 9, 1, 8, 0, 0, TimeSpan.FromHours(8))),
         };
 
         var sorted = MineBrowse.Sort(entries, MineSortKey.RecentlyMarked);
 
-        Assert.Equal(new[] { 3, 1, 2 }, sorted.Select(entry => entry.Anime.ID));
+        Assert.Equal([3, 1, 5, 2, 4], sorted.Select(entry => entry.Anime.ID));
     }
 
     [Fact]
     public void Sort_ByScoreKeepsUnratedLast()
     {
-        var entries = new[] { Entry(1, score: 7.1), Entry(2, score: null), Entry(3, score: 8.4), Entry(4, score: 0) };
+        MineEntry[] entries =
+        [
+            Entry(1, score: 7.1), Entry(2, score: null), Entry(3, score: 8.4), Entry(4, score: 0),
+            Entry(5, score: -1), Entry(6, score: 8.4), Entry(7, score: double.NaN),
+        ];
 
         var sorted = MineBrowse.Sort(entries, MineSortKey.Score);
 
-        Assert.Equal(new[] { 3, 1, 2, 4 }, sorted.Select(entry => entry.Anime.ID));
+        Assert.Equal([3, 6, 1, 2, 4, 5, 7], sorted.Select(entry => entry.Anime.ID));
     }
 
     [Fact]
@@ -132,18 +150,6 @@ public sealed class MineBrowseTests
             .Select(entry => entry.Anime.ID));
         Assert.Equal(new[] { 1, 2, 3 }, MineBrowse.Sort(entries.Reverse(), MineSortKey.Title)
             .Select(entry => entry.Anime.ID));
-    }
-
-    [Fact]
-    public void CountByStatus_IncludesEmptyStatuses()
-    {
-        var counts = MineBrowse.CountByStatus(
-            [AnimeTrackingStatus.Watching, AnimeTrackingStatus.Watching, AnimeTrackingStatus.Blocked]);
-
-        Assert.Equal(2, counts[AnimeTrackingStatus.Watching]);
-        Assert.Equal(1, counts[AnimeTrackingStatus.Blocked]);
-        Assert.Equal(0, counts[AnimeTrackingStatus.Following]);
-        Assert.Equal(7, counts.Count);
     }
 
     private static Anime Anime(

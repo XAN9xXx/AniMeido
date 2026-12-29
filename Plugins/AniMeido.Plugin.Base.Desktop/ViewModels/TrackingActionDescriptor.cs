@@ -45,7 +45,10 @@ namespace AniMeido.Plugin.Base.ViewModels
         }
 
         private sealed record Definition(AnimeTrackingStatus Status, string Label, string ActiveLabel,
-            string Glyph, bool OngoingOnly = false, bool CatchUpOnly = false);
+            string Glyph, bool OngoingOnly = false, bool CatchUpOnly = false)
+        {
+            internal string CheckedLabel { get; } = ActiveLabel + " ✓";
+        }
 
         private static readonly Definition[] Defaults =
         [
@@ -58,10 +61,19 @@ namespace AniMeido.Plugin.Base.ViewModels
             new(AnimeTrackingStatus.Blocked, "屏蔽", "已屏蔽", "\uE76C"),
         ];
 
-        private static readonly FrozenDictionary<AnimeTrackingStatus, string> ActiveLabels =
-            Defaults.ToFrozenDictionary(action => action.Status, action => action.ActiveLabel);
+        private static readonly FrozenDictionary<AnimeTrackingStatus, Definition> ByStatus =
+            Defaults.ToFrozenDictionary(action => action.Status);
 
-        internal static string? ActiveLabelFor(AnimeTrackingStatus status) => ActiveLabels.GetValueOrDefault(status);
+        internal static string? ActiveLabelFor(AnimeTrackingStatus status) => ByStatus.GetValueOrDefault(status)?.ActiveLabel;
+
+        internal static string ToggleLabel(AnimeTrackingStatus target, AnimeTrackingStatus? current)
+        {
+            var action = ByStatus[target];
+            return current == target ? action.CheckedLabel : action.Label;
+        }
+
+        // 保存中只变淡，不禁用；否则点击后焦点会被挤走。
+        internal static double ActionOpacity(bool saving) => saving ? .55 : 1;
 
         // 卡片共用不可变的文案；每个详情页独立维护选中和可见状态。
         public static IReadOnlyList<TrackingActionDescriptor> CreateDefaults()

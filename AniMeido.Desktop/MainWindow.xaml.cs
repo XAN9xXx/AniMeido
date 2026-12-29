@@ -2,7 +2,6 @@
 using AniMeido.App.Services;
 using AniMeido.Contracts;
 using AniMeido.Plugin.Base.Services;
-using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -326,10 +325,7 @@ public sealed partial class MainWindow : Window
         BackButton.Margin = new(visual == DesktopVisualStyle.Fluent10 ? 0 : 8, 0, 0, 0);
         AppTitleText.FontFamily = (FontFamily)Application.Current.Resources["DesktopUiFontFamily"];
         AppTitleText.FontSize = (double)Application.Current.Resources["DesktopControlTextSize"];
-        var titlebar = AppWindow.TitleBar;
-        titlebar.PreferredHeightOption = visual == DesktopVisualStyle.Fluent10 ? TitleBarHeightOption.Standard : TitleBarHeightOption.Tall;
-        titlebar.ButtonBackgroundColor = titlebar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        TitleBarHelper.UpdateButtonColors(AppWindow, _theme.GetCurrentTheme());
+        TitleBarHelper.Apply(AppWindow, visual, _theme.GetCurrentTheme());
         UpdateTitlebarHeight();
         UpdateNavigationAppearance();
     }

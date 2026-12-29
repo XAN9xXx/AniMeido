@@ -287,7 +287,7 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
         if (args.NewSize.Width <= 0 || args.PreviousSize.Width == args.NewSize.Width) return;
         var width = Math.Min(144, args.NewSize.Width);
         ((AnimeCard)sender).FitPosterToColumn(width);
-        ThemeRowsLayout.MinItemHeight = DesktopAnimeCardPresentation.CompactCoverHeightFor(width) + 50;
+        ThemeRowsLayout.MinItemHeight = AnimeCardPresentation.CoverHeightFor(width) + 50;
     }
 
     private void ApplyLayout()

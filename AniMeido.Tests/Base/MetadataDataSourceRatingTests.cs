@@ -7,6 +7,9 @@ namespace AniMeido.Tests;
 
 public sealed partial class MetadataDataSourceTests
 {
+    private AnimeDetailViewModel CreateDetailModel(MetadataDataSource source)
+        => new(source, new TrackingService(DbFactory), source, NullLogger.Instance);
+
     [Theory]
     [InlineData(49, "2026-10", false)]
     [InlineData(50, "2026-10", false)]
@@ -37,7 +40,7 @@ public sealed partial class MetadataDataSourceTests
     [InlineData(true)]
     public async Task SameCachedDetail_RemapsAniListOnDay15And16EvenWhenStale(bool expired)
     {
-        await CreateBaseTablesAsync();
+        await RunProductionMigrationAsync();
         var time = new TestTime { Now = new(2026, 11, 5, 0, 0, 0, TimeSpan.Zero) };
         var cache = new CacheService(DbFactory);
         MetadataRating[] ratings = [new("anilist", 80, 300, "2026-10-21")];
@@ -46,8 +49,11 @@ public sealed partial class MetadataDataSourceTests
             : Reply(new { data = Work(1, null, ratings) }));
         using var client = Client(handler);
         var source = Source(client, cache, time);
-        Assert.NotNull((await source.GetAnimeDetailAsync(1, default))!.Score);
-        Assert.Contains("AniList　80 分", await source.GetRatingTextAsync(1, default));
+        var model = CreateDetailModel(source);
+        await model.LoadDetailCommand.ExecuteAsync(1);
+        Assert.False(model.IsError, model.ErrorMessage);
+        Assert.NotNull(model.AnimeDetail!.Score);
+        Assert.Equal(new RatingSourceRow("AniList", "80", "100", "300"), Assert.Single(model.RatingRows));
         if (expired)
         {
             var json = Assert.IsType<string>(await cache.GetCacheAsync("metadata:detail:1"));
@@ -55,8 +61,13 @@ public sealed partial class MetadataDataSourceTests
             offline = true;
         }
         time.Now = time.Now.AddDays(1);
-        Assert.Null((await source.GetAnimeDetailAsync(1, default))!.Score);
-        Assert.Empty(await source.GetRatingTextAsync(1, default));
+        await model.LoadDetailCommand.ExecuteAsync(1);
+        Assert.False(model.IsError, model.ErrorMessage);
+        Assert.Null(model.AnimeDetail!.Score);
+        Assert.False(model.HasRatingData);
+        Assert.Empty(model.RatingRows);
+        Assert.Equal("—", model.CompositeRatingText);
+        Assert.Empty(model.CompositeSampleNotice);
         if (!expired) Assert.Single(handler.GetPaths);
     }
 
@@ -156,26 +167,53 @@ public sealed partial class MetadataDataSourceTests
             Assert.Equal(CompositeRating.ScoreForRanking(ratings, null, new(2026, 10, 19)), anime.Score);
     }
 
-    [Fact]
-    public async Task DetailRatingText_UsesSameResponseAsAnimeAndSuppressesOldServiceAniList()
+    [Theory]
+    [InlineData(49, null, "—", "")]
+    [InlineData(50, null, "7.4", "评分人数较少")]
+    [InlineData(299, null, "7.4", "评分人数较少")]
+    [InlineData(300, null, "7.4", "")]
+    [InlineData(500, "2027", "—", "")]
+    public async Task DetailKeepsTheSourceRowWhenOnlyTheCompositeIsHiddenOrProvisional(
+        int votes, string? date, string score, string notice)
     {
-        await CreateBaseTablesAsync();
-        using var handler = new StubHandler(_ => Reply(new { data = Work(1, null,
-            [new("bangumi", 7.5, 9114), new("anilist", 100, 100000)]) }));
+        await RunProductionMigrationAsync();
+        using var handler = new StubHandler(_ => Reply(new { data = Work(1, date, [new("bangumi", 7.4, votes)]) }));
         using var client = Client(handler);
         var source = Source(client);
-        var anime = Assert.IsType<Anime>(await source.GetAnimeDetailAsync(1, default));
-        var text = await source.GetRatingTextAsync(1, default);
-        Assert.StartsWith($"综合评分　{anime.Score:F1}", text);
-        Assert.Contains("Bangumi　7.5 分（9,114 人评分）", text);
-        Assert.DoesNotContain("AniList", text);
+        var model = CreateDetailModel(source);
+
+        await model.LoadDetailCommand.ExecuteAsync(1);
+
+        Assert.False(model.IsError, model.ErrorMessage);
+        Assert.True(model.HasRatingData);
+        Assert.Equal("7.4", Assert.Single(model.RatingRows).Score);
+        Assert.Equal(score, model.CompositeRatingText);
+        Assert.Equal(notice, model.CompositeSampleNotice);
         Assert.Single(handler.GetPaths);
     }
 
     [Fact]
-    public async Task DetailViewModel_DoesNotApplyOldRatingTextAfterSelectionChanges()
+    public async Task DetailRatingRows_UseTheSameResponseAsAnimeAndSuppressOldServiceAniList()
     {
-        await CreateBaseTablesAsync();
+        await RunProductionMigrationAsync();
+        using var handler = new StubHandler(_ => Reply(new { data = Work(1, null,
+            [new("bangumi", 7.5, 9114), new("anilist", 100, 100000)]) }));
+        using var client = Client(handler);
+        var source = Source(client);
+        var model = CreateDetailModel(source);
+        await model.LoadDetailCommand.ExecuteAsync(1);
+        Assert.False(model.IsError, model.ErrorMessage);
+        Assert.Equal(7.5, model.AnimeDetail!.Score);
+        Assert.Equal("7.5", model.CompositeRatingText);
+        Assert.Empty(model.CompositeSampleNotice);
+        Assert.Equal(new RatingSourceRow("Bangumi", "7.5", "10", "9,114"), Assert.Single(model.RatingRows));
+        Assert.Single(handler.GetPaths);
+    }
+
+    [Fact]
+    public async Task DetailViewModel_DoesNotApplyOldRatingsAfterSelectionChanges()
+    {
+        await RunProductionMigrationAsync();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var handler = new StubHandler(async (r, _) =>
@@ -190,14 +228,15 @@ public sealed partial class MetadataDataSourceTests
         });
         using var client = Client(handler);
         var source = Source(client);
-        var model = new AnimeDetailViewModel(source, new TrackingService(DbFactory), source, NullLogger.Instance);
+        var model = CreateDetailModel(source);
         var first = model.LoadDetailCommand.ExecuteAsync(1);
         try
         {
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await model.LoadDetailCommand.ExecuteAsync(2);
             Assert.Equal(2, model.AnimeDetail!.ID);
-            Assert.Contains("Bangumi　8.0", model.RatingText);
+            Assert.Equal("8.0", Assert.Single(model.RatingRows).Score);
+            Assert.Equal("8.0", model.CompositeRatingText);
         }
         finally
         {
@@ -207,7 +246,8 @@ public sealed partial class MetadataDataSourceTests
         }
         await first;
         Assert.Equal(2, model.AnimeDetail!.ID);
-        Assert.DoesNotContain("Bangumi　5.0", model.RatingText);
+        Assert.Equal("8.0", Assert.Single(model.RatingRows).Score);
+        Assert.Equal("8.0", model.CompositeRatingText);
     }
 
     [Fact]

@@ -3,8 +3,6 @@ using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -53,15 +51,14 @@ public sealed class DesktopSeasonGuideTests
         {
             await using var fixture = await Fixture.CreateAsync();
             using var cover = new CachedImage(false, 80, 120);
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddSingleton(fixture.Factory);
-            services.AddMetadataService();
-            services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(() => new Handler(cover.Id));
-            using var provider = services.BuildServiceProvider();
-            var tracking = provider.GetRequiredService<TrackingService>();
-            var page = new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(), tracking,
-                fixture.Navigation, NullLogger<SeasonGuidePage>.Instance) { Width = width };
+            var tracking = new TrackingService(fixture.Factory);
+            var page = fixture.SeasonGuide(() => new Handler(() =>
+                JsonSerializer.Serialize(new { total = 1, items = new[] { new
+                {
+                    id = cover.Id, format = "tv", sourceType = "manga", firstDate = "2027-01",
+                    collections = new[] { new { platform = "bangumi", breakdown = new { wish = 12 } } },
+                    names = new[] { new { kind = "main", lang = "zh-Hans", text = "导视测试" } },
+                } } })), width);
             // 列表和预览各解码一次同一张封面。PendingLoad 只等作品资料，不等这两次文件读取。
             var coverUri = new Uri(cover.Path);
             Task WaitForCoversAsync() => UnoVisualEvidence.WaitForAsync(() =>
@@ -114,12 +111,8 @@ public sealed class DesktopSeasonGuideTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var covers = Enumerable.Range(0, 24).Select(_ => new CachedImage(false, 20, 30)).ToList();
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddSingleton(fixture.Factory);
-            services.AddMetadataService();
             var reads = 0;
-            services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(() => new Handler(1, () =>
+            var page = fixture.SeasonGuide(() => new Handler(() =>
             {
                 ++reads;
                 return JsonSerializer.Serialize(new { total = covers.Count, items = covers.Select((c, i) => new
@@ -128,11 +121,7 @@ public sealed class DesktopSeasonGuideTests
                     names = new[] { new { kind = "main", lang = "ja", text = $"合成作品 {i}" } },
                     collections = new[] { new { platform = "mal", breakdown = new { wish = i == 0 ? (int?)null : i - 1 } } },
                 }) });
-            }));
-            using var provider = services.BuildServiceProvider();
-            var page = new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(),
-                provider.GetRequiredService<TrackingService>(), fixture.Navigation, NullLogger<SeasonGuidePage>.Instance)
-                { Height = 460, Width = 880 };
+            }), width: 880, height: 460);
             try
             {
                 await AttachAsync(root, page);
@@ -146,9 +135,11 @@ public sealed class DesktopSeasonGuideTests
                 var spotlight = (ContentControl)page.FindName("Inspector");
                 var featured = Assert.IsType<SeasonGuideRow>(spotlight.Content);
                 Assert.Contains(featured, section.Works.Take(10));
+                Assert.Equal("本季热门", featured.PreviewHeading);
+                Assert.Same(featured, Assert.Single(sections.SelectMany(group => group.Works), row => row.IsSelected));
                 Assert.False(Assert.Single(sections[1].Works).HasWishes);
                 scroller.ChangeView(null, 540, null, true);
-                for (int i = 0; i < 40 && scroller.VerticalOffset < 200; ++i) { await Task.Delay(16); root.UpdateLayout(); }
+                await UnoVisualEvidence.WaitForAsync(() => scroller.VerticalOffset > 200);
                 var offset = scroller.VerticalOffset;
                 Assert.True(offset > 200);
                 var next = UnoVisualEvidence.Descendants(page).OfType<Button>().First(b =>
@@ -190,7 +181,8 @@ public sealed class DesktopSeasonGuideTests
                 }
                 var selected = Assert.IsType<SeasonGuideRow>(spotlight.Content);
                 Assert.Same(next.DataContext, selected);
-                Assert.True(selected.IsSelected);
+                Assert.Equal("作品预览", selected.PreviewHeading);
+                Assert.Same(selected, Assert.Single(sections.SelectMany(group => group.Works), row => row.IsSelected));
                 Assert.Null(scroller.RenderTransform);
                 await UnoVisualEvidence.WaitForAsync(() => spotlight.RenderTransform == null);
                 Assert.Equal(1, spotlight.Opacity);
@@ -223,6 +215,7 @@ public sealed class DesktopSeasonGuideTests
                     DesktopPresentationPreferences.NotifyAppearanceChanged();
                     root.UpdateLayout();
                     Assert.Null(spotlight.Content);
+                    Assert.Same(featured, ((ContentControl)page.FindName("Spotlight")).Content);
                     scroller.ChangeView(null, 0, null, true);
                     var links = (ItemsRepeater)page.FindName("CategoryLinks");
                     Invoke(UnoVisualEvidence.Descendants(links).OfType<Button>().Single(b => Equals(b.Content, "游戏改编")));
@@ -234,6 +227,7 @@ public sealed class DesktopSeasonGuideTests
                     resources["DesktopSectionMotionStyle"] = "Fluent11";
                     DesktopPresentationPreferences.NotifyAppearanceChanged();
                 }
+                Assert.Same(selected, spotlight.Content);
             }
             finally
             {
@@ -243,22 +237,38 @@ public sealed class DesktopSeasonGuideTests
         });
 
     [Fact]
+    public Task MissingPopularityPreviewsTheFirstSectionButDoesNotAdvertiseAHit()
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent11, false, async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.SeasonGuide(() => new Handler(() => """
+                {"total":2,"items":[{"id":1,"sourceType":"game"},{"id":2,"sourceType":"original"}]}
+                """));
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingLoad;
+                root.UpdateLayout();
+                var preview = Assert.IsType<SeasonGuideRow>(((ContentControl)page.FindName("Inspector")).Content);
+                Assert.Equal(2, preview.Anime.ID);
+                Assert.True(preview.IsSelected);
+                Assert.Equal("作品预览", preview.PreviewHeading);
+                Assert.False(preview.HasWishes);
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
+    [Fact]
     public Task GuideCategoryMovesThroughIntermediateOffsetsAndYieldsToInput()
         => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent10, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            var services = new ServiceCollection().AddLogging().AddSingleton(fixture.Factory);
-            services.AddMetadataService();
-            services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(() => new Handler(1, () =>
+            var page = fixture.SeasonGuide(() => new Handler(() =>
                 JsonSerializer.Serialize(new { total = 24, items = Enumerable.Range(1, 24).Select(id => new
                 {
                     id, format = "tv", sourceType = id < 22 ? "original" : "game",
                     names = new[] { new { kind = "main", lang = "ja", text = $"作品 {id}" } }
-                }) })));
-            using var provider = services.BuildServiceProvider();
-            var page = new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(),
-                provider.GetRequiredService<TrackingService>(), fixture.Navigation, NullLogger<SeasonGuidePage>.Instance)
-                { Width = 820, Height = 540 };
+                }) })), width: 820, height: 540);
             try
             {
                 await AttachAsync(root, page);
@@ -299,16 +309,9 @@ public sealed class DesktopSeasonGuideTests
         => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent10, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddSingleton(fixture.Factory);
-            services.AddMetadataService();
             var reads = 0;
-            services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(() =>
-                new Handler(1, () => ++reads == 1 ? "{" : """{"total":0,"items":[]}"""));
-            using var provider = services.BuildServiceProvider();
-            var page = new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(),
-                provider.GetRequiredService<TrackingService>(), fixture.Navigation, NullLogger<SeasonGuidePage>.Instance);
+            var page = fixture.SeasonGuide(() => new Handler(() =>
+                ++reads == 1 ? "{" : """{"total":0,"items":[]}"""));
             try
             {
                 await AttachAsync(root, page);
@@ -336,21 +339,13 @@ public sealed class DesktopSeasonGuideTests
             using var shortCover = new CachedImage(false, 40, 60);
             using var longCover = new CachedImage(false, 40, 60);
             var ids = new[] { shortCover.Id, longCover.Id };
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddSingleton(fixture.Factory);
-            services.AddMetadataService();
-            services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(() => new Handler(1, () =>
+            var page = fixture.SeasonGuide(() => new Handler(() =>
                 JsonSerializer.Serialize(new { total = 2, items = ids.Select((id, i) => new
                 {
                     id, sourceType = "manga", firstDate = "2027-01-03",
                     names = new[] { new { kind = "main", lang = "ja", text = i == 0 ? "短标题" : "这是一部名字很长需要折成两行显示的合成动画" } },
                     collections = new[] { new { platform = "mal", breakdown = new { wish = i == 0 ? (int?)null : 45 } } },
-                }) })));
-            using var provider = services.BuildServiceProvider();
-            var page = new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(),
-                provider.GetRequiredService<TrackingService>(), fixture.Navigation, NullLogger<SeasonGuidePage>.Instance)
-                { Width = 560, Height = 720 };
+                }) })), width: 560, height: 720);
             try
             {
                 await AttachAsync(root, page);
@@ -401,21 +396,13 @@ public sealed class DesktopSeasonGuideTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var covers = Enumerable.Range(0, 94).Select(_ => new CachedImage(false, 20, 30)).ToArray();
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddSingleton(fixture.Factory);
-            services.AddMetadataService();
-            services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(() => new Handler(1, () =>
+            var page = fixture.SeasonGuide(() => new Handler(() =>
                 JsonSerializer.Serialize(new { total = covers.Length, items = covers.Select((cover, i) => new
                 {
                     id = cover.Id, sourceType = i < 15 ? "original" : i < 56 ? "manga" : i < 75 ? "novel" : "game",
                     names = new[] { new { kind = "main", lang = "ja", text = $"作品 {i}" } },
                     collections = new[] { new { platform = "mal", breakdown = new { wish = 100 - i } } },
-                }) })));
-            using var provider = services.BuildServiceProvider();
-            var page = new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(),
-                provider.GetRequiredService<TrackingService>(), fixture.Navigation, NullLogger<SeasonGuidePage>.Instance)
-                { Width = 790, Height = 550 };
+                }) })), width: 790, height: 550);
             try
             {
                 await AttachAsync(root, page);
@@ -521,17 +508,11 @@ public sealed class DesktopSeasonGuideTests
         Assert.Equal(normal, await Pixels());
     }
 
-    private sealed class Handler(int id, Func<string>? read = null) : HttpMessageHandler
+    private sealed class Handler(Func<string> read) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            var json = JsonSerializer.Serialize(new { total = 1, items = new[] { new
-            {
-                id, format = "tv", sourceType = "manga", firstDate = "2027-01",
-                collections = new[] { new { platform = "bangumi", breakdown = new { wish = 12 } } },
-                names = new[] { new { kind = "main", lang = "zh-Hans", text = "导视测试" } },
-            } } });
-            if (request.Method == HttpMethod.Get && read is not null) json = read();
+            var json = request.Method == HttpMethod.Get ? read() : "";
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
             response.Headers.Add("X-Data-Version", "guide-test");
             return Task.FromResult(response);

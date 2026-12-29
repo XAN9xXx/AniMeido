@@ -214,7 +214,7 @@ public sealed partial class AnimeCard : UserControl
         var width = CoverWidth;
         CardSurface.Width = DisplayMode == AnimeCardDisplayMode.Detailed ? double.NaN : width;
         CoverHost.Width = width;
-        CoverHost.Height = DesktopAnimeCardPresentation.CompactCoverHeightFor(width);
+        CoverHost.Height = AnimeCardPresentation.CoverHeightFor(width);
     }
 
     private static void OnPresentationChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
@@ -260,7 +260,6 @@ public sealed partial class AnimeCard : UserControl
         _motionStyle = resources["DesktopSectionMotionStyle"] as string;
         _lightEnabled = resources.TryGetValue("DesktopMotionEnabled", out var motion) && motion is true;
         var font = (FontFamily)resources["DesktopUiFontFamily"];
-        var serif = font.Source.Contains("DesktopSerif", StringComparison.Ordinal);
         var compact = DisplayMode == AnimeCardDisplayMode.Compact;
         var detailed = DisplayMode == AnimeCardDisplayMode.Detailed;
         var dataSize = (double)resources["DesktopDataTextSize"];
@@ -285,7 +284,7 @@ public sealed partial class AnimeCard : UserControl
         CaptionHost.Padding = compact ? new Thickness(2, 6, 2, 0) : new Thickness(2, 8, 2, 0);
         TitleText.FontSize = compact ? 13 : 14;
         TitleText.LineHeight = Math.Ceiling(TitleText.FontSize * 1.4);
-        TitleText.FontWeight = compact || serif ? FontWeights.Normal : FontWeights.SemiBold;
+        TitleText.FontWeight = compact ? FontWeights.Normal : (Windows.UI.Text.FontWeight)resources["DesktopEmphasisWeight"];
         AirDateText.FontSize = ScoreText.FontSize = dataSize;
         AirDateText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         if (_hasDetails)
@@ -310,7 +309,7 @@ public sealed partial class AnimeCard : UserControl
         TitleText.Text = anime?.Title ?? string.Empty;
         AirDateText.Text = anime?.AirDate is not { } date ? string.Empty : ShowSeasonDate
             ? AnimeCardPresentation.FormatSeasonDate(date) : date.ToString();
-        ScoreText.Text = DesktopAnimeCardPresentation.FormatScore(anime?.Score);
+        ScoreText.Text = AnimeCardPresentation.FormatScore(anime?.Score);
         if (_hasDetails) UpdateDetailContent();
         AutomationProperties.SetName(this, anime?.Title ?? string.Empty);
 
@@ -322,7 +321,7 @@ public sealed partial class AnimeCard : UserControl
         var weekday = WeekdayText;
         if (string.IsNullOrEmpty(weekday) && ShowWeekdayBadge && anime?.AirDate is { } airDate
             && airDate.DayOfWeek == DateTime.Now.DayOfWeek)
-            weekday = AnimeListPresentation.GetWeekdayName(airDate.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)airDate.DayOfWeek) + "放送";
+            weekday = AnimeListPresentation.GetWeekdayName(airDate) + "放送";
         WeekdayTextBlock.Text = weekday ?? string.Empty;
         WeekdayBadge.Visibility = Visible(!string.IsNullOrEmpty(weekday));
         var format = ShowMediaFormatBadge && anime is not null ? AnimeReleaseClassifier.GetMediaFormatBadgeText(anime.MediaFormat) : null;
@@ -341,7 +340,7 @@ public sealed partial class AnimeCard : UserControl
         DescriptionText.Text = anime?.Description ?? string.Empty;
         DetailedMetadata.Text = anime is null ? string.Empty
             : $"{AnimeReleaseClassifier.GetMediaFormatText(anime.MediaFormat)}  {anime.AirDate}";
-        DetailedStatus.Text = MineBrowse.StatusLabel(TrackingStatus);
+        DetailedStatus.Text = TrackingStatusSection.LabelFor(TrackingStatus);
         DetailedStatus.Visibility = Visible(TrackingStatus != AnimeTrackingStatus.None);
     }
 
@@ -350,7 +349,7 @@ public sealed partial class AnimeCard : UserControl
         var resources = Application.Current.Resources;
         var high = Anime?.Score is { } score && AnimeCardPresentation.IsHighScore(score);
         ScoreBadge.Background = high ? (Brush)resources["DesktopAccentBrush"] : new SolidColorBrush(Colors.Black) { Opacity = .65 };
-        ScoreText.Foreground = (Brush)resources[DesktopAnimeCardPresentation.ScoreForegroundResource(high)];
+        ScoreText.Foreground = (Brush)resources[AnimeCardPresentation.ScoreForegroundResource(high)];
         StatusBadge.Background = TrackingStatus == AnimeTrackingStatus.Watching ? (Brush)resources["DesktopAccentBrush"]
             : TrackingStatus == AnimeTrackingStatus.Following ? (Brush)resources["DesktopFollowingBrush"]
             : new SolidColorBrush(Colors.Black) { Opacity = .65 };
@@ -597,6 +596,26 @@ public sealed partial class AnimeCard : UserControl
         InvokeCard(anime);
     }
 
+    internal delegate Task DragStartHandler(UIElement host, AnimeCard source, DragStartingEventArgs args);
+
+    private static readonly DependencyProperty DragHostProperty = DependencyProperty.RegisterAttached(
+        "DragHost", typeof(DragStartHandler), typeof(AnimeCard), new PropertyMetadata(null));
+
+    internal static void SetDragHost(UIElement host, DragStartHandler? handler)
+    {
+        if (handler is null) host.ClearValue(DragHostProperty);
+        else host.SetValue(DragHostProperty, handler);
+    }
+
+    // DragStarting 不冒泡。最近的宿主即使正在退场，也不能把手势交给更外层的页面。
+    private Task NotifyDragHost(DragStartingEventArgs args)
+    {
+        for (DependencyObject? node = this; node != null; node = VisualTreeHelper.GetParent(node))
+            if (node is UIElement host && host.GetValue(DragHostProperty) is DragStartHandler start)
+                return start(host, this, args);
+        return Task.CompletedTask;
+    }
+
     private async void OnDragStarting(UIElement sender, DragStartingEventArgs args)
     {
         ClearInteraction(pickup: Anime != null);
@@ -611,7 +630,7 @@ public sealed partial class AnimeCard : UserControl
         args.Data.SetText(AnimeCardDragPayloadSerializer.Serialize(payload));
         args.Data.RequestedOperation = args.AllowedOperations = DataPackageOperation.Copy;
         // Uno 分别取两次 deferral 会由先完成的一方放行。抓取图与本次落区共用一次。
-        var zones = DragDropService.TrackCardDrag(this, args);
+        var zones = NotifyDragHost(args);
         var deferral = args.GetDeferral();
         try
         {

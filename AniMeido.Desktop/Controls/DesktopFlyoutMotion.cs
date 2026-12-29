@@ -67,7 +67,7 @@ public sealed class DesktopFlyoutMotion : DependencyObject
     private DesktopFlyoutMotion(FrameworkElement presenter)
     {
         _presenter = presenter;
-        _origin = DesktopInvocation.Take(presenter, DesktopChoicePopupMotion.OwnerOf(presenter));
+        _origin = DesktopInvocation.Take(presenter);
         if (presenter is MenuFlyoutPresenter) _hover = new BrushTransition { Duration = TimeSpan.FromMilliseconds(105) };
         _sample = Stopwatch.GetTimestamp();
         Application.Current.Resources.TryGetValue("DesktopSectionMotionStyle", out var style);

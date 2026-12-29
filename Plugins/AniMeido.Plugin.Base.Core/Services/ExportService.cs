@@ -538,8 +538,8 @@ namespace AniMeido.Plugin.Base.Services
         {
             if (zone.XPercent < 0 || zone.XPercent > 1) return false;
             if (zone.YPercent < 0 || zone.YPercent > 1) return false;
-            if (zone.WidthPercent < 0.08 || zone.WidthPercent > 0.6) return false;
-            if (zone.HeightPercent < 0.08 || zone.HeightPercent > 0.6) return false;
+            if (zone.WidthPercent is < DragZoneConfig.MinExtent or > DragZoneConfig.MaxExtent) return false;
+            if (zone.HeightPercent is < DragZoneConfig.MinExtent or > DragZoneConfig.MaxExtent) return false;
             if (zone.XPercent + zone.WidthPercent > 1) return false;
             if (zone.YPercent + zone.HeightPercent > 1) return false;
             if (!Enum.IsDefined(typeof(DragAction), zone.Action)) return false;

@@ -24,8 +24,6 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
     private CancellationTokenSource? _visit;
     private SeasonGuideProjection? _guide;
     private SeasonGuideSection[] Sections => _guide?.Sections ?? [];
-    private SeasonGuideRow? _featured;
-    private SeasonGuideRow? _selected;
     private readonly DesktopSectionMotion _previewMotion = new();
     private readonly DesktopImageHandoff _previewFrame = new();
     private long _jumpSample;
@@ -113,13 +111,13 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
     private void BindFeature()
     {
         var split = _layout == "Fluent11";
-        Spotlight.Content = split ? null : _featured;
+        Spotlight.Content = split ? null : _guide?.Featured;
         Spotlight.Visibility = Spotlight.Content is null ? Visibility.Collapsed : Visibility.Visible;
         CategoryLinks.ItemsSource = _layout == "Fluent10" ? Sections : null;
         CategoryLinks.Visibility = _layout == "Fluent10" && Sections.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         FeatureBand.Visibility = !split && (Spotlight.Content is not null || CategoryLinks.ItemsSource is not null)
             ? Visibility.Visible : Visibility.Collapsed;
-        Inspector.Content = split ? _selected : null;
+        Inspector.Content = split ? _guide?.Selected : null;
         InspectorPane.Visibility = Inspector.Content is null ? Visibility.Collapsed : Visibility.Visible;
         ArrangeInspector();
     }
@@ -138,10 +136,7 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
 
     private void OnPreviewWork(object sender, RoutedEventArgs args)
     {
-        if (sender is not Button { DataContext: SeasonGuideRow row } || ReferenceEquals(row, _selected)) return;
-        if (_selected is not null) _selected.IsSelected = false;
-        _selected = row;
-        row.IsSelected = true;
+        if (sender is not Button { DataContext: SeasonGuideRow row } || _guide?.Select(row) != true) return;
         if (ImageCacheHelper.HasLocalCache(row.Anime.ID)) _previewFrame.Hold(InspectorPane);
         else _previewFrame.Stop();
         Inspector.Content = row;
@@ -223,7 +218,6 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         {
             _guide = null;
             Entries.ItemsSource = null;
-            _selected = _featured = null;
             BindFeature();
             WorkCount.Text = "";
             _offset = 0;
@@ -248,16 +242,8 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
             {
                 var works = await _source.GetSeasonGuideAsync(target.Year, target.Season, token);
                 token.ThrowIfCancellationRequested();
-                _guide = new SeasonGuideProjection(works);
-                var candidates = _guide.FeaturedCandidates;
-                if (candidates.Length > 0)
-                {
-                    _featured = candidates[Random.Shared.Next(candidates.Length)];
-                    _featured.IsFeatured = true;
-                }
+                _guide = new SeasonGuideProjection(works, Random.Shared.Next);
                 BindEntries();
-                _selected = _featured ?? Sections.FirstOrDefault()?.Works[0];
-                if (_selected is not null) _selected.IsSelected = true;
                 BindFeature();
             }
             foreach (var row in _guide.Rows) row.SetStatus(statuses.GetValueOrDefault(row.Anime.ID));

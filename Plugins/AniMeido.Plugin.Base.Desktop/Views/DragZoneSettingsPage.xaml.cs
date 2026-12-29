@@ -144,38 +144,34 @@ public sealed partial class DragZoneSettingsPage : Page
     {
         if (_visuals.TryGetValue(zone.Id, out var visual)) ApplyZonePalette(visual, zone.Action);
     }
-    private static string Edge(Border visual, Point point)
-        => (point.Y <= 10 ? "top" : point.Y >= visual.ActualHeight - 10 ? "bottom" : "")
-            + (point.X <= 10 ? "left" : point.X >= visual.ActualWidth - 10 ? "right" : "");
     private void OnZonePressed(object sender, PointerRoutedEventArgs args)
     {
         if (sender is not Border { Tag: string id } visual || !args.GetCurrentPoint(visual).Properties.IsLeftButtonPressed) return;
         if (_dragZones.FirstOrDefault(z => z.Id == id) is not { } zone) return;
         visual.Focus(FocusState.Pointer);
         _suppressTap = false;
-        _gesture = new(id, Clone(zone), args.GetCurrentPoint(PreviewCanvas).Position, Edge(visual, args.GetCurrentPoint(visual).Position));
-        visual.CapturePointer(args.Pointer); args.Handled = true;
+        var grip = DragZoneGrip.HitTest(args.GetCurrentPoint(visual).Position, visual.ActualWidth, visual.ActualHeight);
+        _gesture = new(Clone(zone), args.GetCurrentPoint(PreviewCanvas).Position, grip);
+        visual.CapturePointer(args.Pointer);
+        args.Handled = true;
     }
     private void OnZoneMoved(object sender, PointerRoutedEventArgs args)
     {
         if (_gesture is not { } gesture || PreviewCanvas.ActualWidth <= 0 || PreviewCanvas.ActualHeight <= 0) return;
         var point = args.GetCurrentPoint(PreviewCanvas).Position;
-        var dx = (point.X - gesture.Start.X) / PreviewCanvas.ActualWidth;
-        var dy = (point.Y - gesture.Start.Y) / PreviewCanvas.ActualHeight;
-        if (Math.Abs(point.X - gesture.Start.X) + Math.Abs(point.Y - gesture.Start.Y) < 3) return;
+        var dx = point.X - gesture.Start.X;
+        var dy = point.Y - gesture.Start.Y;
+        if (Math.Abs(dx) + Math.Abs(dy) < 3) return;
+
         _suppressTap = true;
-        var old = gesture.Original;
-        var x = old.XPercent; var y = old.YPercent; var w = old.WidthPercent; var h = old.HeightPercent;
-        if (gesture.Edge.Length == 0) { x += dx; y += dy; }
-        else
+        if (_dragZones.FirstOrDefault(zone => zone.Id == gesture.Original.Id) is { } target)
         {
-            if (gesture.Edge.Contains("left", StringComparison.Ordinal)) { w -= dx; x += dx; }
-            if (gesture.Edge.Contains("right", StringComparison.Ordinal)) w += dx;
-            if (gesture.Edge.Contains("top", StringComparison.Ordinal)) { h -= dy; y += dy; }
-            if (gesture.Edge.Contains("bottom", StringComparison.Ordinal)) h += dy;
+            gesture.Grip.Apply(gesture.Original, target, dx / PreviewCanvas.ActualWidth, dy / PreviewCanvas.ActualHeight);
+            PositionZones();
         }
-        SetBounds(gesture.Id, x, y, w, h, save: false); args.Handled = true;
+        args.Handled = true;
     }
+
     private void OnZoneReleased(object sender, PointerRoutedEventArgs args)
     {
         if (_gesture is null) return;
@@ -188,7 +184,7 @@ public sealed partial class DragZoneSettingsPage : Page
     {
         if (_gesture is not { } gesture) return;
         _gesture = null;
-        var index = _dragZones.FindIndex(zone => zone.Id == gesture.Id);
+        var index = _dragZones.FindIndex(zone => zone.Id == gesture.Original.Id);
         if (index >= 0) _dragZones[index] = gesture.Original;
         PositionZones();
     }
@@ -200,17 +196,15 @@ public sealed partial class DragZoneSettingsPage : Page
         var dx = args.Key == VirtualKey.Left ? -0.01 : args.Key == VirtualKey.Right ? 0.01 : 0;
         var dy = args.Key == VirtualKey.Up ? -0.01 : args.Key == VirtualKey.Down ? 0.01 : 0;
         if (dx == 0 && dy == 0) return;
-        var resize = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        SetBounds(id, zone.XPercent + (resize ? 0 : dx), zone.YPercent + (resize ? 0 : dy),
-            zone.WidthPercent + (resize ? dx : 0), zone.HeightPercent + (resize ? dy : 0)); args.Handled = true;
+        var resize = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var grip = resize ? DragZoneGrip.Resize : DragZoneGrip.Move;
+        grip.Apply(zone, zone, dx, dy);
+        PositionZones();
+        _ = QueueSaveAsync();
+        args.Handled = true;
     }
-    internal void SetBounds(string id, double x, double y, double width, double height, bool save = true)
-    {
-        if (_dragZones.FirstOrDefault(z => z.Id == id) is not { } zone) return;
-        zone.WidthPercent = Math.Clamp(width, 0.08, 0.6); zone.HeightPercent = Math.Clamp(height, 0.08, 0.6);
-        zone.XPercent = Math.Clamp(x, 0, 1 - zone.WidthPercent); zone.YPercent = Math.Clamp(y, 0, 1 - zone.HeightPercent);
-        PositionZones(); if (save) _ = QueueSaveAsync();
-    }
+
     private void Cycle(string id)
     {
         if (_dragZones.FirstOrDefault(z => z.Id == id) is not { } zone) return;
@@ -271,7 +265,7 @@ public sealed partial class DragZoneSettingsPage : Page
     }
     private static DragZoneConfig Clone(DragZoneConfig zone) => new() { Id = zone.Id, Label = zone.Label, Action = zone.Action,
         XPercent = zone.XPercent, YPercent = zone.YPercent, WidthPercent = zone.WidthPercent, HeightPercent = zone.HeightPercent };
-    private sealed record Gesture(string Id, DragZoneConfig Original, Point Start, string Edge);
+    private sealed record Gesture(DragZoneConfig Original, Point Start, DragZoneGrip Grip);
 }
 
 internal sealed class ZoneRow(string id, string label, DragAction action) : ObservableObject

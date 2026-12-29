@@ -12,6 +12,38 @@ public sealed partial class ManagementViewModelTests : DbTestBase
 {
     private static readonly TimeSpan Budget = TimeSpan.FromSeconds(5);
 
+    [Fact]
+    public async Task ReturningCountsEverySectionButOnlyIncludesMainSectionsInTheTotal()
+    {
+        var vm = await CreateViewModelAsync(new ManagementSource());
+        var tracking = new TrackingService(DbFactory);
+        await tracking.SetStatusAsync(2, AnimeTrackingStatus.Watching);
+        await tracking.SetStatusAsync(3, AnimeTrackingStatus.Blocked);
+        await tracking.SetStatusAsync(4, AnimeTrackingStatus.NotInterested);
+
+        try
+        {
+            await vm.LoadAsync().WaitAsync(Budget);
+            Assert.Equal(["追番中", "补番中", "关注", "已看完", "弃番"], vm.MainSections.Select(s => s.Label));
+            Assert.Equal(["不感兴趣", "屏蔽"], vm.HiddenSections.Select(s => s.Label));
+            Assert.Equal([2, 0, 0, 0, 0], vm.MainSections.Select(s => s.Count));
+            Assert.Equal([1, 1], vm.HiddenSections.Select(s => s.Count));
+            Assert.Equal("共 2 部", vm.SummaryText);
+
+            var blocked = vm.HiddenSections.Single(section => section.Status == AnimeTrackingStatus.Blocked);
+            await vm.SelectSectionAsync(blocked).WaitAsync(Budget);
+            Assert.True(vm.IsHiddenExpanded);
+            var item = Assert.Single(vm.Entries);
+            Assert.Equal(3, item.Anime.ID);
+            Assert.Equal("屏蔽", item.StatusLabel);
+            Assert.Equal(blocked.Label, vm.HeaderText);
+        }
+        finally
+        {
+            vm.CancelPendingLoads();
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

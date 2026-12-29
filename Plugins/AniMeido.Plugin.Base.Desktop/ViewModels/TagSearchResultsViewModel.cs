@@ -275,7 +275,7 @@ public sealed partial class TagSearchResultsViewModel : ObservableObject
     private void ApplyPresentation()
     {
         _allData = TagSearchResults.Sort(
-            AnimeListPresentation.Filter(_rawData ?? [], _blockedIds).ToList(),
+            (_rawData ?? []).WithoutBlocked(_blockedIds),
             _sort,
             _descending);
         OnPropertyChanged(nameof(TotalCount));

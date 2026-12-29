@@ -5,9 +5,7 @@ using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.System;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.UI;
@@ -31,16 +29,9 @@ namespace AniMeido.Plugin.Base.Services
 
         private string? _standardCurrentZoneId;
 
-        private static readonly DependencyProperty DragHostProperty = DependencyProperty.RegisterAttached(
-            "DragHost", typeof(DragDropService), typeof(DragDropService), new PropertyMetadata(null));
-        private FrameworkElement? _source;
-        private long? _sourceChange;
-        private UIElement? _inputRoot;
-        private DragStartingEventArgs? _starting;
-        private DataPackageView? _currentData;
+        private CardDragInput? _input;
         private WeakReference<DataPackageView>? _endedData;
-        private TaskCompletionSource? _released;
-        internal bool HasDeferredRefresh => _released != null;
+        internal bool HasDeferredRefresh => _input?.HasDeferredRefresh == true;
 
         public DragDropService(
             TrackingService tracking,
@@ -80,7 +71,7 @@ namespace AniMeido.Plugin.Base.Services
                     width * c.WidthPercent, height * c.HeightPercent))).ToArray();
 
             // 只为本页发起的拖动接管海报。外部拖放仍用标准提示。
-            if (_source is AnimeCard card && host.Feedback is { } feedback)
+            if (_input is { Source: var card } && host.Feedback is { } feedback)
             {
                 _preview = new CatalogDragPreview(feedback, card, _targets, () => _preview = null);
                 return;
@@ -171,88 +162,31 @@ namespace AniMeido.Plugin.Base.Services
             _overlayZones.Clear();
         }
 
-        // DragStarting 和 DropCompleted 不冒泡，只接管当前页内发起的卡片拖动。
-        internal static Task TrackCardDrag(FrameworkElement source, DragStartingEventArgs args)
+        internal bool IsDraggingFrom(Panel overlay) => _input != null && ActiveHost?.Overlay == overlay;
+
+        private Task TrackCardDrag(UIElement host, AnimeCard source, DragStartingEventArgs args)
         {
-            for (DependencyObject? node = source; node != null; node = VisualTreeHelper.GetParent(node))
+            if (!ReferenceEquals(host, ActiveHost?.Root)) return Task.CompletedTask;
+            if (source.XamlRoot?.Content is not { } root) return _zonesReady;
+            if (_input != null || _preview != null) CancelStandardDrag();
+
+            var overlay = ActiveHost is { Feedback: not null } && source.Anime != null ? ActiveHost.Overlay : null;
+            _input = new CardDragInput(source, root, args, overlay != null, CancelStandardDrag, ReturnToSource);
+            // Uno 切换接收元素时会跳过一次 DragOver。让首个落点就使用同一块透明画布。
+            if (overlay != null)
             {
-                if (node.GetValue(DragHostProperty) is not DragDropService service) continue;
-                if (!ReferenceEquals(node, service.ActiveHost?.Root)) break;
-                service.WatchSource(source, args);
-                return service._zonesReady;
+                overlay.Visibility = Visibility.Visible;
+                overlay.UpdateLayout();
             }
-            return Task.CompletedTask;
+            return _zonesReady;
         }
-
-        internal bool IsDraggingFrom(Panel overlay) => _source is AnimeCard && ActiveHost?.Overlay == overlay;
-
-        private void WatchSource(FrameworkElement source, DragStartingEventArgs args)
-        {
-            if (source.XamlRoot?.Content is not { } root) return;
-            if (_source != null || _preview != null) CancelStandardDrag();
-            _starting = args;
-            _source = source;
-            _inputRoot = root;
-            source.DropCompleted += OnSourceCompleted;
-            source.Unloaded += OnSourceUnloaded;
-            root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnSourceReleased), true);
-            root.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(OnSourceReleased), true);
-            root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnDragKeyDown), true);
-
-            // Uno 在拖动中换接收元素时会跳过一次 DragOver。首个落点就使用同一块透明画布，
-            // 否则只移动两次便松手时，第二个位置既没有反馈，也收不到 Drop。
-            if (source is AnimeCard { Anime.ID: var id } card && ActiveHost is { Feedback: not null, Overlay: { } canvas })
-            {
-                // 虚拟列表可直接给原控件换作品，不一定触发 Unloaded。
-                _sourceChange = card.RegisterPropertyChangedCallback(AnimeCard.AnimeProperty, (_, _) =>
-                {
-                    if (card.Anime?.ID != id) CancelStandardDrag();
-                });
-                canvas.Visibility = Visibility.Visible;
-                canvas.UpdateLayout();
-            }
-        }
-
-        private void OnSourceReleased(object sender, PointerRoutedEventArgs args)
-        {
-            // 制作拖拽图的 deferral 尚未完成时松手，Uno 不再派发 Drop；不能等迟到的 DragOver 建遮罩。
-            if (_starting != null) CancelStandardDrag();
-        }
-
-        private void OnDragKeyDown(object sender, KeyRoutedEventArgs args)
-        {
-            if (args.Key != VirtualKey.Escape) return;
-            args.Handled = true;
-            ReturnToSource();
-        }
-
-        private void OnSourceUnloaded(object sender, RoutedEventArgs args) => CancelStandardDrag();
-
-        private void OnSourceCompleted(UIElement sender, DropCompletedEventArgs args) => ReturnToSource();
 
         private void StopWatchingSource()
         {
-            if (_starting != null) _starting.Cancel = true;
-            if (_currentData != null) _endedData = new(_currentData);
-            _starting = null;
-            _currentData = null;
-            if (_source != null && _inputRoot != null)
-            {
-                if (_sourceChange is { } token)
-                {
-                    _source.UnregisterPropertyChangedCallback(AnimeCard.AnimeProperty, token);
-                    _sourceChange = null;
-                }
-                _source.DropCompleted -= OnSourceCompleted;
-                _source.Unloaded -= OnSourceUnloaded;
-                _inputRoot.RemoveHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnSourceReleased));
-                _inputRoot.RemoveHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(OnSourceReleased));
-                _inputRoot.RemoveHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnDragKeyDown));
-                _source = null;
-                _inputRoot = null;
-                _released?.TrySetResult();
-                _released = null;
-            }
+            if (_input is not { } input) return;
+            _input = null;
+            if (input.Data is { } data) _endedData = new(data);
+            input.Dispose();
         }
 
         private bool HasEnded(DragEventArgs args)
@@ -266,8 +200,7 @@ namespace AniMeido.Plugin.Base.Services
         public void HandleStandardDragOver(DragEventArgs e)
         {
             if (HasEnded(e)) return;
-            _starting = null;
-            if (_source != null) _currentData = e.DataView;
+            _input?.DragOver(e.DataView);
             if (ActiveHost is { } host && _targets == null)
             {
                 if (host.Overlay.Visibility != Visibility.Visible)
@@ -325,7 +258,7 @@ namespace AniMeido.Plugin.Base.Services
         {
             if (HasEnded(e)) return Task.FromResult(false);
             // 本页的 Drop 可能还在异步保存；仅未交给本页处理的操作由源端完成事件收尾。
-            if (ReferenceEquals(_currentData, e.DataView)) StopWatchingSource();
+            if (ReferenceEquals(_input?.Data, e.DataView)) StopWatchingSource();
             var owner = ActiveHost?.Root ?? fallbackOwner;
             return HandleDropAsync(
                 () => HandleStandardDropCoreAsync(e),
@@ -376,8 +309,8 @@ namespace AniMeido.Plugin.Base.Services
         private async Task RefreshAfterMarkAsync(DragHost host, CatalogDragFeedback feedback, DragAction action)
         {
             // 刷新搜索结果或屏蔽列表可能卸载正在拖的卡片。只等手势结束，不等回收动画。
-            while (!feedback.RefreshWhileDragging && _source != null && ReferenceEquals(ActiveHost, host))
-                await (_released ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            while (!feedback.RefreshWhileDragging && _input is { } input && ReferenceEquals(ActiveHost, host))
+                await input.Released;
             if (!RegisteredHosts.Contains(host)) return;
             try { await feedback.Marked(action); }
 #pragma warning disable CA1031 // 标记已经保存，刷新失败不能再报告为写入失败。
@@ -508,7 +441,7 @@ namespace AniMeido.Plugin.Base.Services
             }
             else
             {
-                host.SetValue(DragHostProperty, this);
+                AnimeCard.SetDragHost(host, TrackCardDrag);
                 host.AllowDrop = true;
                 host.AddHandler(UIElement.DragOverEvent, new DragEventHandler(OnPageDragOver), true);
                 host.AddHandler(UIElement.DropEvent, new DragEventHandler(OnPageDrop), true);
@@ -526,7 +459,7 @@ namespace AniMeido.Plugin.Base.Services
         {
             if (entry == null) return;
             var host = entry.Root;
-            host.ClearValue(DragHostProperty);
+            AnimeCard.SetDragHost(host, null);
             host.RemoveHandler(UIElement.DragOverEvent, new DragEventHandler(OnPageDragOver));
             host.RemoveHandler(UIElement.DropEvent, new DragEventHandler(OnPageDrop));
             _pageDragHosts.Remove(entry);

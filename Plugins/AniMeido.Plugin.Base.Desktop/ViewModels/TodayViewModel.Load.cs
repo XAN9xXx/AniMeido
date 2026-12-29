@@ -121,7 +121,7 @@ public partial class TodayViewModel
     {
         try
         {
-            return AnimeListPresentation.Filter(await schedule, blocked);
+            return (await schedule).WithoutBlocked(blocked).ToList();
         }
         catch (Exception ex) when (CatalogLoadFailure.IsDataFailure(ex))
         {

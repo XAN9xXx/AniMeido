@@ -81,7 +81,7 @@
                                    MaxLines="2"
                                    TextWrapping="Wrap"
                                    TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind vm:MineBrowse.StatusLabel(Status), Mode=OneWay}"
+                        <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind vm:TrackingStatusSection.LabelFor(Status), Mode=OneWay}"
                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
                     </StackPanel>
                 </Grid>

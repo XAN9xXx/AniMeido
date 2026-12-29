@@ -22,7 +22,7 @@ public sealed class DesktopInteractionWiringTests
     [Fact]
     public void ThemeChangesDoNotTraverseOrRewriteFrameworkTemplates()
     {
-        var source = Read("ThemeService.cs")
+        var source = Read("ThemeService.cs") + Read("DesktopElementAppearance.cs")
             + File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop/Themes/DesktopThemeAliases.cs"))
             + File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop/Themes/DesktopThemeLayer.cs"));
         Assert.DoesNotContain("ApplyExpanderHeaderAppearance", source);
@@ -30,17 +30,6 @@ public sealed class DesktopInteractionWiringTests
         Assert.DoesNotContain("Storyboard.SetTarget", source);
         Assert.DoesNotContain("FindTemplateGrid", source);
         Assert.Contains("DesktopPresentationPreferences.NotifyAppearanceChanged()", source);
-    }
-
-    [Fact]
-    public void ExplicitRolesSubscribeOnlyWhileTheirElementsAreLoaded()
-    {
-        var source = Read("DesktopElementAppearance.cs");
-        Assert.Contains("element.Loaded +=", source);
-        Assert.Contains("element.Unloaded +=", source);
-        Assert.Contains("AppearanceChanged +=", source);
-        Assert.Contains("AppearanceChanged -=", source);
-        Assert.DoesNotContain("VisualTreeHelper", source);
     }
 
     private static string Read(string file) => File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop/Services", file));

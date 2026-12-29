@@ -45,19 +45,17 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         public bool IsDailyPickWatching => DailyPick?.Status == AnimeTrackingStatus.Watching;
 
-        public string DailyPickWatchLabel => IsDailyPickWatching ? "追番中 ✓" : "追番";
+        public string DailyPickWatchLabel =>
+            TrackingActionDescriptor.ToggleLabel(AnimeTrackingStatus.Watching, DailyPick?.Status);
 
         public string DailyPickFollowLabel =>
-            DailyPick?.Status == AnimeTrackingStatus.Following ? "关注中 ✓" : "关注";
+            TrackingActionDescriptor.ToggleLabel(AnimeTrackingStatus.Following, DailyPick?.Status);
 
         public bool HasDailyPickDescription => DailyPickDescription.Length > 0;
 
         public bool HasDailyPickTags => DailyPickTags.Count > 0;
 
-        /// <summary>写入中按钮变淡；按钮仍接住点击，不禁用，避免焦点被挤走。</summary>
-        public double DailyPickActionOpacity => DailyPick?.IsSavingStatus == true
-            ? SavingActionOpacity
-            : 1;
+        public double DailyPickActionOpacity => TrackingActionDescriptor.ActionOpacity(DailyPick?.IsSavingStatus == true);
 
         partial void OnDailyPickTagsChanged(IReadOnlyList<string> value)
             => OnPropertyChanged(nameof(HasDailyPickTags));

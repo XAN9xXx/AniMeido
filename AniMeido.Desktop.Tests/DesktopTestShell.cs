@@ -62,7 +62,7 @@ internal static class DesktopTestShell
         }
         await using var provider = services.BuildServiceProvider();
         navigation = new NavigationService(new PageFactory(provider), NullLogger<NavigationService>.Instance);
-        var items = new PluginContributionRegistry();
+        var items = scene.Contributions;
         items.SetBuiltInItems([
             PluginNavigationItem.CreatePage("首页", "", "Home", typeof(DetailStatePage)),
             PluginNavigationItem.CreatePage("列表", "", "List", typeof(SearchStatePage)),
@@ -73,6 +73,7 @@ internal static class DesktopTestShell
             new MainWindowDragDropAdapter(drag));
         var shell = Assert.IsType<Grid>(window.Content);
         await theme.InitializeThemeAsync(shell, window.FeedbackSurface);
+        scene.Window = window.AppWindow;
         scene.Shell = shell;
         scene.Navigation = navigation;
         scene.Theme = theme;
@@ -118,8 +119,10 @@ internal static class DesktopTestShell
         internal DragDropService Drag { get; } = drag;
         internal bool SystemMotion { get; set; }
         private DesktopTestMouse? _mouse;
+        internal Microsoft.UI.Windowing.AppWindow Window { get; set; } = null!;
         internal Grid Shell { get; set; } = null!;
         internal DesktopTestMouse Mouse => _mouse ??= new(Shell);
+        internal PluginContributionRegistry Contributions { get; } = new();
         internal NavigationService Navigation { get; set; } = null!;
         internal ThemeService Theme { get; set; } = null!;
         internal Frame Frame => Navigation.ActiveFrame!;

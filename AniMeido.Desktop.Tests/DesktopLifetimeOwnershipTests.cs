@@ -17,6 +17,16 @@ namespace AniMeido.Desktop.Tests;
 [Trait("Category", "Mechanism")]
 public sealed class DesktopLifetimeOwnershipTests
 {
+    [Fact]
+    public void TheAppDoesNotExposeItsWindowOrRootContainerAsGlobalState()
+    {
+        var properties = typeof(AniMeido.App.App).GetProperties(
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+        Assert.DoesNotContain(properties, property =>
+            typeof(IServiceProvider).IsAssignableFrom(property.PropertyType) ||
+            typeof(Microsoft.UI.Xaml.Window).IsAssignableFrom(property.PropertyType));
+    }
+
     [Theory]
     [InlineData("AniMeido.Desktop/AniMeido.Desktop.csproj", "../AniMeido.App/**/*.cs")]
     [InlineData("Plugins/AniMeido.Plugin.Base.Desktop/AniMeido.Plugin.Base.Desktop.csproj", "../AniMeido.Plugin.Base/**/*.cs")]

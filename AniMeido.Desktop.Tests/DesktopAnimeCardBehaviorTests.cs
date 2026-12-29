@@ -24,6 +24,11 @@ public sealed class DesktopAnimeCardBehaviorTests
                 await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(card)
                     .OfType<Button>().Any(button => button.Name == "RetryButton" && button.Visibility == Visibility.Visible));
                 var ring = (ProgressRing)card.FindName("RetryRing");
+                Assert.Same(Application.Current.Resources["DesktopAccentBrush"], ring.Foreground);
+                var alternate = new SolidColorBrush(Microsoft.UI.Colors.OrangeRed);
+                Application.Current.Resources["DesktopAccentBrush"] = alternate;
+                card.RefreshAppearance();
+                Assert.Same(alternate, ring.Foreground);
                 var retry = (Button)card.FindName("RetryButton");
                 var started = 0;
                 var token = ring.RegisterPropertyChangedCallback(ProgressRing.IsActiveProperty, (_, _) =>
@@ -86,6 +91,34 @@ public sealed class DesktopAnimeCardBehaviorTests
             finally { root.Children.Remove(card); }
         });
 
+    [Fact]
+    public Task RecyclingAcrossTheScoreThresholdChangesBothBrushesAndRestoresTheAccent()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            var high = Example(1, "高分") with { Score = 7.5 };
+            var card = new AnimeCard { Anime = high };
+            root.Children.Add(card);
+            await UnoVisualEvidence.WaitForAsync(() => card.IsLoaded);
+
+            var resources = Application.Current.Resources;
+            var badge = (Border)card.FindName("ScoreBadge");
+            var score = Text(card, "ScoreText");
+            Assert.Same(resources["DesktopAccentBrush"], badge.Background);
+            Assert.Same(resources["DesktopOnAccentBrush"], score.Foreground);
+            Assert.Equal("7.5", score.Text);
+
+            card.Anime = Example(2, "低分") with { Score = 7.4 };
+            var dark = Assert.IsType<SolidColorBrush>(badge.Background);
+            Assert.Equal(Microsoft.UI.Colors.Black, dark.Color);
+            Assert.Equal(.65, dark.Opacity, 4);
+            Assert.Same(resources["SystemControlForegroundChromeWhiteBrush"], score.Foreground);
+            Assert.Equal("7.4", score.Text);
+
+            card.Anime = high;
+            Assert.Same(resources["DesktopAccentBrush"], badge.Background);
+            Assert.Same(resources["DesktopOnAccentBrush"], score.Foreground);
+        });
+
     [Theory]
     [InlineData(AnimeCardDisplayMode.Poster)]
     [InlineData(AnimeCardDisplayMode.Compact)]
@@ -98,9 +131,12 @@ public sealed class DesktopAnimeCardBehaviorTests
             var card = new AnimeCard { Anime = anime, DisplayMode = mode, CardWidth = 150, Width = mode == AnimeCardDisplayMode.Detailed ? 520 : 150 };
             wrapper.Children.Add(card);
             root.Children.Add(wrapper);
-            await Task.Delay(30);
+            var cover = (Grid)card.FindName("CoverHost");
+            await UnoVisualEvidence.WaitForAsync(() => card.IsLoaded && cover.ActualHeight > 0);
             root.UpdateLayout();
 
+            Assert.Equal(mode == AnimeCardDisplayMode.Detailed ? (130d, 195d) : (150d, 225d), (cover.Width, cover.Height));
+            Assert.Same(wrapper.DataContext, card.DataContext);
             Assert.Same(anime, card.Anime);
             Assert.Equal(anime.Title, Text(card, "TitleText").Text);
             if (mode == AnimeCardDisplayMode.Detailed)
@@ -116,9 +152,11 @@ public sealed class DesktopAnimeCardBehaviorTests
             Assert.True(((SolidColorBrush)caption.Foreground).Color.A > 0);
 
             wrapper.DataContext = new { Title = "另一个外层对象" };
+            Assert.Same(wrapper.DataContext, card.DataContext);
             Assert.Equal(anime.Title, caption.Text);
             card.DisplayMode = AnimeCardDisplayMode.Detailed;
             root.UpdateLayout();
+            Assert.Equal((130d, 195d), (cover.Width, cover.Height));
             Assert.Equal(anime.Title, Text(card, "DetailedTitle").Text);
             Assert.Equal(anime.Description, Text(card, "DescriptionText").Text);
         });
@@ -131,7 +169,7 @@ public sealed class DesktopAnimeCardBehaviorTests
             var second = Example(2, "第二部") with { Description = "新的简介", Score = 6.2, AirDate = new DateOnly(2026, 2, 3) };
             var card = new AnimeCard { Anime = first, DisplayMode = AnimeCardDisplayMode.Detailed, Width = 520 };
             root.Children.Add(card);
-            await Task.Delay(30);
+            await UnoVisualEvidence.WaitForAsync(() => card.IsLoaded);
             card.Anime = second;
             Assert.Equal(second.Title, Text(card, "TitleText").Text);
             Assert.Equal(second.Title, Text(card, "DetailedTitle").Text);

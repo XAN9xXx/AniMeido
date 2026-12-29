@@ -15,6 +15,9 @@ public sealed class DesktopSkiaShellWiringTests
         Assert.Contains("AppWindow.Move(", source);
         Assert.Contains("AppWindow.Resize(", source);
         Assert.Contains("AppWindow.Show(activateWindow: false)", source);
+        var shell = TestBuild.ReadSource("Plugins/AniMeido.Plugin.Base.Desktop/Services/DesktopShellServices.cs");
+        Assert.Contains("MonitorFromWindow(handle, MonitorDefaultToNearest)", shell);
+        Assert.Contains("GetMonitorInfo(monitor, ref info)", shell);
     }
 
     [Fact]
@@ -30,9 +33,6 @@ public sealed class DesktopSkiaShellWiringTests
         var shell = TestBuild.ReadSource("Plugins/AniMeido.Plugin.Base.Desktop/Services/DesktopShellServices.cs");
         Assert.Contains("UseShellExecute = true", shell);
         Assert.Contains("FileName = path", shell);
-        Assert.Contains("MonitorFromWindow", shell);
-        Assert.Contains("MonitorFromPoint", shell);
-        Assert.Contains("GetMonitorInfo", shell);
     }
 
 

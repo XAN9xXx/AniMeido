@@ -166,7 +166,7 @@ public partial class TodayViewModel : ObservableObject
         }
 
         AllBroadcasts = new ObservableCollection<Anime>(
-            AllBroadcasts.Where(anime => !blocked.Contains(anime.ID)));
+            AllBroadcasts.WithoutBlocked(blocked));
         PersonalBroadcasts = new ObservableCollection<TodayAnimeEntry>(
             PersonalBroadcasts.Where(entry => !blocked.Contains(entry.Anime.ID)));
         ContinueWatching = new ObservableCollection<TodayAnimeEntry>(
@@ -182,7 +182,7 @@ public partial class TodayViewModel : ObservableObject
         ApplyPlanEntries(TodayPlanDeckPresentation.Regroup(
             Plans.Where(entry => !blocked.Contains(entry.Plan.AnimeId)),
             DateOnly.FromDateTime(DateTime.Today)));
-        _seasonal = _seasonal.Where(anime => !blocked.Contains(anime.ID)).ToList();
+        _seasonal = _seasonal.WithoutBlocked(blocked).ToList();
         _personalIds.ExceptWith(blocked);
         UpdateBroadcastSummary(DateOnly.FromDateTime(DateTime.Today));
     }

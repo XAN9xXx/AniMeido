@@ -1,4 +1,5 @@
 ﻿using AniMeido.Contracts.Models;
+using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using System.Diagnostics;
@@ -17,10 +18,10 @@ public sealed partial class AnimeCard
 
     private void UpdateActionButtons()
     {
-        WatchActionButton.Content = TrackingStatus == AnimeTrackingStatus.Watching ? "追番中 ✓" : "追番";
+        WatchActionButton.Content = TrackingActionDescriptor.ToggleLabel(AnimeTrackingStatus.Watching, TrackingStatus);
         WatchActionButton.Style = (Style)Application.Current.Resources[TrackingStatus == AnimeTrackingStatus.Watching
             ? "DesktopButtonStyle" : "DesktopAccentButtonStyle"];
-        FollowActionButton.Content = TrackingStatus == AnimeTrackingStatus.Following ? "关注中 ✓" : "关注";
+        FollowActionButton.Content = TrackingActionDescriptor.ToggleLabel(AnimeTrackingStatus.Following, TrackingStatus);
         WatchActionButton.Visibility = Visible(ShowWatchAction);
         Grid.SetColumn(FollowActionButton, ShowWatchAction ? 1 : 0);
         Grid.SetColumnSpan(FollowActionButton, ShowWatchAction ? 1 : 2);
@@ -144,7 +145,7 @@ public sealed partial class AnimeCard
 
         void Position(Button button, double progress)
         {
-            var opacity = IsTrackingActionPending ? .55 : 1;
+            var opacity = TrackingActionDescriptor.ActionOpacity(IsTrackingActionPending);
             if (t is 0 or 1 || button.Visibility == Visibility.Collapsed)
             {
                 if (button.RenderTransform is TranslateTransform) button.ClearValue(RenderTransformProperty);

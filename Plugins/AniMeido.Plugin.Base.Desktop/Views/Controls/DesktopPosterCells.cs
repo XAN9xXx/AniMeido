@@ -11,7 +11,7 @@ internal sealed class DesktopPosterCells
     public IEnumerable<AnimeCard> Cards => _cells.OfType<AnimeCard>();
 
     // 两行标题和一行日期。虚拟化补进长标题时，不能撑高横排、打断外层滚动。
-    public static double HeightFor(double width) => DesktopAnimeCardPresentation.CompactCoverHeightFor(width) + 72;
+    public static double HeightFor(double width) => AnimeCardPresentation.CoverHeightFor(width) + 72;
 
     public void FitGrid(double gridWidth, double scale)
     {

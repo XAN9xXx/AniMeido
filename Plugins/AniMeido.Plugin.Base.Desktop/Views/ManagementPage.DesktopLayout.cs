@@ -27,7 +27,7 @@ public sealed partial class ManagementPage
     }
 
     public static Visibility HeaderVisibility(MineView view, TrackingStatusSection section)
-        => view == MineView.Status && !MineBrowse.IsHidden(section.Status) ? Visibility.Collapsed : Visibility.Visible;
+        => view == MineView.Status && !section.IsHidden ? Visibility.Collapsed : Visibility.Visible;
 
     private readonly DesktopPosterCells _posters = new();
     private readonly HashSet<FrameworkElement> _nearbyPosters = [];

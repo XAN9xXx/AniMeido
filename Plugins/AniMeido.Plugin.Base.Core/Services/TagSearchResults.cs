@@ -18,7 +18,7 @@ public sealed class TagSearchResults(MetadataDataSource source) : IAsyncDisposab
 
     public ValueTask DisposeAsync() => _lifetime.StopAsync();
 
-    internal static List<Anime> Sort(List<Anime> items, string sort, bool descending)
+    internal static List<Anime> Sort(IEnumerable<Anime> items, string sort, bool descending)
     {
         if (sort == "rank")
         {

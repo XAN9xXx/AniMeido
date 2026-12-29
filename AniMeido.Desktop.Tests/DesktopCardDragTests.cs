@@ -84,6 +84,40 @@ public sealed class DesktopCardDragTests
             Assert.False(Assert.IsType<KeyRoutedEventArgs>(escape).Handled);
         });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ACardStartsOnlyAtItsNearestHostAndOnlyWhileThatHostIsActive(bool innerActive)
+        => WithCardAsync(async (outer, card, outerOverlay, drag, mouse, fixture) =>
+        {
+            outer.Children.Remove(card);
+            var innerOverlay = new Canvas { Visibility = Visibility.Collapsed };
+            var inner = new Grid { Children = { card, innerOverlay } };
+            await AttachAsync(outer, inner);
+            using var registration = drag.AttachStandardDragHost(inner, innerOverlay);
+            using var replacement = innerActive ? null : drag.AttachStandardDragHost(outer, outerOverlay);
+            outer.UpdateLayout();
+
+            DragOperationDeferral? hold = null;
+            card.DragStarting += (_, args) => hold = args.GetDeferral();
+            try
+            {
+                StartDrag(card, mouse);
+                Assert.NotNull(hold);
+                Assert.Equal(innerActive, drag.IsDraggingFrom(innerOverlay));
+                Assert.False(drag.IsDraggingFrom(outerOverlay));
+            }
+            finally
+            {
+                mouse.Release();
+                hold?.Complete();
+            }
+            await NextFrameAsync();
+            Assert.False(drag.IsDraggingFrom(innerOverlay));
+            Assert.False(drag.IsDraggingFrom(outerOverlay));
+            Assert.Null(await new TrackingService(fixture.Factory).GetStatusAsync(42));
+        });
+
     [Fact]
     public Task ARegularCardDragCanStillCommitAnAction()
         => WithCardAsync(async (root, card, overlay, drag, mouse, fixture) =>
@@ -92,6 +126,7 @@ public sealed class DesktopCardDragTests
             try
             {
                 await WaitForAsync(() => overlay.Visibility == Visibility.Visible);
+                Assert.True(drag.IsDraggingFrom(overlay));
                 root.UpdateLayout();
                 mouse.MoveTo(root, 60, 70);
                 await NextFrameAsync();
@@ -100,6 +135,7 @@ public sealed class DesktopCardDragTests
             }
             finally { mouse.Release(); }
             await WaitForAsync(() => overlay.Visibility == Visibility.Collapsed);
+            Assert.False(drag.IsDraggingFrom(overlay));
             Assert.Empty(overlay.Children);
             Assert.Equal(AnimeTrackingStatus.NotInterested, await new TrackingService(fixture.Factory).GetStatusAsync(42));
         });

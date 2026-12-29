@@ -225,15 +225,6 @@ public static class PastSeasonBrowse
         _ => "",
     };
 
-    public static string SeasonMonths(Season season) => season switch
-    {
-        Season.Winter => "1–3月",
-        Season.Spring => "4–6月",
-        Season.Summer => "7–9月",
-        Season.Fall => "10–12月",
-        _ => "",
-    };
-
     /// <summary>“2026 年春季 · 247 部”；筛选后为“2026 年春季 · 显示 12 / 247 部”。</summary>
     public static string Summary(PastSeasonTarget season, int shown, int total)
     {

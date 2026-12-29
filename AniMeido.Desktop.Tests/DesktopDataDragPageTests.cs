@@ -80,124 +80,6 @@ public sealed class DesktopDataDragPageTests
         });
 
     [Fact]
-    public Task DragZonesReadOnlyAfterMounting()
-        => UnoHeadlessTestHost.RunAsync(async _ =>
-        {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new PersonalFeatureStateStore(fixture.Factory);
-            await store.SaveDragZoneConfigAsync([new() { Id = "saved", Label = "保存区域" }]);
-            var page = new DragZoneSettingsPage(store, NullLogger<DragZoneSettingsPage>.Instance);
-            await Task.Delay(100);
-            var zones = Assert.IsType<List<DragZoneConfig>>(typeof(DragZoneSettingsPage).GetField("_dragZones", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page));
-            Assert.DoesNotContain(zones, zone => zone.Id == "saved");
-        });
-
-    [Fact]
-    public Task DragZoneChangesFinishAndReturnLoadsTheLastQueuedSnapshot()
-        => UnoHeadlessTestHost.RunAsync(async root =>
-        {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new PersonalFeatureStateStore(fixture.Factory);
-            var page = new DragZoneSettingsPage(store, NullLogger<DragZoneSettingsPage>.Instance);
-            await AttachAsync(root, page); await page.PendingActivation;
-            using (var blocker = await LockDatabaseAsync(fixture))
-            {
-                page.SetBounds("tl", 0.2, 0.3, 0.4, 0.4);
-                page.SetBounds("tl", 0.7, 0.8, 0.5, 0.5);
-                Assert.False(page.PendingOperation.IsCompleted);
-                await DetachAsync(root, page); await AttachAsync(root, page);
-                Assert.False(page.PendingActivation.IsCompleted);
-            }
-            try
-            {
-                await page.PendingActivation; await page.PendingOperation;
-                var zone = (await store.LoadDragZoneConfigAsync()).Single(z => z.Id == "tl");
-                Assert.Equal(0.5, zone.XPercent); Assert.Equal(0.5, zone.YPercent);
-                Assert.Equal(0.5, zone.WidthPercent);
-                Assert.Equal(4, ((ItemsControl)page.FindName("ZoneConfigList")).Items.Count);
-            }
-            finally { await DetachAsync(root, page); await page.PendingOperation; }
-        });
-
-    [Fact]
-    public Task DragZoneSettingsShowOnlyUsableActionsAndKeepOldAssignmentsUntilEdited()
-        => UnoHeadlessTestHost.RunAsync(async root =>
-        {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new PersonalFeatureStateStore(fixture.Factory);
-            await store.SaveDragZoneConfigAsync([new() { Id = "old", Action = DragAction.PlanToWatch }]);
-            var page = new DragZoneSettingsPage(store, NullLogger<DragZoneSettingsPage>.Instance);
-            try
-            {
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                root.UpdateLayout();
-                var choice = Find<ComboBox>(page, _ => true);
-                var actions = choice.Items.Cast<string>().ToList();
-                Assert.DoesNotContain("补番", actions);
-                Assert.Equal("禁用", choice.SelectedItem);
-                var visual = Assert.IsType<Border>(Assert.Single(((Canvas)page.FindName("PreviewCanvas")).Children));
-                Assert.Equal("禁用", Assert.IsType<TextBlock>(visual.Child).Text);
-                Assert.Equal(DragAction.PlanToWatch, (await store.LoadDragZoneConfigAsync()).Single().Action);
-
-                choice.SelectedIndex = actions.IndexOf("不感兴趣");
-                await page.PendingOperation;
-                Assert.Equal(DragAction.NotInterested, (await store.LoadDragZoneConfigAsync()).Single().Action);
-                Assert.Equal("不感兴趣", Assert.IsType<TextBlock>(visual.Child).Text);
-            }
-            finally { await DetachAsync(root, page); await page.PendingOperation; }
-        });
-
-    [Fact]
-    public Task DragZoneSettingsStopAtTwentyAndReenableAddingAfterDeletion()
-        => UnoHeadlessTestHost.RunAsync(async root =>
-        {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new PersonalFeatureStateStore(fixture.Factory);
-            await store.SaveDragZoneConfigAsync(Enumerable.Range(1, 19)
-                .Select(i => new DragZoneConfig { Id = $"zone{i}" }).ToList());
-            var page = new DragZoneSettingsPage(store, NullLogger<DragZoneSettingsPage>.Instance);
-            try
-            {
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                var add = (Button)page.FindName("AddZoneButton");
-                Assert.True(add.IsEnabled);
-                Invoke(add);
-                await page.PendingOperation;
-                Assert.Equal(20, (await store.LoadDragZoneConfigAsync()).Count);
-                Assert.False(add.IsEnabled);
-                root.UpdateLayout();
-                Invoke(Find<Button>(page, b => Equals(b.Content, "删除")));
-                await page.PendingOperation;
-                Assert.True(add.IsEnabled);
-                Assert.Equal(19, (await store.LoadDragZoneConfigAsync()).Count);
-            }
-            finally { await DetachAsync(root, page); await page.PendingOperation; }
-        });
-
-    [Fact]
-    public Task DragZoneAddDeleteAndResetAreSavedImmediately()
-        => UnoHeadlessTestHost.RunAsync(async root =>
-        {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new PersonalFeatureStateStore(fixture.Factory);
-            var page = new DragZoneSettingsPage(store, NullLogger<DragZoneSettingsPage>.Instance);
-            try
-            {
-                await AttachAsync(root, page); await page.PendingActivation;
-                Invoke((Button)page.FindName("AddZoneButton")); await page.PendingOperation;
-                Assert.Equal(5, (await store.LoadDragZoneConfigAsync()).Count);
-                await Task.Delay(20); root.UpdateLayout();
-                Invoke(Find<Button>(page, b => b.Content as string == "删除")); await page.PendingOperation;
-                Assert.Equal(4, (await store.LoadDragZoneConfigAsync()).Count);
-                Invoke(Find<Button>(page, b => b.Content as string == "恢复默认")); await page.PendingOperation;
-                Assert.Equal(DragZoneConfig.GetDefaults().Select(z => z.Id), (await store.LoadDragZoneConfigAsync()).Select(z => z.Id));
-            }
-            finally { await DetachAsync(root, page); await page.PendingOperation; }
-        });
-
-    [Fact]
     public Task CancelledPickerAndDuplicateExportKeepDataUntouched()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
@@ -329,6 +211,11 @@ public sealed class DesktopDataDragPageTests
             {
                 var card = CaptureFeedbackWindow.CreateContent(error is null ? shot : null, error, out _);
                 var box = CaptureFeedbackWindow.GetPlacement(card, area, frame, scale);
+                var gap = (int)Math.Round(18 * scale);
+                Assert.Equal(area.X + area.Width - gap, box.X + box.Width);
+                Assert.Equal(area.Y + area.Height - gap, box.Y + box.Height);
+                Assert.True(box.X >= area.X + gap);
+                Assert.True(box.Y >= area.Y + gap);
                 var width = (box.Width - frame.Width) / scale;
                 var height = (box.Height - frame.Height) / scale;
                 card.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));

@@ -16,6 +16,9 @@ internal sealed class DesktopInvocation : DependencyObject
     private static readonly DependencyProperty PendingProperty = DependencyProperty.RegisterAttached(
         "Pending", typeof(DesktopInvocation), typeof(DesktopInvocation), new PropertyMetadata(null));
 
+    private static readonly DependencyProperty PopupOwnerProperty = DependencyProperty.RegisterAttached(
+        "PopupOwner", typeof(Control), typeof(DesktopInvocation), new PropertyMetadata(null));
+
     private readonly WeakReference<FrameworkElement> _source;
     private readonly Point _point;
     private bool _expiring;
@@ -106,9 +109,14 @@ internal sealed class DesktopInvocation : DependencyObject
     private static Point Center(FrameworkElement source, UIElement root)
         => source.TransformToVisual(root).TransformPoint(new Point(source.ActualWidth / 2, source.ActualHeight / 2));
 
+    // 独立弹层不在输入控件的可视树里。来自别处的触点不能作为它的展开原点。
+    internal static void SetPopupOwner(FrameworkElement presenter, Control owner)
+        => presenter.SetValue(PopupOwnerProperty, owner);
+
     internal static Point? Take(FrameworkElement presenter, Control? owner = null)
     {
         if (presenter.XamlRoot?.Content is not { } root) return null;
+        owner ??= (Control?)presenter.GetValue(PopupOwnerProperty);
         if (TakeContact(presenter) is { } contact && (owner == null || owner == contact.Source)) return contact.Point;
         return owner == null ? null : Center(owner, root);
     }

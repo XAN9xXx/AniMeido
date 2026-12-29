@@ -142,8 +142,8 @@ namespace AniMeido.Plugin.Base.ViewModels
             _archiveService = archiveService;
             _logger = logger;
             StatusSections = new(TrackingStatusSection.CreateDefaults());
-            MainSections = StatusSections.Where(section => !MineBrowse.IsHidden(section.Status)).ToList();
-            HiddenSections = StatusSections.Where(section => MineBrowse.IsHidden(section.Status)).ToList();
+            MainSections = StatusSections.Where(section => !section.IsHidden).ToList();
+            HiddenSections = StatusSections.Where(section => section.IsHidden).ToList();
             _selectedSection = StatusSections[0];
             _selectedSection.IsSelected = true;
             TagList.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasTags));
@@ -387,7 +387,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             foreach (var item in StatusSections)
                 item.IsSelected = ReferenceEquals(item, section);
             SelectedSection = section;
-            if (MineBrowse.IsHidden(section.Status))
+            if (section.IsHidden)
                 IsHiddenExpanded = true;
         }
 
@@ -578,7 +578,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         private void ApplyCounts()
         {
-            var counts = MineBrowse.CountByStatus(_tracking.Values.Select(value => value.Status));
+            var counts = _tracking.Values.CountBy(value => value.Status).ToDictionary();
             foreach (var section in StatusSections)
                 section.Count = counts.GetValueOrDefault(section.Status);
             var shown = MainSections.Sum(section => section.Count);

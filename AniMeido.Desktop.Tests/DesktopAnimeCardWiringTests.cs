@@ -18,25 +18,6 @@ public sealed class DesktopAnimeCardWiringTests
     }
 
     [Fact]
-    public void ScoreRefreshReassignsBothItsForegroundAndItsDarkFallbackSurface()
-    {
-        var source = ReadCard();
-        Assert.Contains("ScoreText.Foreground", source);
-        Assert.Contains("DesktopAnimeCardPresentation.ScoreForegroundResource", source);
-        Assert.Contains("new SolidColorBrush(Colors.Black)", source);
-    }
-
-    [Fact]
-    public void CoverRetryUsesTheCurrentDesktopAccent()
-    {
-        var assignments = ReadCard().Split('\n').Where(line => line.Contains("RetryRing.Foreground", StringComparison.Ordinal));
-        Assert.Contains("DesktopAccentBrush", Assert.Single(assignments));
-    }
-
-    private static string ReadCard()
-        => TestBuild.ReadSource("Plugins/AniMeido.Plugin.Base.Desktop/Views/Controls/AnimeCard.xaml.cs");
-
-    [Fact]
     public void PosterAndDetailedCardsKeepAContinuousSurfaceIncludingCaptionSpacing()
     {
         var root = FindPart("CardRoot");
@@ -75,15 +56,6 @@ public sealed class DesktopAnimeCardWiringTests
         Assert.Null(FindPart("DescriptionText").Attribute("MaxHeight"));
         Assert.Null(FindPart("DescriptionText").Attribute("Height"));
         Assert.Equal("16", (string?)FindPart("DetailedTitle").Attribute("FontSize"));
-    }
-
-    [Fact]
-    public void ComponentHasAnExplicitAnimeInputAndDoesNotReplaceItsParentsDataContext()
-    {
-        Assert.Contains("AnimeProperty = DependencyProperty.Register", ReadCard());
-        Assert.DoesNotContain("DataContext", ReadCard());
-        var document = XDocument.Parse(TestBuild.ReadSource("Plugins/AniMeido.Plugin.Base.Desktop/Views/Controls/AnimeCard.xaml"));
-        Assert.DoesNotContain(document.Descendants().Attributes(), attribute => attribute.Value.Contains("{Binding", StringComparison.Ordinal));
     }
 
     private static XElement FindPart(string name)

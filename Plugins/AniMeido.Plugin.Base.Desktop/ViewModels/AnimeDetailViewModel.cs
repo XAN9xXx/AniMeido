@@ -85,8 +85,6 @@ namespace AniMeido.Plugin.Base.ViewModels
         [ObservableProperty]
         private string? _studiosText = null;
         [ObservableProperty]
-        private string _ratingText = "";
-        [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(HasRatingData))]
         private IReadOnlyList<RatingSourceRow> _ratingRows = [];
         [ObservableProperty]
@@ -169,7 +167,6 @@ namespace AniMeido.Plugin.Base.ViewModels
             HasData = false;
             AnimeDetail = null;
             StudiosText = null;
-            RatingText = "";
             RatingRows = [];
             RelatedWorks = [];
             MusicGroups = [];
@@ -377,14 +374,10 @@ namespace AniMeido.Plugin.Base.ViewModels
                                .Select(MusicReleaseRow.From).ToArray()
                            where releases.Length > 0
                            select new MusicReleaseGroup(groupInfo.Item2, groupInfo.Item3, releases)).ToArray();
-            RatingRows = RatingPresentation.CreateRows(details.Ratings, details.AsOf);
-            var result = CompositeRating.Calculate(details.Ratings, details.FirstDate, details.AsOf);
-            CompositeRatingText = result is { } composite
-                && composite.IsEligible(includeLowVotes: true)
-                ? composite.Score.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) : "—";
-            CompositeSampleNotice = result is { } sample
-                && sample.IsEligible(includeLowVotes: true) && !sample.IsEligible() ? "评分人数较少" : "";
-            RatingText = RatingPresentation.Format(details.Ratings, details.FirstDate, details.AsOf);
+            var ratings = RatingPresentation.From(details);
+            RatingRows = ratings.Rows;
+            CompositeRatingText = ratings.Score;
+            CompositeSampleNotice = ratings.SampleNotice;
         }
 
         private bool IsCurrentLoad(

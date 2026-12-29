@@ -470,6 +470,33 @@ public sealed class DesktopChoicePopupMotionTests
             finally { combo.IsDropDownOpen = false; }
         });
 
+    [Fact]
+    public Task ChoiceOpenedByAnotherButtonUsesTheFieldsCenterRatherThanThatButtonsClick()
+        => WithThemeAsync("Fluent11", async (root, _) =>
+        {
+            var combo = new ComboBox
+            {
+                Width = 240, ItemsSource = new[] { "第一项", "第二项", "第三项" }, SelectedIndex = 1,
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            var other = new Button { Content = "展开", HorizontalAlignment = HorizontalAlignment.Left };
+            other.Click += (_, _) => combo.IsDropDownOpen = true;
+            root.Children.Add(combo);
+            root.Children.Add(other);
+            await WaitForAsync(() => other.ActualWidth > 0 && combo.ActualHeight > 0);
+            try
+            {
+                new DesktopTestMouse(root).Click(other);
+                var popup = await PopupAsync(root);
+                var pivot = await OpeningPivotAsync(popup);
+                var center = combo.TransformToVisual(root).TransformPoint(new(combo.ActualWidth / 2, combo.ActualHeight / 2));
+                var top = popup.TransformToVisual(root).TransformPoint(default);
+                Assert.InRange(Math.Abs(pivot.X - Math.Clamp(center.X - top.X, 0, popup.ActualWidth)), 0, 2);
+                Assert.InRange(Math.Abs(pivot.Y - Math.Clamp(center.Y - top.Y, 0, popup.ActualHeight)), 0, 2);
+            }
+            finally { combo.IsDropDownOpen = false; }
+        });
+
     private static async Task VerifyEntryAsync(FrameworkElement surface)
     {
         Assert.True(surface.Opacity is > 0 and < 1);

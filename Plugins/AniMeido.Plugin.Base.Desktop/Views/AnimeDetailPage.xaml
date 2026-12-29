@@ -85,7 +85,6 @@
                         <TextBlock Text="{Binding CompositeRatingText}" FontSize="24"/>
                         <TextBlock Text="{Binding CompositeSampleNotice}" Style="{StaticResource DesktopDataTextStyle}" VerticalAlignment="Center"/>
                     </StackPanel>
-                    <TextBlock x:Name="DetailScore" TextWrapping="Wrap" LineHeight="25" FontSize="14" Visibility="Collapsed" IsTextSelectionEnabled="True"/>
                     <Grid ColumnDefinitions="*,130,110" ColumnSpacing="18" Margin="0,8,0,0">
                         <TextBlock Text="来源" Style="{StaticResource DesktopDataTextStyle}"/>
                         <TextBlock Grid.Column="1" Text="评分" Style="{StaticResource DesktopDataTextStyle}"/>

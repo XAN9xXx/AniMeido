@@ -177,6 +177,7 @@
     <x:Double x:Key="DesktopSectionSize">15</x:Double>
     <FontWeight x:Key="DesktopTitleWeight">SemiBold</FontWeight>
     <FontWeight x:Key="DesktopSectionWeight">SemiBold</FontWeight>
+    <x:Boolean x:Key="DesktopForceRegularWeight">False</x:Boolean>
     <FontWeight x:Key="DesktopEmphasisWeight">SemiBold</FontWeight>
     <Thickness x:Key="DesktopCardBorderThickness">1</Thickness>
     <Style x:Key="DesktopUnderlinedSectionTabStyle" TargetType="ToggleButton" BasedOn="{StaticResource DesktopToggleButtonStyle}">

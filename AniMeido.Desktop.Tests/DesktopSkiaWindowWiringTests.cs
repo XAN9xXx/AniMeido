@@ -56,7 +56,6 @@ public sealed class DesktopSkiaWindowWiringTests
     public void DesktopShellOwnsItsNavigationTemplateAndWindow()
     {
         var source = TestBuild.ReadSource("AniMeido.Desktop/MainWindow.xaml.cs");
-        Assert.Contains("TitleBarHelper.UpdateButtonColors(AppWindow,", source);
         Assert.DoesNotContain("VisualTreeHelper", source);
         Assert.DoesNotContain("ApplyToSubtree", source);
         Assert.DoesNotContain("NavigationView", TestBuild.ReadSource("AniMeido.Desktop/MainWindow.xaml"));

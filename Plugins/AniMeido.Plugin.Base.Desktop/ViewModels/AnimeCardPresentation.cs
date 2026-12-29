@@ -1,23 +1,21 @@
-﻿namespace AniMeido.Plugin.Base.ViewModels;
+﻿using System.Globalization;
 
-/// <summary>番剧卡片的尺寸、评分分档与日期文字，不依赖 WinUI，便于测试。</summary>
-public static class AnimeCardPresentation
+namespace AniMeido.Plugin.Base.ViewModels;
+
+/// <summary>海报、紧凑和详细卡片共用的封面比例、评分和日期文字。</summary>
+internal static class AnimeCardPresentation
 {
-    /// <summary>默认卡片宽度；封面按 3:4 跟随。</summary>
-    public const double DefaultCardWidth = 150;
+    internal static double CoverHeightFor(double width) => Math.Round(width * 3 / 2);
 
-    /// <summary>评分达到这个值才用强调色，低于它用半透明深色。</summary>
-    public const double HighScoreThreshold = 7.5;
+    internal static bool IsHighScore(double score) => score >= 7.5;
 
-    /// <summary>封面按 3:4 跟随卡片宽度；默认 150 宽对应 200 高。</summary>
-    public static double CoverHeightFor(double width) => Math.Round(width * 4 / 3);
+    internal static string ScoreForegroundResource(bool highScore)
+        => highScore ? "DesktopOnAccentBrush" : "SystemControlForegroundChromeWhiteBrush";
 
-    public static bool IsHighScore(double score) => score >= HighScoreThreshold;
+    internal static string FormatScore(double? score) => score is > 0
+        ? score.Value.ToString("F1", CultureInfo.InvariantCulture)
+        : string.Empty;
 
-    /// <summary>“4月8日 · 周三”：年份已由所选季度确定，补上星期。</summary>
-    public static string FormatSeasonDate(DateOnly date)
-    {
-        var weekday = date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)date.DayOfWeek;
-        return $"{date.Month}月{date.Day}日 · {AnimeListPresentation.GetWeekdayName(weekday)}";
-    }
+    internal static string FormatSeasonDate(DateOnly date)
+        => $"{date.Month}月{date.Day}日 · {AnimeListPresentation.GetWeekdayName(date)}";
 }

@@ -2,10 +2,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
-using Uno.UI;
 using Uno.UI.NativeElementHosting;
 using Uno.UI.Xaml;
-using Windows.Foundation;
 using Windows.Graphics;
 
 namespace AniMeido.Plugin.Base.Services;
@@ -21,29 +19,13 @@ internal static class DesktopShellServices
 
     internal static RectInt32 GetWorkArea(nint handle)
     {
-        if (TryGetWorkArea(MonitorFromWindow(handle, MonitorDefaultToNearest), out var area))
-            return area;
-        throw new Win32Exception(Marshal.GetLastWin32Error());
-    }
+        var monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
+        var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+        if (monitor == 0 || !GetMonitorInfo(monitor, ref info))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
 
-    internal static bool TryGetWorkAreaAtClientPoint(
-        XamlRoot root, Point origin, out PointInt32 screenPoint, out RectInt32 area)
-    {
-        screenPoint = default;
-        area = default;
-        var window = ApplicationHelper.Windows.FirstOrDefault(
-            candidate => candidate.Content?.XamlRoot == root);
-        if (window is null)
-            return false;
-        var point = new NativePoint
-        {
-            X = (int)Math.Round(origin.X * root.RasterizationScale),
-            Y = (int)Math.Round(origin.Y * root.RasterizationScale),
-        };
-        if (!ClientToScreen(GetWindowHandle(window), ref point))
-            return false;
-        screenPoint = new PointInt32(point.X, point.Y);
-        return TryGetWorkArea(MonitorFromPoint(point, MonitorDefaultToNearest), out area);
+        var work = info.Work;
+        return new RectInt32(work.Left, work.Top, work.Right - work.Left, work.Bottom - work.Top);
     }
 
     internal static Task OpenPath(string path)
@@ -52,26 +34,6 @@ internal static class DesktopShellServices
             FileName = path,
             UseShellExecute = true,
         })?.Dispose());
-
-    private static bool TryGetWorkArea(nint monitor, out RectInt32 area)
-    {
-        var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
-        if (monitor != 0 && GetMonitorInfo(monitor, ref info))
-        {
-            var work = info.Work;
-            area = new RectInt32(work.Left, work.Top, work.Right - work.Left, work.Bottom - work.Top);
-            return true;
-        }
-        area = default;
-        return false;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativePoint
-    {
-        public int X;
-        public int Y;
-    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
@@ -94,14 +56,7 @@ internal static class DesktopShellServices
     [DllImport("user32.dll")]
     private static extern nint MonitorFromWindow(nint window, uint flags);
 
-    [DllImport("user32.dll")]
-    private static extern nint MonitorFromPoint(NativePoint point, uint flags);
-
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ClientToScreen(nint window, ref NativePoint point);
 }

@@ -56,6 +56,12 @@ internal sealed class DesktopTestMouse(Grid root, uint moveMilliseconds = 0)
         _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftUp }]);
     }
 
+    internal void KeyDown(Windows.System.VirtualKey key)
+        => _mouse.InjectKeyboardInput([new() { VirtualKey = (ushort)key }]);
+
+    internal void KeyUp(Windows.System.VirtualKey key)
+        => _mouse.InjectKeyboardInput([new() { VirtualKey = (ushort)key, KeyOptions = InjectedInputKeyOptions.KeyUp }]);
+
     internal void Key(Windows.System.VirtualKey key) => _mouse.InjectKeyboardInput([
         new() { VirtualKey = (ushort)key },
         new() { VirtualKey = (ushort)key, KeyOptions = InjectedInputKeyOptions.KeyUp },

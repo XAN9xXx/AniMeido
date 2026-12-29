@@ -66,7 +66,7 @@ public sealed partial class MetadataDataSourceTests
     }
 
     [Fact]
-    public async Task FinalBoundary_HiddenRatingFallbackRecordsOnlyOneWarning()
+    public async Task FinalBoundary_MissingPresentationDetailsRecordOnlyOneWarning()
     {
         await CreateBaseTablesAsync();
         var failure = new HttpRequestException("synthetic rating failure");
@@ -75,9 +75,9 @@ public sealed partial class MetadataDataSourceTests
         var log = new RecordingLogger<MetadataDataSource>();
         var source = new MetadataDataSource(log, client, new CacheService(DbFactory), new TestTime());
 
-        var text = await source.GetRatingTextAsync(42, CancellationToken.None).WaitAsync(FinalBoundaryBudget);
+        var details = await source.GetPresentationDetailsAsync(42, CancellationToken.None).WaitAsync(FinalBoundaryBudget);
 
-        Assert.Empty(text);
+        Assert.Null(details);
         Assert.Equal("/v1/works/42", Assert.Single(handler.GetPaths));
         var entry = Assert.Single(log.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
