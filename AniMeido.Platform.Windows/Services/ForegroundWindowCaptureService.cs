@@ -28,7 +28,11 @@ public sealed class ForegroundWindowCaptureService :
                 "当前 Windows 版本不支持前台窗口捕获。");
         }
 
-        var window = GetForegroundWindow();
+        return await CaptureWindowAsync(GetForegroundWindow(), cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<ForegroundWindowCapture> CaptureWindowAsync(nint window, CancellationToken cancellationToken)
+    {
         if (window == 0 || IsIconic(window))
         {
             throw new InvalidOperationException("当前没有可捕获的前台窗口。");
@@ -51,14 +55,14 @@ public sealed class ForegroundWindowCaptureService :
             item.Size);
         using var session = framePool.CreateCaptureSession(item);
         session.IsCursorCaptureEnabled = false;
-        var first = new FirstCaptureFrame<Direct3D11CaptureFrame>();
-        void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
-            => first.Publish(sender.TryGetNextFrame());
-
-        framePool.FrameArrived += OnFrameArrived;
-        session.StartCapture();
-        using var capturedFrame = await first.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
-        framePool.FrameArrived -= OnFrameArrived;
+        using var capturedFrame = await FirstCaptureFrame<Direct3D11CaptureFrame>.CaptureAsync(
+            notify =>
+            {
+                void OnFrameArrived(Direct3D11CaptureFramePool sender, object args) => notify();
+                framePool.FrameArrived += OnFrameArrived;
+                return () => framePool.FrameArrived -= OnFrameArrived;
+            },
+            session.StartCapture, framePool.TryGetNextFrame, TimeSpan.FromSeconds(5), cancellationToken);
 
         using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(
             capturedFrame.Surface);
@@ -67,6 +71,10 @@ public sealed class ForegroundWindowCaptureService :
             BitmapEncoder.PngEncoderId,
             stream);
         encoder.SetSoftwareBitmap(bitmap);
+        var content = capturedFrame.ContentSize;
+        var (width, height) = EncodedSize((content.Width, content.Height), (bitmap.PixelWidth, bitmap.PixelHeight));
+        if (width != bitmap.PixelWidth || height != bitmap.PixelHeight)
+            encoder.BitmapTransform.Bounds = new BitmapBounds { Width = (uint)width, Height = (uint)height };
         await encoder.FlushAsync();
         stream.Seek(0);
         var length = checked((int)stream.Size);
@@ -79,9 +87,19 @@ public sealed class ForegroundWindowCaptureService :
             bytes,
             title,
             processName,
-            capturedFrame.ContentSize.Width,
-            capturedFrame.ContentSize.Height,
+            width,
+            height,
             DateTimeOffset.UtcNow);
+    }
+
+    internal static (int Width, int Height) EncodedSize((int Width, int Height) content, (int Width, int Height) surface)
+    {
+        // 帧池分配后窗口仍可缩放。只编码实际画面与缓冲区的交集，剩余像素未定义。
+        var width = Math.Min(content.Width, surface.Width);
+        var height = Math.Min(content.Height, surface.Height);
+        if (width <= 0 || height <= 0)
+            throw new InvalidOperationException("前台窗口没有可捕获的画面。");
+        return (width, height);
     }
 
     private static GraphicsCaptureItem CreateCaptureItem(nint window)

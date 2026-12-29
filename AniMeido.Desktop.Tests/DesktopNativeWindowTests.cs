@@ -3,11 +3,15 @@ using AniMeido.App.Themes;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using SkiaSharp;
 using System.Runtime.InteropServices;
 using Uno.UI.Hosting;
 using Xunit;
+using Xunit.Abstractions;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
@@ -22,7 +26,7 @@ public sealed class NativeWindowFactAttribute : FactAttribute
     }
 }
 
-public sealed class DesktopNativeWindowTests
+public sealed class DesktopNativeWindowTests(ITestOutputHelper output)
 {
     [DllImport("user32.dll")]
     private static extern nint SetActiveWindow(nint handle);
@@ -36,6 +40,39 @@ public sealed class DesktopNativeWindowTests
         _ = SetActiveWindow(handle);
         Assert.Equal(handle, GetActiveWindow());
     }
+
+    [NativeWindowFact("capture")]
+    public Task CapturingTheTestWindowAfterAnInterruptedReadReturnsItsNewFrame()
+        => RunAsync(async (window, root, _) =>
+        {
+            Assert.True(new ForegroundWindowCaptureService().IsSupported);
+            // 只交给捕获服务本进程合成窗口的句柄，绝不读取系统前台。
+            var handle = DesktopNativeWindow.GetHandle(window);
+            root.Background = new SolidColorBrush(Colors.IndianRed);
+            await UnoVisualEvidence.NextFrameAsync();
+            using var stop = new CancellationTokenSource();
+            var interrupted = ForegroundWindowCaptureService.CaptureWindowAsync(handle, stop.Token);
+            stop.Cancel();
+            try
+            {
+                // 如果首帧在 StartCapture 返回前就到了，它仍然属于调用方。
+                Assert.Equal(window.Title, (await interrupted).WindowTitle);
+                output.WriteLine("First frame won the cancellation race.");
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                output.WriteLine("First capture was cancelled.");
+            }
+
+            root.Background = new SolidColorBrush(Colors.SteelBlue);
+            await UnoVisualEvidence.NextFrameAsync();
+            var frame = await ForegroundWindowCaptureService.CaptureWindowAsync(handle, CancellationToken.None);
+            Assert.Equal(window.Title, frame.WindowTitle);
+            using var image = SKBitmap.Decode(frame.PngData);
+            Assert.Equal((frame.Width, frame.Height), (image.Width, image.Height));
+            var center = image.GetPixel(image.Width / 2, image.Height / 2);
+            Assert.True(center.Blue > center.Red, $"新帧中心应为蓝色，实际为 {center}。");
+        });
 
     [NativeWindowFact("drag")]
     public Task SwitchingWindowsDuringADragCancelsTheUnreleasedPreview()

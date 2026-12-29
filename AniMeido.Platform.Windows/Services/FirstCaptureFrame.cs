@@ -1,22 +1,51 @@
-﻿namespace AniMeido.App.Services;
+﻿using System.Threading.Channels;
 
-// 通知、超时与取消竞争同一份结果。只有胜出的帧交给调用方释放。
-internal sealed class FirstCaptureFrame<TFrame> where TFrame : class, IDisposable
+namespace AniMeido.App.Services;
+
+internal static class FirstCaptureFrame<TFrame> where TFrame : class, IDisposable
 {
-    private readonly TaskCompletionSource<TFrame> _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-    public void Publish(TFrame? frame)
+    internal static async Task<TFrame> CaptureAsync(
+        Func<Action, Action> subscribe,
+        Action start,
+        Func<TFrame?> take,
+        TimeSpan duration,
+        CancellationToken cancellationToken)
     {
-        if (frame is not null && !_first.TrySetResult(frame))
-            frame.Dispose();
-    }
+        // 帧池只有一个缓冲区。回调只发通知，退订前已经排队的回调也不会再碰帧池。
+        var arrivals = Channel.CreateBounded<bool>(1);
+        TFrame? frame = null;
+        try
+        {
+            var unsubscribe = subscribe(() => arrivals.Writer.TryWrite(true));
+            try
+            {
+                start();
+                // 启动期间已经到达的首帧优先，超时从启动成功之后算起。
+                if (arrivals.Reader.TryRead(out _))
+                    frame = take();
+                if (frame is not null) return frame;
 
-    // 等待从 StartCapture 返回后才开始。启动期间可能已经收到首帧。
-    public async Task<TFrame> WaitAsync(TimeSpan duration, CancellationToken cancellationToken)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(duration);
-        using var registration = timeout.Token.Register(() => _first.TrySetCanceled(timeout.Token));
-        return await _first.Task.ConfigureAwait(false);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(duration);
+                do
+                {
+                    await arrivals.Reader.ReadAsync(timeout.Token).ConfigureAwait(false);
+                    frame = take();
+                    timeout.Token.ThrowIfCancellationRequested();
+                }
+                while (frame is null);
+                return frame;
+            }
+            finally
+            {
+                unsubscribe();
+            }
+        }
+        catch
+        {
+            // 取帧期间被取消或退订失败时，所有权尚未交给调用方。
+            frame?.Dispose();
+            throw;
+        }
     }
 }
