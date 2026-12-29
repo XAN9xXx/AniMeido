@@ -2,7 +2,6 @@
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AniMeido.Tests;
 
@@ -35,15 +34,15 @@ public sealed partial class TodayViewModelLoadTests
                 return browseDetail.Task;
             },
         };
-        var (vm, reminders) = LoggingCreateViewModel(source, NullLogger.Instance);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source);
+        var vm = page.ViewModel;
         var initialLoad = vm.LoadAsync();
         var initialTheme = vm.Theme.PendingLoad;
         Task refreshing = Task.CompletedTask;
         Task refreshedTheme = Task.CompletedTask;
         try
         {
-            await Task.WhenAll(initialLoad, initialTheme).WaitAsync(LoggingBudget);
+            await Task.WhenAll(initialLoad, initialTheme).WaitAsync(Budget);
             Assert.Equal(301, Assert.Single(vm.RecentBrowsed).Anime.ID);
             Assert.Equal(1, Assert.Single(vm.AllBroadcasts).ID);
             await actionCenter.UpsertPlanAsync(80, "刷新后的计划", AnimePlanPriority.Normal, null, 0);
@@ -62,7 +61,7 @@ public sealed partial class TodayViewModelLoadTests
             source.ScheduleRequest = _ => refreshedSchedule.Task;
             refreshing = vm.LoadAsync();
             refreshedTheme = vm.Theme.PendingLoad;
-            await browseEntered.Task.WaitAsync(LoggingBudget);
+            await browseEntered.Task.WaitAsync(Budget);
             Assert.True(vm.IsLoading);
             Assert.False(refreshedSchedule.Task.IsCompleted);
 
@@ -83,7 +82,7 @@ public sealed partial class TodayViewModelLoadTests
             // 清空只影响旧浏览结果；仍在等待的本次放送与计划加载应完整发布。
             refreshedSchedule.SetResult([Broadcast(2)]);
             browseDetail.SetResult(Broadcast(301) with { Title = "刷新后的浏览资料" });
-            await refreshing.WaitAsync(LoggingBudget);
+            await refreshing.WaitAsync(Budget);
 
             if (failClear)
                 Assert.Equal("刷新后的浏览资料", Assert.Single(vm.RecentBrowsed).Anime.Title);
@@ -101,13 +100,13 @@ public sealed partial class TodayViewModelLoadTests
             refreshedSchedule.TrySetResult([]);
             try
             {
-                await Task.WhenAll(initialLoad, refreshing).WaitAsync(LoggingBudget);
+                await Task.WhenAll(initialLoad, refreshing).WaitAsync(Budget);
             }
             finally
             {
                 vm.SuspendPlanDetails();
                 vm.Theme.CancelLoad();
-                await Task.WhenAll(initialTheme, refreshedTheme, vm.Theme.PendingLoad).WaitAsync(LoggingBudget);
+                await Task.WhenAll(initialTheme, refreshedTheme, vm.Theme.PendingLoad).WaitAsync(Budget);
             }
         }
     }
@@ -124,15 +123,15 @@ public sealed partial class TodayViewModelLoadTests
             SeasonRequest = (_, _, _) => Task.FromResult(new List<Anime>()),
             DetailRequest = (id, _) => Task.FromResult<Anime?>(Broadcast(id)),
         };
-        var (vm, reminders) = LoggingCreateViewModel(source, NullLogger.Instance);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source);
+        var vm = page.ViewModel;
         var initialLoad = vm.LoadAsync();
         var initialTheme = vm.Theme.PendingLoad;
         Task nextLoad = Task.CompletedTask;
         Task nextTheme = Task.CompletedTask;
         try
         {
-            await Task.WhenAll(initialLoad, initialTheme).WaitAsync(LoggingBudget);
+            await Task.WhenAll(initialLoad, initialTheme).WaitAsync(Budget);
             Assert.Equal(301, Assert.Single(vm.RecentBrowsed).Anime.ID);
 
             await vm.ClearBrowseHistoryAsync();
@@ -141,7 +140,7 @@ public sealed partial class TodayViewModelLoadTests
             await history.RecordAsync(302, "清空后的新记录");
             nextLoad = vm.LoadAsync();
             nextTheme = vm.Theme.PendingLoad;
-            await nextLoad.WaitAsync(LoggingBudget);
+            await nextLoad.WaitAsync(Budget);
 
             Assert.Equal(302, Assert.Single(await history.GetHistoryAsync()).AnimeId);
             Assert.Equal(302, Assert.Single(vm.RecentBrowsed).Anime.ID);
@@ -154,13 +153,13 @@ public sealed partial class TodayViewModelLoadTests
         {
             try
             {
-                await Task.WhenAll(initialLoad, nextLoad).WaitAsync(LoggingBudget);
+                await Task.WhenAll(initialLoad, nextLoad).WaitAsync(Budget);
             }
             finally
             {
                 vm.SuspendPlanDetails();
                 vm.Theme.CancelLoad();
-                await Task.WhenAll(initialTheme, nextTheme, vm.Theme.PendingLoad).WaitAsync(LoggingBudget);
+                await Task.WhenAll(initialTheme, nextTheme, vm.Theme.PendingLoad).WaitAsync(Budget);
             }
         }
     }

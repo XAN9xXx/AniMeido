@@ -2,7 +2,6 @@
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AniMeido.Tests;
 
@@ -13,8 +12,8 @@ public sealed partial class TodayViewModelLoadTests
     {
         await RunProductionMigrationAsync();
         await new TrackingService(DbFactory).SetStatusAsync(1, AnimeTrackingStatus.Blocked);
-        var (vm, reminders) = LoggingCreateViewModel(new OfflineSource(), NullLogger.Instance);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, new OfflineSource());
+        var vm = page.ViewModel;
         SeedVisibilityContent(vm, 2);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
@@ -30,7 +29,7 @@ public sealed partial class TodayViewModelLoadTests
         {
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
-            await vm.Theme.PendingLoad.WaitAsync(LoggingBudget);
+            await vm.Theme.PendingLoad.WaitAsync(Budget);
         }
     }
 
@@ -39,8 +38,8 @@ public sealed partial class TodayViewModelLoadTests
     {
         await RunProductionMigrationAsync();
         await new TrackingService(DbFactory).SetStatusAsync(1, AnimeTrackingStatus.Blocked);
-        var (vm, reminders) = LoggingCreateViewModel(new OfflineSource(), NullLogger.Instance);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, new OfflineSource());
+        var vm = page.ViewModel;
         SeedVisibilityContent(vm, 2);
         using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
         using var cancellation = new CancellationTokenSource();
@@ -52,7 +51,7 @@ public sealed partial class TodayViewModelLoadTests
             Assert.False(refreshing.IsCompleted);
             blocker.Dispose();
             // Tracking的SQL已经完成；这里只扣住尚未发布可见内容的VM续体。
-            await context.FirstPost.WaitAsync(LoggingBudget);
+            await context.FirstPost.WaitAsync(Budget);
             Assert.False(refreshing.IsCompleted);
             SeedVisibilityContent(vm, 3);
             var newBroadcasts = vm.AllBroadcasts;
@@ -61,7 +60,7 @@ public sealed partial class TodayViewModelLoadTests
             context.Resume();
 
             var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(
-                () => refreshing.WaitAsync(LoggingBudget));
+                () => refreshing.WaitAsync(Budget));
 
             Assert.Equal(cancellation.Token, failure.CancellationToken);
             Assert.Same(newBroadcasts, vm.AllBroadcasts);
@@ -75,7 +74,7 @@ public sealed partial class TodayViewModelLoadTests
             try
             {
                 // 超时预算先独立检查，不能被后续的原异常观察吞掉。
-                await Task.WhenAny(refreshing).WaitAsync(LoggingBudget);
+                await Task.WhenAny(refreshing).WaitAsync(Budget);
                 await refreshing.ConfigureAwait(
                     ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
             }
@@ -83,7 +82,7 @@ public sealed partial class TodayViewModelLoadTests
             {
                 vm.SuspendPlanDetails();
                 vm.Theme.CancelLoad();
-                await vm.Theme.PendingLoad.WaitAsync(LoggingBudget);
+                await vm.Theme.PendingLoad.WaitAsync(Budget);
             }
         }
     }
@@ -94,12 +93,12 @@ public sealed partial class TodayViewModelLoadTests
         await RunProductionMigrationAsync();
         var tracking = new TrackingService(DbFactory);
         await tracking.SetStatusAsync(1, AnimeTrackingStatus.Blocked);
-        var (vm, reminders) = LoggingCreateViewModel(new OfflineSource(), NullLogger.Instance);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, new OfflineSource());
+        var vm = page.ViewModel;
         SeedVisibilityContent(vm, 2);
         try
         {
-            await vm.RemoveBlockedEntriesAsync(CancellationToken.None).WaitAsync(LoggingBudget);
+            await vm.RemoveBlockedEntriesAsync(CancellationToken.None).WaitAsync(Budget);
 
             AssertVisibilityContent(vm, [2]);
             Assert.Equal(AnimeTrackingStatus.Blocked, await tracking.GetStatusAsync(1));
@@ -108,7 +107,7 @@ public sealed partial class TodayViewModelLoadTests
         {
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
-            await vm.Theme.PendingLoad.WaitAsync(LoggingBudget);
+            await vm.Theme.PendingLoad.WaitAsync(Budget);
         }
     }
 

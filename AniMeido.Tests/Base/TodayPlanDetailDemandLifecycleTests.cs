@@ -1,9 +1,7 @@
 ﻿using System.Collections.Concurrent;
-using Microsoft.Extensions.Logging.Abstractions;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
-using AniMeido.Plugin.Base.ViewModels;
 
 namespace AniMeido.Tests;
 
@@ -222,23 +220,15 @@ public sealed partial class TodayPlanDetailDemandTests
             Assert.Equal(1, fixture.Source.DetailRequests.Count(requested => requested == id)));
     }
 
-    private async Task<PlanFixture> CreatePlanFixtureAsync(int count)
+    private async Task<TodayPageFixture<TodayDetailSource>> CreatePlanFixtureAsync(int count)
     {
         await RunProductionMigrationAsync();
-        var actionCenter = new ActionCenterService(DbFactory);
-        for (var id = 1; id <= count; id++)
-            await actionCenter.UpsertPlanAsync(id, $"计划{id}", AnimePlanPriority.Normal, null, id);
-        var tracking = new TrackingService(DbFactory);
-        var source = new PlanSource();
-        var reminders = new PlanReminderCoordinator(actionCenter, new NoopNotifications(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            source, tracking, FeatureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
-        var fixture = new PlanFixture(vm, source, actionCenter, tracking, reminders);
+        var fixture = new TodayPageFixture<TodayDetailSource>(DbFactory, new TodayDetailSource(id => PlanAnime(id)));
         try
         {
-            await vm.LoadAsync();
-            await vm.Theme.PendingLoad;
+            for (var id = 1; id <= count; id++)
+                await fixture.ActionCenter.UpsertPlanAsync(id, $"计划{id}", AnimePlanPriority.Normal, null, id);
+            await fixture.LoadAsync();
             return fixture;
         }
         catch
@@ -263,26 +253,6 @@ public sealed partial class TodayPlanDetailDemandTests
         }
         catch (OperationCanceledException)
         {
-        }
-    }
-
-    private sealed class PlanFixture(
-        TodayViewModel viewModel,
-        PlanSource source,
-        ActionCenterService actionCenter,
-        TrackingService tracking,
-        PlanReminderCoordinator reminders) : IDisposable
-    {
-        public TodayViewModel ViewModel { get; } = viewModel;
-        public PlanSource Source { get; } = source;
-        public ActionCenterService ActionCenter { get; } = actionCenter;
-        public TrackingService Tracking { get; } = tracking;
-
-        public void Dispose()
-        {
-            ViewModel.SuspendPlanDetails();
-            ViewModel.Theme.CancelLoad();
-            reminders.Dispose();
         }
     }
 }

@@ -2,8 +2,6 @@
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
-using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AniMeido.Tests;
 
@@ -37,17 +35,14 @@ public sealed partial class TodayViewModelLoadTests
                 return scheduling.Task;
             },
         };
-        using var reminders = new PlanReminderCoordinator(actionCenter, notifications, new NoopNavigator());
         var source = new OfflineSource
         {
             SeasonRequest = (_, _, _) => Task.FromResult(new List<Anime>()),
             DetailRequest = (id, _) => Task.FromResult<Anime?>(Broadcast(id)),
         };
-        var vm = new TodayViewModel(source, new TrackingService(DbFactory), _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance)
-        {
-            NotificationMessage = "上次的通知结果",
-        };
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source, notifications: notifications);
+        var vm = page.ViewModel;
+        vm.NotificationMessage = "上次的通知结果";
         using var cancellation = new CancellationTokenSource();
         var loading = vm.LoadAsync(cancellation.Token);
         var firstTheme = vm.Theme.PendingLoad;
@@ -55,12 +50,12 @@ public sealed partial class TodayViewModelLoadTests
         var expected = vm.NotificationMessage;
         try
         {
-            await entered.Task.WaitAsync(LoggingBudget);
+            await entered.Task.WaitAsync(Budget);
             if (replace)
             {
                 notifications.IsSupported = false;
                 replacement = vm.LoadAsync();
-                await replacement.WaitAsync(LoggingBudget);
+                await replacement.WaitAsync(Budget);
                 expected = vm.NotificationMessage;
                 Assert.Equal("系统通知不可用，补番计划只会显示在今天页。", expected);
             }
@@ -75,7 +70,7 @@ public sealed partial class TodayViewModelLoadTests
                 scheduling.SetException(new InvalidOperationException("旧加载的提醒结果"));
             else
                 scheduling.SetResult();
-            await loading.WaitAsync(LoggingBudget);
+            await loading.WaitAsync(Budget);
 
             Assert.Equal(expected, vm.NotificationMessage);
             Assert.Null(vm.ErrorMessage);
@@ -85,10 +80,10 @@ public sealed partial class TodayViewModelLoadTests
         finally
         {
             scheduling.TrySetResult();
-            await Task.WhenAll(loading, replacement).WaitAsync(LoggingBudget);
+            await Task.WhenAll(loading, replacement).WaitAsync(Budget);
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
-            await Task.WhenAll(firstTheme, vm.Theme.PendingLoad).WaitAsync(LoggingBudget);
+            await Task.WhenAll(firstTheme, vm.Theme.PendingLoad).WaitAsync(Budget);
         }
     }
 

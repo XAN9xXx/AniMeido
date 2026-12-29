@@ -1,7 +1,6 @@
 ﻿using AniMeido.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
 using AniMeido.Contracts.Models;
-using AniMeido.Contracts.Notifications;
 using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
@@ -12,13 +11,9 @@ namespace AniMeido.Tests;
 [Collection(CurrentSeasonSessionCollection.Name)]
 public sealed partial class TodayViewModelLoadTests : DbTestBase
 {
-    private readonly PersonalFeatureStateStore _featureState;
+    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(10);
 
-    public TodayViewModelLoadTests()
-    {
-        _featureState = new PersonalFeatureStateStore(DbFactory);
-        CurrentSeasonViewModel.ResetTimeMachineSession();
-    }
+    public TodayViewModelLoadTests() => CurrentSeasonViewModel.ResetTimeMachineSession();
 
     [Fact]
     public async Task CalendarTvOnlyGrouping_DoesNotFilterTodayBroadcasts()
@@ -37,126 +32,18 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
                 Item(5, AnimeMediaFormat.Unknown, today),
                 Item(6, AnimeMediaFormat.Television, today % 7 + 1)],
         };
-        var tracking = new TrackingService(DbFactory);
-        var calendar = new CurrentSeasonViewModel(source, tracking, _featureState, NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source);
+        var calendar = new CurrentSeasonViewModel(source, page.Tracking, page.FeatureState, NullLogger.Instance);
         await calendar.LoadSeasonalAnimeCommand.ExecuteAsync(null);
         await calendar.PendingOthersLoad;
         Assert.Equal(1, Assert.Single(calendar.VisibleEntries).Anime.ID);
         calendar.SelectDay(CalendarDay.OtherKey);
         Assert.Equal(new[] { 2, 3, 4, 5 }, calendar.VisibleEntries.Select(entry => entry.Anime.ID));
 
-        var actionCenter = new ActionCenterService(DbFactory);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            source, tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
+        var vm = page.ViewModel;
         await LoadAndDrainThemeAsync(vm);
 
         Assert.Equal(new[] { 1, 2, 3, 4, 5 }, vm.AllBroadcasts.Select(anime => anime.ID));
-        Assert.Null(vm.ErrorMessage);
-    }
-
-    [Theory]
-    [InlineData(-1, true)]
-    [InlineData(0, true)]
-    [InlineData(1, false)]
-    [InlineData(null, true)]
-    public void HasAiredBy_UsesInclusivePremiereDateAndKeepsMissingDates(int? airDateOffset, bool expected)
-    {
-        var date = new DateOnly(2026, 10, 6);
-        var anime = new Anime(1, "首播日期边界", null, [],
-            airDateOffset is { } offset ? date.AddDays(offset) : null,
-            null, string.Empty, 2026, 10);
-
-        Assert.Equal(expected, TodayViewModel.HasAiredBy(anime, date));
-    }
-
-    [Fact]
-    public void HasAiredBy_PremiereOnThirdDayIsExcludedOnlyBeforeThatDay()
-    {
-        var today = new DateOnly(2026, 10, 4);
-        var anime = new Anime(1, "第三天首播", null, [], today.AddDays(2),
-            null, string.Empty, 2026, 10);
-
-        Assert.Equal(new[] { false, false, true, true, true, true, true },
-            Enumerable.Range(0, 7).Select(offset => TodayViewModel.HasAiredBy(anime, today.AddDays(offset))));
-    }
-
-    [Fact]
-    public async Task Load_FiltersTodayBroadcastsAndSummaryByPremiereDate()
-    {
-        await RunProductionMigrationAsync();
-        var today = DateOnly.FromDateTime(DateTime.Today);
-        var weekday = AnimeListPresentation.ToBangumiWeekday(today.DayOfWeek);
-        Anime Item(int id, DateOnly? airDate) => new(
-            id, $"作品{id}", null, [], airDate, null,
-            string.Empty, today.Year, today.Month, weekday);
-        var source = new OfflineSource
-        {
-            Schedule = [Item(1, today.AddDays(-1)), Item(2, today),
-                Item(3, today.AddDays(1)), Item(4, null)],
-        };
-        var tracking = new TrackingService(DbFactory);
-        foreach (var anime in source.Schedule)
-            await tracking.SetStatusAsync(anime.ID, AnimeTrackingStatus.Following);
-        var actionCenter = new ActionCenterService(DbFactory);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            source, tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
-
-        await vm.LoadAsync();
-        await vm.Theme.PendingLoad;
-
-        Assert.Equal(new[] { 1, 2, 4 }, vm.AllBroadcasts.Select(anime => anime.ID));
-        Assert.Equal(new[] { 1, 2, 4 }, vm.PersonalBroadcasts.Select(entry => entry.Anime.ID));
-        Assert.Equal(new[] { 1, 2, 4 }, vm.BroadcastDays[0].Items.Select(anime => anime.ID));
-        Assert.Equal("今天有 3 部你标记的作品放送。", vm.BroadcastMessage);
-        Assert.Empty(vm.NextBroadcastText);
-        Assert.Null(vm.ErrorMessage);
-    }
-
-    [Fact]
-    public async Task WeekStrip_UsesEachDaysDateAndSkipsPrePremiereNextBroadcast()
-    {
-        await RunProductionMigrationAsync();
-        var today = DateOnly.FromDateTime(DateTime.Today);
-        // 同一个首播日期配合七个不同星期，确认每格用自己的日期，而不是统一用今天。
-        var source = new OfflineSource
-        {
-            Schedule = Enumerable.Range(0, 7).Select(offset => new Anime(
-                offset + 1, $"作品{offset + 1}", null, [], today.AddDays(2), null,
-                string.Empty, today.Year, today.Month,
-                AnimeListPresentation.ToBangumiWeekday(today.AddDays(offset).DayOfWeek))).ToList(),
-        };
-        var tracking = new TrackingService(DbFactory);
-        foreach (var anime in source.Schedule)
-            await tracking.SetStatusAsync(anime.ID, AnimeTrackingStatus.Following);
-        var actionCenter = new ActionCenterService(DbFactory);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            source, tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
-
-        await vm.LoadAsync();
-        await vm.Theme.PendingLoad;
-
-        Assert.Empty(vm.AllBroadcasts);
-        Assert.Empty(vm.PersonalBroadcasts);
-        Assert.Equal(7, vm.BroadcastDays.Count);
-        for (var offset = 0; offset < 7; offset++)
-        {
-            var items = vm.BroadcastDays[offset].Items;
-            if (offset < 2)
-                Assert.Empty(items);
-            else
-                Assert.Equal(offset + 1, Assert.Single(items).ID);
-        }
-        Assert.Equal("今天没有你标记的作品放送。", vm.BroadcastMessage);
-        Assert.Equal($"预计下次：{vm.BroadcastDays[2].Label} · 作品3", vm.NextBroadcastText);
         Assert.Null(vm.ErrorMessage);
     }
 
@@ -165,22 +52,10 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
     {
         // 离线且没有详情缓存时，封面拿不到，但本地补番计划必须照常显示。
         await RunProductionMigrationAsync();
-        var actionCenter = new ActionCenterService(DbFactory);
-        var tracking = new TrackingService(DbFactory);
-        await actionCenter.UpsertPlanAsync(80, "离线老番", AnimePlanPriority.Normal, null, 0);
-        await tracking.SetStatusAsync(80, AnimeTrackingStatus.PlanToWatch);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter,
-            new NoopNotificationService(),
-            new NoopNavigator());
-        var vm = new TodayViewModel(
-            new OfflineSource(),
-            tracking,
-            _featureState,
-            actionCenter,
-            reminders,
-            new BrowseHistoryService(DbFactory),
-            new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, new OfflineSource());
+        await page.ActionCenter.UpsertPlanAsync(80, "离线老番", AnimePlanPriority.Normal, null, 0);
+        await page.Tracking.SetStatusAsync(80, AnimeTrackingStatus.PlanToWatch);
+        var vm = page.ViewModel;
 
         await LoadAndDrainThemeAsync(vm);
 
@@ -194,26 +69,21 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
     public async Task NewCatchUpStatusAfterFirstLoad_AppearsOnNextLoad()
     {
         await RunProductionMigrationAsync();
-        var actionCenter = new ActionCenterService(DbFactory);
-        var tracking = new TrackingService(DbFactory);
-        await actionCenter.UpsertPlanAsync(80, "原有计划", AnimePlanPriority.Normal, null, 0);
-        await tracking.SetStatusAsync(80, AnimeTrackingStatus.PlanToWatch);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            new OfflineSource(), tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, new OfflineSource());
+        await page.ActionCenter.UpsertPlanAsync(80, "原有计划", AnimePlanPriority.Normal, null, 0);
+        await page.Tracking.SetStatusAsync(80, AnimeTrackingStatus.PlanToWatch);
+        var vm = page.ViewModel;
 
         await LoadAndDrainThemeAsync(vm);
         Assert.Single(vm.Plans);
 
         // 关注管理新增补番状态时没有对应计划记录；下一次加载必须补齐。
-        await tracking.SetStatusAsync(81, AnimeTrackingStatus.PlanToWatch);
+        await page.Tracking.SetStatusAsync(81, AnimeTrackingStatus.PlanToWatch);
         await LoadAndDrainThemeAsync(vm);
 
         Assert.Equal(2, vm.Plans.Count);
         Assert.Contains(vm.Plans, entry => entry.Plan.AnimeId == 81);
-        Assert.Equal(2, (await actionCenter.GetPlansAsync()).Count);
+        Assert.Equal(2, (await page.ActionCenter.GetPlansAsync()).Count);
     }
 
     [Fact]
@@ -221,14 +91,9 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
     {
         // 整体替换计划集合会重建全部卡片并收起卡包；内容没变时必须保留原集合。
         await RunProductionMigrationAsync();
-        var actionCenter = new ActionCenterService(DbFactory);
-        var tracking = new TrackingService(DbFactory);
-        await tracking.SetStatusAsync(80, AnimeTrackingStatus.PlanToWatch);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            new OfflineSource(), tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, new OfflineSource());
+        await page.Tracking.SetStatusAsync(80, AnimeTrackingStatus.PlanToWatch);
+        var vm = page.ViewModel;
 
         await LoadAndDrainThemeAsync(vm);
         var plans = vm.Plans;
@@ -242,18 +107,13 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
     public async Task RefreshAfterStatusChange_ShowsNewPlan()
     {
         await RunProductionMigrationAsync();
-        var actionCenter = new ActionCenterService(DbFactory);
-        var tracking = new TrackingService(DbFactory);
-        await tracking.SetStatusAsync(80, AnimeTrackingStatus.PlanToWatch);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            new OfflineSource(), tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, new OfflineSource());
+        await page.Tracking.SetStatusAsync(80, AnimeTrackingStatus.PlanToWatch);
+        var vm = page.ViewModel;
         await LoadAndDrainThemeAsync(vm);
 
         // 今日主题里点“补番”会写入补番状态并建立计划。
-        await tracking.SetStatusAsync(81, AnimeTrackingStatus.PlanToWatch);
+        await page.Tracking.SetStatusAsync(81, AnimeTrackingStatus.PlanToWatch);
         await vm.RefreshAfterStatusChangeAsync();
 
         Assert.Equal(2, vm.Plans.Count);
@@ -265,13 +125,8 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
     {
         // 离开页面会取消主加载；按原实例返回时靠这个标记决定是否重新加载。
         await RunProductionMigrationAsync();
-        var actionCenter = new ActionCenterService(DbFactory);
-        var tracking = new TrackingService(DbFactory);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            new OfflineSource(), tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, new OfflineSource());
+        var vm = page.ViewModel;
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
@@ -308,14 +163,9 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
                 return replacementSchedule.Task;
             },
         };
-        var tracking = new TrackingService(DbFactory);
-        await tracking.SetStatusAsync(2, AnimeTrackingStatus.Following);
-        var actionCenter = new ActionCenterService(DbFactory);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            source, tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source);
+        await page.Tracking.SetStatusAsync(2, AnimeTrackingStatus.Following);
+        var vm = page.ViewModel;
         using var cancellation = new CancellationTokenSource();
         var oldLoad = vm.LoadAsync(cancellation.Token);
         Task replacement = Task.CompletedTask;
@@ -365,12 +215,8 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
                 return schedule.Task;
             },
         };
-        var actionCenter = new ActionCenterService(DbFactory);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            source, new TrackingService(DbFactory), _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source);
+        var vm = page.ViewModel;
         using var cancellation = new CancellationTokenSource();
         var loading = vm.LoadAsync(cancellation.Token);
         try
@@ -403,14 +249,9 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
         await RunProductionMigrationAsync();
         var replacementSchedule = NewCompletion<List<Anime>>();
         var source = new OfflineSource();
-        var tracking = new TrackingService(DbFactory);
-        await tracking.SetStatusAsync(2, AnimeTrackingStatus.Following);
-        var actionCenter = new ActionCenterService(DbFactory);
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(
-            source, tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source);
+        await page.Tracking.SetStatusAsync(2, AnimeTrackingStatus.Following);
+        var vm = page.ViewModel;
         var calls = 0;
         Task replacement = Task.CompletedTask;
         source.ScheduleRequest = _ =>
@@ -452,12 +293,12 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
         var theme = viewModel.Theme.PendingLoad;
         try
         {
-            await loading.WaitAsync(LoggingBudget);
+            await loading.WaitAsync(Budget);
         }
         finally
         {
             viewModel.Theme.CancelLoad();
-            await Task.WhenAll(loading, theme).WaitAsync(LoggingBudget);
+            await Task.WhenAll(loading, theme).WaitAsync(Budget);
         }
     }
 
@@ -507,42 +348,5 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
             string? airDateFrom = null, string? airDateTo = null) => Offline<(List<Anime>, int)>();
         public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct)
             => Offline<(List<Anime>, int, int)>();
-    }
-
-    private sealed class NoopNotificationService : IAppNotificationService
-    {
-        public bool IsSupported => true;
-
-        public bool NotificationsEnabled => true;
-
-        public Task ScheduleAsync(AppNotificationRequest request, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
-        public Task CancelAsync(string group, string tag, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
-        public Task CancelGroupAsync(string group, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
-        public IDisposable RegisterActivationHandler(
-            string category,
-            Func<AppNotificationActivation, CancellationToken, Task> handler)
-            => new Registration();
-
-        public Task OpenNotificationSettingsAsync() => Task.CompletedTask;
-
-        private sealed class Registration : IDisposable
-        {
-            public void Dispose()
-            {
-            }
-        }
-    }
-
-    private sealed class NoopNavigator : IPlanReminderNavigation
-    {
-        public void OpenPlan(int animeId)
-        {
-        }
     }
 }

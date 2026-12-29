@@ -93,7 +93,7 @@ public sealed partial class TodayPage
         try
         {
             if (kind.SelectedIndex == 0)
-                await _reminders.AddRelativeReminderAsync(entry.Plan, PlanReminderCoordinator.GetRelativeDayOffset(days.Value), TimeOnly.FromTimeSpan(time.Time));
+                await _reminders.AddRelativeReminderAsync(entry.Plan, PlanReminder.GetRelativeDayOffset(days.Value), TimeOnly.FromTimeSpan(time.Time));
             else if (date.Date is { } selected)
                 await _reminders.AddAbsoluteReminderAsync(entry.Plan, new DateTimeOffset(selected.Date.Add(time.Time)));
         }

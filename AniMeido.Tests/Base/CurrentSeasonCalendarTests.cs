@@ -8,10 +8,46 @@ public sealed class CurrentSeasonCalendarTests
 {
     public CurrentSeasonCalendarTests() => CurrentSeasonViewModel.ResetTimeMachineSession();
 
+    private static IReadOnlyList<CalendarEntry> BuildEntries(
+        IEnumerable<Anime> schedule,
+        IReadOnlyDictionary<int, AnimeTrackingStatus> statuses)
+        => BuildEntries(schedule, [], statuses);
+
+    private static IReadOnlyList<CalendarEntry> BuildEntries(
+        IEnumerable<Anime> schedule,
+        IEnumerable<Anime> catalog,
+        IReadOnlyDictionary<int, AnimeTrackingStatus> statuses)
+    {
+        var calendar = new SeasonCalendar(TimeProvider.System);
+        calendar.SetSchedule(schedule);
+        calendar.Supplement(catalog);
+        calendar.ApplyStatuses(statuses);
+        return calendar.Entries;
+    }
+
+    [Fact]
+    public void UnblockingRestoresTheRefinedEntryButANewScheduleDoesNotCarryOverTheOldCatalog()
+    {
+        var calendar = new SeasonCalendar(TimeProvider.System);
+        calendar.SetSchedule([Item(1, 4, 7.0) with { MediaFormat = AnimeMediaFormat.Unknown }]);
+        calendar.Supplement([Item(1, 1, 8.0), Movie(2, null)]);
+        calendar.ApplyStatuses(new Dictionary<int, AnimeTrackingStatus> { [1] = AnimeTrackingStatus.Blocked });
+        var movie = Assert.Single(calendar.Entries);
+
+        calendar.ApplyStatuses(new Dictionary<int, AnimeTrackingStatus>(), new(0, new HashSet<int>()));
+        Assert.Equal([1, 2], calendar.Entries.Select(entry => entry.Anime.ID));
+        Assert.Equal(4, calendar.Entries[0].DayKey);
+        Assert.Same(movie, calendar.Entries[1]);
+
+        calendar.SetSchedule([Item(3, 5, 5.0)]);
+        calendar.ApplyStatuses(new Dictionary<int, AnimeTrackingStatus>());
+        Assert.Equal(3, Assert.Single(calendar.Entries).Anime.ID);
+    }
+
     [Fact]
     public void BuildEntries_ExcludesBlockedAndCarriesLocalStatus()
     {
-        var entries = CurrentSeasonViewModel.BuildEntries(
+        var entries = BuildEntries(
             [Item(1, 4, 7.0), Item(2, 4, 8.0), Item(3, 5, 6.0)],
             new Dictionary<int, AnimeTrackingStatus>
             {
@@ -27,14 +63,14 @@ public sealed class CurrentSeasonCalendarTests
     [Fact]
     public void Order_PutsMarkedFirstThenScoreWithUnscoredLast()
     {
-        var entries = CurrentSeasonViewModel.BuildEntries(
+        var entries = BuildEntries(
             [Item(1, 4, 8.5), Item(2, 4, null), Item(3, 4, 6.0), Item(4, 4, 7.0)],
             new Dictionary<int, AnimeTrackingStatus>
             {
                 [3] = AnimeTrackingStatus.Following,
             });
 
-        var ordered = CurrentSeasonViewModel.Order(entries, CalendarSort.Score);
+        var ordered = CalendarProjection.Order(entries, CalendarSort.Score);
 
         Assert.Equal(new[] { 3, 1, 4, 2 }, ordered.Select(entry => entry.Anime.ID));
     }
@@ -59,13 +95,17 @@ public sealed class CurrentSeasonCalendarTests
     }
 
     [Fact]
-    public void ExtractOthers_KeepsOnlySeasonAnimeMissingFromWeeklySchedule()
+    public void DuplicateBroadcastAndCatalogRowsKeepFirstDatesAndFormatsAndOnlyAddUnscheduledWorksOnce()
     {
-        var others = CurrentSeasonViewModel.ExtractOthers(
-            [Item(1, 1, 7.0), Movie(10, new DateOnly(2026, 8, 7)), Movie(10, new DateOnly(2026, 8, 7))],
-            [Item(1, 1, 7.0)]);
+        var first = Item(1, 4, 7.0) with { MediaFormat = AnimeMediaFormat.Unknown };
+        var entries = BuildEntries([first, Item(1, 2, 9.0)],
+            [Item(1, 3, 8.0), Movie(1, null), Movie(10, new DateOnly(2026, 8, 7)), Movie(10, null)],
+            new Dictionary<int, AnimeTrackingStatus>());
 
-        Assert.Equal(new[] { 10 }, others.Select(anime => anime.ID));
+        Assert.Equal([1, 10], entries.Select(entry => entry.Anime.ID));
+        Assert.Equal(4, entries[0].DayKey);
+        Assert.Equal(7.0, entries[0].Anime.Score);
+        Assert.Equal(new DateOnly(2026, 8, 7), entries[1].Anime.AirDate);
     }
 
     [Theory]
@@ -76,7 +116,7 @@ public sealed class CurrentSeasonCalendarTests
     [InlineData(AnimeMediaFormat.Unknown, true)]
     public void BuildEntries_OnlyConfirmedTvUsesWeekday(AnimeMediaFormat format, bool isOther)
     {
-        var entry = Assert.Single(CurrentSeasonViewModel.BuildEntries(
+        var entry = Assert.Single(BuildEntries(
             [Item(1, 4, 7.0) with { MediaFormat = format }],
             new Dictionary<int, AnimeTrackingStatus>()));
 
@@ -90,7 +130,7 @@ public sealed class CurrentSeasonCalendarTests
     [InlineData(8)]
     public void BuildEntries_TvWithoutValidWeekdayGoesToOther(int? weekday)
     {
-        var entry = Assert.Single(CurrentSeasonViewModel.BuildEntries(
+        var entry = Assert.Single(BuildEntries(
             [Item(1, 4, 7.0) with { Weekday = weekday }],
             new Dictionary<int, AnimeTrackingStatus>()));
 
@@ -103,7 +143,8 @@ public sealed class CurrentSeasonCalendarTests
     {
         var calendar = Item(1, 4, 7.0) with { MediaFormat = AnimeMediaFormat.Unknown };
         var catalog = Item(1, 1, 9.0) with { AirDate = new DateOnly(2026, 7, 20) };
-        var resolved = Assert.Single(CurrentSeasonViewModel.ResolveScheduleFormats([calendar], [catalog]));
+        var resolved = Assert.Single(BuildEntries([calendar], [catalog],
+            new Dictionary<int, AnimeTrackingStatus>())).Anime;
 
         Assert.Equal(calendar with { MediaFormat = AnimeMediaFormat.Television }, resolved);
         Assert.Equal(AnimeMediaFormat.Unknown, calendar.MediaFormat);
@@ -120,10 +161,9 @@ public sealed class CurrentSeasonCalendarTests
             Item(2, 4, 7.0) with { MediaFormat = AnimeMediaFormat.Unknown },
             Item(3, 4, 7.0),
         };
-        var resolved = CurrentSeasonViewModel.ResolveScheduleFormats(
-            schedule,
-            [schedule[0], schedule[2] with { MediaFormat = AnimeMediaFormat.Unknown }]);
-        var entries = CurrentSeasonViewModel.BuildEntries(resolved, new Dictionary<int, AnimeTrackingStatus>());
+        var entries = BuildEntries(schedule,
+            [schedule[0], schedule[2] with { MediaFormat = AnimeMediaFormat.Unknown }],
+            new Dictionary<int, AnimeTrackingStatus>());
 
         Assert.Equal(new[] { 1, 2 }, entries.Where(entry => entry.IsOther).Select(entry => entry.Anime.ID));
         Assert.Equal(3, Assert.Single(entries, entry => !entry.IsOther).Anime.ID);
@@ -132,7 +172,7 @@ public sealed class CurrentSeasonCalendarTests
     [Fact]
     public void BuildEntries_DeduplicatesCalendarAndCatalogAndKeepsUnscheduledTvInOther()
     {
-        var entries = CurrentSeasonViewModel.BuildEntries(
+        var entries = BuildEntries(
             [Item(1, 4, 7.0)],
             [Item(1, 4, 7.0), Item(2, 4, 7.0)],
             new Dictionary<int, AnimeTrackingStatus>());
@@ -170,12 +210,12 @@ public sealed class CurrentSeasonCalendarTests
     public void Others_AreOrderedByDate()
     {
         // “其他”固定按上映日期排列，没有日期的放最后。
-        var entries = CurrentSeasonViewModel.BuildEntries(
+        var entries = BuildEntries(
             [Item(1, 1, 7.0)],
             [Movie(10, null, 9.5), Movie(11, new DateOnly(2026, 9, 1), 9.0), Movie(12, new DateOnly(2026, 7, 20), 8.0)],
             new Dictionary<int, AnimeTrackingStatus>());
 
-        var ordered = CurrentSeasonViewModel.OrderOthers(entries.Where(entry => entry.IsOther));
+        var ordered = CalendarProjection.OrderOthers(entries.Where(entry => entry.IsOther));
 
         Assert.Equal(new[] { 12, 11, 10 }, ordered.Select(entry => entry.Anime.ID));
     }
@@ -183,7 +223,7 @@ public sealed class CurrentSeasonCalendarTests
     [Fact]
     public void Others_PutWatchingAndFollowingFirstThenDateAndTitle()
     {
-        var entries = CurrentSeasonViewModel.BuildEntries(
+        var entries = BuildEntries(
             [],
             [Movie(10, null), Movie(11, new DateOnly(2026, 9, 1)),
                 Movie(12, new DateOnly(2026, 7, 20)), Movie(13, new DateOnly(2026, 8, 1)),
@@ -196,7 +236,7 @@ public sealed class CurrentSeasonCalendarTests
                 [15] = AnimeTrackingStatus.Following,
             });
 
-        var ordered = CurrentSeasonViewModel.OrderOthers(entries);
+        var ordered = CalendarProjection.OrderOthers(entries);
 
         Assert.Equal(new[] { 13, 15, 14, 10, 12, 11 }, ordered.Select(entry => entry.Anime.ID));
     }
@@ -303,7 +343,7 @@ public sealed class CurrentSeasonCalendarTests
     public void DayCountText_ShowsMatchesOnlyWhileFiltering(bool filtering, string expected)
         => Assert.Equal(
             expected,
-            CurrentSeasonViewModel.BuildDayCountText(2, 9, filtering));
+            CalendarProjection.BuildDayCountText(2, 9, filtering));
 
     [Fact]
     public void Order_ByTitleMixesChinesePinyinAndEnglish()
@@ -312,7 +352,7 @@ public sealed class CurrentSeasonCalendarTests
         var entries = titles.Select((title, index) => new CalendarEntry(
             Item(index + 1, 4, null) with { Title = title })).Reverse();
 
-        var ordered = CurrentSeasonViewModel.Order(entries, CalendarSort.Title);
+        var ordered = CalendarProjection.Order(entries, CalendarSort.Title);
 
         Assert.Equal(titles, ordered.Select(entry => entry.Anime.Title));
     }
@@ -328,9 +368,9 @@ public sealed class CurrentSeasonCalendarTests
             new CalendarEntry(Item(1, 4, null) with { Title = "阿尔卑斯" }),
         };
 
-        Assert.Equal(new[] { 2, 4, 1, 3 }, CurrentSeasonViewModel.Order(entries, CalendarSort.Title)
+        Assert.Equal(new[] { 2, 4, 1, 3 }, CalendarProjection.Order(entries, CalendarSort.Title)
             .Select(entry => entry.Anime.ID));
-        Assert.Equal(new[] { 2, 4, 1, 3 }, CurrentSeasonViewModel.Order(entries.Reverse(), CalendarSort.Title)
+        Assert.Equal(new[] { 2, 4, 1, 3 }, CalendarProjection.Order(entries.Reverse(), CalendarSort.Title)
             .Select(entry => entry.Anime.ID));
     }
 
@@ -343,7 +383,7 @@ public sealed class CurrentSeasonCalendarTests
         var duplicate = new CalendarEntry(entries[5].Anime with { ID = 100 }, isOther: true);
         var input = entries.Append(duplicate).Reverse();
 
-        var ordered = CurrentSeasonViewModel.OrderOthers(input);
+        var ordered = CalendarProjection.OrderOthers(input);
 
         Assert.Equal(titles.Take(6).Append(titles[5]).Concat(titles.Skip(6)),
             ordered.Select(entry => entry.Anime.Title));

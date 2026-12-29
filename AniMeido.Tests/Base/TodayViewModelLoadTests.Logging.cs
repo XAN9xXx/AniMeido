@@ -9,8 +9,6 @@ namespace AniMeido.Tests;
 
 public sealed partial class TodayViewModelLoadTests
 {
-    private static readonly TimeSpan LoggingBudget = TimeSpan.FromSeconds(10);
-
     [Fact]
     public async Task Logging_ScheduleFailureWarnsOnceAndKeepsLocalPlans()
     {
@@ -24,13 +22,13 @@ public sealed partial class TodayViewModelLoadTests
             DetailRequest = (_, _) => Task.FromResult<Anime?>(null),
         };
         var logger = new RecordingLogger(LogLevel.Warning);
-        var (vm, reminders) = LoggingCreateViewModel(source, logger);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source, logger);
+        var vm = page.ViewModel;
         var loading = vm.LoadAsync();
         var theme = vm.Theme.PendingLoad;
         try
         {
-            await loading.WaitAsync(LoggingBudget);
+            await loading.WaitAsync(Budget);
 
             Assert.Equal(80, Assert.Single(vm.Plans).Plan.AnimeId);
             Assert.StartsWith("放送数据加载失败：", vm.ErrorMessage);
@@ -40,7 +38,7 @@ public sealed partial class TodayViewModelLoadTests
         {
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
-            await Task.WhenAll(loading, theme, vm.Theme.PendingLoad).WaitAsync(LoggingBudget);
+            await Task.WhenAll(loading, theme, vm.Theme.PendingLoad).WaitAsync(Budget);
         }
     }
 
@@ -68,19 +66,19 @@ public sealed partial class TodayViewModelLoadTests
             DetailRequest = (_, _) => Task.FromResult<Anime?>(null),
         };
         var logger = new RecordingLogger(LogLevel.Warning);
-        var (vm, reminders) = LoggingCreateViewModel(source, logger);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source, logger);
+        var vm = page.ViewModel;
         using var cancellation = new CancellationTokenSource();
         var loading = vm.LoadAsync(cancellation.Token);
         var firstTheme = vm.Theme.PendingLoad;
         Task replacement = Task.CompletedTask;
         try
         {
-            await entered.Task.WaitAsync(LoggingBudget);
+            await entered.Task.WaitAsync(Budget);
             if (replace)
             {
                 replacement = vm.LoadAsync();
-                await replacement.WaitAsync(LoggingBudget);
+                await replacement.WaitAsync(Budget);
             }
             else
             {
@@ -89,7 +87,7 @@ public sealed partial class TodayViewModelLoadTests
 
             // 请求故意忽略取消，在失去页面所有权后才交回真实网络失败。
             schedule.SetException(failure);
-            await loading.WaitAsync(LoggingBudget);
+            await loading.WaitAsync(Budget);
 
             Assert.DoesNotContain(logger.Entries, entry => ReferenceEquals(entry.Exception, failure));
             Assert.Null(vm.ErrorMessage);
@@ -104,7 +102,7 @@ public sealed partial class TodayViewModelLoadTests
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
             schedule.TrySetResult([]);
-            await Task.WhenAll(loading, replacement, firstTheme, vm.Theme.PendingLoad).WaitAsync(LoggingBudget);
+            await Task.WhenAll(loading, replacement, firstTheme, vm.Theme.PendingLoad).WaitAsync(Budget);
         }
     }
 
@@ -121,8 +119,8 @@ public sealed partial class TodayViewModelLoadTests
             DetailRequest = (_, _) => Task.FromResult<Anime?>(null),
         };
         var logger = new RecordingLogger(LogLevel.Warning);
-        var (vm, reminders) = LoggingCreateViewModel(source, logger);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source, logger);
+        var vm = page.ViewModel;
         var calls = 0;
         Task replacement = Task.CompletedTask;
         Task firstTheme = Task.CompletedTask;
@@ -139,7 +137,7 @@ public sealed partial class TodayViewModelLoadTests
         var loading = vm.LoadAsync();
         try
         {
-            await Task.WhenAll(loading, replacement).WaitAsync(LoggingBudget);
+            await Task.WhenAll(loading, replacement).WaitAsync(Budget);
 
             if (replace)
             {
@@ -157,7 +155,7 @@ public sealed partial class TodayViewModelLoadTests
         {
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
-            await Task.WhenAll(loading, replacement, firstTheme, vm.Theme.PendingLoad).WaitAsync(LoggingBudget);
+            await Task.WhenAll(loading, replacement, firstTheme, vm.Theme.PendingLoad).WaitAsync(Budget);
         }
     }
 
@@ -181,19 +179,19 @@ public sealed partial class TodayViewModelLoadTests
             },
         };
         var logger = new RecordingLogger(LogLevel.Warning);
-        var (vm, reminders) = LoggingCreateViewModel(source, logger);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source, logger);
+        var vm = page.ViewModel;
         using var cancellation = new CancellationTokenSource();
         var loading = vm.LoadAsync(cancellation.Token);
         var theme = vm.Theme.PendingLoad;
         try
         {
-            await entered.Task.WaitAsync(LoggingBudget);
+            await entered.Task.WaitAsync(Budget);
             if (cancelBeforeFailure)
                 cancellation.Cancel();
 
             detail.SetException(failure);
-            await loading.WaitAsync(LoggingBudget);
+            await loading.WaitAsync(Budget);
 
             var entry = Assert.Single(vm.Plans);
             Assert.Equal(80, entry.Plan.AnimeId);
@@ -210,7 +208,7 @@ public sealed partial class TodayViewModelLoadTests
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
             detail.TrySetResult(null);
-            await Task.WhenAll(loading, theme, vm.Theme.PendingLoad).WaitAsync(LoggingBudget);
+            await Task.WhenAll(loading, theme, vm.Theme.PendingLoad).WaitAsync(Budget);
         }
     }
 
@@ -238,16 +236,16 @@ public sealed partial class TodayViewModelLoadTests
             },
         };
         var logger = new RecordingLogger(LogLevel.Warning);
-        var (vm, reminders) = LoggingCreateViewModel(source, logger);
-        using var reminderLifetime = reminders;
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source, logger);
+        var vm = page.ViewModel;
         var initialLoad = vm.LoadAsync();
         var initialTheme = vm.Theme.PendingLoad;
         Task oldBrowse = Task.CompletedTask;
         Task replacement = Task.CompletedTask;
         try
         {
-            await initialLoad.WaitAsync(LoggingBudget);
-            await initialTheme.WaitAsync(LoggingBudget);
+            await initialLoad.WaitAsync(Budget);
+            await initialTheme.WaitAsync(Budget);
             await new BrowseHistoryService(DbFactory).RecordAsync(301, "浏览记录301");
 
             // 主加载失去版本后可能先返回。直接保留真实子任务，避免漏等晚到的降级处理。
@@ -258,15 +256,15 @@ public sealed partial class TodayViewModelLoadTests
             Assert.NotNull(browseMethod);
             var loadBrowse = browseMethod.CreateDelegate<Func<IReadOnlySet<int>, int, CancellationToken, Task>>(vm);
             oldBrowse = loadBrowse(new HashSet<int>(), version, CancellationToken.None);
-            await entered.Task.WaitAsync(LoggingBudget);
+            await entered.Task.WaitAsync(Budget);
 
             replacement = vm.LoadAsync();
-            await replacement.WaitAsync(LoggingBudget);
+            await replacement.WaitAsync(Budget);
             Assert.Equal("作品301", Assert.Single(vm.RecentBrowsed).Anime.Title);
             Assert.False(observedToken.IsCancellationRequested);
 
             detail.SetException(failure);
-            await oldBrowse.WaitAsync(LoggingBudget);
+            await oldBrowse.WaitAsync(Budget);
 
             Assert.DoesNotContain(logger.Entries, entry => ReferenceEquals(entry.Exception, failure));
             Assert.Equal("作品301", Assert.Single(vm.RecentBrowsed).Anime.Title);
@@ -278,7 +276,7 @@ public sealed partial class TodayViewModelLoadTests
             vm.Theme.CancelLoad();
             detail.TrySetResult(null);
             await Task.WhenAll(initialLoad, initialTheme, oldBrowse, replacement,
-                vm.Theme.PendingLoad).WaitAsync(LoggingBudget);
+                vm.Theme.PendingLoad).WaitAsync(Budget);
         }
     }
 
@@ -286,18 +284,6 @@ public sealed partial class TodayViewModelLoadTests
     {
         await new ActionCenterService(DbFactory).UpsertPlanAsync(80, "本地计划", AnimePlanPriority.Normal, null, 0);
         await new TrackingService(DbFactory).SetStatusAsync(80, AnimeTrackingStatus.PlanToWatch);
-    }
-
-    private (TodayViewModel ViewModel, PlanReminderCoordinator Reminders) LoggingCreateViewModel(
-        OfflineSource source,
-        ILogger logger)
-    {
-        var actionCenter = new ActionCenterService(DbFactory);
-        var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(source, new TrackingService(DbFactory), _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), logger);
-        return (vm, reminders);
     }
 
     private static void LoggingAssertFailure(RecordingLogger logger, Exception failure, LogLevel level)

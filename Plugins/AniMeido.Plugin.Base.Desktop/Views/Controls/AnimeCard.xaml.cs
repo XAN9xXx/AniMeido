@@ -34,8 +34,6 @@ public sealed partial class AnimeCard : UserControl
     internal const double PosterWidth = 172;
     internal const double RecommendationCoverWidth = 124;
     private const double DetailedCoverWidth = 130;
-    private static readonly IReadOnlyDictionary<AnimeTrackingStatus, string> StatusLabels =
-        TrackingActionDescriptor.CreateDefaults().ToDictionary(action => action.Status, action => action.ActiveLabel);
     private bool _pointerOver;
     private bool _keyboardFocus;
     private bool _pressed;
@@ -316,7 +314,7 @@ public sealed partial class AnimeCard : UserControl
         if (_hasDetails) UpdateDetailContent();
         AutomationProperties.SetName(this, anime?.Title ?? string.Empty);
 
-        var label = StatusLabels.GetValueOrDefault(TrackingStatus);
+        var label = TrackingActionDescriptor.ActiveLabelFor(TrackingStatus);
         var hasStatus = TrackingStatus is not (AnimeTrackingStatus.None or AnimeTrackingStatus.Blocked) && label is not null;
         StatusText.Text = hasStatus ? label! : string.Empty;
         StatusBadge.Visibility = Visible(hasStatus);

@@ -208,24 +208,6 @@ public sealed class CurrentSeasonTimeMachineTests : DbTestBase, IAsyncLifetime
     }
 
     [Fact]
-    public async Task TimeMachine_ReadDoesNotOverwriteWriteThatStartedBeforeIt()
-    {
-        await RunProductionMigrationAsync();
-        var vm = CreateViewModel(new SeasonSource(), new TrackingService(DbFactory));
-        vm.SetDiscoverCapacity(10);
-        await LoadTimeMachineAsync(vm).WaitAsync(Budget);
-        var entry = vm.TimeMachinePicks.Single(item => item.Anime.ID == 102);
-
-        entry.IsSavingStatus = true;
-        var snapshot = vm.BeginStatusRead();
-        entry.Status = AnimeTrackingStatus.PlanToWatch;
-        entry.IsSavingStatus = false;
-        vm.ApplyStatuses(new Dictionary<int, AnimeTrackingStatus>(), snapshot);
-
-        Assert.Equal(AnimeTrackingStatus.PlanToWatch, entry.Status);
-    }
-
-    [Fact]
     public async Task TimeMachine_ReadDoesNotOverwriteWriteThatStartedDuringIt()
     {
         await RunProductionMigrationAsync();
@@ -240,27 +222,6 @@ public sealed class CurrentSeasonTimeMachineTests : DbTestBase, IAsyncLifetime
         Assert.Equal(
             AnimeTrackingStatus.PlanToWatch,
             vm.TimeMachinePicks.Single(item => item.Anime.ID == 102).Status);
-    }
-
-    [Fact]
-    public async Task TimeMachine_ReadDoesNotRemoveSavingItemForStaleBlockedRead()
-    {
-        await RunProductionMigrationAsync();
-        var vm = CreateViewModel(new SeasonSource(), new TrackingService(DbFactory));
-        vm.SetDiscoverCapacity(10);
-        await LoadTimeMachineAsync(vm).WaitAsync(Budget);
-        var entry = vm.TimeMachinePicks.Single(item => item.Anime.ID == 102);
-
-        entry.IsSavingStatus = true;
-        var snapshot = vm.BeginStatusRead();
-        entry.Status = AnimeTrackingStatus.PlanToWatch;
-        entry.IsSavingStatus = false;
-        vm.ApplyStatuses(
-            new Dictionary<int, AnimeTrackingStatus> { [102] = AnimeTrackingStatus.Blocked },
-            snapshot);
-
-        Assert.Contains(vm.TimeMachinePicks, item => ReferenceEquals(item, entry));
-        Assert.Equal(AnimeTrackingStatus.PlanToWatch, entry.Status);
     }
 
     [Fact]

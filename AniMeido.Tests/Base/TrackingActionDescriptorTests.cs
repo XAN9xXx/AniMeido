@@ -19,6 +19,43 @@ namespace AniMeido.Tests
         }
 
         [Theory]
+        [InlineData(AnimeTrackingStatus.Watching, "追番中")]
+        [InlineData(AnimeTrackingStatus.PlanToWatch, "补番中")]
+        [InlineData(AnimeTrackingStatus.NotInterested, "不感兴趣")]
+        [InlineData(AnimeTrackingStatus.Following, "关注中")]
+        [InlineData(AnimeTrackingStatus.Completed, "已看完")]
+        [InlineData(AnimeTrackingStatus.Dropped, "已弃番")]
+        [InlineData(AnimeTrackingStatus.Blocked, "已屏蔽")]
+        public void CardsAndDetailShareTheActiveLabel(AnimeTrackingStatus status, string expected)
+        {
+            var action = Assert.Single(TrackingActionDescriptor.CreateDefaults(), item => item.Status == status);
+
+            Assert.Equal(expected, action.ActiveLabel);
+            Assert.Equal(expected, TrackingActionDescriptor.ActiveLabelFor(status));
+        }
+
+        [Fact]
+        public void MissingAndUnknownMarksLeaveTheFallbackToThePage()
+        {
+            Assert.Null(TrackingActionDescriptor.ActiveLabelFor(AnimeTrackingStatus.None));
+            Assert.Null(TrackingActionDescriptor.ActiveLabelFor((AnimeTrackingStatus)99));
+        }
+
+        [Fact]
+        public void EachDetailOwnsItsSelectionAndAvailability()
+        {
+            var first = TrackingActionDescriptor.CreateDefaults();
+            var other = TrackingActionDescriptor.CreateDefaults();
+            var watching = first.Single(action => action.Status == AnimeTrackingStatus.Watching);
+            watching.UpdateAvailability(allowsOngoing: true, allowsCatchUp: false);
+            watching.IsSelected = true;
+
+            var independent = other.Single(action => action.Status == AnimeTrackingStatus.Watching);
+            Assert.False(independent.IsVisible);
+            Assert.False(independent.IsSelected);
+        }
+
+        [Theory]
         // 本季在播与未上映都属于“可追”，往季才是“可补”。
         [InlineData(true, false, true, false)]
         [InlineData(false, true, false, true)]

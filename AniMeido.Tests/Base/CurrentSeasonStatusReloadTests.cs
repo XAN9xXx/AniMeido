@@ -90,28 +90,87 @@ public sealed class CurrentSeasonStatusReloadTests : DbTestBase
             entry => entry.Anime.ID == 1 && entry.Status == AnimeTrackingStatus.Watching);
     }
 
-    [Fact]
-    public async Task ApplyStatuses_KeepsWriteThatStartedBeforeTheRead()
+    [Theory]
+    [InlineData(AnimeTrackingStatus.None)]
+    [InlineData(AnimeTrackingStatus.Blocked)]
+    public async Task ReadDuringSave_CannotClearOrHideANewMark(AnimeTrackingStatus stale)
     {
-        // 写入先开始、回读随后开始并读到写入前的旧值；写入完成后旧值不能把它盖掉。
         await RunProductionMigrationAsync();
         var vm = await LoadAsync(new TrackingService(DbFactory));
-        var entry = vm.VisibleEntries.Single(item => item.Anime.ID == 1);
+        var calendar = vm.VisibleEntries.Single(entry => entry.Anime.ID == 1);
+        var past = Assert.Single(vm.TimeMachinePicks);
 
-        entry.IsSavingStatus = true;
-        var snapshot = vm.BeginStatusRead();
-        entry.Status = AnimeTrackingStatus.Watching;
-        entry.IsSavingStatus = false;
-        vm.ApplyStatuses(new Dictionary<int, AnimeTrackingStatus>(), snapshot);
+        // 状态已经发布，但保存尚未结束。此时发起的回读也可能拿到旧值。
+        SeasonStatusRead? calendarRead = null;
+        SeasonStatusRead? pastRead = null;
+        calendar.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(calendar.Status) && calendar.IsSavingStatus)
+                calendarRead = vm.BeginStatusRead();
+        };
+        past.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(past.Status) && past.IsSavingStatus)
+                pastRead = vm.BeginStatusRead();
+        };
 
-        Assert.Equal(AnimeTrackingStatus.Watching, entry.Status);
+        await vm.ToggleStatusAsync(1, AnimeTrackingStatus.Watching);
+        Assert.NotNull(calendarRead);
+        vm.ApplyStatuses(new Dictionary<int, AnimeTrackingStatus> { [1] = stale }, calendarRead);
+        Assert.Same(calendar, vm.VisibleEntries.Single(entry => entry.Anime.ID == 1));
+        Assert.Equal(AnimeTrackingStatus.Watching, calendar.Status);
 
-        // 之后开始的读取照常生效，不会一直拒绝外部的变化。
-        vm.ApplyStatuses(
-            new Dictionary<int, AnimeTrackingStatus> { [1] = AnimeTrackingStatus.Following },
-            vm.BeginStatusRead());
+        await vm.ToggleTimeMachineStatusAsync(101, AnimeTrackingStatus.PlanToWatch);
+        Assert.NotNull(pastRead);
+        var statuses = new Dictionary<int, AnimeTrackingStatus>
+        {
+            [1] = AnimeTrackingStatus.Watching,
+            [101] = stale,
+        };
+        vm.ApplyStatuses(statuses, pastRead);
 
-        Assert.Equal(AnimeTrackingStatus.Following, entry.Status);
+        Assert.Same(past, Assert.Single(vm.TimeMachinePicks));
+        Assert.Equal("补番中 ✓", past.PlanLabel);
+
+        // 下一次正常回读仍能接收外部修改。
+        statuses[1] = statuses[101] = AnimeTrackingStatus.Following;
+        vm.ApplyStatuses(statuses, vm.BeginStatusRead());
+        Assert.Equal(AnimeTrackingStatus.Following, calendar.Status);
+        Assert.Equal("关注中 ✓", past.FollowLabel);
+    }
+
+    [Fact]
+    public async Task ClickingAgainWhileSaving_DoesNotPublishASecondMark()
+    {
+        await RunProductionMigrationAsync();
+        var vm = await LoadAsync(new TrackingService(DbFactory));
+        var calendar = vm.VisibleEntries.Single(entry => entry.Anime.ID == 1);
+        var past = Assert.Single(vm.TimeMachinePicks);
+        var clicks = new List<Task>();
+        var published = new List<AnimeTrackingStatus>();
+        calendar.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(calendar.IsSavingStatus) && calendar.IsSavingStatus)
+                clicks.Add(vm.ToggleStatusAsync(1, AnimeTrackingStatus.Following));
+            if (args.PropertyName == nameof(calendar.Status))
+                published.Add(calendar.Status);
+        };
+        past.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(past.IsSavingStatus) && past.IsSavingStatus)
+                clicks.Add(vm.ToggleTimeMachineStatusAsync(101, AnimeTrackingStatus.Following));
+            if (args.PropertyName == nameof(past.Status))
+                published.Add(past.Status);
+        };
+
+        await vm.ToggleStatusAsync(1, AnimeTrackingStatus.Watching);
+        await vm.ToggleTimeMachineStatusAsync(101, AnimeTrackingStatus.PlanToWatch);
+        await Task.WhenAll(clicks);
+
+        Assert.Equal(2, clicks.Count);
+        Assert.Equal([AnimeTrackingStatus.Watching, AnimeTrackingStatus.PlanToWatch], published);
+        Assert.False(calendar.IsSavingStatus);
+        Assert.False(past.IsSavingStatus);
     }
 
     [Fact]
@@ -130,22 +189,40 @@ public sealed class CurrentSeasonStatusReloadTests : DbTestBase
     }
 
     [Fact]
-    public async Task ApplyStatuses_DoesNotRemoveSavingItemForStaleBlockedRead()
+    public async Task FailedWrites_KeepBothMarksAndAllowRetry()
     {
         await RunProductionMigrationAsync();
-        var vm = await LoadAsync(new TrackingService(DbFactory));
-        var entry = vm.VisibleEntries.Single(item => item.Anime.ID == 1);
+        var tracking = new TrackingService(DbFactory);
+        await tracking.SetStatusAsync(1, AnimeTrackingStatus.Following);
+        await tracking.SetStatusAsync(101, AnimeTrackingStatus.Following);
+        var vm = await LoadAsync(tracking);
+        var calendar = vm.VisibleEntries.Single(entry => entry.Anime.ID == 1);
+        var past = Assert.Single(vm.TimeMachinePicks);
 
-        entry.IsSavingStatus = true;
-        var snapshot = vm.BeginStatusRead();
-        entry.Status = AnimeTrackingStatus.Watching;
-        entry.IsSavingStatus = false;
-        vm.ApplyStatuses(
-            new Dictionary<int, AnimeTrackingStatus> { [1] = AnimeTrackingStatus.Blocked },
-            snapshot);
+        using var connection = DbFactory.CreateConnection();
+        await connection.OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            CREATE TRIGGER reject_plan BEFORE INSERT ON tracking
+            WHEN NEW.Status = {(int)AnimeTrackingStatus.PlanToWatch}
+            BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END;
+            """;
+        await command.ExecuteNonQueryAsync();
 
-        Assert.Contains(vm.VisibleEntries, item => ReferenceEquals(item, entry));
-        Assert.Equal(AnimeTrackingStatus.Watching, entry.Status);
+        await Assert.ThrowsAsync<SqliteException>(() => vm.ToggleStatusAsync(1, AnimeTrackingStatus.PlanToWatch));
+        await Assert.ThrowsAsync<SqliteException>(() => vm.ToggleTimeMachineStatusAsync(101, AnimeTrackingStatus.PlanToWatch));
+
+        Assert.False(calendar.IsSavingStatus);
+        Assert.False(past.IsSavingStatus);
+        Assert.Equal(AnimeTrackingStatus.Following, calendar.Status);
+        Assert.Equal("关注中 ✓", past.FollowLabel);
+
+        await vm.ToggleStatusAsync(1, AnimeTrackingStatus.Following);
+        await vm.ToggleTimeMachineStatusAsync(101, AnimeTrackingStatus.Following);
+        Assert.Equal(AnimeTrackingStatus.None, calendar.Status);
+        Assert.False(past.HasStatus);
+        Assert.Equal("0", vm.MineCountText);
+        Assert.Empty(await tracking.GetAllTrackingAsync());
     }
 
     private CurrentSeasonViewModel CreateViewModel(IAnimeDataSource source, TrackingService tracking)
@@ -154,6 +231,7 @@ public sealed class CurrentSeasonStatusReloadTests : DbTestBase
     private async Task<CurrentSeasonViewModel> LoadAsync(TrackingService tracking)
     {
         var vm = CreateViewModel(new ScheduleSource(), tracking);
+        vm.SetDiscoverCapacity(1);
         await vm.LoadSeasonalAnimeCommand.ExecuteAsync(null);
         await Task.WhenAll(vm.PendingOthersLoad, vm.PendingTimeMachineLoad)
             .WaitAsync(TimeSpan.FromSeconds(10));
@@ -171,9 +249,9 @@ public sealed class CurrentSeasonStatusReloadTests : DbTestBase
         public override Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
             => Task.FromResult(new List<Anime> { Item(1), Item(2) });
 
-        // “其他”一格的按季查询：本测试只关心周更作品，返回空。
+        // 当前季度不补充“其他”，往年同一季给时光机留一部。
         public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
-            => Task.FromResult(new List<Anime>());
+            => Task.FromResult<List<Anime>>(year < TestDay.Year ? [Item(101)] : []);
 
         private static Anime Item(int id) => new(
             id,

@@ -46,11 +46,13 @@ public sealed class PlanReminderCoordinator : IDisposable
 
     public Task<PlanReminder> AddRelativeReminderAsync(AnimePlan plan, int relativeDays, TimeOnly timeOfDay,
         CancellationToken cancellationToken = default)
-        => RunScheduledOperationAsync(() => AddRelativeReminderCoreAsync(plan, relativeDays, timeOfDay, cancellationToken), cancellationToken);
+        => RunScheduledOperationAsync(() => SaveAndScheduleAsync(
+            plan, PlanReminder.Relative(plan, relativeDays, timeOfDay), cancellationToken), cancellationToken);
 
     public Task<PlanReminder> AddAbsoluteReminderAsync(AnimePlan plan, DateTimeOffset deliveryTime,
         CancellationToken cancellationToken = default)
-        => RunScheduledOperationAsync(() => AddAbsoluteReminderCoreAsync(plan, deliveryTime, cancellationToken), cancellationToken);
+        => RunScheduledOperationAsync(() => SaveAndScheduleAsync(
+            plan, PlanReminder.Absolute(plan.AnimeId, deliveryTime), cancellationToken), cancellationToken);
 
     public Task RemoveReminderAsync(PlanReminder reminder, CancellationToken cancellationToken = default)
         => RunScheduledOperationAsync(() => RemoveReminderCoreAsync(reminder, cancellationToken), cancellationToken);
@@ -103,62 +105,6 @@ public sealed class PlanReminderCoordinator : IDisposable
         finally { _scheduling.Release(); }
     }
 
-    internal static int GetRelativeDayOffset(double daysBefore)
-    {
-        if (!double.IsFinite(daysBefore)
-            || daysBefore < 0
-            || daysBefore > 365
-            || daysBefore != Math.Truncate(daysBefore))
-        {
-            throw new InvalidOperationException(
-                "提前天数必须是 0 到 365 之间的整数。");
-        }
-
-        return -(int)daysBefore;
-    }
-
-    private async Task<PlanReminder> AddRelativeReminderCoreAsync(
-        AnimePlan plan,
-        int relativeDays,
-        TimeOnly timeOfDay,
-        CancellationToken cancellationToken = default)
-    {
-        if (plan.TargetStartDate is null)
-        {
-            throw new InvalidOperationException(
-                "相对提醒需要先设置目标日期。");
-        }
-
-        var scheduled = ToLocalDateTimeOffset(
-            plan.TargetStartDate.Value.AddDays(relativeDays),
-            timeOfDay);
-        var reminder = CreateReminder(
-            plan.AnimeId,
-            PlanReminderKind.RelativeToTargetDate,
-            relativeDays,
-            timeOfDay,
-            absoluteAt: null,
-            scheduled);
-        await SaveAndScheduleAsync(plan, reminder, cancellationToken);
-        return reminder;
-    }
-
-    private async Task<PlanReminder> AddAbsoluteReminderCoreAsync(
-        AnimePlan plan,
-        DateTimeOffset deliveryTime,
-        CancellationToken cancellationToken = default)
-    {
-        var reminder = CreateReminder(
-            plan.AnimeId,
-            PlanReminderKind.Absolute,
-            relativeDays: null,
-            timeOfDay: null,
-            deliveryTime,
-            deliveryTime);
-        await SaveAndScheduleAsync(plan, reminder, cancellationToken);
-        return reminder;
-    }
-
     private async Task RemoveReminderCoreAsync(
         PlanReminder reminder,
         CancellationToken cancellationToken = default)
@@ -182,25 +128,16 @@ public sealed class PlanReminderCoordinator : IDisposable
             cancellationToken);
         foreach (var reminder in reminders)
         {
-            var updated = reminder;
+            var updated = reminder.ForTargetDate(plan.TargetStartDate);
+            if (updated is null)
+            {
+                await RemoveReminderCoreAsync(reminder, cancellationToken);
+                continue;
+            }
+
             if (reminder.Kind == PlanReminderKind.RelativeToTargetDate)
             {
-                if (plan.TargetStartDate is null
-                    || reminder.RelativeDays is null
-                    || reminder.TimeOfDay is null)
-                {
-                    await RemoveReminderCoreAsync(reminder, cancellationToken);
-                    continue;
-                }
-
-                var scheduled = ToLocalDateTimeOffset(
-                    plan.TargetStartDate.Value.AddDays(reminder.RelativeDays.Value),
-                    reminder.TimeOfDay.Value);
-                // 相对提醒的时分秒按整秒保存。只改优先级或排序时保留已补发记录。
-                if (scheduled.ToUnixTimeSeconds() == reminder.ScheduledFor.ToUnixTimeSeconds())
-                    continue;
-
-                updated = reminder with { ScheduledFor = scheduled, CatchUpSentAt = null };
+                if (updated == reminder) continue;
                 await _actionCenter.AddReminderAsync(updated, cancellationToken);
                 // 新时刻可能已过，不能只靠重新排期覆盖旧通知。
                 await _notifications.CancelAsync(GetNotificationGroup(plan.AnimeId), reminder.ReminderId);
@@ -266,7 +203,7 @@ public sealed class PlanReminderCoordinator : IDisposable
     public Task OpenNotificationSettingsAsync()
         => _notifications.OpenNotificationSettingsAsync();
 
-    private async Task SaveAndScheduleAsync(
+    private async Task<PlanReminder> SaveAndScheduleAsync(
         AnimePlan plan,
         PlanReminder reminder,
         CancellationToken cancellationToken)
@@ -282,6 +219,7 @@ public sealed class PlanReminderCoordinator : IDisposable
         try
         {
             await ScheduleAsync(plan, reminder, cancellationToken);
+            return reminder;
         }
         catch
         {
@@ -346,10 +284,8 @@ public sealed class PlanReminderCoordinator : IDisposable
                     cancellationToken);
                 if (plan is not null)
                 {
-                    await AddAbsoluteReminderCoreAsync(
-                        plan,
-                        DateTimeOffset.Now.AddHours(1),
-                        cancellationToken);
+                    await SaveAndScheduleAsync(
+                        plan, PlanReminder.Absolute(plan.AnimeId, DateTimeOffset.Now.AddHours(1)), cancellationToken);
                 }
                 break;
 
@@ -364,35 +300,6 @@ public sealed class PlanReminderCoordinator : IDisposable
         }
 
         _navigator.OpenPlan(animeId);
-    }
-
-    private static PlanReminder CreateReminder(
-        int animeId,
-        PlanReminderKind kind,
-        int? relativeDays,
-        TimeOnly? timeOfDay,
-        DateTimeOffset? absoluteAt,
-        DateTimeOffset scheduled)
-        => new(
-            Guid.NewGuid().ToString("N"),
-            animeId,
-            kind,
-            relativeDays,
-            timeOfDay,
-            absoluteAt,
-            scheduled,
-            PlanReminderState.Pending,
-            CatchUpSentAt: null,
-            HandledAt: null);
-
-    private static DateTimeOffset ToLocalDateTimeOffset(
-        DateOnly date,
-        TimeOnly time)
-    {
-        var local = date.ToDateTime(time, DateTimeKind.Unspecified);
-        return new DateTimeOffset(
-            local,
-            TimeZoneInfo.Local.GetUtcOffset(local));
     }
 
     internal static string GetNotificationGroup(int animeId)

@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using AniMeido.Contracts.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -43,45 +44,29 @@ namespace AniMeido.Plugin.Base.ViewModels
                 (!CatchUpOnly || allowsCatchUp);
         }
 
-        public static IReadOnlyList<TrackingActionDescriptor> CreateDefaults() =>
+        private sealed record Definition(AnimeTrackingStatus Status, string Label, string ActiveLabel,
+            string Glyph, bool OngoingOnly = false, bool CatchUpOnly = false);
+
+        private static readonly Definition[] Defaults =
         [
-            new(
-                AnimeTrackingStatus.Watching,
-                "追番",
-                "追番中",
-                "\uE8FB",
-                ongoingOnly: true),
-            new(
-                AnimeTrackingStatus.PlanToWatch,
-                "补番",
-                "补番中",
-                "\uE1D4",
-                catchUpOnly: true),
-            new(
-                AnimeTrackingStatus.NotInterested,
-                "不感兴趣",
-                "不感兴趣",
-                "\uE711"),
-            new(
-                AnimeTrackingStatus.Following,
-                "关注",
-                "关注中",
-                "\uE1CE"),
-            new(
-                AnimeTrackingStatus.Completed,
-                "已看完",
-                "已看完",
-                "\uE930"),
-            new(
-                AnimeTrackingStatus.Dropped,
-                "弃番",
-                "已弃番",
-                "\uE74C"),
-            new(
-                AnimeTrackingStatus.Blocked,
-                "屏蔽",
-                "已屏蔽",
-                "\uE76C"),
+            new(AnimeTrackingStatus.Watching, "追番", "追番中", "\uE8FB", OngoingOnly: true),
+            new(AnimeTrackingStatus.PlanToWatch, "补番", "补番中", "\uE1D4", CatchUpOnly: true),
+            new(AnimeTrackingStatus.NotInterested, "不感兴趣", "不感兴趣", "\uE711"),
+            new(AnimeTrackingStatus.Following, "关注", "关注中", "\uE1CE"),
+            new(AnimeTrackingStatus.Completed, "已看完", "已看完", "\uE930"),
+            new(AnimeTrackingStatus.Dropped, "弃番", "已弃番", "\uE74C"),
+            new(AnimeTrackingStatus.Blocked, "屏蔽", "已屏蔽", "\uE76C"),
         ];
+
+        private static readonly FrozenDictionary<AnimeTrackingStatus, string> ActiveLabels =
+            Defaults.ToFrozenDictionary(action => action.Status, action => action.ActiveLabel);
+
+        internal static string? ActiveLabelFor(AnimeTrackingStatus status) => ActiveLabels.GetValueOrDefault(status);
+
+        // 卡片共用不可变的文案；每个详情页独立维护选中和可见状态。
+        public static IReadOnlyList<TrackingActionDescriptor> CreateDefaults()
+            => Defaults.Select(action => new TrackingActionDescriptor(
+                action.Status, action.Label, action.ActiveLabel, action.Glyph, action.OngoingOnly, action.CatchUpOnly))
+                .ToArray();
     }
 }

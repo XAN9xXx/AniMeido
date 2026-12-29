@@ -3,7 +3,6 @@ using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AniMeido.Tests;
 
@@ -39,10 +38,8 @@ public sealed partial class TodayViewModelLoadTests
                 return detail.Task;
             },
         };
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(source, new TrackingService(DbFactory), _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source);
+        var vm = page.ViewModel;
         vm.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(TodayViewModel.Plans))
@@ -79,7 +76,7 @@ public sealed partial class TodayViewModelLoadTests
             if (replace)
             {
                 replacement = vm.LoadAsync();
-                await replacement.WaitAsync(LoggingBudget);
+                await replacement.WaitAsync(Budget);
                 Assert.Equal("作品301", Assert.Single(vm.RecentBrowsed).Anime.Title);
             }
             else
@@ -115,10 +112,10 @@ public sealed partial class TodayViewModelLoadTests
             finally
             {
                 context.Resume();
-                await Task.WhenAll(loading, replacement).WaitAsync(LoggingBudget);
+                await Task.WhenAll(loading, replacement).WaitAsync(Budget);
                 vm.SuspendPlanDetails();
                 vm.Theme.CancelLoad();
-                await Task.WhenAll(themes.Append(vm.Theme.PendingLoad)).WaitAsync(LoggingBudget);
+                await Task.WhenAll(themes.Append(vm.Theme.PendingLoad)).WaitAsync(Budget);
             }
         }
 
@@ -159,7 +156,7 @@ public sealed partial class TodayViewModelLoadTests
 
         public async Task AdvanceOnceAsync()
         {
-            var (callback, state) = await _pending.Reader.ReadAsync().AsTask().WaitAsync(LoggingBudget);
+            var (callback, state) = await _pending.Reader.ReadAsync().AsTask().WaitAsync(Budget);
             Run(callback, state);
         }
 
@@ -168,11 +165,11 @@ public sealed partial class TodayViewModelLoadTests
             while (!signal.IsCompleted)
             {
                 var ready = _pending.Reader.WaitToReadAsync().AsTask();
-                if (await Task.WhenAny(ready, signal).WaitAsync(LoggingBudget) == signal)
+                if (await Task.WhenAny(ready, signal).WaitAsync(Budget) == signal)
                     break;
                 await AdvanceOnceAsync();
             }
-            await signal.WaitAsync(LoggingBudget);
+            await signal.WaitAsync(Budget);
         }
 
         public void Resume()

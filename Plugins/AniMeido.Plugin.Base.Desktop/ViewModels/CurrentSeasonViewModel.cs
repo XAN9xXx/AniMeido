@@ -20,7 +20,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
     /// <summary>放送日历中的一部作品及其本地标记。</summary>
     /// <param name="isOther">不是已确认且有星期排期的 TV，归入“其他”一格的作品。</param>
-    public sealed partial class CalendarEntry(Anime anime, bool isOther = false) : ObservableObject
+    public sealed partial class CalendarEntry(Anime anime, bool isOther = false) : ObservableObject, ISeasonEntry
     {
         private readonly TimeProvider _timeProvider = TimeProvider.System;
 
@@ -63,8 +63,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         [ObservableProperty]
         private bool _isSavingStatus;
 
-        /// <summary>最近一次写入开始时的序号，重新读取时据此判断读到的状态是否已过时。</summary>
-        internal long StatusWriteStamp { get; set; }
+        long ISeasonEntry.StatusWriteStamp { get; set; }
 
         public bool IsMine => Status is AnimeTrackingStatus.Watching
             or AnimeTrackingStatus.Following;
@@ -147,16 +146,11 @@ namespace AniMeido.Plugin.Base.ViewModels
         private readonly PersonalFeatureStateStore _featureState;
         private readonly ILogger _logger;
         private readonly TimeProvider _timeProvider;
-        private IReadOnlyList<Anime> _schedule = [];
-        // 本季不在原始放送表里的作品，来自按季查询；放送表中的非 TV 也显示在“其他”。
-        private IReadOnlyList<Anime> _others = [];
-        private bool _othersLoaded;
-        private bool _othersFailed;
-        private bool _othersNoSchedule;
+        private readonly SeasonCalendar _calendar;
+        private CalendarCatalogState _catalogState;
         private CancellationTokenSource? _othersCts;
         private bool _supplementaryLoadsSuspended;
         private int _supplementaryLoadGeneration;
-        private IReadOnlyList<CalendarEntry> _entries = [];
         private bool _suppressRefresh;
         private int _discoverCapacity;
         private long _statusWriteCount;
@@ -227,6 +221,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             _featureState = featureState;
             _logger = logger;
             _timeProvider = timeProvider;
+            _calendar = new SeasonCalendar(timeProvider);
             var today = AnimeListPresentation.ToBangumiWeekday(
                 Today.DayOfWeek);
             _selectedWeekday = today;
@@ -306,7 +301,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             Refresh(rebuildList: true);
 
             // “其他”加载失败时，点这一格就是重试。
-            if (weekday == CalendarDay.OtherKey && _othersFailed)
+            if (weekday == CalendarDay.OtherKey && _catalogState == CalendarCatalogState.Failed)
             {
                 RetryOthersCommand.Execute(null);
             }
@@ -326,14 +321,15 @@ namespace AniMeido.Plugin.Base.ViewModels
         }
 
         /// <summary>与详情页一致：已是该状态则取消，否则设为该状态。</summary>
-        public async Task ToggleStatusAsync(int animeId, AnimeTrackingStatus status)
-        {
-            var entry = _entries.FirstOrDefault(item => item.Anime.ID == animeId);
-            if (entry is null || entry.IsSavingStatus)
-            {
-                return;
-            }
+        public Task ToggleStatusAsync(int animeId, AnimeTrackingStatus status)
+            => ToggleEntryStatusAsync(_calendar.Entries.FirstOrDefault(item => item.Anime.ID == animeId), status);
 
+        private async Task ToggleEntryStatusAsync(ISeasonEntry? entry, AnimeTrackingStatus status)
+        {
+            if (entry is null || entry.IsSavingStatus)
+                return;
+
+            var animeId = entry.Anime.ID;
             entry.IsSavingStatus = true;
             entry.StatusWriteStamp = ++_statusWriteCount;
             try
@@ -349,10 +345,11 @@ namespace AniMeido.Plugin.Base.ViewModels
                     entry.Status = status;
                 }
 
-                // “其他”的标记会改变优先顺序；其余普通视图仍保留既有列表位置。
-                Refresh(
-                    rebuildList: ShowMineOnly || (!IsFiltering && SelectedWeekday == CalendarDay.OtherKey),
-                    keepUnchangedList: true);
+                if (entry is CalendarEntry)
+                {
+                    // “其他”的标记会改变优先顺序；其余普通视图仍保留既有列表位置。
+                    Refresh(rebuildList: ShouldReorderOnStatusChange, keepUnchangedList: true);
+                }
             }
             finally
             {
@@ -365,7 +362,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         /// </summary>
         public async Task ReloadStatusesAsync()
         {
-            if (_schedule.Count == 0)
+            if (!_calendar.HasSchedule)
             {
                 return;
             }
@@ -385,81 +382,30 @@ namespace AniMeido.Plugin.Base.ViewModels
             await EnsureDailyPickAsync(supplementaryGeneration);
         }
 
-        /// <summary>读取开始时的写入序号，以及当时还没写完的作品。</summary>
-        internal sealed record StatusReadSnapshot(long WriteStamp, IReadOnlySet<int> SavingIds);
-
         /// <summary>在读取本地标记之前调用，用来判断读到的结果对哪些作品已经过时。</summary>
-        internal StatusReadSnapshot BeginStatusRead()
+        internal SeasonStatusRead BeginStatusRead()
             => new(
                 _statusWriteCount,
-                _entries.Where(entry => entry.IsSavingStatus).Select(entry => entry.Anime.ID)
-                    .Concat(_timeMachineEntries
-                        .Where(entry => entry.IsSavingStatus)
-                        .Select(entry => entry.Anime.ID))
+                _calendar.Entries.Concat<ISeasonEntry>(_timeMachineEntries)
+                    .Where(entry => entry.IsSavingStatus)
+                    .Select(entry => entry.Anime.ID)
                     .ToHashSet());
 
-        /// <summary>
-        /// 读到的标记是否可以覆盖页面上的状态。读取开始时还没写完、读取期间正在写、
-        /// 或读取开始之后才发起的写入，都可能比读到的结果新，保留页面上的状态。
-        /// </summary>
-        internal static bool CanApplyReadStatus(
-            int animeId,
-            bool isSaving,
-            long writeStamp,
-            StatusReadSnapshot snapshot)
-            => !isSaving
-                && !snapshot.SavingIds.Contains(animeId)
-                && writeStamp <= snapshot.WriteStamp;
+        private bool ShouldReorderOnStatusChange
+            => ShowMineOnly || (!IsFiltering && SelectedWeekday == CalendarDay.OtherKey);
 
         /// <summary>把读到的标记合并进日历与时光机；新屏蔽的作品被移除，被解除屏蔽的重新出现。</summary>
         internal void ApplyStatuses(
             IReadOnlyDictionary<int, AnimeTrackingStatus> statuses,
-            StatusReadSnapshot snapshot)
+            SeasonStatusRead snapshot)
         {
             ApplyTimeMachineStatuses(statuses, snapshot);
 
-            var previousById = _entries.ToDictionary(entry => entry.Anime.ID);
-            var candidates = BuildCandidates(_schedule, _others).ToList();
-            var merged = new List<CalendarEntry>(candidates.Count);
-            var presentationChanged = false;
-            foreach (var candidate in candidates)
-            {
-                var status = statuses.GetValueOrDefault(candidate.Anime.ID);
-                if (previousById.TryGetValue(candidate.Anime.ID, out var previous))
-                {
-                    var canApply = CanApplyReadStatus(
-                        previous.Anime.ID,
-                        previous.IsSavingStatus,
-                        previous.StatusWriteStamp,
-                        snapshot);
-                    if (canApply && status == AnimeTrackingStatus.Blocked)
-                        continue;
-
-                    if (canApply)
-                    {
-                        previous.Status = status;
-                    }
-
-                    presentationChanged |= previous.UpdateAnime(candidate.Anime, candidate.IsOther);
-                    merged.Add(previous);
-                }
-                else if (status != AnimeTrackingStatus.Blocked)
-                {
-                    merged.Add(new CalendarEntry(candidate.Anime, candidate.IsOther, _timeProvider)
-                    {
-                        Status = status,
-                    });
-                }
-            }
-
-            var membershipChanged = !_entries.Select(entry => entry.Anime.ID)
-                .SequenceEqual(merged.Select(entry => entry.Anime.ID));
-            _entries = merged;
-            HasData = _entries.Count > 0;
+            var calendarChanged = _calendar.ApplyStatuses(statuses, snapshot);
+            HasData = _calendar.Entries.Count > 0;
             // 例如“其他”合并进来时，当前这一天的列表没变，不重置滚动位置。
             Refresh(
-                rebuildList: membershipChanged || presentationChanged || ShowMineOnly
-                    || (!IsFiltering && SelectedWeekday == CalendarDay.OtherKey),
+                rebuildList: calendarChanged || ShouldReorderOnStatusChange,
                 keepUnchangedList: true);
         }
 
@@ -512,10 +458,8 @@ namespace AniMeido.Plugin.Base.ViewModels
             ErrorMessage = null;
             HasData = false;
             CancelOthersLoad();
-            _others = [];
-            _othersLoaded = false;
-            _othersFailed = false;
-            _othersNoSchedule = false;
+            _calendar.ClearSupplement();
+            _catalogState = CalendarCatalogState.Pending;
             try
             {
                 // 番剧时光机独立加载，失败或较慢都不影响放送日历本身。
@@ -528,9 +472,9 @@ namespace AniMeido.Plugin.Base.ViewModels
                 ct.ThrowIfCancellationRequested();
 
                 // 已确认 TV 先显示在星期格，其余暂归“其他”；随后用季度目录补齐形态。
-                _schedule = schedule.DistinctBy(anime => anime.ID).ToList();
-                _entries = BuildEntries(_schedule, [], statuses, _timeProvider);
-                HasData = _entries.Count > 0;
+                _calendar.SetSchedule(schedule);
+                _calendar.ApplyStatuses(statuses);
+                HasData = _calendar.Entries.Count > 0;
                 Refresh(rebuildList: true);
                 PendingOthersLoad = LoadOthersAsync();
                 await EnsureDailyPickAsync(supplementaryGeneration);
@@ -579,16 +523,16 @@ namespace AniMeido.Plugin.Base.ViewModels
         {
             var supplementaryGeneration = _supplementaryLoadGeneration;
             CancelOthersLoad();
-            if (_schedule.Count == 0)
+            if (!_calendar.HasSchedule)
             {
-                _othersNoSchedule = true;
+                _catalogState = CalendarCatalogState.NoSchedule;
                 Refresh(rebuildList: SelectedWeekday == CalendarDay.OtherKey, keepUnchangedList: true);
                 return;
             }
 
             var cts = new CancellationTokenSource();
             _othersCts = cts;
-            _othersFailed = false;
+            _catalogState = _calendar.HasSupplement ? CalendarCatalogState.Loaded : CalendarCatalogState.Pending;
             Refresh(rebuildList: false);
             try
             {
@@ -598,17 +542,16 @@ namespace AniMeido.Plugin.Base.ViewModels
 
                 if (season is null)
                 {
-                    _othersFailed = true;
+                    _catalogState = CalendarCatalogState.Failed;
                     return;
                 }
 
-                _schedule = ResolveScheduleFormats(_schedule, season);
-                _others = ExtractOthers(season, _schedule);
-                _othersLoaded = true;
+                _calendar.Supplement(season);
+                _catalogState = CalendarCatalogState.Loaded;
                 // 读取标记失败时沿用页面上的标记，新出现的作品按未标记显示。
                 var snapshot = BeginStatusRead();
                 var statuses = await TryReadStatusesAsync()
-                    ?? _entries.ToDictionary(entry => entry.Anime.ID, entry => entry.Status);
+                    ?? _calendar.Entries.ToDictionary(entry => entry.Anime.ID, entry => entry.Status);
                 if (cts.IsCancellationRequested)
                 {
                     // 已拿到作品，只差合并；回到页面时重新读取标记会把它们带上。
@@ -643,7 +586,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         }
 
         /// <summary>“其他”正在加载或等待重新开始（还没有结果，也没有失败）。</summary>
-        private bool IsOthersPending => !_othersNoSchedule && !_othersLoaded && !_othersFailed;
+        private bool IsOthersPending => _catalogState == CalendarCatalogState.Pending;
 
         /// <summary>
         /// 页面离开时调用：取消“其他”、番剧时光机和今日一抽详情的请求，
@@ -730,181 +673,31 @@ namespace AniMeido.Plugin.Base.ViewModels
         /// <param name="keepUnchangedList">重建出的列表与现有的完全相同时保留现有列表。</param>
         private void Refresh(bool rebuildList, bool keepUnchangedList = false)
         {
-            var mineCount = _entries.Count(entry => entry.IsMine);
-            TotalCountText = _entries.Count.ToString(CultureInfo.InvariantCulture);
-            MineCountText = mineCount.ToString(CultureInfo.InvariantCulture);
+            var view = new CalendarProjection(_calendar, _catalogState, SelectedWeekday, SearchText, ShowMineOnly);
+            TotalCountText = _calendar.Entries.Count.ToString(CultureInfo.InvariantCulture);
+            MineCountText = view.MineCount.ToString(CultureInfo.InvariantCulture);
             var (year, season) = CurrentSeason;
             SeasonSummary =
-                $"{year} 年{GetSeasonName(season)} · 共 {_entries.Count} 部 · 上线时间以平台为准";
-
-            var filtering = IsFiltering;
-
-            var query = SearchText.Trim();
-            var matches = _entries
-                .Where(entry => !ShowMineOnly || entry.IsMine)
-                .Where(entry => query.Length == 0
-                    || entry.Anime.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
-                .ToList();
+                $"{year} 年{GetSeasonName(season)} · 共 {_calendar.Entries.Count} 部 · 上线时间以平台为准";
 
             foreach (var day in Days)
             {
-                var total = _entries.Count(entry => entry.DayKey == day.Weekday);
-                var matched = matches.Count(entry => entry.DayKey == day.Weekday);
-                day.CountText = !day.IsOther
-                    ? BuildDayCountText(matched, total, filtering)
-                    : _othersNoSchedule || _othersFailed
-                        ? "–"
-                        : IsOthersPending
-                            ? "…"
-                            : BuildDayCountText(matched, total, filtering);
-                IReadOnlyList<CalendarDot> dots = filtering
-                    ? []
-                    : _entries
-                        .Where(entry => entry.DayKey == day.Weekday && entry.IsMine)
-                        .Select(entry => new CalendarDot(
-                            entry.Status == AnimeTrackingStatus.Following))
-                        .ToList();
-                // 切星期、补季度资料和重读标记都经过这里。相同的点阵不要触发八格重新套模板。
+                day.CountText = view.CountText(day.Weekday);
+                var dots = view.Dots(day.Weekday);
+                // 相同的点阵不要触发八格重新套模板。
                 if (!day.Dots.SequenceEqual(dots)) day.Dots = dots;
-                day.IsSelected = !filtering && SelectedWeekday == day.Weekday;
+                day.IsSelected = !IsFiltering && SelectedWeekday == day.Weekday;
             }
 
-            IReadOnlyList<CalendarEntry> list;
-            if (filtering)
-            {
-                list = matches;
-                ListTitle = $"找到 {list.Count} 部";
-                ListCaption = "点击上方某天，清空搜索并跳到那一天";
-                EmptyText = "没有符合条件的番剧";
-            }
-            else if (SelectedWeekday == CalendarDay.OtherKey)
-            {
-                list = OrderOthers(_entries.Where(entry => entry.IsOther));
-                ListTitle = $"其他 · {list.Count} 部";
-                var otherMine = list.Count(entry => entry.IsMine);
-                ListCaption = _othersFailed
-                    ? "加载失败，点击上方“其他”重试"
-                    : otherMine > 0
-                        ? $"你标记的 {otherMine} 部排在前面 · 按上映日期排列"
-                        : "网络动画、剧场版、OVA 等 · 按上映日期排列";
-                EmptyText = _othersNoSchedule
-                    ? "本季放送表还没有数据，暂时无法整理其他作品"
-                    : _othersFailed
-                        ? "本季作品形态与补充目录没有加载出来"
-                        : IsOthersPending
-                            ? "正在确认作品形态并加载本季其他作品…"
-                            : "本季没有其他作品";
-            }
-            else
-            {
-                list = _entries
-                    .Where(entry => entry.DayKey == SelectedWeekday)
-                    .ToList();
-                var dayMine = list.Count(entry => entry.IsMine);
-                ListTitle =
-                    $"{AnimeListPresentation.GetWeekdayName(SelectedWeekday)} · {list.Count} 部";
-                ListCaption = dayMine > 0 ? $"你标记的 {dayMine} 部排在前面" : "";
-                EmptyText = IsOthersPending && _schedule.Any(anime => anime.MediaFormat == AnimeMediaFormat.Unknown)
-                    ? "正在确认本季 TV 动画的放送排期…"
-                    : "这一天没有已确认的 TV 动画排期";
-            }
+            ListTitle = view.Title;
+            ListCaption = view.Caption;
+            EmptyText = view.EmptyText;
 
-            if (rebuildList)
-            {
-                var ordered = !filtering && SelectedWeekday == CalendarDay.OtherKey
-                    ? list
-                    : Order(list, Sort);
-                if (!keepUnchangedList || !ordered.SequenceEqual(VisibleEntries))
-                    VisibleEntries = new ObservableCollection<CalendarEntry>(ordered);
-            }
+            if (!rebuildList) return;
+            var ordered = view.Ordered(Sort);
+            if (!keepUnchangedList || !ordered.SequenceEqual(VisibleEntries))
+                VisibleEntries = new ObservableCollection<CalendarEntry>(ordered);
         }
-
-        internal static IReadOnlyList<CalendarEntry> BuildEntries(
-            IEnumerable<Anime> schedule,
-            IReadOnlyDictionary<int, AnimeTrackingStatus> statuses)
-            => BuildEntries(schedule, [], statuses);
-
-        /// <summary>只有放送表中已确认且有星期排期的 TV 进入星期格，其余归入“其他”；屏蔽的作品不显示。</summary>
-        internal static IReadOnlyList<CalendarEntry> BuildEntries(
-            IEnumerable<Anime> schedule,
-            IEnumerable<Anime> others,
-            IReadOnlyDictionary<int, AnimeTrackingStatus> statuses,
-            TimeProvider? timeProvider = null)
-            => BuildCandidates(schedule, others)
-                .Where(item => statuses.GetValueOrDefault(item.Anime.ID)
-                    != AnimeTrackingStatus.Blocked)
-                .Select(item => new CalendarEntry(item.Anime, item.IsOther, timeProvider ?? TimeProvider.System)
-                {
-                    Status = statuses.GetValueOrDefault(item.Anime.ID),
-                })
-                .ToList();
-
-        private static IEnumerable<(Anime Anime, bool IsOther)> BuildCandidates(
-            IEnumerable<Anime> schedule,
-            IEnumerable<Anime> others)
-            => schedule
-                .Select(anime => (Anime: anime, IsOther: anime.MediaFormat != AnimeMediaFormat.Television
-                    || anime.Weekday is not (>= 1 and <= 7)))
-                .Concat(others.Select(anime => (Anime: anime, IsOther: true)))
-                .DistinctBy(item => item.Anime.ID);
-
-        /// <summary>只补齐形态，保留日历的日期、星期及评分；缺失或未知的目录信息不猜成 TV。</summary>
-        internal static IReadOnlyList<Anime> ResolveScheduleFormats(
-            IEnumerable<Anime> schedule,
-            IEnumerable<Anime> season)
-        {
-            var formats = season.DistinctBy(anime => anime.ID)
-                .ToDictionary(anime => anime.ID, anime => anime.MediaFormat);
-            return schedule.DistinctBy(anime => anime.ID)
-                .Select(anime => formats.TryGetValue(anime.ID, out var format)
-                    && format != AnimeMediaFormat.Unknown && format != anime.MediaFormat
-                        ? anime with { MediaFormat = format }
-                        : anime)
-                .ToList();
-        }
-
-        /// <summary>按季查询的结果去掉原始放送表里已有的作品，避免重复；表内的非 TV 由 BuildCandidates 归入“其他”。</summary>
-        internal static IReadOnlyList<Anime> ExtractOthers(
-            IEnumerable<Anime> season,
-            IEnumerable<Anime> schedule)
-        {
-            var scheduled = schedule.Select(anime => anime.ID).ToHashSet();
-            return season
-                .Where(anime => !scheduled.Contains(anime.ID))
-                .DistinctBy(anime => anime.ID)
-                .ToList();
-        }
-
-        /// <summary>“其他”已标记的（追番中、关注中）优先；各组按上映或发售日期从早到晚排列，没有日期的放在组末。</summary>
-        internal static IReadOnlyList<CalendarEntry> OrderOthers(
-            IEnumerable<CalendarEntry> entries)
-            => entries
-                .OrderByDescending(entry => entry.IsMine)
-                .ThenBy(entry => entry.Anime.AirDate ?? DateOnly.MaxValue)
-                .ThenBy(entry => entry.Anime.Title, TitleSortComparer.Instance)
-                .ThenBy(entry => entry.Anime.ID)
-                .ToList();
-
-        /// <summary>你标记的（追番中、关注中）排在前面，其余按所选方式排序。</summary>
-        internal static IReadOnlyList<CalendarEntry> Order(
-            IEnumerable<CalendarEntry> entries,
-            CalendarSort sort)
-        {
-            var mineFirst = entries.OrderByDescending(entry => entry.IsMine);
-            return (sort switch
-            {
-                CalendarSort.AirDate => mineFirst
-                    .ThenBy(entry => entry.Anime.AirDate ?? DateOnly.MaxValue),
-                CalendarSort.Title => mineFirst
-                    .ThenBy(entry => entry.Anime.Title, TitleSortComparer.Instance)
-                    .ThenBy(entry => entry.Anime.ID),
-                _ => mineFirst
-                    .ThenByDescending(entry => entry.Anime.Score ?? double.MinValue),
-            }).ToList();
-        }
-
-        internal static string BuildDayCountText(int matched, int total, bool filtering)
-            => filtering ? $"{matched} / {total} 部" : $"{total} 部";
 
         private static string GetSeasonName(Season season) => season switch
         {

@@ -19,8 +19,6 @@ namespace AniMeido.Plugin.Base.Views;
 
 public sealed class SeasonGuideRow : ObservableObject
 {
-    private static readonly IReadOnlyDictionary<AnimeTrackingStatus, string> Labels =
-        TrackingActionDescriptor.CreateDefaults().ToDictionary(item => item.Status, item => item.ActiveLabel);
     private AnimeTrackingStatus? _status;
     private bool _busy;
     internal SeasonGuideRow(SeasonGuideEntry entry)
@@ -50,7 +48,7 @@ public sealed class SeasonGuideRow : ObservableObject
     {
         null or AnimeTrackingStatus.None => "关注",
         AnimeTrackingStatus.Following => "取消关注",
-        { } status => Labels.GetValueOrDefault(status, "已标记"),
+        { } status => TrackingActionDescriptor.ActiveLabelFor(status) ?? "已标记",
     };
 
     internal void SetBusy(bool busy) { _busy = busy; OnPropertyChanged(nameof(CanFollow)); }

@@ -10,12 +10,8 @@ using Microsoft.Extensions.Logging;
 namespace AniMeido.Plugin.Base.ViewModels
 {
     /// <summary>番剧时光机中的一行：往年同一季的作品与你的标记。</summary>
-    public sealed partial class TimeMachineEntry(int rank, Anime anime) : ObservableObject
+    public sealed partial class TimeMachineEntry(int rank, Anime anime) : ObservableObject, ISeasonEntry
     {
-        private static readonly IReadOnlyDictionary<AnimeTrackingStatus, string> StatusLabels =
-            TrackingActionDescriptor.CreateDefaults()
-                .ToDictionary(action => action.Status, action => action.ActiveLabel);
-
         public int Rank { get; } = rank;
 
         public Anime Anime { get; } = anime;
@@ -36,8 +32,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         [ObservableProperty]
         private bool _isSavingStatus;
 
-        /// <summary>最近一次写入开始时的序号，重新读取时据此判断读到的状态是否已过时。</summary>
-        internal long StatusWriteStamp { get; set; }
+        long ISeasonEntry.StatusWriteStamp { get; set; }
 
         /// <summary>写入中按钮变淡；按钮仍接住点击，不禁用，避免焦点被挤走。</summary>
         public double ActionOpacity => IsSavingStatus
@@ -47,7 +42,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         partial void OnIsSavingStatusChanged(bool value) => OnPropertyChanged(nameof(ActionOpacity));
 
         /// <summary>已标记时显示的状态，例如“已看完”“补番中”。</summary>
-        public string StatusText => StatusLabels.GetValueOrDefault(Status, "");
+        public string StatusText => TrackingActionDescriptor.ActiveLabelFor(Status) ?? "";
 
         public bool HasStatus => StatusText.Length > 0;
 
@@ -296,63 +291,22 @@ namespace AniMeido.Plugin.Base.ViewModels
         }
 
         /// <summary>与卡片一致：已是该状态则取消，否则设为该状态。</summary>
-        public async Task ToggleTimeMachineStatusAsync(int animeId, AnimeTrackingStatus status)
-        {
-            var entry = _timeMachineEntries.FirstOrDefault(item => item.Anime.ID == animeId);
-            if (entry is null || entry.IsSavingStatus)
-                return;
-
-            entry.IsSavingStatus = true;
-            entry.StatusWriteStamp = ++_statusWriteCount;
-            try
-            {
-                if (entry.Status == status)
-                {
-                    await _tracking.RemoveStatusAsync(animeId);
-                    entry.Status = AnimeTrackingStatus.None;
-                }
-                else
-                {
-                    await _tracking.SetStatusAsync(animeId, status);
-                    entry.Status = status;
-                }
-            }
-            finally
-            {
-                entry.IsSavingStatus = false;
-            }
-        }
+        public Task ToggleTimeMachineStatusAsync(int animeId, AnimeTrackingStatus status)
+            => ToggleEntryStatusAsync(_timeMachineEntries.FirstOrDefault(item => item.Anime.ID == animeId), status);
 
         /// <summary>重新读取标记后同步到时光机；新屏蔽的作品从列表移除。</summary>
         private void ApplyTimeMachineStatuses(
             IReadOnlyDictionary<int, AnimeTrackingStatus> statuses,
-            StatusReadSnapshot snapshot)
+            SeasonStatusRead snapshot)
         {
-            var blockedRemoved = false;
             var merged = new List<TimeMachineEntry>(_timeMachineEntries.Count);
             foreach (var entry in _timeMachineEntries)
             {
-                var status = statuses.GetValueOrDefault(entry.Anime.ID);
-                var canApply = CanApplyReadStatus(
-                    entry.Anime.ID,
-                    entry.IsSavingStatus,
-                    entry.StatusWriteStamp,
-                    snapshot);
-                if (canApply && status == AnimeTrackingStatus.Blocked)
-                {
-                    blockedRemoved = true;
-                    continue;
-                }
-
-                if (canApply)
-                {
-                    entry.Status = status;
-                }
-
-                merged.Add(entry);
+                if (snapshot.ApplyAndKeep(entry, statuses.GetValueOrDefault(entry.Anime.ID)))
+                    merged.Add(entry);
             }
 
-            if (!blockedRemoved)
+            if (merged.Count == _timeMachineEntries.Count)
                 return;
 
             _timeMachineEntries = merged;

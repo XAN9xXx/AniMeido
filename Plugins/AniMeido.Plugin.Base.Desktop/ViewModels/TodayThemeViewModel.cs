@@ -18,10 +18,6 @@ namespace AniMeido.Plugin.Base.ViewModels
         string note,
         TodayThemeRowKind rowKind) : ObservableObject
     {
-        private static readonly IReadOnlyDictionary<AnimeTrackingStatus, string> StatusLabels =
-            TrackingActionDescriptor.CreateDefaults()
-                .ToDictionary(action => action.Status, action => action.ActiveLabel);
-
         public Anime Anime { get; } = anime;
 
         public string Meta { get; } = meta;
@@ -44,7 +40,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         private bool _isSavingStatus;
 
         /// <summary>已标记时显示的状态，例如“补番中”。</summary>
-        public string StatusText => StatusLabels.GetValueOrDefault(Status, "");
+        public string StatusText => TrackingActionDescriptor.ActiveLabelFor(Status) ?? "";
 
         public bool HasStatus => StatusText.Length > 0;
 
@@ -427,8 +423,7 @@ namespace AniMeido.Plugin.Base.ViewModels
                 .DistinctBy(candidate => candidate.Anime.ID)
                 .Where(candidate => content.RowKind != TodayThemeRowKind.Mark
                     || keep.Contains(candidate.Anime.ID)
-                    || (context.Statuses.GetValueOrDefault(candidate.Anime.ID) == AnimeTrackingStatus.None
-                        && candidate.Anime.ID != context.ExcludedAnimeId))
+                    || context.CanDiscover(candidate.Anime.ID))
                 .Where(candidate => context.Statuses.GetValueOrDefault(candidate.Anime.ID)
                     != AnimeTrackingStatus.Blocked)
                 .ToDictionary(candidate => candidate.Anime.ID);

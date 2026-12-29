@@ -163,7 +163,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         }
 
         private Dictionary<int, CalendarEntry> WeeklyEntriesById()
-            => _entries
+            => _calendar.Entries
                 .Where(entry => !entry.IsOther)
                 .ToDictionary(entry => entry.Anime.ID);
 

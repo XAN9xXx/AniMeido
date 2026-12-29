@@ -39,6 +39,52 @@ public sealed class CurrentSeasonOtherTests : DbTestBase
     }
 
     [Fact]
+    public async Task FilteringCombinesTitleAndMyMarksAcrossDaysAndRestoresTheSelectedCellAndDots()
+    {
+        await RunProductionMigrationAsync();
+        var tracking = new TrackingService(DbFactory);
+        await tracking.SetStatusAsync(1, AnimeTrackingStatus.Watching);
+        await tracking.SetStatusAsync(4, AnimeTrackingStatus.Following);
+        var vm = await LoadAsync(new ScheduleSource(seasonFails: false)
+        {
+            Schedule =
+            [
+                ScheduleSource.Item(1, 1, AnimeMediaFormat.Television) with { Title = "BLUE" },
+                ScheduleSource.Item(2, 1, AnimeMediaFormat.Television) with { Title = "Blue 2" },
+                ScheduleSource.Item(3, 2, AnimeMediaFormat.Television) with { Title = "其他条目" },
+            ],
+            Catalog = [ScheduleSource.Item(4, null, AnimeMediaFormat.Movie) with { Title = "blue 剧场版" }],
+        });
+        vm.SelectDay(CalendarDay.OtherKey);
+        var monday = vm.Days.Single(day => day.Weekday == 1);
+        var tuesday = vm.Days.Single(day => day.Weekday == 2);
+        var other = vm.Days.Single(day => day.IsOther);
+        Assert.True(Assert.Single(monday.Dots).IsWatching);
+        Assert.True(Assert.Single(other.Dots).IsFollowing);
+
+        vm.SearchText = "  bLuE  ";
+        vm.ShowMineOnly = true;
+
+        Assert.True(vm.IsSortApplicable);
+        Assert.Equal([1, 4], vm.VisibleEntries.Select(entry => entry.Anime.ID).Order());
+        Assert.Equal("1 / 2 部", monday.CountText);
+        Assert.Equal("0 / 1 部", tuesday.CountText);
+        Assert.Equal("1 / 1 部", other.CountText);
+        Assert.All(vm.Days, day =>
+        {
+            Assert.False(day.IsSelected);
+            Assert.Empty(day.Dots);
+        });
+
+        vm.SelectDay(1);
+        Assert.False(vm.IsFiltering);
+        Assert.True(monday.IsSelected);
+        Assert.Equal("2 部", monday.CountText);
+        Assert.Equal([1, 2], vm.VisibleEntries.Select(entry => entry.Anime.ID));
+        Assert.True(Assert.Single(other.Dots).IsFollowing);
+    }
+
+    [Fact]
     public async Task OtherPriority_LoadAndToggleReorderMarkedItemsImmediately()
     {
         await RunProductionMigrationAsync();

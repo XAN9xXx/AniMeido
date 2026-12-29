@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
-using AniMeido.Contracts.Notifications;
 using AniMeido.Contracts.Playback;
 using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Models;
@@ -16,30 +15,80 @@ namespace AniMeido.Tests;
 
 public sealed class TodayContinueWatchingTests : DbTestBase
 {
-    private readonly PersonalFeatureStateStore _featureState;
-
-    public TodayContinueWatchingTests()
-    {
-        _featureState = new PersonalFeatureStateStore(DbFactory);
-    }
-
     [Fact]
     public async Task WithoutPlayer_LocalHistoryOpensAsDetailsAndUnstartedPlaybackIsHidden()
     {
         await RunProductionMigrationAsync();
         var at = DateTimeOffset.UtcNow;
         await SeedTrackingAsync([(1, AnimeTrackingStatus.Watching, at), (2, AnimeTrackingStatus.Watching, at)]);
-        using var fixture = CreateFixture(new WatchingSource { Schedule = [Item(1), Item(2)] });
+        using var fixture = CreateFixture(new TodayDetailSource(Item) { Schedule = [Item(1), Item(2)] });
         var vm = fixture.ViewModel;
         vm.IsPlaybackAvailable = false;
         await fixture.ActionCenter.RecordAsync(new AnimePlaybackProgress("existing", 1, 2, 120, 1200, false, at));
-        await LoadAsync(fixture);
+        await fixture.LoadAsync();
         var recent = Assert.Single(vm.RecentActivity);
         Assert.Equal(1, recent.Anime.ID);
         Assert.True(recent.HasProgress);
+        Assert.Equal(10d, recent.ProgressPercent);
+        Assert.Equal("第 2 集 · 02:00 / 20:00", recent.Subtitle);
         Assert.False(recent.CanPlay);
+        Assert.True(recent.HasTrailing);
         Assert.True(vm.ShowWatchSection);
         Assert.Empty(vm.ContinueWatching);
+    }
+
+    [Fact]
+    public async Task RecentActivityExcludesBlockedWorksBeforeTakingTheNewestEight()
+    {
+        await RunProductionMigrationAsync();
+        var at = DateTimeOffset.UtcNow.AddHours(-1);
+        var source = new TodayDetailSource(Item) { Schedule = Enumerable.Range(1, 10).Select(Item).ToList() };
+        using var fixture = CreateFixture(source);
+        for (var id = 1; id <= 10; id++)
+        {
+            await fixture.ActionCenter.RecordAsync(
+                new AnimePlaybackProgress($"progress-{id}", id, 1, id * 60, 1200, false, at.AddMinutes(id)));
+        }
+        await fixture.Tracking.SetStatusAsync(9, AnimeTrackingStatus.Blocked);
+        await fixture.Tracking.SetStatusAsync(7, AnimeTrackingStatus.Completed);
+
+        await fixture.LoadAsync();
+
+        var vm = fixture.ViewModel;
+        Assert.False(vm.HasNoRecentActivity);
+        Assert.Equal(new[] { 10, 8, 7, 6, 5, 4, 3, 2 }, vm.RecentActivity.Select(entry => entry.Anime.ID));
+        Assert.Equal(50d, vm.RecentActivity[0].ProgressPercent);
+        Assert.All(vm.RecentActivity, entry => Assert.True(entry.CanPlay));
+        Assert.Empty(vm.ContinueWatching);
+    }
+
+    [Fact]
+    public async Task RefreshAfterStatusChangeRemovesCompletedAndPlannedItemsWithoutReloadingUnchangedOnes()
+    {
+        await RunProductionMigrationAsync();
+        var at = DateTimeOffset.UtcNow;
+        await SeedTrackingAsync([
+            (1, AnimeTrackingStatus.Watching, at),
+            (2, AnimeTrackingStatus.Watching, at.AddMinutes(-1)),
+            (3, AnimeTrackingStatus.Watching, at.AddMinutes(-2)),
+        ]);
+        var source = new TodayDetailSource(Item) { Schedule = [Item(1), Item(2), Item(3)] };
+        using var fixture = CreateFixture(source);
+        await fixture.LoadAsync();
+        var vm = fixture.ViewModel;
+        var first = vm.ContinueWatching[0];
+        Assert.Equal(new[] { 1, 2, 3 }, vm.ContinueWatching.Select(entry => entry.Anime.ID));
+
+        await fixture.Tracking.SetStatusAsync(2, AnimeTrackingStatus.Completed);
+        await fixture.Tracking.SetStatusAsync(3, AnimeTrackingStatus.PlanToWatch);
+        await vm.RefreshAfterStatusChangeAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Same(first, Assert.Single(vm.ContinueWatching));
+        Assert.Equal(3, Assert.Single(vm.Plans).Plan.AnimeId);
+        Assert.DoesNotContain(1, source.DetailRequests);
+        var current = vm.ContinueWatching;
+        await vm.RefreshAfterStatusChangeAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Same(current, vm.ContinueWatching);
     }
 
     [Theory]
@@ -52,10 +101,10 @@ public sealed class TodayContinueWatchingTests : DbTestBase
         await SeedTrackingAsync(Enumerable.Range(1, count)
             .Select(id => (id, AnimeTrackingStatus.Watching, at.AddSeconds(id))));
         var seasonal = new[] { Item(count), Item(3), Item(1) };
-        var source = new WatchingSource { Schedule = seasonal.ToList() };
+        var source = new TodayDetailSource(Item) { Schedule = seasonal.ToList() };
         using var fixture = CreateFixture(source);
 
-        await LoadAsync(fixture);
+        await fixture.LoadAsync();
 
         var vm = fixture.ViewModel;
         Assert.True(vm.IsPlaybackAvailable);
@@ -65,6 +114,8 @@ public sealed class TodayContinueWatchingTests : DbTestBase
         Assert.All(vm.ContinueWatching, entry =>
         {
             Assert.Equal("尚无播放记录", entry.DisplaySubtitle);
+            Assert.True(entry.CanPlay);
+            Assert.False(entry.HasTrailing);
             Assert.False(entry.HasProgress);
         });
         foreach (var cached in seasonal)
@@ -75,7 +126,6 @@ public sealed class TodayContinueWatchingTests : DbTestBase
         Assert.Empty(vm.RecentActivity);
         Assert.Empty(vm.Plans);
         Assert.Equal(count, (await fixture.Tracking.GetAllTrackingAsync()).Count);
-        Assert.Equal(0, fixture.Player.LaunchCalls);
         Assert.Null(vm.ErrorMessage);
     }
 
@@ -102,7 +152,7 @@ public sealed class TodayContinueWatchingTests : DbTestBase
         ];
         await SeedTrackingAsync(statuses.Select(row => (row.Id, row.Status, at.AddSeconds(row.Id))));
         var cached = new[] { Item(40), Item(32) };
-        var source = new WatchingSource { Schedule = cached.ToList() };
+        var source = new TodayDetailSource(Item) { Schedule = cached.ToList() };
         using var fixture = CreateFixture(source);
         foreach (var id in new[] { 31, 33, 34, 40 })
             await fixture.ActionCenter.UpsertPlanAsync(id, $"计划{id}", AnimePlanPriority.Normal, null, id);
@@ -118,7 +168,7 @@ public sealed class TodayContinueWatchingTests : DbTestBase
         await fixture.ActionCenter.RecordAsync(new AnimePlaybackProgress(
             "positive-position", 42, 1, 120, 1200, false, at.AddMinutes(2)));
 
-        await LoadAsync(fixture);
+        await fixture.LoadAsync();
 
         var vm = fixture.ViewModel;
         // 已归档的31仍是补番中；兼容补建会认出旧计划，不重新建成活动计划。
@@ -135,7 +185,11 @@ public sealed class TodayContinueWatchingTests : DbTestBase
             .Where(plan => plan.ArchivedAt is not null);
         Assert.Equal(new[] { 31, 40 }, archived.Select(plan => plan.AnimeId).Order());
         Assert.DoesNotContain(source.DetailRequests, id => id is 35 or 36 or 37 or 38 or 39);
-        Assert.Equal(0, fixture.Player.LaunchCalls);
+        Assert.All(vm.RecentActivity, entry =>
+        {
+            Assert.True(entry.CanPlay);
+            Assert.True(entry.HasTrailing);
+        });
         Assert.Null(vm.ErrorMessage);
     }
 
@@ -147,7 +201,7 @@ public sealed class TodayContinueWatchingTests : DbTestBase
         await SeedTrackingAsync(Enumerable.Range(1, 8)
             .Select(id => (id, AnimeTrackingStatus.Watching, at.AddSeconds(id))));
         var cached = Item(8);
-        var source = new WatchingSource
+        var source = new TodayDetailSource(Item)
         {
             Schedule = [cached],
             Detail = (id, _) => id switch
@@ -164,7 +218,7 @@ public sealed class TodayContinueWatchingTests : DbTestBase
         };
         using var fixture = CreateFixture(source);
 
-        await LoadAsync(fixture);
+        await fixture.LoadAsync();
 
         Assert.Equal(new[] { 8, 1 }, fixture.ViewModel.ContinueWatching.Select(entry => entry.Anime.ID));
         Assert.Equal(Enumerable.Range(1, 7), source.DetailRequests.Order());
@@ -204,7 +258,7 @@ public sealed class TodayContinueWatchingTests : DbTestBase
             NullLogger<MetadataDataSource>.Instance, client, new CacheService(DbFactory));
         using var fixture = CreateFixture(new PersonalAnimeDataSource(remote, DbFactory));
 
-        await LoadAsync(fixture);
+        await fixture.LoadAsync();
 
         var entries = fixture.ViewModel.ContinueWatching;
         Assert.Equal(new[] { -9, 17 }, entries.Select(entry => entry.Anime.ID));
@@ -212,12 +266,12 @@ public sealed class TodayContinueWatchingTests : DbTestBase
         Assert.All(entries, entry =>
         {
             Assert.IsType<UnavailableAnime>(entry.Anime);
+            Assert.False(entry.HasProgress);
             Assert.Null(entry.Anime.CoverURL);
             Assert.Equal("尚无播放记录 · 资料不可用", entry.DisplaySubtitle);
         });
         Assert.DoesNotContain(handler.Paths, path => path is "/v1/works/-9" or "/v1/works/17");
         Assert.Null(fixture.ViewModel.ErrorMessage);
-        Assert.Equal(0, fixture.Player.LaunchCalls);
     }
 
     private async Task SeedTrackingAsync(IEnumerable<(int Id, AnimeTrackingStatus Status, DateTimeOffset At)> rows)
@@ -240,65 +294,17 @@ public sealed class TodayContinueWatchingTests : DbTestBase
         transaction.Commit();
     }
 
-    private WatchingFixture CreateFixture(IAnimeDataSource source)
+    private TodayPageFixture<IAnimeDataSource> CreateFixture(IAnimeDataSource source)
     {
-        var tracking = new TrackingService(DbFactory);
-        var actionCenter = new ActionCenterService(DbFactory);
-        var reminders = new PlanReminderCoordinator(actionCenter, new NoopNotifications(), new NoopNavigator());
-        var player = new AvailablePlayer();
-        var vm = new TodayViewModel(
-            source, tracking, _featureState, actionCenter, reminders,
-            new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory), NullLogger.Instance)
-        {
-            IsPlaybackAvailable = player.IsAvailable,
-        };
-        return new WatchingFixture(vm, tracking, actionCenter, player, reminders);
-    }
-
-    private static async Task LoadAsync(WatchingFixture fixture)
-    {
-        try
-        {
-            await fixture.ViewModel.LoadAsync();
-            await fixture.ViewModel.Theme.PendingLoad;
-        }
-        finally
-        {
-            fixture.ViewModel.Theme.CancelLoad();
-            await fixture.ViewModel.Theme.PendingLoad;
-        }
+        var fixture = new TodayPageFixture<IAnimeDataSource>(DbFactory, source);
+        fixture.ViewModel.IsPlaybackAvailable = true;
+        return fixture;
     }
 
     private static Anime Item(int id) => new(
         id, $"详情{id}", null, [], DateOnly.FromDateTime(DateTime.Today),
         $"https://example.invalid/{id}.jpg", string.Empty, DateTime.Today.Year, DateTime.Today.Month,
         AnimeListPresentation.ToBangumiWeekday(DateTime.Today.DayOfWeek));
-
-    private sealed class WatchingSource : IAnimeDataSource
-    {
-        public List<Anime> Schedule { get; init; } = [];
-        public ConcurrentQueue<int> DetailRequests { get; } = new();
-        public Func<int, CancellationToken, Task<Anime?>>? Detail { get; init; }
-
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
-        {
-            ct.ThrowIfCancellationRequested();
-            DetailRequests.Enqueue(animeID);
-            return Detail?.Invoke(animeID, ct) ?? Task.FromResult<Anime?>(Item(animeID));
-        }
-
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => Task.FromResult(Schedule);
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => Task.FromResult(new List<Anime>());
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<Studio>());
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<Tag>());
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<VoiceActor>());
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<CharacterRole>());
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Task.FromResult(new List<PersonWork>());
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null) => Task.FromResult((new List<Anime>(), 0));
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword, int offset, CancellationToken ct) => Task.FromResult((new List<Anime>(), 0, 0));
-    }
 
     private sealed class EmptyMetadataHandler : HttpMessageHandler
     {
@@ -314,69 +320,6 @@ public sealed class TodayContinueWatchingTests : DbTestBase
             };
             response.Headers.Add("X-Data-Version", "20261026.1");
             return Task.FromResult(response);
-        }
-    }
-
-    private sealed class AvailablePlayer : IAnimePlaybackLauncher
-    {
-        public bool IsAvailable => true;
-        public int LaunchCalls { get; private set; }
-        public event EventHandler? AvailabilityChanged
-        {
-            add { }
-            remove { }
-        }
-
-        public Task LaunchAsync(AnimePlaybackContext context, CancellationToken cancellationToken = default)
-        {
-            LaunchCalls++;
-            return Task.CompletedTask;
-        }
-    }
-
-    private sealed class NoopNotifications : IAppNotificationService
-    {
-        public bool IsSupported => true;
-        public bool NotificationsEnabled => true;
-        public Task ScheduleAsync(AppNotificationRequest request, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task CancelAsync(string group, string tag, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task CancelGroupAsync(string group, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task OpenNotificationSettingsAsync() => Task.CompletedTask;
-        public IDisposable RegisterActivationHandler(
-            string category, Func<AppNotificationActivation, CancellationToken, Task> handler) => new Registration();
-
-        private sealed class Registration : IDisposable
-        {
-            public void Dispose()
-            {
-            }
-        }
-    }
-
-    private sealed class NoopNavigator : IPlanReminderNavigation
-    {
-        public void OpenPlan(int animeId)
-        {
-        }
-    }
-
-    private sealed class WatchingFixture(
-        TodayViewModel viewModel,
-        TrackingService tracking,
-        ActionCenterService actionCenter,
-        AvailablePlayer player,
-        PlanReminderCoordinator reminders) : IDisposable
-    {
-        public TodayViewModel ViewModel { get; } = viewModel;
-        public TrackingService Tracking { get; } = tracking;
-        public ActionCenterService ActionCenter { get; } = actionCenter;
-        public AvailablePlayer Player { get; } = player;
-
-        public void Dispose()
-        {
-            ViewModel.SuspendPlanDetails();
-            ViewModel.Theme.CancelLoad();
-            reminders.Dispose();
         }
     }
 }

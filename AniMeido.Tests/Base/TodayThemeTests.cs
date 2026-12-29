@@ -306,110 +306,6 @@ public sealed partial class TodayThemeTests : DbTestBase
     }
 
     [Fact]
-    public void SelectRevisited_KeepsUnmarkedViewedTwiceNewestFirst()
-    {
-        var context = new TodayThemeContext(
-            Start,
-            new Dictionary<int, AnimeTrackingStatus> { [3] = AnimeTrackingStatus.Following },
-            ExcludedAnimeId: 4);
-        var now = new DateTime(2026, 9, 18, 12, 0, 0, DateTimeKind.Utc);
-        (int, string?, DateTime, int)[] history =
-        [
-            (1, "a", now.AddDays(-3), 2),
-            (2, "b", now.AddDays(-1), 5),
-            (3, "c", now, 4),
-            (4, "d", now, 3),
-            (5, "e", now, 1),
-        ];
-
-        var picked = TodayThemeService.SelectRevisited(history, context);
-
-        Assert.Equal(new[] { 2, 1 }, picked.Select(item => item.AnimeId));
-    }
-
-    [Fact]
-    public void SelectUnrated_PutsFinishedFirstAndSkipsRated()
-    {
-        var context = new TodayThemeContext(
-            Start,
-            new Dictionary<int, AnimeTrackingStatus>
-            {
-                [1] = AnimeTrackingStatus.Watching,
-                [2] = AnimeTrackingStatus.Completed,
-                [3] = AnimeTrackingStatus.Completed,
-                [4] = AnimeTrackingStatus.Following,
-            },
-            ExcludedAnimeId: null);
-
-        var picked = TodayThemeService.SelectUnrated(
-            [Item(1, 7.0), Item(2, 7.0), Item(3, 7.0), Item(4, 7.0), Item(5, 7.0)],
-            context,
-            new HashSet<int> { 3 });
-
-        Assert.Equal(new[] { 2, 1 }, picked.Select(anime => anime.ID));
-    }
-
-    [Fact]
-    public void SelectOneYearAgo_TakesLatestEventInWindowPerAnime()
-    {
-        var context = new TodayThemeContext(
-            Start,
-            new Dictionary<int, AnimeTrackingStatus> { [4] = AnimeTrackingStatus.Blocked },
-            ExcludedAnimeId: null);
-        var center = new DateTimeOffset(2025, 9, 19, 12, 0, 0, TimeSpan.Zero);
-        (int, AnimeTrackingStatus, DateTimeOffset)[] events =
-        [
-            (1, AnimeTrackingStatus.Watching, center.AddDays(-2)),
-            (1, AnimeTrackingStatus.Completed, center.AddDays(3)),
-            (2, AnimeTrackingStatus.PlanToWatch, center.AddDays(-1)),
-            (3, AnimeTrackingStatus.Watching, center.AddDays(-30)),
-            (4, AnimeTrackingStatus.Watching, center),
-            (5, AnimeTrackingStatus.Following, center),
-        ];
-
-        var picked = TodayThemeService.SelectOneYearAgo(events, context);
-
-        Assert.Equal(new[] { 2, 1 }, picked.Select(item => item.AnimeId));
-        Assert.Equal(AnimeTrackingStatus.Completed, picked.Single(item => item.AnimeId == 1).NewStatus);
-    }
-
-    [Fact]
-    public void SelectStalled_UsesLatestOfMarkAndPlaybackAndSkipsPendingPlans()
-    {
-        var now = new DateTimeOffset(2026, 9, 19, 12, 0, 0, TimeSpan.Zero);
-        var context = new TodayThemeContext(
-            Start,
-            new Dictionary<int, AnimeTrackingStatus>
-            {
-                [1] = AnimeTrackingStatus.Watching,
-                [2] = AnimeTrackingStatus.PlanToWatch,
-                [3] = AnimeTrackingStatus.Watching,
-                [4] = AnimeTrackingStatus.PlanToWatch,
-                [5] = AnimeTrackingStatus.Completed,
-            },
-            ExcludedAnimeId: null)
-        {
-            UpdatedAt = new Dictionary<int, DateTimeOffset>
-            {
-                [1] = now.AddDays(-90),
-                [2] = now.AddDays(-45),
-                [3] = now.AddDays(-90),
-                [4] = now.AddDays(-200),
-                [5] = now.AddDays(-300),
-            },
-        };
-        // 3 虽然标记得早，但最近还在播放。
-        var progress = new Dictionary<int, AnimeProgressSnapshot>
-        {
-            [3] = new(3, 4, 0, 1440, now.AddDays(-2)),
-        };
-
-        var picked = TodayThemeService.SelectStalled(context, progress, new HashSet<int> { 4 }, now);
-
-        Assert.Equal(new[] { (1, 90), (2, 45) }, picked);
-    }
-
-    [Fact]
     public async Task RevisitedBrowse_ShowsItemsViewedTwiceOrFallsBack()
     {
         await RunProductionMigrationAsync();
@@ -433,6 +329,55 @@ public sealed partial class TodayThemeTests : DbTestBase
         Assert.Equal("你看过好几次的", vm.Title);
         Assert.Equal(new[] { 301, 302 }, vm.Items.Select(item => item.Anime.ID).Order());
         Assert.All(vm.Items, item => Assert.StartsWith("看过 2 次", item.Note));
+    }
+
+    [Fact]
+    public async Task OneYearAgoReplacesFallbackWithTheLatestEligibleMarksInTheDisplayedLocalDateRange()
+    {
+        await RunProductionMigrationAsync();
+        var date = DateWith(TodayThemeKind.OneYearAgoToday);
+        var center = date.AddYears(-1);
+        var tracking = new TrackingService(DbFactory);
+        var source = new ThemeSource();
+        var empty = NewViewModel(source, tracking);
+        await empty.LoadForDateAsync(date);
+        Assert.True(empty.IsFallback);
+
+        using (var connection = await DbFactory.OpenAsync())
+        using (var transaction = connection.BeginTransaction())
+        {
+            await Mark(1, AnimeTrackingStatus.Watching, -7);
+            await Mark(2, AnimeTrackingStatus.Watching, -5);
+            await Mark(2, AnimeTrackingStatus.Completed, 7);
+            await Mark(3, AnimeTrackingStatus.PlanToWatch, 0);
+            await Mark(4, AnimeTrackingStatus.Completed, 8);
+            await Mark(5, AnimeTrackingStatus.Completed, -8);
+            await Mark(6, AnimeTrackingStatus.Watching, 0);
+            await Mark(6, AnimeTrackingStatus.Blocked, 10);
+            await transaction.CommitAsync();
+
+            Task Mark(int id, AnimeTrackingStatus status, int offset)
+            {
+                var local = center.AddDays(offset).ToDateTime(new TimeOnly(12, 0), DateTimeKind.Local);
+                return TrackingService.SetStatusInTransactionAsync(connection, transaction, id, status,
+                    local.ToUniversalTime().ToString("O"), recordEvent: true, recordOnlyOnChange: true,
+                    eventId: null, CancellationToken.None);
+            }
+        }
+
+        var vm = NewViewModel(source, tracking);
+        await vm.LoadForDateAsync(date);
+
+        Assert.False(vm.IsFallback);
+        Assert.Equal("一年前的今天", vm.Title);
+        Assert.Contains($"{center.AddDays(-7):yyyy 年 M 月 d 日} – {center.AddDays(7):M 月 d 日}", vm.Caption);
+        Assert.Equal([1, 3, 2], vm.Items.Select(item => item.Anime.ID));
+        Assert.Equal([
+            $"{center.AddDays(-7):yyyy/M/d} · 开始追番",
+            $"{center:yyyy/M/d} · 加进补番计划",
+            $"{center.AddDays(7):yyyy/M/d} · 看完",
+        ], vm.Items.Select(item => item.Note));
+        Assert.All(vm.Items, item => Assert.Equal(TodayThemeRowKind.None, item.RowKind));
     }
 
     [Fact]

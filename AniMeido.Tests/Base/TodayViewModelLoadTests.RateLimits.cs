@@ -2,8 +2,6 @@
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Services;
-using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AniMeido.Tests;
 
@@ -19,11 +17,8 @@ public sealed partial class TodayViewModelLoadTests
         {
             ScheduleRequest = _ => Task.FromException<List<Anime>>(MetadataServiceException.RateLimited()),
         };
-        using var reminders = new PlanReminderCoordinator(
-            actionCenter, new NoopNotificationService(), new NoopNavigator());
-        var vm = new TodayViewModel(source, new TrackingService(DbFactory), _featureState,
-            actionCenter, reminders, new BrowseHistoryService(DbFactory),
-            new ArchiveService(DbFactory), NullLogger.Instance);
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source);
+        var vm = page.ViewModel;
 
         await LoadAndDrainThemeAsync(vm);
 

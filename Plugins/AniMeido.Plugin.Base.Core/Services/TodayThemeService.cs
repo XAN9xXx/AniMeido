@@ -20,17 +20,6 @@ namespace AniMeido.Plugin.Base.Services
         Finish,
     }
 
-    /// <param name="ExcludedAnimeId">放送日历今日一抽当天抽中的作品，不再列出。</param>
-    internal sealed record TodayThemeContext(
-        DateOnly Date,
-        IReadOnlyDictionary<int, AnimeTrackingStatus> Statuses,
-        int? ExcludedAnimeId)
-    {
-        /// <summary>每部作品最近一次标记变化的时间；解析不了的没有。</summary>
-        public IReadOnlyDictionary<int, DateTimeOffset> UpdatedAt { get; init; } =
-            new Dictionary<int, DateTimeOffset>();
-    }
-
     /// <param name="Meta">形态、年份等。</param>
     /// <param name="Note">这部作品为什么出现，例如“停了 41 天”；可为空。</param>
     internal sealed record TodayThemeCandidate(
@@ -68,14 +57,8 @@ namespace AniMeido.Plugin.Base.Services
 
         // 高分类主题只在评分最高的这些作品里轮换，换一批时在其中翻页。
         internal const int PoolSize = 36;
-        // 本地主题要逐部补作品详情（有缓存），候选少取一些。
-        internal const int LocalPoolSize = 12;
         // “你看过好几次的”至少要有这么多部才显示，否则当天改用替补。
         internal const int MinRevisitedCount = 2;
-        // 超过这么多天没有动静，算作搁置。
-        internal const int StalledDays = 30;
-        // “一年前的今天”取前后这么多天。
-        internal const int OneYearAgoWindowDays = 7;
         // “你偏爱的题材”最多从这么多部看完的作品里统计标签。
         internal const int GenreSeedCount = 20;
         // 打了高分的作品至少这么多部，才只按它们统计；否则用最近看完的作品。
@@ -199,8 +182,7 @@ namespace AniMeido.Plugin.Base.Services
             => items
                 .DistinctBy(anime => anime.ID)
                 .Where(anime => anime.Score is > 0
-                    && context.Statuses.GetValueOrDefault(anime.ID) == AnimeTrackingStatus.None
-                    && anime.ID != context.ExcludedAnimeId)
+                    && context.CanDiscover(anime.ID))
                 .OrderByDescending(anime => anime.Score)
                 .ThenBy(anime => anime.ID)
                 .Take(PoolSize)
@@ -211,7 +193,7 @@ namespace AniMeido.Plugin.Base.Services
             CancellationToken ct)
         {
             var history = await browseHistory.GetHistoryAsync(200, ct);
-            var picked = SelectRevisited(history, context);
+            var picked = context.SelectRevisited(history);
             if (picked.Count < MinRevisitedCount)
                 return null;
 
@@ -227,19 +209,6 @@ namespace AniMeido.Plugin.Base.Services
                 ShuffleByDate: false);
         }
 
-        /// <summary>浏览过两次以上、没有任何标记、不是今日一抽那部的作品，最近看过的在前。</summary>
-        internal static IReadOnlyList<(int AnimeId, string? Title, DateTime LastViewed, int ViewCount)> SelectRevisited(
-            IEnumerable<(int AnimeId, string? Title, DateTime LastViewed, int ViewCount)> history,
-            TodayThemeContext context)
-            => history
-                .Where(item => item.ViewCount >= 2
-                    && context.Statuses.GetValueOrDefault(item.AnimeId) == AnimeTrackingStatus.None
-                    && item.AnimeId != context.ExcludedAnimeId)
-                .DistinctBy(item => item.AnimeId)
-                .OrderByDescending(item => item.LastViewed)
-                .Take(LocalPoolSize)
-                .ToList();
-
         private async Task<TodayThemeContent?> BuildUnratedAsync(
             TodayThemeContext context,
             CancellationToken ct)
@@ -248,7 +217,7 @@ namespace AniMeido.Plugin.Base.Services
             var seasonAnime = await dataSource.GetAnimeBySeasonAsync(year, season, ct);
             var rated = (await archive.GetPersonalRatingsAsync(ct)).Keys.ToHashSet();
             var progress = await actionCenter.GetProgressAsync(ct);
-            var picked = SelectUnrated(seasonAnime, context, rated);
+            var picked = context.SelectUnrated(seasonAnime, rated);
             return picked.Count == 0
                 ? null
                 : new TodayThemeContent(
@@ -261,34 +230,17 @@ namespace AniMeido.Plugin.Base.Services
                     ShuffleByDate: false);
         }
 
-        /// <summary>本季作品里已看完或追番中、还没有个人评分的；看完的在前，各自按最近标记排列。</summary>
-        internal static IReadOnlyList<Anime> SelectUnrated(
-            IEnumerable<Anime> seasonAnime,
-            TodayThemeContext context,
-            IReadOnlySet<int> rated)
-            => seasonAnime
-                .DistinctBy(anime => anime.ID)
-                .Where(anime => context.Statuses.GetValueOrDefault(anime.ID)
-                        is AnimeTrackingStatus.Completed or AnimeTrackingStatus.Watching
-                    && !rated.Contains(anime.ID))
-                .OrderBy(anime => context.Statuses[anime.ID] == AnimeTrackingStatus.Completed ? 0 : 1)
-                .ThenByDescending(anime => context.UpdatedAt.GetValueOrDefault(anime.ID))
-                .Take(LocalPoolSize)
-                .ToList();
-
         private async Task<TodayThemeContent?> BuildOneYearAgoTodayAsync(
             TodayThemeContext context,
             CancellationToken ct)
         {
             var events = await tracking.GetTrackingEventsAsync(ct);
-            var picked = SelectOneYearAgo(events, context);
+            var picked = context.SelectOneYearAgo(events);
             if (picked.Count == 0)
                 return null;
 
             var anime = await ResolveAsync(picked.Select(item => (item.AnimeId, (string?)null)).ToList(), ct);
-            var center = context.Date.AddYears(-1);
-            var from = center.AddDays(-OneYearAgoWindowDays);
-            var to = center.AddDays(OneYearAgoWindowDays);
+            var (from, to) = context.OneYearAgoWindow;
             return new TodayThemeContent(
                 $"{from:yyyy 年 M 月 d 日} – {to:M 月 d 日} · 你当时的标记",
                 picked.Select(item => new TodayThemeCandidate(
@@ -300,33 +252,6 @@ namespace AniMeido.Plugin.Base.Services
                 ShuffleByDate: false);
         }
 
-        /// <summary>
-        /// 一年前前后几天里变成追番、看完或补番的作品，每部取那几天里最近的一次；
-        /// 现在已屏蔽的不列出。按当时的时间排列。
-        /// </summary>
-        internal static IReadOnlyList<(int AnimeId, AnimeTrackingStatus NewStatus, DateTimeOffset ChangedAt)> SelectOneYearAgo(
-            IEnumerable<(int AnimeId, AnimeTrackingStatus NewStatus, DateTimeOffset ChangedAt)> events,
-            TodayThemeContext context)
-        {
-            var center = context.Date.AddYears(-1);
-            var from = center.AddDays(-OneYearAgoWindowDays);
-            var to = center.AddDays(OneYearAgoWindowDays);
-            return events
-                .Where(item => item.NewStatus
-                        is AnimeTrackingStatus.Watching
-                        or AnimeTrackingStatus.Completed
-                        or AnimeTrackingStatus.PlanToWatch
-                    && DateOnly.FromDateTime(item.ChangedAt.ToLocalTime().DateTime) is var day
-                    && day >= from
-                    && day <= to
-                    && context.Statuses.GetValueOrDefault(item.AnimeId) != AnimeTrackingStatus.Blocked)
-                .GroupBy(item => item.AnimeId)
-                .Select(group => group.MaxBy(item => item.ChangedAt))
-                .OrderBy(item => item.ChangedAt)
-                .Take(LocalPoolSize)
-                .ToList();
-        }
-
         private async Task<TodayThemeContent?> BuildStalledAsync(
             TodayThemeContext context,
             CancellationToken ct)
@@ -336,13 +261,13 @@ namespace AniMeido.Plugin.Base.Services
             var pendingPlans = (await actionCenter.GetPlansAsync(cancellationToken: ct))
                 .Select(plan => plan.AnimeId)
                 .ToHashSet();
-            var picked = SelectStalled(context, progress, pendingPlans, DateTimeOffset.Now);
+            var picked = context.SelectStalled(progress, pendingPlans, DateTimeOffset.Now);
             if (picked.Count == 0)
                 return null;
 
             var anime = await ResolveAsync(picked.Select(item => (item.AnimeId, (string?)null)).ToList(), ct);
             return new TodayThemeContent(
-                $"追番中或补番中、超过 {StalledDays} 天没有动静的 · 停得最久的在前",
+                $"追番中或补番中、超过 {TodayThemeContext.StalledDays} 天没有动静的 · 停得最久的在前",
                 picked.Select(item => new TodayThemeCandidate(
                         anime[item.AnimeId],
                         JoinParts(FormatText(anime[item.AnimeId].MediaFormat), DescribeProgress(item.AnimeId, context, progress)),
@@ -350,39 +275,6 @@ namespace AniMeido.Plugin.Base.Services
                     .ToList(),
                 TodayThemeRowKind.Finish,
                 ShuffleByDate: false);
-        }
-
-        /// <summary>
-        /// 追番中或补番中、最后一次标记变化与最后一次播放都在 <see cref="StalledDays"/> 天前的作品；
-        /// 两个时间都不知道的跳过。停得最久的在前。
-        /// </summary>
-        internal static IReadOnlyList<(int AnimeId, int Days)> SelectStalled(
-            TodayThemeContext context,
-            IReadOnlyDictionary<int, AnimeProgressSnapshot> progress,
-            IReadOnlySet<int> pendingPlans,
-            DateTimeOffset now)
-            => context.Statuses
-                .Where(pair => pair.Value is AnimeTrackingStatus.Watching or AnimeTrackingStatus.PlanToWatch
-                    && !pendingPlans.Contains(pair.Key))
-                .Select(pair => (AnimeId: pair.Key, Last: LastActivity(pair.Key, context, progress)))
-                .Where(item => item.Last is not null)
-                .Select(item => (item.AnimeId, Days: (int)(now - item.Last!.Value).TotalDays))
-                .Where(item => item.Days >= StalledDays)
-                .OrderByDescending(item => item.Days)
-                .ThenBy(item => item.AnimeId)
-                .Take(LocalPoolSize)
-                .ToList();
-
-        private static DateTimeOffset? LastActivity(
-            int animeId,
-            TodayThemeContext context,
-            IReadOnlyDictionary<int, AnimeProgressSnapshot> progress)
-        {
-            DateTimeOffset? marked = context.UpdatedAt.TryGetValue(animeId, out var updatedAt) ? updatedAt : null;
-            DateTimeOffset? watched = progress.TryGetValue(animeId, out var item) ? item.LastWatchedAt : null;
-            return marked is null ? watched
-                : watched is null ? marked
-                : marked > watched ? marked : watched;
         }
 
         private async Task<TodayThemeContent?> BuildFavoriteGenreAsync(
@@ -639,10 +531,9 @@ namespace AniMeido.Plugin.Base.Services
             => works
                 .Where(work => work.ID != seedId
                     && IsAnimationProduction(work.Staff)
-                    && context.Statuses.GetValueOrDefault(work.ID) == AnimeTrackingStatus.None
-                    && work.ID != context.ExcludedAnimeId)
+                    && context.CanDiscover(work.ID))
                 .DistinctBy(work => work.ID)
-                .Take(LocalPoolSize)
+                .Take(TodayThemeContext.LocalPoolSize)
                 .ToList();
 
         private Task<IReadOnlyList<(
