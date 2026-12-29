@@ -449,38 +449,96 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         var state = CreateState();
         state.SelectedAnimeId = 2;
         state.SkippedIds.Add(1);
-        state.Section = "profile";
-        state.VerticalOffset = 120;
+        state.Section = RecommendationSection.Profile;
+        state.HorizontalOffset = 120;
         var vm = fixture.Open(state);
 
         await vm.LoadAsync();
 
         Assert.Equal(2, vm.SelectedItem?.Anime.ID);
         Assert.Single(vm.Items);
-        Assert.Equal("profile", state.Section);
-        Assert.Equal(120, state.VerticalOffset);
+        Assert.Equal(RecommendationSection.Profile, state.Section);
+        Assert.Equal(120, state.HorizontalOffset);
         Assert.Equal(0, source.UnexpectedCalls);
     }
 
     [Fact]
-    public async Task Suspend_ClearsInterruptedLoadStateAndAsksForReloadOnce()
+    public async Task SuspendingAnExpiredRoundKeepsThePublishedProfileAndReturningRetriesTheRefresh()
     {
         await RunProductionMigrationAsync();
-        await using var fixture = new RecommendationFixture(DbFactory, new NoNetworkSource());
-        var state = CreateState();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new NoNetworkSource
+        {
+            Popular = () =>
+            {
+                started.TrySetResult();
+                return release.Task;
+            },
+        };
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var state = CreateState(TimeSpan.FromHours(25));
+        state.Profile = [new(RecommendationFeature.FromTag("旅行"), 2, null, [])];
+        state.SkippedIds.Add(1);
         var savedProfile = state.Profile;
         var vm = fixture.Open(state);
-        // 模拟离开页面时整页刷新还没结束。
-        vm.IsBusy = true;
-        vm.IsRefreshing = true;
+        using var visit = new CancellationTokenSource();
+        var loading = vm.LoadAsync(visit.Token);
+        try
+        {
+            await started.Task.WaitAsync(ActionBudget);
+            Assert.True(vm.IsBusy);
+            Assert.True(vm.IsRefreshing);
+            visit.Cancel();
+            vm.Suspend();
 
-        vm.Suspend();
+            Assert.False(vm.IsBusy);
+            Assert.False(vm.IsRefreshing);
+            Assert.Same(savedProfile, state.Profile);
+            Assert.Equal(2, Assert.Single(vm.Items).Anime.ID);
+        }
+        finally
+        {
+            release.SetResult([]);
+            await loading.WaitAsync(ActionBudget);
+        }
 
-        Assert.False(vm.IsBusy);
-        Assert.False(vm.IsRefreshing);
         Assert.Same(savedProfile, state.Profile);
-        Assert.True(vm.TakeResumeReload());
-        Assert.False(vm.TakeResumeReload());
+        Assert.Contains(1, state.SkippedIds);
+        await vm.LoadAsync().WaitAsync(ActionBudget);
+        Assert.Empty(state.SkippedIds);
+        Assert.Empty(vm.Items);
+        Assert.False(vm.HasError);
+        Assert.Equal(0, source.UnexpectedCalls);
+    }
+
+    [Fact]
+    public async Task SavingAPreviewTagNotifiesTheDirectionAndEachChoiceWithoutReselectingTheTitle()
+    {
+        await RunProductionMigrationAsync();
+        var source = new NoNetworkSource { Tags = () => Task.FromResult<List<Tag>>([new("旅行")]) };
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var vm = fixture.Open(CreateState());
+        vm.SelectedItem = Item(1);
+        await vm.LoadSelectedTagsAsync();
+        var tag = Assert.Single(vm.SelectedTags);
+        var changes = new List<string?>();
+        tag.PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+        Assert.True(tag.IsUnset);
+
+        await vm.SaveTagAsync(tag, RecommendationAdjustment.Reduce, CancellationToken.None);
+
+        Assert.Same(tag, Assert.Single(vm.SelectedTags));
+        Assert.True(tag.IsReduced);
+        Assert.False(tag.IsUnset);
+        Assert.False(tag.IsLiked);
+        Assert.Equal("减少推荐", tag.DirectionText);
+        Assert.True(tag.CanEdit);
+        Assert.Contains(nameof(tag.IsReduced), changes);
+        Assert.Contains(nameof(tag.IsLiked), changes);
+        Assert.Contains(nameof(tag.IsUnset), changes);
+        Assert.Contains(nameof(tag.DirectionText), changes);
+        Assert.Equal(0, source.UnexpectedCalls);
     }
 
     [Fact]

@@ -20,14 +20,14 @@ public class RecommendationBrowseStateTests
     [Fact]
     public void NewRound_ClearsTemporaryExclusionsAndPendingFlag()
     {
-        var state = new RecommendationBrowseState { HasPendingPreferences = true, VerticalOffset = 200 };
+        var state = new RecommendationBrowseState { HasPendingPreferences = true, HorizontalOffset = 200 };
         state.SkippedIds.Add(1);
         state.RemovedIds.Add(2);
         state.StartRound(Snapshot());
         Assert.Empty(state.SkippedIds);
         Assert.Empty(state.RemovedIds);
         Assert.False(state.HasPendingPreferences);
-        Assert.Equal(0, state.VerticalOffset);
+        Assert.Equal(0, state.HorizontalOffset);
         Assert.Equal(3, state.VisibleItems.Count);
     }
 

@@ -282,9 +282,7 @@ public sealed class DesktopVisualLayoutTests
             await page.OnNavigatedToAsync(1);
             try
             {
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 var list = (ListView)page.FindName("EntryList");
                 list.SelectedIndex = 0;
                 await UnoVisualEvidence.WaitForAsync(() => list.ContainerFromIndex(0) is ListViewItem { IsLoaded: true, IsSelected: true });
@@ -316,9 +314,7 @@ public sealed class DesktopVisualLayoutTests
             await page.OnNavigatedToAsync(1);
             try
             {
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 root.UpdateLayout();
                 var pane = (ScrollViewer)page.FindName("ArchiveDetailPanel");
                 var title = (TextBlock)page.FindName("ArchiveTimelineTitle");

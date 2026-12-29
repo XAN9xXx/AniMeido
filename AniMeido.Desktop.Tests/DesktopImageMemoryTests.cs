@@ -94,7 +94,7 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
             await page.OnNavigatedToAsync("preview");
             try
             {
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 var image = Assert.IsType<Image>(page.FindName("ScreenshotDetailImage"));
                 var surface = Surface(await WaitForBitmapAsync(image))!;
                 var before = SurfaceBytes(surface);
@@ -104,7 +104,7 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
                 await UnoVisualEvidence.WaitForAsync(() => SurfaceBytes(surface) == 0);
                 output.WriteLine($"gallery-detail decodedBytes={before}; afterLeave={SurfaceBytes(surface)}");
                 await page.OnNavigatedToAsync("preview");
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 await WaitForBitmapAsync(image);
             }
             finally { await DetachAsync(root, page); await page.PendingRead; }

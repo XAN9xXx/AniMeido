@@ -43,25 +43,15 @@ public sealed partial class ArchivePage
     internal Task<bool> SaveArchiveAsync(int id, string title, double? rating, string note, IEnumerable<string> tags)
         => SaveAsync(() => _archive.SaveArchiveWithTagsAsync(id, title, rating, note, tags, CancellationToken.None));
 
-    private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog, CancellationToken token)
-    {
-        if (_dialog is not null || token.IsCancellationRequested || XamlRoot is null) return ContentDialogResult.None;
-        dialog.XamlRoot = XamlRoot;
-        _dialog = dialog;
-        using var cancel = token.Register(() => DispatcherQueue.TryEnqueue(dialog.Hide));
-        try { return await dialog.ShowAsync(); }
-        finally { if (ReferenceEquals(_dialog, dialog)) _dialog = null; }
-    }
-
     private async Task ShowEditorAsync(string title, object content, Func<Task<bool>> save, string primary = "保存")
     {
-        if (_pageLifetime is not { } lifetime || _dialog is not null) return;
+        if (_pageLifetime is not { } lifetime || _dialogs.IsOpen) return;
         var dialog = new ContentDialog { Title = title, Content = content, PrimaryButtonText = primary,
             CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
         if (content is FrameworkElement { Width: > 0 } element && double.IsFinite(element.Width))
             dialog.Resources["ContentDialogMaxWidth"] = element.Width + 64;
         ArchiveEditor.SaveOnPrimary(dialog, () => ReferenceEquals(lifetime, _pageLifetime), save);
-        await ShowDialogAsync(dialog, lifetime.Token);
+        await _dialogs.ShowAsync(dialog, lifetime.Token);
     }
 
     private async Task<bool> ConfirmAsync(string title, string text, string primary, CancellationToken token,
@@ -71,7 +61,7 @@ public sealed partial class ArchivePage
             Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = primary, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
         anchor?.Bind(dialog);
-        return await ShowDialogAsync(dialog, token) == ContentDialogResult.Primary && !token.IsCancellationRequested;
+        return await _dialogs.ShowAsync(dialog, token) == ContentDialogResult.Primary && !token.IsCancellationRequested;
     }
 
     private static StackPanel Fields(params UIElement[] fields)
@@ -95,7 +85,7 @@ public sealed partial class ArchivePage
 
     private async void OnEditNoteClick(object sender, RoutedEventArgs e)
     {
-        if (_details.SelectedArchive is not { } selected || XamlRoot is not { } root || _dialog is not null) return;
+        if (_details.SelectedArchive is not { } selected || XamlRoot is not { } root || _dialogs.IsOpen) return;
         var archive = selected.Archive;
         var width = Math.Min(1000, Math.Max(320, root.Size.Width - 160));
         var split = width >= 760;

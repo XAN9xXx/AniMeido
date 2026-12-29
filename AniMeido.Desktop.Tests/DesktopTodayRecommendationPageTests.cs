@@ -293,26 +293,35 @@ public sealed class DesktopTodayRecommendationPageTests
             await using var fixture = await Fixture.CreateAsync();
             var state = State(30);
             state.SelectedAnimeId = 12;
-            state.VerticalOffset = 420;
+            var mouse = new DesktopTestMouse(root);
             var page = fixture.Recommendation(new Source(), state);
             try
             {
                 await AttachAsync(root, page);
                 await page.PendingActivation;
-                await Task.Delay(30);
-                Assert.Equal(12, page.ViewModel.SelectedItem?.Anime.ID);
                 var scroll = (ScrollViewer)page.FindName("CandidateScroll");
-                Assert.InRange(scroll.HorizontalOffset, 419, 421);
-                page.ShowSection("profile");
+                await UnoVisualEvidence.WaitForAsync(() => scroll.ScrollableWidth > 420);
+                scroll.ChangeView(420, null, null, true);
+                await UnoVisualEvidence.WaitForAsync(() => Math.Abs(scroll.HorizontalOffset - 420) < 1);
+                mouse.Click((ToggleButton)page.FindName("ProfileSectionButton"));
+                Assert.Equal(RecommendationSection.Profile, state.Section);
+                Assert.InRange(state.HorizontalOffset, 419, 421);
                 await DetachAsync(root, page);
+                await page.PendingTags;
+
+                // 换一个页面实例，排除原来的 ScrollViewer 自己保留了位置。
+                page = fixture.Recommendation(new Source(), state);
                 await AttachAsync(root, page);
                 await page.PendingActivation;
-                Assert.Equal("profile", state.Section);
                 Assert.Equal(12, page.ViewModel.SelectedItem?.Anime.ID);
+                Assert.True(((ToggleButton)page.FindName("ProfileSectionButton")).IsChecked);
                 Assert.Equal(Visibility.Visible, ((Grid)page.FindName("ProfilePanel")).Visibility);
-                page.ShowSection("recommendations");
-                await Task.Delay(30);
-                Assert.InRange(scroll.HorizontalOffset, 419, 421);
+                mouse.Click((ToggleButton)page.FindName("RecommendationsSectionButton"));
+                var restored = (ScrollViewer)page.FindName("CandidateScroll");
+                await UnoVisualEvidence.WaitForAsync(() => Math.Abs(restored.HorizontalOffset - 420) < 1);
+                Assert.True(((ToggleButton)page.FindName("RecommendationsSectionButton")).IsChecked);
+                Assert.Equal(Visibility.Collapsed, ((Grid)page.FindName("ProfilePanel")).Visibility);
+                Assert.Equal(12, page.ViewModel.SelectedItem?.Anime.ID);
             }
             finally { await DetachAsync(root, page); await page.PendingTags; }
         });
@@ -383,8 +392,22 @@ public sealed class DesktopTodayRecommendationPageTests
                 Assert.DoesNotContain(page.ViewModel.Items, item => item.Anime.ID == 1);
                 Assert.Equal(1, Assert.Single(page.ViewModel.HiddenAnime).AnimeId);
                 Assert.Equal(2, page.ViewModel.SelectedItem?.Anime.ID);
-                page.ShowSection("hidden");
-                Assert.Equal(Visibility.Visible, ((Grid)page.FindName("HiddenPanel")).Visibility);
+                var service = fixture.Recommendations!;
+                Assert.Equal(1, Assert.Single(await service.GetHiddenAnimeAsync()).AnimeId);
+                var tab = (ToggleButton)page.FindName("HiddenSectionButton");
+                new DesktopTestMouse(root).Click(tab);
+                Assert.True(tab.IsChecked);
+                var hidden = (Grid)page.FindName("HiddenPanel");
+                Assert.Equal(Visibility.Visible, hidden.Visibility);
+                Button? restore = null;
+                await UnoVisualEvidence.WaitForAsync(() => (restore = UnoVisualEvidence.Descendants(hidden)
+                    .OfType<Button>().SingleOrDefault(button => Equals(button.Content, "恢复")))?.IsLoaded == true);
+                Invoke(restore!);
+                await page.PendingOperation;
+                Assert.Empty(await service.GetHiddenAnimeAsync());
+                Assert.Empty(page.ViewModel.HiddenAnime);
+                Assert.DoesNotContain(page.ViewModel.Items, item => item.Anime.ID == 1);
+                Assert.Equal(2, page.ViewModel.SelectedItem?.Anime.ID);
             }
             finally { await DetachAsync(root, page); await page.PendingTags; }
         });

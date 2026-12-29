@@ -244,7 +244,7 @@ public sealed class DesktopDialogPickerEscapeTests
                 try
                 {
                     await page.PendingActivation;
-                    page.ShowSection("profile");
+                    page.ShowSection(RecommendationSection.Profile);
                     await CheckAsync((Button)page.FindName("PreferenceHabitsButton"));
                 }
                 finally { await DetachAsync(root, page); await page.PendingOperation; await page.PendingTags; }

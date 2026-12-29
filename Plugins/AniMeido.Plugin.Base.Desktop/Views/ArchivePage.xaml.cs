@@ -31,7 +31,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     private readonly DesktopPageOperations _operations = new();
     private readonly DesktopPageOperations _reads = new();
     private CancellationTokenSource? _pageLifetime;
-    private ContentDialog? _dialog;
+    private readonly Controls.DesktopPageDialogs _dialogs;
     private int _navigationVersion;
     private int? _requestedAnimeId;
     private string? _requestedScreenshotId;
@@ -54,6 +54,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         ScreenshotShortcutAction shortcut, IWindowHandleProvider windowHandleProvider, ILogger<ArchivePage> logger,
         PendingReviewService pendingReview, PersonalIdRemapService idRemap)
     {
+        _dialogs = new(this, () => _pageLifetime?.Token);
         _archive = archive;
         ReadScreenshotSettingsAsync = archive.GetScreenshotSettingsAsync;
         _reviewExporter = reviewExporter;
@@ -133,7 +134,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         _pageLifetime?.Dispose();
         _pageLifetime = null;
         _manualRefresh = Task.CompletedTask;
-        _dialog?.Hide();
+        _dialogs.Hide();
         _panels.CancelInflight();
         _reads.Track(ObserveStopAsync(_details.CancelInflightAsync()));
         _coverRequests.DiscardIncomplete();
@@ -271,7 +272,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     }
     public bool TryRefreshFromKeyboard(Action<string> showSuccess)
     {
-        if (_pageLifetime is not { } lifetime || _dialog is not null) return false;
+        if (_pageLifetime is not { } lifetime || _dialogs.IsOpen) return false;
         var version = _navigationVersion;
         var readingGeneration = _archiveReadingGeneration;
         if (_manualRefresh.IsCompleted)

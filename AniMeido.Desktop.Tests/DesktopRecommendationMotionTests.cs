@@ -1,4 +1,5 @@
 ﻿using AniMeido.App.Services;
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using AniMeido.Plugin.Base.Views.Controls;
@@ -244,11 +245,11 @@ public sealed class DesktopRecommendationMotionTests
             await WaitForAsync(() => shelf.HorizontalOffset > start + 1);
             var displayed = shelf.HorizontalOffset;
             var current = Assert.IsType<CompositeTransform>(preview.RenderTransform);
-            page.ShowSection("recommendations");
+            page.ShowSection(RecommendationSection.Feed);
             Assert.Same(current, preview.RenderTransform);
-            page.ShowSection("profile");
+            page.ShowSection(RecommendationSection.Profile);
             Assert.Null(preview.RenderTransform);
-            page.ShowSection("recommendations");
+            page.ShowSection(RecommendationSection.Feed);
             await WaitForAsync(() => ((Grid)page.FindName("SectionBody")).RenderTransform == null);
             Assert.Equal(displayed, shelf.HorizontalOffset, 0);
             Invoke(next);
@@ -342,8 +343,8 @@ public sealed class DesktopRecommendationMotionTests
                 }
                 else if (interruption == "section")
                 {
-                    page.ShowSection("profile");
-                    page.ShowSection("recommendations");
+                    page.ShowSection(RecommendationSection.Profile);
+                    page.ShowSection(RecommendationSection.Feed);
                 }
                 else if (interruption == "unload")
                 {
@@ -415,9 +416,9 @@ public sealed class DesktopRecommendationMotionTests
             if (count == 18)
             {
                 state.SelectedAnimeId = 8;
-                state.VerticalOffset = 486;
+                state.HorizontalOffset = 486;
             }
-            var initialOffset = state.VerticalOffset;
+            var initialOffset = state.HorizontalOffset;
             var page = fixture.Recommendation(new Source(), state);
             try
             {

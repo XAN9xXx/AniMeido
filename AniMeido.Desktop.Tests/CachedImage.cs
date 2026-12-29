@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SkiaSharp;
-using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Xunit;
 
@@ -70,19 +69,5 @@ internal sealed class CachedImage : IDisposable, IAsyncDisposable
     }
     public void Dispose() => File.Delete(Path);
 
-    // 有些场景刻意在解码中撤下图片。只在 Windows 读句柄尚未释放时让出 UI 线程，持续占用仍报错。
-    public async ValueTask DisposeAsync()
-    {
-        const int sharingViolation = unchecked((int)0x80070020);
-        var start = Stopwatch.GetTimestamp();
-        while (true)
-        {
-            try { Dispose(); return; }
-            catch (IOException error) when (error.HResult == sharingViolation
-                && Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(1))
-            {
-                await Task.Delay(16);
-            }
-        }
-    }
+    public ValueTask DisposeAsync() => DesktopTestFiles.DeleteAsync(Path);
 }

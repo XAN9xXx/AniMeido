@@ -1,5 +1,6 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.Contracts.Models;
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using AniMeido.Plugin.Base.Views.Controls;
@@ -183,21 +184,21 @@ public sealed class DesktopSectionMotionTests
                 await page.PendingActivation;
                 var host = (Grid)VisualTreeHelper.GetParent((Grid)page.FindName("ProfilePanel"));
                 Assert.Null(host.RenderTransform);
-                page.ShowSection("profile");
+                page.ShowSection(RecommendationSection.Profile);
                 if (enabled)
                 {
                     var t = Assert.IsType<CompositeTransform>(host.RenderTransform);
                     Assert.True(style switch { "Fluent10" => t.ScaleX < 1 && t.ScaleY == t.ScaleX,
                         "Fluent11" => t.TranslateY > 0, _ => t.TranslateX > 0 && host.Opacity == 1 });
-                    page.ShowSection("profile");
+                    page.ShowSection(RecommendationSection.Profile);
                     Assert.Same(t, host.RenderTransform);
                     await Task.Delay(66);
                     var position = (t.ScaleX, t.TranslateY, t.TranslateX, host.Opacity);
-                    page.ShowSection("recommendations");
+                    page.ShowSection(RecommendationSection.Feed);
                     var returning = Assert.IsType<CompositeTransform>(host.RenderTransform);
                     Assert.Equal(position, (returning.ScaleX, returning.TranslateY, returning.TranslateX, host.Opacity));
                     await UnoVisualEvidence.WaitForAsync(() => host.RenderTransform == null);
-                    page.ShowSection("hidden");
+                    page.ShowSection(RecommendationSection.Hidden);
                     Assert.NotNull(host.RenderTransform);
                 }
                 else Assert.Null(host.RenderTransform);

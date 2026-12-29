@@ -27,7 +27,7 @@ public sealed class PreferenceEditorTests
             {
                 await AttachAsync(root, page);
                 await page.PendingActivation;
-                page.ShowSection("profile");
+                page.ShowSection(RecommendationSection.Profile);
                 var edit = (Button)page.FindName("PreferenceHabitsButton");
                 Invoke(edit);
                 var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
@@ -131,7 +131,7 @@ public sealed class PreferenceEditorTests
                 if (page is RecommendationPage recommendation)
                 {
                     await recommendation.PendingActivation;
-                    recommendation.ShowSection("profile");
+                    recommendation.ShowSection(RecommendationSection.Profile);
                 }
                 else await ((AnimeDetailPage)page).PendingActivation;
                 root.UpdateLayout();

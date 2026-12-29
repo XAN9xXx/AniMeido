@@ -142,7 +142,7 @@ public sealed class DesktopTodayRecommendationRenderTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var state = State();
-            state.Section = "profile";
+            state.Section = RecommendationSection.Profile;
             state.Profile =
             [
                 new(new(RecommendationFeatureKind.Tag, "科幻", "科幻"), 0, null,

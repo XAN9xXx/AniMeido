@@ -333,9 +333,7 @@ public sealed class DesktopScreenshotPagingMotionTests
     private static async Task OpenGalleryAsync(Grid root, ArchivePage page, string screenshotId)
     {
         await page.OnNavigatedToAsync(screenshotId);
-        await AttachAsync(root, page);
-        await page.PendingActivation;
-        await page.PendingRead;
+        await AttachArchiveAsync(root, page);
         await WaitForArchiveInputAsync(page);
     }
 

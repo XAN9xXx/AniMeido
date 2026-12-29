@@ -70,14 +70,9 @@ public partial class RecommendationViewModel : ObservableObject
         OnPropertyChanged(nameof(TagSummary));
     }
 
-    /// <summary>
-    /// 页面离开时调用：作废进行中的请求。旧请求收尾时代数已不符，不会复位加载状态，所以在这里复位；
-    /// 被打断的是整页加载或刷新时记下来，页面回来后重新加载。
-    /// </summary>
+    /// <summary>离页时作废请求并复位加载状态。再次激活时页面会调用 LoadAsync 恢复浏览。</summary>
     public void Suspend()
     {
-        var interrupted = IsBusy || IsRefreshing;
-        _resumeNeedsReload |= interrupted;
         _previewGeneration++;
         _loadGeneration++;
         _refreshGeneration++;
@@ -90,14 +85,6 @@ public partial class RecommendationViewModel : ObservableObject
         IsRefreshing = false;
         IsLoadingTags = false;
         IsLoadingMore = false;
-    }
-
-    /// <summary>离开前的整页加载或刷新是否被打断；读取后清除。</summary>
-    public bool TakeResumeReload()
-    {
-        var needsReload = _resumeNeedsReload;
-        _resumeNeedsReload = false;
-        return needsReload;
     }
 
     public async Task LoadSelectedTagsAsync(CancellationToken cancellationToken = default)
@@ -228,7 +215,6 @@ public partial class RecommendationViewModel : ObservableObject
 
     private int _refreshGeneration;
     private int _onboardingTagOffset;
-    private bool _resumeNeedsReload;
 
     [ObservableProperty]
     private ObservableCollection<RecommendationItem> _items = [];

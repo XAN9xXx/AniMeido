@@ -80,6 +80,14 @@ internal static class DesktopTestPages
         finally { element.Loaded -= Loaded; }
     }
 
+    // 挂上档案页后，激活只会启动部分读取；要检查完整内容还得等这一轮读取结束。
+    internal static async Task AttachArchiveAsync(Grid root, ArchivePage page)
+    {
+        await AttachAsync(root, page);
+        await page.PendingActivation;
+        await page.PendingRead;
+    }
+
     internal static async Task DetachAsync(Grid root, FrameworkElement element)
     {
         if (!root.Children.Contains(element)) return;
@@ -254,8 +262,8 @@ internal static class DesktopTestPages
             foreach (var service in _services) await service.DisposeAsync();
             foreach (var registration in _registrations) registration.Dispose();
             await Factory.StopAsync();
-            using var connection = Factory.CreateConnection();
-            SqliteConnection.ClearPool(connection);
+            using (var connection = Factory.CreateConnection()) SqliteConnection.ClearPool(connection);
+            await DesktopTestFiles.DeleteAsync(DatabasePath);
             Directory.Delete(_directory, recursive: true);
         }
     }

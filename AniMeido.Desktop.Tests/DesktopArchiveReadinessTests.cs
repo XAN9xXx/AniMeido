@@ -557,9 +557,7 @@ public sealed class DesktopArchiveReadinessTests
                 Assert.True(body.IsHitTestVisible);
             }
             await page.PendingRead;
-            await AttachAsync(root, page);
-            await page.PendingActivation;
-            await page.PendingRead;
+            await AttachArchiveAsync(root, page);
             Assert.True(body.IsHitTestVisible);
             Assert.Null(body.RenderTransform);
             Assert.Equal(Visibility.Visible, ((Grid)page.FindName("ScreenshotsPanel")).Visibility);
@@ -664,9 +662,7 @@ public sealed class DesktopArchiveReadinessTests
                     page.Height = 752;
                     SetScale(root.XamlRoot!, 1.25f);
                 }
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 root.UpdateLayout();
                 // 页内切换从已可见的档案开始，不能让首屏加载层替旧面板挡住测试点击。
                 var loader = (Grid)page.FindName("LoadingOverlay");

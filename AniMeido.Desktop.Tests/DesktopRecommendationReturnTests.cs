@@ -52,12 +52,12 @@ public sealed class DesktopRecommendationReturnTests
                 var loader = page.FindName("LoadingOverlay") as FrameworkElement;
                 bool waiting = loader is { IsLoaded: true, Visibility: Visibility.Visible, ActualHeight: > 0 }
                     && empty.Visibility == Visibility.Collapsed && !((ProgressRing)page.FindName("RecommendationBusyRing")).IsActive;
-                page.ShowSection("profile");
+                page.ShowSection(RecommendationSection.Profile);
                 root.UpdateLayout();
                 Assert.Equal(Visibility.Visible, ((Grid)page.FindName("ProfilePanel")).Visibility);
                 if (loader != null)
                     Assert.Contains(loader, UnoVisualEvidence.Descendants((Grid)page.FindName("RecommendationsPanel")));
-                page.ShowSection("recommendations");
+                page.ShowSection(RecommendationSection.Feed);
                 // 首批作品比画像先发布。此刻“选择偏好标签”还可能消失，不能提前露出正文。
                 bool? holding = null;
                 page.ViewModel.PropertyChanged += (_, args) =>
@@ -109,7 +109,7 @@ public sealed class DesktopRecommendationReturnTests
             var state = State(12);
             state.Snapshot = state.Snapshot! with { GeneratedAt = DateTimeOffset.UtcNow.AddDays(-7) };
             state.SelectedAnimeId = 4;
-            state.VerticalOffset = 205;
+            state.HorizontalOffset = 205;
             var page = fixture.Recommendation(new Source
             {
                 Seasonal = ct => { started.TrySetResult(); return reply.Task.WaitAsync(ct); }
@@ -150,16 +150,16 @@ public sealed class DesktopRecommendationReturnTests
                 await AttachAsync(root, page);
                 await page.PendingActivation;
                 Assert.Equal(["RecommendationsPanel"], Panels());
-                page.ShowSection("hidden");
+                page.ShowSection(RecommendationSection.Hidden);
                 root.UpdateLayout();
                 Assert.Equal(["RecommendationsPanel", "HiddenPanel"], Panels());
                 var hidden = Assert.IsType<Grid>(page.FindName("HiddenPanel"));
                 Assert.Equal(Visibility.Visible, hidden.Visibility);
-                page.ShowSection("profile");
+                page.ShowSection(RecommendationSection.Profile);
                 root.UpdateLayout();
                 Assert.Equal(Visibility.Collapsed, hidden.Visibility);
                 Assert.True(((Button)page.FindName("PreferenceHabitsButton")).ActualWidth > 0);
-                page.ShowSection("hidden");
+                page.ShowSection(RecommendationSection.Hidden);
                 Assert.Same(hidden, page.FindName("HiddenPanel"));
                 Assert.Equal(Visibility.Visible, hidden.Visibility);
             }
@@ -269,7 +269,7 @@ public sealed class DesktopRecommendationReturnTests
             state.Profile = state.Snapshot.RoundProfile!;
             Assert.Equal(20, state.Snapshot.Items.Count);
             await model.LoadAsync();
-            state.SelectedAnimeId = 2; state.Section = "profile"; state.VerticalOffset = 73; state.HasPendingPreferences = true;
+            state.SelectedAnimeId = 2; state.Section = RecommendationSection.Profile; state.HorizontalOffset = 73; state.HasPendingPreferences = true;
             var cache = fixture.RecommendationCache!;
             using var cancellation = new CancellationTokenSource();
             // 读者可继续，缓存接纳本批之后才会遇到 SQLite 的写锁。
@@ -294,7 +294,7 @@ public sealed class DesktopRecommendationReturnTests
             await model.LoadAsync();
             Assert.Equal(21, model.Items.Count); Assert.False(model.HasMoreRecommendations);
             Assert.Equal(2, model.SelectedItem!.Anime.ID);
-            Assert.True(state.HasPendingPreferences); Assert.Equal("profile", state.Section); Assert.Equal(73, state.VerticalOffset);
+            Assert.True(state.HasPendingPreferences); Assert.Equal(RecommendationSection.Profile, state.Section); Assert.Equal(73, state.HorizontalOffset);
         });
 
     [Fact]
@@ -305,7 +305,7 @@ public sealed class DesktopRecommendationReturnTests
             var state = State();
             RecommendationFeatureProfile profile = new(new(RecommendationFeatureKind.Tag, "A", "A"), 2, null, []);
             state.Snapshot = state.Snapshot! with { IsPersonalized = true, HasMore = true, RoundProfile = [profile] };
-            state.SelectedAnimeId = 2; state.SkippedIds.Add(3); state.HasPendingPreferences = true; state.Section = "profile"; state.VerticalOffset = 73;
+            state.SelectedAnimeId = 2; state.SkippedIds.Add(3); state.HasPendingPreferences = true; state.Section = RecommendationSection.Profile; state.HorizontalOffset = 73;
             var source = new Source { Search = (offset, from, _) => Task.FromResult((from is not null && offset == 0 ? new List<AniMeido.Contracts.Models.Anime> { Item(4) } : [], from is not null ? 1 : 0)) };
             var model = fixture.Recommendation(source, state).ViewModel;
             await model.LoadAsync();
@@ -316,7 +316,7 @@ public sealed class DesktopRecommendationReturnTests
             await model.LoadAsync();
             Assert.Equal(new[] { 1, 2, 4 }, model.Items.Select(item => item.Anime.ID));
             Assert.Equal(2, model.SelectedItem!.Anime.ID); Assert.False(model.HasMoreRecommendations);
-            Assert.True(state.HasPendingPreferences); Assert.Equal("profile", state.Section); Assert.Equal(73, state.VerticalOffset);
+            Assert.True(state.HasPendingPreferences); Assert.Equal(RecommendationSection.Profile, state.Section); Assert.Equal(73, state.HorizontalOffset);
         });
 
     [Fact]
@@ -327,7 +327,7 @@ public sealed class DesktopRecommendationReturnTests
             var state = State();
             RecommendationFeatureProfile profile = new(new(RecommendationFeatureKind.Tag, "A", "A"), 2, null, []);
             state.Snapshot = state.Snapshot! with { IsPersonalized = true, HasMore = true, RoundProfile = [profile] };
-            state.HasPendingPreferences = true; state.VerticalOffset = 73; state.Section = "profile";
+            state.HasPendingPreferences = true; state.HorizontalOffset = 73; state.Section = RecommendationSection.Profile;
             var source = new Source { Search = (offset, from, _) => Task.FromResult((from is not null && offset == 0 ? new List<AniMeido.Contracts.Models.Anime> { Item(4) } : [], from is not null ? 1 : 0)) };
             var model = fixture.Recommendation(source, state).ViewModel;
             await model.LoadAsync();
@@ -337,7 +337,7 @@ public sealed class DesktopRecommendationReturnTests
             Assert.Equal(new[] { 2, 3, 4 }, model.Items.Select(item => item.Anime.ID));
             Assert.Equal(model.Items.Select(item => item.Anime.ID), state.Snapshot!.Items.Select(item => item.Anime.ID));
             Assert.Equal(2, model.SelectedItem!.Anime.ID);
-            Assert.Equal(73, state.VerticalOffset); Assert.Equal("profile", state.Section); Assert.True(state.HasPendingPreferences);
+            Assert.Equal(73, state.HorizontalOffset); Assert.Equal(RecommendationSection.Profile, state.Section); Assert.True(state.HasPendingPreferences);
         });
 
     [Fact]
@@ -353,7 +353,7 @@ public sealed class DesktopRecommendationReturnTests
             try
             {
                 await AttachAsync(root, feed); await feed.PendingActivation;
-                feed.ShowSection("profile"); state.VerticalOffset = 73;
+                feed.ShowSection(RecommendationSection.Profile); state.HorizontalOffset = 73;
                 await DetachAsync(root, feed);
                 await details.OnNavigatedToAsync(2); await AttachAsync(root, details); await details.PendingActivation;
                 Invoke((Button)details.FindName("PersonalArchiveButton"));
@@ -364,7 +364,7 @@ public sealed class DesktopRecommendationReturnTests
                 await AttachAsync(root, feed); await feed.PendingActivation;
                 Assert.Equal(1, Assert.Single(feed.ViewModel.Items).Anime.ID);
                 Assert.Equal(new[] { 1, 3 }, state.Snapshot!.Items.Select(item => item.Anime.ID));
-                Assert.Equal("profile", state.Section); Assert.Equal(73, state.VerticalOffset);
+                Assert.Equal(RecommendationSection.Profile, state.Section); Assert.Equal(73, state.HorizontalOffset);
                 Assert.True(state.HasPendingPreferences); Assert.Contains(3, state.SkippedIds);
                 Assert.Equal(RecommendationAdjustment.Like, Assert.Single(feed.ViewModel.Profile).Adjustment);
             }
@@ -381,7 +381,7 @@ public sealed class DesktopRecommendationReturnTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var state = State(); state.Snapshot = state.Snapshot! with { HasMore = true };
-            state.Section = "profile"; state.VerticalOffset = 73; state.HasPendingPreferences = true;
+            state.Section = RecommendationSection.Profile; state.HorizontalOffset = 73; state.HasPendingPreferences = true;
             var source = new Source(); var page = fixture.Recommendation(source, state); var model = page.ViewModel;
             using var oldVisit = new CancellationTokenSource();
             Task oldLoad;
@@ -395,7 +395,7 @@ public sealed class DesktopRecommendationReturnTests
             await oldLoad; await model.LoadAsync();
             Assert.Equal(3, Assert.Single(model.Items).Anime.ID); Assert.Equal(3, model.SelectedItem!.Anime.ID);
             Assert.True(model.HasMoreRecommendations); Assert.True(state.HasPendingPreferences);
-            Assert.Equal(73, state.VerticalOffset); Assert.Equal("profile", state.Section);
+            Assert.Equal(73, state.HorizontalOffset); Assert.Equal(RecommendationSection.Profile, state.Section);
             Assert.Equal(0, source.DetailCalls); Assert.Equal(0, source.TagCalls); Assert.Equal(0, source.ScheduleCalls);
         });
 }

@@ -217,9 +217,7 @@ public sealed class DesktopArchivePageTests
             await page.OnNavigatedToAsync(20);
             try
             {
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 var list = (ListView)page.FindName("ArchiveList");
                 var field = (TextBox)page.FindName("ArchiveFilter");
                 var detail = (ScrollViewer)page.FindName("ArchiveDetailPanel");
@@ -279,7 +277,7 @@ public sealed class DesktopArchivePageTests
             await page.OnNavigatedToAsync(selectedId);
             try
             {
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 root.UpdateLayout();
                 var list = (ListView)page.FindName("ArchiveList");
                 var before = list.ItemsSource;
@@ -321,9 +319,7 @@ public sealed class DesktopArchivePageTests
             await page.OnNavigatedToAsync(1);
             try
             {
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 var detail = (ScrollViewer)page.FindName("ArchiveDetailPanel");
                 await UnoVisualEvidence.WaitForAsync(() => detail.ScrollableHeight > 220);
                 await WaitForLayoutAsync(page);
@@ -365,12 +361,12 @@ public sealed class DesktopArchivePageTests
             await page.OnNavigatedToAsync(1);
             try
             {
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 Assert.Equal("作品1", ((TextBlock)page.FindName("ArchiveTitle")).Text);
                 Assert.Equal(Visibility.Visible, ((Button)page.FindName("AddManualWatchButton")).Visibility);
                 await DetachAsync(root, page); await page.PendingRead;
                 await archive.AddEntryAsync(1, DateTimeOffset.Now, 2, "再看一集");
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 Assert.Equal("作品1", ((TextBlock)page.FindName("ArchiveTitle")).Text);
                 Assert.Single(((ListView)page.FindName("EntryList")).Items);
             }
@@ -391,7 +387,7 @@ public sealed class DesktopArchivePageTests
             await page.OnNavigatedToAsync(1);
             try
             {
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 var list = (ListView)page.FindName("ArchiveList");
                 var detail = (ScrollViewer)page.FindName("ArchiveDetailPanel");
                 await UnoVisualEvidence.WaitForAsync(() => detail.ScrollableHeight > 220);
@@ -439,9 +435,7 @@ public sealed class DesktopArchivePageTests
             var page = fixture.Archives(new Source());
             try
             {
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 Assert.Equal("尚未评分", ((TextBlock)page.FindName("ArchiveRatingText")).Text);
                 Assert.Equal("已看完", ((TextBlock)page.FindName("ArchiveStatusText")).Text);
                 Assert.Equal("旅行 · 校园", ((TextBlock)page.FindName("ArchiveTagsText")).Text);
@@ -469,7 +463,7 @@ public sealed class DesktopArchivePageTests
             var archive = new ArchiveService(fixture.Factory);
             await archive.UpsertArchiveAsync(1, "作品1", 6, "原笔记");
             var page = fixture.Archives(new Source());
-            await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+            await AttachArchiveAsync(root, page);
             using (var blocker = await LockDatabaseAsync(fixture))
             {
                 _ = page.SaveArchiveAsync(1, "作品1", 9, "新笔记", ["旅行"]);
@@ -498,7 +492,7 @@ public sealed class DesktopArchivePageTests
             var page = fixture.Archives(new Source());
             try
             {
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 Invoke(Find<Button>(page, b => b.Content as string == "写感想"));
                 var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
                 Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton"));
@@ -526,7 +520,7 @@ public sealed class DesktopArchivePageTests
             await page.OnNavigatedToAsync("shot54");
             try
             {
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 Assert.Equal("2 / 2", ((TextBlock)page.FindName("ScreenshotPageText")).Text);
                 Assert.Equal("shot54", Assert.IsType<AnimeScreenshot>(((GridView)page.FindName("ScreenshotList")).SelectedItem).ScreenshotId);
                 Assert.False(((Button)page.FindName("ScreenshotOpenButton")).IsEnabled);
@@ -560,9 +554,7 @@ public sealed class DesktopArchivePageTests
             await page.OnNavigatedToAsync(item.ScreenshotId);
             try
             {
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 Assert.Equal(episode is null ? "未设置" : "第 2 集", ((TextBlock)page.FindName("ScreenshotDetailEpisode")).Text);
                 Assert.Equal(position, ((TextBlock)page.FindName("ScreenshotDetailPosition")).Text);
                 Assert.Equal("800 × 450", ((TextBlock)page.FindName("ScreenshotDetailSize")).Text);
@@ -592,7 +584,7 @@ public sealed class DesktopArchivePageTests
             await page.OnNavigatedToAsync("shot1");
             try
             {
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 var list = (GridView)page.FindName("ScreenshotList");
                 var groups = (Microsoft.UI.Xaml.Data.CollectionViewSource)page.Resources["ScreenshotGroupsSource"];
                 var original = groups.Source;
@@ -623,7 +615,7 @@ public sealed class DesktopArchivePageTests
             var page = fixture.Archives(new Source()); await page.OnNavigatedToAsync("shot54");
             try
             {
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 ((CheckBox)page.FindName("ScreenshotUnassignedOnly")).IsChecked = true; await Task.Delay(20);
                 Assert.Equal("1 / 1", ((TextBlock)page.FindName("ScreenshotPageText")).Text);
                 Assert.Equal("截图 1 张", ((TextBlock)page.FindName("ScreenshotCountText")).Text);
@@ -715,7 +707,7 @@ public sealed class DesktopArchivePageTests
             var page = fixture.Archives(new Source());
             try
             {
-                await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 var mouse = new DesktopTestMouse(root);
                 SelectSection(mouse, page, "Statistics");
                 await page.PendingRead;
@@ -760,7 +752,7 @@ public sealed class DesktopArchivePageTests
                 await command.ExecuteNonQueryAsync();
             }
             var page = fixture.Archives(new Source());
-            await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+            await AttachArchiveAsync(root, page);
             Invoke((Button)page.FindName("PendingReviewBanner"));
             Button? keep = null;
             await UnoVisualEvidence.WaitForAsync(() => (keep = UnoVisualEvidence.Descendants(page)
@@ -794,7 +786,7 @@ public sealed class DesktopArchivePageTests
             var archive = new ArchiveService(fixture.Factory);
             await archive.UpsertArchiveAsync(1, "作品1", 6, "原笔记");
             var page = fixture.Archives(new Source());
-            await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+            await AttachArchiveAsync(root, page);
             Invoke(Find<Button>(page, b => b.Content as string == "编辑档案"));
             var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
             Assert.IsType<StackPanel>(dialog.Content).Children.OfType<NumberBox>().Single().Value = 9;
@@ -816,9 +808,7 @@ public sealed class DesktopArchivePageTests
             try
             {
                 await page.OnNavigatedToAsync("shot1");
-                await AttachAsync(root, page);
-                await page.PendingActivation;
-                await page.PendingRead;
+                await AttachArchiveAsync(root, page);
                 InvokeScreenshotMenu(page, "清理缺失记录");
                 var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
                 var prompt = Assert.IsType<TextBlock>(dialog.Content).Text;
@@ -840,7 +830,7 @@ public sealed class DesktopArchivePageTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var page = fixture.Archives(new Source());
-            await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
+            await AttachArchiveAsync(root, page);
             InvokeScreenshotMenu(page, "截图设置");
             var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
             var fields = Assert.IsType<StackPanel>(dialog.Content);

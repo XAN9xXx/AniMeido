@@ -134,7 +134,7 @@ public sealed partial class ArchivePage
         more.Click += async (_, _) => await SearchAsync(true);
         try
         {
-            var choice = await ShowDialogAsync(dialog, token);
+            var choice = await _dialogs.ShowAsync(dialog, token);
             return choice == ContentDialogResult.Primary && !token.IsCancellationRequested ? results.SelectedItem as LocalAnimeTarget : null;
         }
         finally { request.Cancel(); }

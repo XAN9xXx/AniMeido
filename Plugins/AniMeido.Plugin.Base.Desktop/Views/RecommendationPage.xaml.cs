@@ -8,7 +8,6 @@ using AniMeido.Shared;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using System.ComponentModel;
 
@@ -19,6 +18,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     private readonly IPluginNavigator _navigator;
     private readonly ILogger<RecommendationPage> _logger;
     private readonly DesktopPageOperations _operations = new();
+    private readonly DesktopSectionMotion _sectionMotion = new();
     private readonly HashSet<AnimeCard> _candidates = [];
     private readonly DesktopImageHandoff _coverFrame = new();
     private CancellationTokenSource? _visit;
@@ -221,13 +221,11 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     private void UpdateCandidate(AnimeCard card)
         => card.IsSelected = card.DataContext is RecommendationItem item && ViewModel.SelectedItem?.Anime.ID == item.Anime.ID;
 
-    private void OnSectionButtonClick(object sender, RoutedEventArgs args)
-    {
-        if (sender is ToggleButton { Tag: string section }) ShowSection(section);
-    }
-    private readonly DesktopSectionMotion _sectionMotion = new();
+    private void OnFeedSectionClick(object sender, RoutedEventArgs args) => ShowSection(RecommendationSection.Feed);
+    private void OnProfileSectionClick(object sender, RoutedEventArgs args) => ShowSection(RecommendationSection.Profile);
+    private void OnHiddenSectionClick(object sender, RoutedEventArgs args) => ShowSection(RecommendationSection.Hidden);
 
-    internal void ShowSection(string section)
+    internal void ShowSection(RecommendationSection section)
     {
         var previous = ViewModel.BrowseState.Section;
         if (section != previous)
@@ -237,26 +235,29 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         }
         SaveScroll();
         ViewModel.BrowseState.Section = section;
-        RecommendationsPanel.Visibility = section == "recommendations" ? Visibility.Visible : Visibility.Collapsed;
-        if (section == "profile") _ = FindName(nameof(ProfilePanel));
-        if (section == "hidden") _ = FindName(nameof(HiddenPanel));
+        var feed = section == RecommendationSection.Feed;
+        var profile = section == RecommendationSection.Profile;
+        var hidden = section == RecommendationSection.Hidden;
+        RecommendationsPanel.Visibility = feed ? Visibility.Visible : Visibility.Collapsed;
+        if (profile) _ = FindName(nameof(ProfilePanel));
+        if (hidden) _ = FindName(nameof(HiddenPanel));
         if (ProfilePanel is not null)
-            ProfilePanel.Visibility = section == "profile" ? Visibility.Visible : Visibility.Collapsed;
+            ProfilePanel.Visibility = profile ? Visibility.Visible : Visibility.Collapsed;
         if (HiddenPanel is not null)
-            HiddenPanel.Visibility = section == "hidden" ? Visibility.Visible : Visibility.Collapsed;
-        RecommendationsSectionButton.IsChecked = section == "recommendations";
-        ProfileSectionButton.IsChecked = section == "profile";
-        HiddenSectionButton.IsChecked = section == "hidden";
+            HiddenPanel.Visibility = hidden ? Visibility.Visible : Visibility.Collapsed;
+        RecommendationsSectionButton.IsChecked = feed;
+        ProfileSectionButton.IsChecked = profile;
+        HiddenSectionButton.IsChecked = hidden;
         if (section == previous) return;
         UpdateLoading();
-        if (section == "recommendations") { _restorePending = true; RestoreScroll(); }
-        _sectionMotion.Play(SectionBody, section == "recommendations" || previous == "hidden");
+        if (feed) { _restorePending = true; RestoreScroll(); }
+        _sectionMotion.Play(SectionBody, section < previous);
     }
 
     private void SaveScroll()
     {
         if (_visit is null || _restorePending || _restoring || RecommendationsPanel.Visibility != Visibility.Visible) return;
-        ViewModel.BrowseState.VerticalOffset = CandidateScroll.HorizontalOffset;
+        ViewModel.BrowseState.HorizontalOffset = CandidateScroll.HorizontalOffset;
     }
     private void RestoreScroll()
     {
@@ -268,7 +269,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         {
             if (!ReferenceEquals(visit, _visit) || !_restoring || RecommendationsPanel.Visibility != Visibility.Visible) return;
             CandidateScroll.UpdateLayout();
-            CandidateScroll.ChangeView(ViewModel.BrowseState.VerticalOffset, null, null, true);
+            CandidateScroll.ChangeView(ViewModel.BrowseState.HorizontalOffset, null, null, true);
             _restorePending = false;
             _restoring = false;
             PendingPrefetch = PrefetchAsync();
@@ -330,7 +331,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         return _manualRefresh = RunActionAsync(async token =>
         {
             if (!await ViewModel.RefreshAsync(token, preferNewBatch: true) || token.IsCancellationRequested) return;
-            ViewModel.BrowseState.VerticalOffset = 0;
+            ViewModel.BrowseState.HorizontalOffset = 0;
             _restorePending = true;
             RestoreScroll();
         }, showManualRefresh: showSuccess);

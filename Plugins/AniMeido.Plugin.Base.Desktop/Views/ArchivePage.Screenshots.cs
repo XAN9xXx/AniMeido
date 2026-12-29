@@ -45,7 +45,7 @@ public sealed partial class ArchivePage
     private readonly PageActionGate _screenshotEditor = new();
 
     private Task RunScreenshotEditorAsync(Func<CancellationTokenSource, Task> edit)
-        => _pageLifetime is { } lifetime && _dialog is null
+        => _pageLifetime is { } lifetime && !_dialogs.IsOpen
             ? _screenshotEditor.RunAsync(() => ReadAsync(() => edit(lifetime)))
             : Task.CompletedTask;
 
@@ -171,7 +171,7 @@ public sealed partial class ArchivePage
     }
     private async void OnCleanupScreenshotsClick(object sender, RoutedEventArgs e)
     {
-        if (_pageLifetime is not { } lifetime || _dialog is not null) return;
+        if (_pageLifetime is not { } lifetime || _dialogs.IsOpen) return;
         await ReadAsync(async () =>
         {
             var preview = await _archive.PreviewMissingScreenshotsAsync(lifetime.Token);

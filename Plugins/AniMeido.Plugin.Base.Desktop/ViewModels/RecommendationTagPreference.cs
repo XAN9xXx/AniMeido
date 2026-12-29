@@ -49,12 +49,6 @@ public partial class RecommendationTagPreference(RecommendationFeature feature,
                 entry.Kind == tag.Kind && entry.Key == tag.Key)?.Adjustment));
     }
 
-    internal void RefreshSelection()
-    {
-        OnPropertyChanged(nameof(IsLiked));
-        OnPropertyChanged(nameof(IsUnset));
-        OnPropertyChanged(nameof(IsReduced));
-    }
     public string DirectionText => Adjustment switch
     {
         RecommendationAdjustment.Like => "喜欢",

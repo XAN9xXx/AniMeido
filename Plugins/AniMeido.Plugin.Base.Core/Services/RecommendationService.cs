@@ -47,10 +47,6 @@ public sealed partial class RecommendationService : IAsyncDisposable
         _candidates = candidates;
     }
 
-    public async Task<IReadOnlyList<RecommendationFeature>> GetPreviewTagsAsync(
-        int animeId, CancellationToken cancellationToken = default)
-        => (await GetPreviewAsync(animeId, cancellationToken)).Tags;
-
     internal async Task<RecommendationPreview> GetPreviewAsync(int animeId, CancellationToken cancellationToken)
     {
         using var request = _lifetime.Begin(cancellationToken);

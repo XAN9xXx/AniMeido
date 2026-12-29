@@ -2,14 +2,17 @@
 
 namespace AniMeido.Plugin.Base.Models;
 
-/// <summary>Process-local browsing data. Never retains a view or its cancellation lifetime.</summary>
+// 枚举顺序对应页签从左到右的次序，用于确定切换方向。
+public enum RecommendationSection { Feed, Profile, Hidden }
+
+/// <summary>仅在本次运行中保留浏览状态，不持有页面或它的取消令牌。</summary>
 public sealed class RecommendationBrowseState
 {
     public RecommendationSnapshot? Snapshot { get; set; }
     public IReadOnlyList<RecommendationFeatureProfile> Profile { get; set; } = [];
     public int? SelectedAnimeId { get; set; }
-    public string Section { get; set; } = "recommendations";
-    public double VerticalOffset { get; set; }
+    public RecommendationSection Section { get; set; } = RecommendationSection.Feed;
+    public double HorizontalOffset { get; set; }
     public bool HasPendingPreferences { get; set; }
     public HashSet<int> SkippedIds { get; } = [];
     public HashSet<int> RemovedIds { get; } = [];
@@ -43,7 +46,7 @@ public sealed class RecommendationBrowseState
         SkippedIds.Clear();
         RemovedIds.Clear();
         HasPendingPreferences = false;
-        VerticalOffset = 0;
+        HorizontalOffset = 0;
     }
 
     public static int? SelectAfterRemoval(IReadOnlyList<RecommendationItem> items, int oldIndex)
