@@ -52,7 +52,6 @@ namespace AniMeido.App
         public static IServiceProvider? Services { get; private set; }
         public static Window? MainWindow { get; private set; }
         public static IReadOnlyList<IPlugin>? Plugins { get; private set; }
-        public static string? LatestVersion { get; internal set; }
 
         protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
         {

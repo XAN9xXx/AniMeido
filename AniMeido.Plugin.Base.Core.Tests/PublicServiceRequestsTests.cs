@@ -25,6 +25,7 @@ public sealed class PublicServiceRequestsTests
             time.Advance(TimeSpan.FromSeconds(20));
             Assert.Equal("ok", await reading.WaitAsync(Budget));
             Assert.Equal(2, handler.Calls);
+            Assert.Empty(time.OpenTimerPeriods);
         }
         finally
         {
@@ -303,6 +304,7 @@ public sealed class PublicServiceRequestsTests
             time.Advance(TimeSpan.FromSeconds(seconds));
             Assert.Equal("ok", await reading.WaitAsync(Budget));
             Assert.Equal(2, handler.Calls);
+            Assert.Empty(time.OpenTimerPeriods);
         }
         finally
         {

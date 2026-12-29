@@ -92,11 +92,44 @@ public sealed class UpdatePackageDownloaderTests
     }
 
     [Fact]
-    public async Task OversizedPartialDeletedBeforeRequest()
+    public async Task TruncatedRangeResumesFromReceivedBytesNotAdvertisedEnd()
     {
         using var temp = new TemporaryDirectory();
         var package = TestData.Verified(TestData.Document(PackageBytes)).Package;
-        File.WriteAllBytes(temp.PathFor(package.Sha256 + ".zip.partial"), new byte[package.Size + 1]);
+        var partial = temp.PathFor(package.Sha256 + ".zip.partial");
+        File.WriteAllBytes(partial, PackageBytes[..5]);
+        using var handler = new FakeHandler((request, _) =>
+        {
+            var start = Assert.Single(request.Headers.Range!.Ranges).From;
+            if (request.RequestUri == package.Urls[0])
+            {
+                Assert.Equal(5, start);
+                var response = TestData.Response(PackageBytes[5..9], HttpStatusCode.PartialContent);
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(5, package.Size - 1, package.Size);
+                return Task.FromResult(response);
+            }
+
+            Assert.Equal(9, start);
+            Assert.Equal(PackageBytes[..9], File.ReadAllBytes(partial));
+            return Task.FromResult(Resume(PackageBytes, 9));
+        });
+        using var client = new HttpClient(handler);
+
+        var path = await UpdatePackageDownloader.DownloadAsync(package, temp.Root, client);
+
+        Assert.Equal(2, handler.Calls);
+        Assert.Equal(PackageBytes, File.ReadAllBytes(path));
+        Assert.False(File.Exists(partial));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task CorruptCompleteOrOversizedPartialIsDiscardedBeforeRequest(int extraBytes)
+    {
+        using var temp = new TemporaryDirectory();
+        var package = TestData.Verified(TestData.Document(PackageBytes)).Package;
+        File.WriteAllBytes(temp.PathFor(package.Sha256 + ".zip.partial"), new byte[package.Size + extraBytes]);
         using var handler = new FakeHandler((request, _) =>
         {
             Assert.Null(request.Headers.Range);
@@ -174,6 +207,39 @@ public sealed class UpdatePackageDownloaderTests
         var error = await TestData.ErrorAsync(UpdateErrorKind.Network,
             () => UpdatePackageDownloader.DownloadAsync(package, temp.Root, client));
         Assert.Equal("second.example", error.InnerException!.Message);
+    }
+
+    [Fact]
+    public async Task MirrorTimeoutWithoutCallerCancellationStillTriesNextAddress()
+    {
+        using var temp = new TemporaryDirectory();
+        var package = TestData.Verified(TestData.Document(PackageBytes)).Package;
+        using var handler = new FakeHandler((request, _) => request.RequestUri == package.Urls[0]
+            ? throw new TaskCanceledException("模拟镜像请求超时")
+            : Task.FromResult(TestData.Response(PackageBytes)));
+        using var client = new HttpClient(handler);
+
+        var path = await UpdatePackageDownloader.DownloadAsync(package, temp.Root, client);
+
+        Assert.Equal(2, handler.Calls);
+        Assert.Equal(PackageBytes, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task LocalPathConflictDoesNotRetryMirrorsOrReplaceExistingFile()
+    {
+        using var temp = new TemporaryDirectory();
+        var package = TestData.Verified(TestData.Document(PackageBytes)).Package;
+        var occupied = temp.PathFor("downloads");
+        File.WriteAllText(occupied, "existing");
+        using var handler = new FakeHandler((_, _) => throw new InvalidOperationException("不应请求"));
+        using var client = new HttpClient(handler);
+
+        await TestData.ErrorAsync(UpdateErrorKind.FileSystem,
+            () => UpdatePackageDownloader.DownloadAsync(package, occupied, client));
+
+        Assert.Equal(0, handler.Calls);
+        Assert.Equal("existing", File.ReadAllText(occupied));
     }
 
     [Fact]

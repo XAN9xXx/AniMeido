@@ -367,7 +367,8 @@ public sealed class InstalledUpdateServiceTests
             Assert.Equal(Path.Combine(fixture.Root, "AniMeido.exe"), start.FileName);
             Assert.Equal(fixture.Root, start.WorkingDirectory);
             Assert.False(start.UseShellExecute);
-            Assert.Equal(new[] { "--wait-pid", Environment.ProcessId.ToString() }, start.ArgumentList);
+            var invocation = LauncherInvocation.Parse([.. start.ArgumentList]);
+            Assert.Equal(Environment.ProcessId, invocation.WaitPid);
             started = true;
             return true;
         });

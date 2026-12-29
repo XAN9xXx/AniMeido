@@ -34,12 +34,18 @@ internal sealed class ServiceTestTime : TimeProvider
         return timer;
     }
 
+    // 已触发的单次计时器也要由调用方释放，不能只检查是否还会触发。
+    internal TimeSpan[] OpenTimerPeriods
+    {
+        get { lock (_sync) return _timers.Select(timer => timer.Period).ToArray(); }
+    }
+
     internal async Task WaitForDelayAsync(TimeSpan delay, int count = 1)
     {
         while (true)
         {
             lock (_sync)
-                if (_timers.Count(timer => !timer.Disposed && timer.Due - _ticks == delay.Ticks) >= count)
+                if (_timers.Count(timer => timer.Due - _ticks == delay.Ticks) >= count)
                     return;
             if (!await _changed.WaitAsync(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("Expected test timer was not created.");
@@ -52,9 +58,9 @@ internal sealed class ServiceTestTime : TimeProvider
         lock (_sync)
         {
             _ticks += elapsed.Ticks;
-            due = _timers.Where(timer => !timer.Disposed && timer.Due <= _ticks).ToList();
+            due = _timers.Where(timer => timer.Due <= _ticks).ToList();
             foreach (var timer in due)
-                timer.Due = timer.Period > 0 ? _ticks + timer.Period : long.MaxValue;
+                timer.Due = timer.Period > TimeSpan.Zero ? _ticks + timer.Period.Ticks : long.MaxValue;
         }
         foreach (var timer in due)
             timer.Callback(timer.State);
@@ -65,16 +71,15 @@ internal sealed class ServiceTestTime : TimeProvider
         internal TimerCallback Callback { get; } = callback;
         internal object? State { get; } = state;
         internal long Due { get; set; } = long.MaxValue;
-        internal long Period { get; private set; }
-        internal bool Disposed { get; private set; }
+        internal TimeSpan Period { get; private set; }
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
         {
             lock (owner._sync)
             {
-                if (Disposed) return false;
+                if (!owner._timers.Contains(this)) return false;
                 Due = dueTime == Timeout.InfiniteTimeSpan ? long.MaxValue : owner._ticks + dueTime.Ticks;
-                Period = period == Timeout.InfiniteTimeSpan ? 0 : period.Ticks;
+                Period = period;
             }
             owner._changed.Release();
             return true;
@@ -82,7 +87,7 @@ internal sealed class ServiceTestTime : TimeProvider
 
         public void Dispose()
         {
-            lock (owner._sync) Disposed = true;
+            lock (owner._sync) owner._timers.Remove(this);
         }
         public ValueTask DisposeAsync()
         {

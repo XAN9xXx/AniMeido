@@ -33,7 +33,7 @@ internal sealed class InstalledUpdateDialog
         _action = prompt.Primary;
         _message.Text = prompt.Message;
         var content = new StackPanel { Spacing = 12, Children = { _message, _progress, _bytes } };
-        _dialog = UpdatePromptDialog.CreateDialog(prompt, root, new ScrollViewer { MaxHeight = 400, Content = content });
+        _dialog = UpdatePromptView.Create(prompt, root, new ScrollViewer { MaxHeight = 400, Content = content });
     }
 
     internal async Task<(ContentDialogResult Choice, bool RestartRequested)> ShowAsync(CancellationToken cancellationToken)

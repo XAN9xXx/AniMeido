@@ -2,6 +2,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Threading.Channels;
+using AniMeido.Tests;
 using AniMeido.Updates;
 using Xunit;
 
@@ -29,6 +30,7 @@ public sealed class UpdateDownloadTimeoutTests
             await fixture.Body.WaitForReadAsync();
         }
 
+        Assert.Equal(Timeout.InfiniteTimeSpan, Assert.Single(fixture.Time.OpenTimerPeriods));
         fixture.Time.Advance(TimeSpan.FromSeconds(59));
         Assert.False(downloading.IsCompleted);
         fixture.Time.Advance(TimeSpan.FromSeconds(1));
@@ -39,7 +41,7 @@ public sealed class UpdateDownloadTimeoutTests
         Assert.Contains("已保留", error.Message);
         Assert.Equal(receivePrefix ? Bytes[..5] : [], File.ReadAllBytes(fixture.PartialPath));
         Assert.Equal(1, fixture.Handler.Calls);
-        Assert.True(fixture.Time.TimerDisposed);
+        Assert.Empty(fixture.Time.OpenTimerPeriods);
     }
 
     [Fact]
@@ -55,7 +57,37 @@ public sealed class UpdateDownloadTimeoutTests
         Assert.Equal(UpdateErrorKind.Network, error.Kind);
         Assert.Contains("60 秒", error.Message);
         Assert.Equal(0, new FileInfo(fixture.PartialPath).Length);
-        Assert.True(fixture.Time.TimerDisposed);
+        Assert.Empty(fixture.Time.OpenTimerPeriods);
+    }
+
+    [Fact]
+    public async Task StreamOpenFailureIsNetworkNotLocalStorage()
+    {
+        await using var fixture = new DownloadFixture(delayStreamOpening: true);
+        var downloading = fixture.Start();
+        await fixture.Opening!.Entered.Task.WaitAsync(Budget);
+
+        var failure = new IOException("模拟响应流打开失败");
+        fixture.Opening.Fail(failure);
+
+        var error = await Assert.ThrowsAsync<UpdateException>(() => downloading.WaitAsync(Budget));
+        Assert.Equal(UpdateErrorKind.Network, error.Kind);
+        Assert.Same(failure, error.InnerException);
+        Assert.Empty(fixture.Time.OpenTimerPeriods);
+    }
+
+    [Fact]
+    public async Task ClosingStreamDuringExplicitCancellationDoesNotRetryAnotherMirror()
+    {
+        await using var fixture = new DownloadFixture(delayStreamOpening: true, includeAlternateAddress: true);
+        var downloading = fixture.Start();
+        await fixture.Opening!.Entered.Task.WaitAsync(Budget);
+
+        fixture.Cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => downloading.WaitAsync(Budget));
+        Assert.Equal(1, fixture.Handler.Calls);
+        Assert.Empty(fixture.Time.OpenTimerPeriods);
     }
 
     [Fact]
@@ -111,7 +143,7 @@ public sealed class UpdateDownloadTimeoutTests
         var path = await downloading.WaitAsync(Budget);
         Assert.Equal(Bytes, File.ReadAllBytes(path));
         Assert.False(File.Exists(fixture.PartialPath));
-        Assert.True(fixture.Time.TimerDisposed);
+        Assert.Empty(fixture.Time.OpenTimerPeriods);
         fixture.Time.Advance(TimeSpan.FromMinutes(5));
     }
 
@@ -141,13 +173,13 @@ public sealed class UpdateDownloadTimeoutTests
 
         fixture.Time.Advance(TimeSpan.FromSeconds(60));
         Assert.False(downloading.IsCompleted);
-        Assert.False(fixture.Time.TimerDisposed);
+        Assert.Equal(Timeout.InfiniteTimeSpan, Assert.Single(fixture.Time.OpenTimerPeriods));
         fixture.Body.Send([]);
 
         var error = await Assert.ThrowsAsync<UpdateException>(() => downloading.WaitAsync(Budget));
         Assert.Equal(UpdateErrorKind.Network, error.Kind);
         Assert.Contains("60 秒", error.Message);
-        Assert.True(fixture.Time.TimerDisposed);
+        Assert.Empty(fixture.Time.OpenTimerPeriods);
     }
 
     [Fact]
@@ -166,7 +198,7 @@ public sealed class UpdateDownloadTimeoutTests
         Assert.Equal(Bytes, File.ReadAllBytes(path));
         Assert.Equal(2, fixture.Handler.Calls);
         Assert.False(File.Exists(fixture.PartialPath));
-        Assert.True(fixture.Time.TimerDisposed);
+        Assert.Empty(fixture.Time.OpenTimerPeriods);
     }
 
     private sealed class DownloadFixture : IAsyncDisposable
@@ -208,7 +240,7 @@ public sealed class UpdateDownloadTimeoutTests
 
         internal ControlledBody Body { get; }
         internal DeferredBodyContent? Opening { get; }
-        internal ManualDownloadTime Time { get; } = new();
+        internal ServiceTestTime Time { get; } = new();
         internal CancellationTokenSource Cancellation { get; } = new();
         internal FakeHandler Handler { get; }
         internal string PartialPath => _directory.PathFor(_package.Sha256 + ".zip.partial");
@@ -254,12 +286,20 @@ public sealed class UpdateDownloadTimeoutTests
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal void Release() => _release.TrySetResult();
+        internal void Fail(Exception error) => _release.TrySetException(error);
 
         protected override async Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken)
         {
             Entered.TrySetResult();
-            await _release.Task.WaitAsync(cancellationToken);
-            return body;
+            try
+            {
+                await _release.Task.WaitAsync(cancellationToken);
+                return body;
+            }
+            catch (OperationCanceledException ex)
+            {
+                throw new IOException("模拟传输层在等待响应流时关闭", ex);
+            }
         }
 
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
@@ -311,86 +351,5 @@ public sealed class UpdateDownloadTimeoutTests
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    }
-
-    private sealed class ManualDownloadTime : TimeProvider
-    {
-        private readonly object _gate = new();
-        private TimeSpan _elapsed;
-        private ManualTimer? _timer;
-
-        internal bool TimerDisposed
-        {
-            get
-            {
-                lock (_gate)
-                {
-                    return _timer?.Disposed == true;
-                }
-            }
-        }
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            lock (_gate)
-            {
-                Assert.True(_timer is null || _timer.Disposed);
-                _timer = new ManualTimer(this, callback, state);
-                _timer.Change(dueTime, period);
-                return _timer;
-            }
-        }
-
-        internal void Advance(TimeSpan elapsed)
-        {
-            Action? fire = null;
-            lock (_gate)
-            {
-                _elapsed += elapsed;
-                if (_timer is { Disposed: false, Due: { } due } && due <= _elapsed)
-                {
-                    _timer.Due = null;
-                    var timer = _timer;
-                    fire = () => timer.Callback(timer.State);
-                }
-            }
-            fire?.Invoke();
-        }
-
-        private sealed class ManualTimer(ManualDownloadTime owner, TimerCallback callback, object? state) : ITimer
-        {
-            internal TimerCallback Callback { get; } = callback;
-            internal object? State { get; } = state;
-            internal bool Disposed { get; private set; }
-            internal TimeSpan? Due { get; set; }
-
-            public bool Change(TimeSpan dueTime, TimeSpan period)
-            {
-                lock (owner._gate)
-                {
-                    Assert.Equal(Timeout.InfiniteTimeSpan, period);
-                    if (Disposed)
-                    {
-                        return false;
-                    }
-                    Due = dueTime == Timeout.InfiniteTimeSpan ? null : owner._elapsed + dueTime;
-                    return true;
-                }
-            }
-
-            public void Dispose()
-            {
-                lock (owner._gate)
-                {
-                    Disposed = true;
-                }
-            }
-
-            public ValueTask DisposeAsync()
-            {
-                Dispose();
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 }

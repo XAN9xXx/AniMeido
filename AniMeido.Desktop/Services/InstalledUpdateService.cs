@@ -198,13 +198,7 @@ public sealed class InstalledUpdateService
         var launcher = Path.Combine(_context.InstallRoot!, "AniMeido.exe");
         if (!File.Exists(launcher))
             throw new FileNotFoundException($"找不到启动器：{launcher}", launcher);
-        var start = new ProcessStartInfo(launcher)
-        {
-            UseShellExecute = false,
-            WorkingDirectory = _context.InstallRoot!,
-        };
-        start.ArgumentList.Add("--wait-pid");
-        start.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var start = LauncherInvocation.CreateRestartInfo(launcher, Environment.ProcessId);
         if (!_startLauncher(start))
             throw new InstallException("无法创建启动器进程，应用未退出，待更新版本或待恢复请求已保留。");
     }

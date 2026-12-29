@@ -16,30 +16,33 @@ internal static class UpdateStartupTask
         try
         {
             var store = provider.GetRequiredService<DesktopSettingsStore>();
-            if (provider.GetRequiredService<InstalledAppContext>().IsInstalled)
+            var updates = provider.GetRequiredService<AppUpdateCheckService>();
+            var check = await updates.CheckAsync(cancellationToken);
+            string? skipped = null;
+            if (check is AppUpdateCheckResult.Installed installed)
             {
-                await CheckInstalledAsync(provider, store, window, startupNoticesCompleted, cancellationToken);
-                return;
+                var current = await store.LoadAsync(cancellationToken);
+                if (current.UpdateChannel != installed.Channel)
+                    return;
+                skipped = current.SkippedUpdateVersion;
             }
 
-            var result = await provider.GetRequiredService<UpdateService>()
-                .CheckForUpdateAsync(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            App.LatestVersion = result.LatestVersion;
-            var decision = UpdatePromptPolicy.Decide(result, null, UpdatePromptTrigger.Startup);
-            if (decision.LogWarning)
-            {
-                Log.Warning("启动更新检查失败：{Status}，{Reason}", result.Status, result.FailureReason);
-            }
-            if (!decision.ShouldPrompt)
+            updates.Accept(check);
+            if (!ShouldPrompt(check, skipped))
                 return;
 
             await startupNoticesCompleted.WaitAsync(cancellationToken);
+            // 等候其他启动提示时，设置页仍可切换通道。
+            if (check is AppUpdateCheckResult.Installed pending &&
+                (await store.LoadAsync(cancellationToken)).UpdateChannel != pending.Channel)
+                return;
+
             cancellationToken.ThrowIfCancellationRequested();
             if (window.Content is FrameworkElement { XamlRoot: { } root })
             {
-                await UpdatePromptDialog.ShowAsync(
-                    result, store, UpdatePromptTrigger.Startup, root, cancellationToken);
+                await UpdatePromptDialog.ShowAsync(check, provider.GetRequiredService<InstalledUpdateService>(),
+                    store, UpdatePromptTrigger.Startup, root, cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -53,43 +56,22 @@ internal static class UpdateStartupTask
 #pragma warning restore CA1031
     }
 
-    private static async Task CheckInstalledAsync(
-        IServiceProvider provider,
-        DesktopSettingsStore store,
-        Window window,
-        Task startupNoticesCompleted,
-        CancellationToken cancellationToken)
+    private static bool ShouldPrompt(AppUpdateCheckResult check, string? skipped)
     {
-        var settings = await store.LoadAsync(cancellationToken);
-        var service = provider.GetRequiredService<InstalledUpdateService>();
-        var result = await service.CheckAsync(settings.UpdateChannel, cancellationToken);
-        var currentSettings = await store.LoadAsync(cancellationToken);
-        if (currentSettings.UpdateChannel != settings.UpdateChannel)
+        switch (check)
         {
-            return;
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        App.LatestVersion = result.LatestVersion;
-        var decision = UpdatePromptPolicy.Decide(
-            result, currentSettings.SkippedUpdateVersion, UpdatePromptTrigger.Startup);
-        if (decision.LogWarning)
-        {
-            Log.Warning(result.Failure, "启动安装更新检查失败：{Status}，{Reason}", result.Status, result.FailureReason);
-        }
-        if (!decision.ShouldPrompt)
-            return;
-
-        await startupNoticesCompleted.WaitAsync(cancellationToken);
-        currentSettings = await store.LoadAsync(cancellationToken);
-        if (currentSettings.UpdateChannel != settings.UpdateChannel)
-            return;
-
-        cancellationToken.ThrowIfCancellationRequested();
-        if (window.Content is FrameworkElement { XamlRoot: { } root })
-        {
-            await UpdatePromptDialog.ShowAsync(
-                result, service, store, UpdatePromptTrigger.Startup, root, cancellationToken);
+            case AppUpdateCheckResult.Installed(var result, _):
+                var installed = UpdatePromptPolicy.Decide(result, skipped, UpdatePromptTrigger.Startup);
+                if (installed.LogWarning)
+                    Log.Warning(result.Failure, "启动安装更新检查失败：{Status}，{Reason}", result.Status, result.FailureReason);
+                return installed.ShouldPrompt;
+            case AppUpdateCheckResult.Legacy(var result):
+                var legacy = UpdatePromptPolicy.Decide(result, null, UpdatePromptTrigger.Startup);
+                if (legacy.LogWarning)
+                    Log.Warning("启动更新检查失败：{Status}，{Reason}", result.Status, result.FailureReason);
+                return legacy.ShouldPrompt;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(check));
         }
     }
 }

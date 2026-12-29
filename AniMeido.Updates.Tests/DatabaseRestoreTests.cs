@@ -158,6 +158,44 @@ public sealed class DatabaseRestoreTests
     }
 
     [Fact]
+    public void NegativeVersionCommittedInWalCannotQueueARestore()
+    {
+        using var temp = new InstallTestRoot();
+        temp.Save();
+        var data = temp.PathFor("data");
+        MakeDatabase(temp, "data/AniMeido.db", 8);
+        var source = MakeWalSource(temp, 7, -1, includeSharedMemory: false);
+        var before = Snapshot(data);
+
+        Assert.Throws<InstallException>(() => temp.Manager.RequestRestore(data, source, 8));
+
+        Assert.Null(temp.Store.Read().PendingRestore);
+        Assert.Equal(before, Snapshot(data));
+    }
+
+    [Fact]
+    public void UnreadableDatabaseWithValidMagicStopsBeforeArchivingCurrentData()
+    {
+        using var temp = new InstallTestRoot();
+        var data = temp.PathFor("data");
+        MakeDatabase(temp, "data/AniMeido.db", 8);
+        var source = MakeSource(temp, 7);
+        var unreadable = new byte[4096];
+        "SQLite format 3\0"u8.CopyTo(unreadable);
+        File.WriteAllBytes(Path.Combine(source, "AniMeido.db"), unreadable);
+        var before = Snapshot(data);
+        var archive = DatabaseRollback.GetRestoreArchiveDirectory(data);
+
+        var error = Assert.Throws<InstallException>(() => DatabaseRollback.ValidateRestore(data, source, 8));
+        Assert.IsType<Microsoft.Data.Sqlite.SqliteException>(error.InnerException);
+        var result = DatabaseRollback.RestoreArchived(data, source, archive, 8);
+
+        Assert.False(result.Success);
+        Assert.False(Directory.Exists(archive));
+        Assert.Equal(before, Snapshot(data));
+    }
+
+    [Fact]
     public void ReadsDatabaseVersionWithoutChangingSourceFilesOrCreatingSidecars()
     {
         using var temp = new InstallTestRoot();

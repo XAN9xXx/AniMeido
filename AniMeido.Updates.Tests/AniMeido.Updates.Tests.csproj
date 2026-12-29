@@ -14,6 +14,7 @@
         </PackageReference>
     </ItemGroup>
     <ItemGroup>
+        <Compile Include="../TestSupport/ServiceTestTime.cs" Link="TestSupport/ServiceTestTime.cs" />
         <ProjectReference Include="..\AniMeido.Updates\AniMeido.Updates.csproj" />
         <ProjectReference Include="..\Tools\AniMeido.UpdateSigner\AniMeido.UpdateSigner.csproj" />
     </ItemGroup>

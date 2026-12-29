@@ -197,12 +197,13 @@ internal static class DesktopTestPages
         }
 
         internal AppSettingsPage AppSettings(
-            DesktopSettingsStore store, ThemeService theme, InstalledAppContext? installed = null)
+            DesktopSettingsStore store, ThemeService theme, InstalledAppContext? installed = null,
+            IHttpClientFactory? http = null)
         {
             var context = installed ?? new InstalledAppContext(null);
-            var offline = new OfflineUpdates();
-            var updates = new InstalledUpdateService(offline, context);
-            var legacy = new UpdateService(offline, "https://example.invalid/updates");
+            http ??= new OfflineUpdates();
+            var updates = new InstalledUpdateService(http, context);
+            var legacy = new UpdateService(http, "https://example.invalid/updates");
             var check = new AppUpdateCheckService(context, store, updates, legacy);
             var rollback = new RollbackDataStore(this);
             _services.Add(rollback);

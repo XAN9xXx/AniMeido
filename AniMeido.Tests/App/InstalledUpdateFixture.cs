@@ -19,6 +19,7 @@ internal sealed class InstalledUpdateFixture : IDisposable
     public string Root { get; }
     public InstallStateStore Store { get; }
     public InstalledUpdateService Service { get; }
+    public IHttpClientFactory ClientFactory => new Factory(this);
     internal InstalledAppContext Context => _context;
     public byte[] ManifestBytes { get; }
     public byte[] Signature { get; set; }
@@ -68,7 +69,7 @@ internal sealed class InstalledUpdateFixture : IDisposable
     public void SetStartupCleanup(Task task) => _context.StartupCleanup = task;
 
     public InstalledUpdateService CreateService(Func<ProcessStartInfo, bool> start, InstalledAppContext? context = null)
-        => new(new Factory(this), context ?? _context, [Convert.ToBase64String(_key.ExportSubjectPublicKeyInfo())], start);
+        => new(ClientFactory, context ?? _context, [Convert.ToBase64String(_key.ExportSubjectPublicKeyInfo())], start);
 
     private HttpResponseMessage Respond(HttpRequestMessage request)
     {

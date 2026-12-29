@@ -9,7 +9,7 @@ public sealed class AppUpdateCheckServiceTests : DbTestBase
     private static readonly TimeSpan Budget = TimeSpan.FromSeconds(5);
 
     [Fact]
-    public async Task LegacyCheckDoesNotReadInstalledSettingsAndStartsOffTheCallingContext()
+    public async Task LegacyCheckRunsOffTheCallingContextAndOnlyPublishesAnAcceptedResultInItsOwnSession()
     {
         Directory.CreateDirectory(Path.Combine(Paths.RootDirectory, "desktop-settings.json"));
         using var handler = new CallbackHandler((request, _) =>
@@ -29,6 +29,12 @@ public sealed class AppUpdateCheckServiceTests : DbTestBase
 
         Assert.Equal(UpdateCheckStatus.UpdateAvailable, result.Result.Status);
         Assert.Equal("2.3.0", result.LatestVersion);
+        Assert.Null(service.LatestVersion);
+
+        service.Accept(result);
+
+        Assert.Equal("2.3.0", service.LatestVersion);
+        Assert.Null(CreateService(new InstalledAppContext(null), handler).LatestVersion);
     }
 
     [Theory]
@@ -54,6 +60,7 @@ public sealed class AppUpdateCheckServiceTests : DbTestBase
 
         var result = Assert.IsType<AppUpdateCheckResult.Installed>(await service.CheckAsync().WaitAsync(Budget));
 
+        Assert.Equal(channel, result.Channel);
         Assert.Equal(InstalledUpdateStatus.NetworkError, result.Result.Status);
         Assert.Equal($"https://dl.animeido.com/updates/win-x64/{channel}/release.json", Assert.Single(requests));
         Assert.Null(result.LatestVersion);

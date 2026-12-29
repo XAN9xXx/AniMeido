@@ -26,16 +26,12 @@ public sealed class InstalledAppContext
         {
             return;
         }
-        var directory = Path.GetDirectoryName(Path.GetFullPath(executablePath));
-        if (directory is null || !InstallLayout.TryGetDirectoryVersion(Path.GetFileName(directory), out var version))
+        if (InstallLayout.LocateVersion(executablePath) is not { } location ||
+            !File.Exists(Path.Combine(location.Root, "state.json")))
         {
             return;
         }
-        var root = Path.GetDirectoryName(directory);
-        if (root is null || !File.Exists(Path.Combine(root, "state.json")))
-        {
-            return;
-        }
+        var (root, version) = location;
         InstallRoot = root;
         Version = version;
         _manager = new InstallManager(new InstallStateStore(root, lockTimeout,

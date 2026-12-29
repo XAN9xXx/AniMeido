@@ -28,12 +28,11 @@ public sealed partial class AppSettingsPage : Page
         DesktopSettingsStore desktopSettings, ThemeService themeService,
         InstalledUpdateService installedUpdates, InstalledAppContext installedApp, RollbackDataStore rollbackData)
     {
-        ReadUpdateCheckAsync = updateChecks.CheckAsync;
+        _updateChecks = updateChecks;
         _plugins = plugins;
         _desktopSettings = desktopSettings;
         LoadUpdateChannelSettingsAsync = () => desktopSettings.LoadAsync();
         SaveUpdateChannelAsync = async channel => await desktopSettings.UpdateAsync(value => value with { UpdateChannel = channel });
-        CheckUpdateChannelAsync = CheckForUpdatesAsync;
         _themeService = themeService;
         _installedUpdates = installedUpdates;
         _installedApp = installedApp;

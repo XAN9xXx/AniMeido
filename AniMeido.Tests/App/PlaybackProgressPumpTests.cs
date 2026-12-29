@@ -121,6 +121,7 @@ public sealed class PlaybackProgressPumpTests
             await server.WaitAsync(budget.Token);
             if (!closed) stop.Cancel();
             await pump.WaitAsync(budget.Token);
+            Assert.Empty(clock.OpenTimerPeriods);
 
             Task<object?> Dispatch(JsonPipeRpcRequest request)
             {

@@ -8,8 +8,8 @@ public sealed partial class AppSettingsPage
 {
     internal Func<Task<DesktopSettings>> LoadUpdateChannelSettingsAsync { get; set; } = null!;
     internal Func<string, Task> SaveUpdateChannelAsync { get; set; } = null!;
-    internal Func<int, CancellationToken, Task> CheckUpdateChannelAsync { get; set; } = null!;
-    internal Func<CancellationToken, Task<AppUpdateCheckResult>> ReadUpdateCheckAsync { get; set; } = null!;
+    private readonly AppUpdateCheckService _updateChecks;
+
     private async void OnUpdateCheckClick(object sender, RoutedEventArgs args)
         => await RunOperationAsync("检查更新失败", CheckForUpdatesAsync);
 
@@ -20,21 +20,12 @@ public sealed partial class AppSettingsPage
         UpdateCheckButton.Content = "检查中…";
         try
         {
-            var result = await ReadUpdateCheckAsync(token);
+            var result = await _updateChecks.CheckAsync(token);
             if (!IsCurrent(visit) || token.IsCancellationRequested) return;
-            App.LatestVersion = result.LatestVersion;
+            _updateChecks.Accept(result);
             RefreshVersionText();
-            var root = XamlRoot!;
-            switch (result)
-            {
-                case AppUpdateCheckResult.Installed installed:
-                    await UpdatePromptDialog.ShowAsync(installed.Result, _installedUpdates, _desktopSettings,
-                        UpdatePromptTrigger.Manual, root, token);
-                    break;
-                case AppUpdateCheckResult.Legacy legacy:
-                    await UpdatePromptDialog.ShowAsync(legacy.Result, _desktopSettings, UpdatePromptTrigger.Manual, root, token);
-                    break;
-            }
+            await UpdatePromptDialog.ShowAsync(result, _installedUpdates, _desktopSettings,
+                UpdatePromptTrigger.Manual, XamlRoot!, token);
         }
         finally
         {
@@ -51,7 +42,7 @@ public sealed partial class AppSettingsPage
     {
         var version = _installedApp.IsInstalled ? _installedApp.Version
             : typeof(AppSettingsPage).Assembly.GetName().Version?.ToString(3);
-        VersionInfoText.Text = $"当前版本 v{version ?? "未知"}    最新版本 {App.LatestVersion ?? "—"}";
+        VersionInfoText.Text = $"当前版本 v{version ?? "未知"}    最新版本 {_updateChecks.LatestVersion ?? "—"}";
     }
 
     private int _updateChannelIndex;
@@ -87,7 +78,7 @@ public sealed partial class AppSettingsPage
             if (saved.UpdateChannel != channel && IsCurrent(visit))
             {
                 ClearCatalog();
-                await CheckUpdateChannelAsync(visit, token);
+                await CheckForUpdatesAsync(visit, token);
             }
         });
     }

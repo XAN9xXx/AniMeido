@@ -18,6 +18,15 @@ public static class InstallLayout
             && !version!.EndsWith(".staging", StringComparison.OrdinalIgnoreCase)
             && File.Exists(ExecutablePath(root, version!));
 
+    // 运行中进程可能先于 state.json 被发现。这里只解析目录，是否要求存在状态文件由调用方决定。
+    public static (string Root, string Version)? LocateVersion(string executablePath)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(executablePath));
+        return directory is not null && TryGetDirectoryVersion(Path.GetFileName(directory), out var version)
+            && Path.GetDirectoryName(directory) is { } root
+            ? (root, version!) : null;
+    }
+
     public static bool TryGetDirectoryVersion(string directoryName, out string? version)
     {
         version = null;

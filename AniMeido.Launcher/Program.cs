@@ -23,30 +23,14 @@ internal static partial class Program
                 log.Write($"[Warning] 独立数据模式，数据根目录：{AppDataRoots.IsolatedRoot}");
             var executable = Environment.ProcessPath ?? throw new InstallException("无法确定启动器位置。");
             var root = Path.GetDirectoryName(executable)!;
-            var forwarded = new List<string>();
-            int? waitPid = null;
-            for (var i = 0; i < args.Length; i++)
-            {
-                if (args[i] == "--wait-pid")
-                {
-                    if (waitPid is not null || ++i >= args.Length || !int.TryParse(args[i], out var pid) || pid <= 0)
-                    {
-                        throw new InstallException("--wait-pid 必须且只能指定一个有效的进程 ID。");
-                    }
-                    waitPid = pid;
-                }
-                else
-                {
-                    forwarded.Add(args[i]);
-                }
-            }
-            if (waitPid is { } processId)
+            var invocation = LauncherInvocation.Parse(args);
+            if (invocation.WaitPid is { } processId)
             {
                 WaitForExit(processId);
             }
 
             var manager = new InstallManager(new InstallStateStore(root, log: log.Write), log.Write);
-            manager.Launch(() => HasRunningApp(root), app => StartApp(app, forwarded, log), ChooseRollback, dataDirectory);
+            manager.Launch(() => HasRunningApp(root), app => StartApp(app, invocation, log), ChooseRollback, dataDirectory);
             return 0;
         }
 #pragma warning disable CA1031 // 启动器最外层必须兜底提示，不能让 WinExe 静默退出。
@@ -60,17 +44,9 @@ internal static partial class Program
 #pragma warning restore CA1031
     }
 
-    private static void StartApp(string app, IEnumerable<string> forwarded, LauncherLog log)
+    private static void StartApp(string app, LauncherInvocation invocation, LauncherLog log)
     {
-        var start = new ProcessStartInfo(app)
-        {
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(app)!,
-        };
-        foreach (var argument in forwarded)
-        {
-            start.ArgumentList.Add(argument);
-        }
+        var start = invocation.CreateAppStartInfo(app);
         using var started = Process.Start(start) ?? throw new InstallException("无法创建 AniMeido.App.exe 进程。");
         log.Write($"已启动 {app}（PID {started.Id}）。");
     }
@@ -127,10 +103,8 @@ internal static partial class Program
                         }
                         throw new InstallException("无法确认现有 AniMeido.App.exe 的路径，拒绝切换或恢复数据。");
                     }
-                    var versionDirectory = Path.GetDirectoryName(Path.GetFullPath(path));
-                    if (versionDirectory is not null
-                        && InstallLayout.TryGetDirectoryVersion(Path.GetFileName(versionDirectory), out _)
-                        && string.Equals(Path.GetDirectoryName(versionDirectory), root, StringComparison.OrdinalIgnoreCase))
+                    if (InstallLayout.LocateVersion(path) is { } location &&
+                        string.Equals(location.Root, root, StringComparison.OrdinalIgnoreCase))
                     {
                         return true;
                     }

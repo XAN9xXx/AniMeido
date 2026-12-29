@@ -7,7 +7,7 @@ public sealed class InstalledUpdateFailureWiringTests
 {
     [Theory]
     [InlineData("Services", "UpdatePromptDialog.cs",
-        "public static async Task ShowAsync(\n        InstalledUpdateResult result,",
+        "private sealed class InstalledSession(",
         "private static Task ResumeSkippedAsync(", "service")]
     [InlineData("Views", "AppSettingsPage.Updates.cs",
         "private async void OnRestoreRollbackDataClick(",

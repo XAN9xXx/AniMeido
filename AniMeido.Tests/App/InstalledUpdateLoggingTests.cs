@@ -2,10 +2,12 @@
 using AniMeido.Updates;
 using AniMeido.Updates.Install;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Serilog.Events;
 using System.ComponentModel;
 using System.Text;
-using DesktopApp = AniMeido.App.App;
 
 namespace AniMeido.Tests;
 
@@ -149,25 +151,141 @@ public sealed class InstalledUpdateLoggingTests
         using var paths = new MockAppDataPaths();
         var original = new HttpRequestException("isolated startup offline failure");
         fixture.Response = _ => throw original;
-        using var provider = new ServiceCollection()
-            .AddSingleton(fixture.Context)
-            .AddSingleton(fixture.Service)
-            .AddSingleton(new DesktopSettingsStore(paths))
-            .BuildServiceProvider();
+        using var provider = StartupServices(fixture, new DesktopSettingsStore(paths));
         using var logs = new CapturedLog();
-        var previousVersion = DesktopApp.LatestVersion;
+
+        await UpdateStartupTask.CheckForUpdateSilentlyAsync(
+            provider, window: null!, startupNoticesCompleted: Task.CompletedTask).WaitAsync(Budget);
+
+        var entry = Assert.Single(logs.Events);
+        Assert.Equal(LogEventLevel.Warning, entry.Level);
+        Assert.Same(original, entry.Exception);
+        Assert.Null(provider.GetRequiredService<AppUpdateCheckService>().LatestVersion);
+    }
+
+    [Fact]
+    public async Task StartupDropsFailedCheckFromAnObsoleteChannelWithoutChangingTheVersion()
+    {
+        using var fixture = new InstalledUpdateFixture();
+        using var paths = new MockAppDataPaths();
+        var settings = new DesktopSettingsStore(paths);
+        using var provider = StartupServices(fixture, settings);
+        using var logs = new CapturedLog();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        fixture.Response = _ =>
+        {
+            entered.TrySetResult();
+            if (!resume.Wait(Budget)) throw new TimeoutException();
+            throw new HttpRequestException("obsolete channel");
+        };
+
+        var updates = provider.GetRequiredService<AppUpdateCheckService>();
+        updates.Accept(new AppUpdateCheckResult.Installed(
+            new(InstalledUpdateStatus.PendingReady, PendingVersion: "2.1.0"), "stable"));
+        var check = UpdateStartupTask.CheckForUpdateSilentlyAsync(provider, null!, Task.CompletedTask);
         try
         {
-            await UpdateStartupTask.CheckForUpdateSilentlyAsync(
-                provider, window: null!, startupNoticesCompleted: Task.CompletedTask).WaitAsync(Budget);
+            await entered.Task.WaitAsync(Budget);
+            await settings.UpdateAsync(current => current with { UpdateChannel = "preview" });
+            resume.Set();
+            await check.WaitAsync(Budget);
 
-            var entry = Assert.Single(logs.Events);
-            Assert.Equal(LogEventLevel.Warning, entry.Level);
-            Assert.Same(original, entry.Exception);
+            Assert.EndsWith("/stable/release.json", Assert.Single(fixture.Requests).Uri);
+            Assert.Equal("2.1.0", updates.LatestVersion);
+            Assert.Empty(logs.Events);
         }
         finally
         {
-            DesktopApp.LatestVersion = previousVersion;
+            resume.Set();
+            await check.WaitAsync(Budget);
         }
     }
+
+    [Fact]
+    public async Task StartupPublishesASkippedVersionWithoutWaitingForOtherDialogs()
+    {
+        using var fixture = new InstalledUpdateFixture(channel: "preview");
+        using var paths = new MockAppDataPaths();
+        var settings = new DesktopSettingsStore(paths);
+        await settings.SaveAsync(new() { UpdateChannel = "preview", SkippedUpdateVersion = "2.3.0" });
+        using var provider = StartupServices(fixture, settings);
+        using var logs = new CapturedLog();
+        var notices = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = provider.GetRequiredService<AppUpdateCheckService>();
+        try
+        {
+            await UpdateStartupTask.CheckForUpdateSilentlyAsync(provider, null!, notices.Task).WaitAsync(Budget);
+
+            Assert.Equal("2.3.0", updates.LatestVersion);
+            Assert.All(fixture.Requests, request => Assert.Contains("/preview/", request.Uri));
+            Assert.Empty(logs.Events);
+        }
+        finally
+        {
+            notices.TrySetResult();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task StartupRechecksTheChannelAfterOtherNoticesBeforeOpeningTheUpdateDialog(bool switchChannel)
+        => Desktop.Tests.UnoHeadlessTestHost.RunAsync(async _ =>
+        {
+            using var fixture = new InstalledUpdateFixture();
+            using var paths = new MockAppDataPaths();
+            var settings = new DesktopSettingsStore(paths);
+            using var provider = StartupServices(fixture, settings);
+            var updates = provider.GetRequiredService<AppUpdateCheckService>();
+            using var logs = new CapturedLog();
+            var notices = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var lifetime = new CancellationTokenSource();
+            using var timeout = new CancellationTokenSource(Budget);
+            var content = new Grid();
+            var window = new Window { Content = content };
+            window.Activate();
+            ContentDialog? Prompt() => VisualTreeHelper.GetOpenPopupsForXamlRoot(content.XamlRoot)
+                .Where(popup => popup.IsOpen).Select(popup => popup.Child).OfType<ContentDialog>().SingleOrDefault();
+
+            var check = UpdateStartupTask.CheckForUpdateSilentlyAsync(provider, window, notices.Task, lifetime.Token);
+            try
+            {
+                // 版本已发布，说明请求和第一次通道复核都已结束，此时才切换通道。
+                while (updates.LatestVersion is null && !check.IsCompleted) await Task.Delay(10, timeout.Token);
+                Assert.Equal("2.3.0", updates.LatestVersion);
+                Assert.False(check.IsCompleted);
+                Assert.Null(Prompt());
+                if (switchChannel)
+                    await settings.UpdateAsync(current => current with { UpdateChannel = "preview" });
+                notices.SetResult();
+
+                while (!check.IsCompleted && Prompt() is not { IsLoaded: true }) await Task.Delay(10, timeout.Token);
+                if (switchChannel)
+                    Assert.Null(Prompt());
+                else
+                {
+                    var dialog = Assert.IsType<ContentDialog>(Prompt());
+                    Assert.Equal("下载并更新", dialog.PrimaryButtonText);
+                    dialog.Hide();
+                }
+                await check.WaitAsync(Budget);
+                Assert.Empty(logs.Events);
+            }
+            finally
+            {
+                lifetime.Cancel();
+                try { await check.WaitAsync(Budget); }
+                finally { window.Close(); }
+            }
+        });
+
+    private static ServiceProvider StartupServices(InstalledUpdateFixture fixture, DesktopSettingsStore settings)
+        => new ServiceCollection()
+            .AddSingleton(fixture.Context)
+            .AddSingleton(fixture.Service)
+            .AddSingleton(settings)
+            .AddSingleton(new UpdateService(fixture.ClientFactory, "https://example.invalid/version.json"))
+            .AddSingleton<AppUpdateCheckService>()
+            .BuildServiceProvider();
 }

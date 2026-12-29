@@ -1,5 +1,6 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.App.Views;
+using AniMeido.Updates.Install;
 using AniMeido.Contracts.Models;
 using AniMeido.Contracts.Notifications;
 using Microsoft.Extensions.DependencyInjection;
@@ -548,12 +549,12 @@ public sealed class DesktopSettingsAdmissionTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var store = new DesktopSettingsStore(fixture); await using var theme = new ThemeService(store);
-            var page = fixture.AppSettings(store, theme, Installed(fixture));
+            using var check = new PausedUpdateCheck();
+            var page = fixture.AppSettings(store, theme, Installed(fixture), check);
             var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var reads = 0; var saves = 0;
             page.LoadUpdateChannelSettingsAsync = async () => { reads++; if (!pauseSave) await gate.Task; return new DesktopSettings(); };
             page.SaveUpdateChannelAsync = async channel => { saves++; if (pauseSave) await gate.Task; await store.UpdateAsync(s => s with { UpdateChannel = channel }); };
-            page.CheckUpdateChannelAsync = (_, _) => Task.CompletedTask;
             try
             {
                 await AttachAsync(root, page);
@@ -563,10 +564,13 @@ public sealed class DesktopSettingsAdmissionTests
                 Assert.False(combo.IsEnabled);
                 SelectChannel(page, 0);
                 Assert.Equal(1, combo.SelectedIndex);
-                gate.SetResult(); await DesktopUiWork.DrainAsync();
-                Assert.Equal("preview", (await store.LoadAsync()).UpdateChannel); Assert.Equal(1, saves); Assert.True(combo.IsEnabled);
+                gate.SetResult();
+                await check.FinishInstalledAsync(page, "preview");
+                Assert.Equal("preview", (await store.LoadAsync()).UpdateChannel);
+                Assert.Equal(1, saves);
+                Assert.True(combo.IsEnabled);
             }
-            finally { gate.TrySetResult(); OpenDialog(root)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
+            finally { check.Release(); gate.TrySetResult(); OpenDialog(root)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
         });
 
     [Fact]
@@ -575,10 +579,8 @@ public sealed class DesktopSettingsAdmissionTests
         {
             await using var fixture = await Fixture.CreateAsync(); var store = new DesktopSettingsStore(fixture);
             await using var theme = new ThemeService(store);
-            var page = fixture.AppSettings(store, theme, Installed(fixture));
-            var check = new TaskCompletionSource<AppUpdateCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var previousVersion = AniMeido.App.App.LatestVersion;
-            page.ReadUpdateCheckAsync = _ => check.Task;
+            using var check = new PausedUpdateCheck();
+            var page = fixture.AppSettings(store, theme, Installed(fixture), check);
             try
             {
                 await AttachAsync(root, page);
@@ -589,19 +591,16 @@ public sealed class DesktopSettingsAdmissionTests
                 SelectChannel(page, 1);
                 Assert.Equal(0, combo.SelectedIndex);
 
-                check.SetResult(new AppUpdateCheckResult.Installed(new(InstalledUpdateStatus.NoUpdate)));
-                (await WaitForDialogAsync(page)).Hide();
-                await DesktopUiWork.DrainAsync();
+                await check.FinishInstalledAsync(page, "stable");
                 Assert.True(combo.IsEnabled);
                 Assert.Equal("stable", (await store.LoadAsync()).UpdateChannel);
             }
             finally
             {
-                check.TrySetCanceled();
+                check.Release();
                 OpenDialog(root)?.Hide();
                 await DetachAsync(root, page);
                 await DesktopUiWork.DrainAsync();
-                AniMeido.App.App.LatestVersion = previousVersion;
             }
         });
 
@@ -612,12 +611,12 @@ public sealed class DesktopSettingsAdmissionTests
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync(); var store = new DesktopSettingsStore(fixture);
-            await using var theme = new ThemeService(store); var page = fixture.AppSettings(store, theme, Installed(fixture));
+            await using var theme = new ThemeService(store);
+            using var check = new PausedUpdateCheck();
+            var page = fixture.AppSettings(store, theme, Installed(fixture), check);
             var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var saves = 0;
-            page.LoadUpdateChannelSettingsAsync = () => Task.FromResult(new DesktopSettings());
             page.SaveUpdateChannelAsync = async channel => { if (++saves == 1) await gate.Task; await store.UpdateAsync(s => s with { UpdateChannel = channel }); };
-            page.CheckUpdateChannelAsync = (_, _) => Task.CompletedTask;
             try
             {
                 await AttachAsync(root, page);
@@ -649,11 +648,11 @@ public sealed class DesktopSettingsAdmissionTests
                 Assert.True(combo.IsEnabled);
                 SelectChannel(page, leave ? 0 : 1);
                 await WaitForLoadAsync(() => saves == 2);
-                await DesktopUiWork.DrainAsync();
+                await check.FinishInstalledAsync(page, leave ? "stable" : "preview");
                 Assert.True(combo.IsEnabled);
                 Assert.Equal(leave ? "stable" : "preview", (await store.LoadAsync()).UpdateChannel);
             }
-            finally { gate.TrySetResult(); OpenDialog(root)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
+            finally { check.Release(); gate.TrySetResult(); OpenDialog(root)?.Hide(); await DetachAsync(root, page); await DesktopUiWork.DrainAsync(); }
         });
 
     [Theory]
@@ -784,32 +783,55 @@ public sealed class DesktopSettingsAdmissionTests
             finally { await DetachAsync(root, page); }
         });
 
-    [Fact]
-    public Task RealPageActivationRestoresUpdateCheckButtonAfterOldCheckEnds()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ManualCheckPublishesTheLatestVersionOnlyToItsOwnVisit(bool leave)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
-            await using var fixture = await Fixture.CreateAsync(); var store = new DesktopSettingsStore(fixture);
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
             await using var theme = new ThemeService(store);
-            var page = fixture.AppSettings(store, theme);
-            var check = new TaskCompletionSource<AppUpdateCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var calls = 0; page.ReadUpdateCheckAsync = _ => { calls++; return check.Task; };
+            using var check = new PausedUpdateCheck();
+            var page = fixture.AppSettings(store, theme, http: check);
             try
             {
-                await AttachAsync(root, page); await WaitForSettingsAsync(page);
-                var button = (Button)page.FindName("UpdateCheckButton"); Invoke(button); await WaitForLoadAsync(() => calls == 1);
-                Assert.False(button.IsEnabled); Assert.Equal("检查中…", button.Content);
-                await DetachAsync(root, page);
                 await AttachAsync(root, page);
-                Assert.False(page.PendingActivation.IsCompleted);
-                check.SetResult(new AppUpdateCheckResult.Legacy(new(UpdateCheckStatus.NoUpdate, null, null, null)));
                 await WaitForSettingsAsync(page);
-                Assert.True(button.IsEnabled); Assert.Equal("检查", button.Content);
+                var version = (TextBlock)page.FindName("VersionInfoText");
+                var before = version.Text;
+                var button = (Button)page.FindName("UpdateCheckButton");
+                Invoke(button);
+                Assert.Equal("/updates", await check.RequestPath);
+                Assert.False(button.IsEnabled);
+                Assert.Equal("检查中…", button.Content);
+                if (leave)
+                {
+                    await DetachAsync(root, page);
+                    await AttachAsync(root, page);
+                    Assert.False(page.PendingActivation.IsCompleted);
+                    check.Release();
+                    await WaitForSettingsAsync(page);
+                    Assert.Equal(before, version.Text);
+                    Assert.Null(OpenDialog(root));
+                }
+                else
+                {
+                    check.Release();
+                    (await WaitForDialogAsync(page)).Hide();
+                    await DesktopUiWork.DrainAsync();
+                    Assert.EndsWith("最新版本 1.2.3", version.Text);
+                }
+                Assert.True(button.IsEnabled);
+                Assert.Equal("检查", button.Content);
                 Assert.True(((DesktopChoice)page.FindName("UpdateChannelCombo")).IsEnabled);
             }
             finally
             {
-                check.TrySetResult(new AppUpdateCheckResult.Legacy(new(UpdateCheckStatus.NoUpdate, null, null, null)));
-                await DetachAsync(root, page); await DesktopUiWork.DrainAsync();
+                check.Release();
+                OpenDialog(root)?.Hide();
+                await DetachAsync(root, page);
+                await DesktopUiWork.DrainAsync();
             }
         });
 
@@ -915,11 +937,45 @@ public sealed class DesktopSettingsAdmissionTests
             (FrameworkElement)page.FindName("UpdateChannelCombo"), control => control.Visibility == Visibility.Visible)
             .SelectedIndex = index;
 
+    private sealed class PausedUpdateCheck : HttpMessageHandler, IHttpClientFactory
+    {
+        private readonly TaskCompletionSource<string> _path = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+        internal Task<string> RequestPath => _path.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        internal void Release() => _release.TrySetResult();
+
+        internal async Task FinishInstalledAsync(AppSettingsPage page, string channel)
+        {
+            Assert.Equal($"/updates/win-x64/{channel}/release.json", await RequestPath);
+            Release();
+            (await WaitForDialogAsync(page)).Hide();
+            await DesktopUiWork.DrainAsync();
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            _path.SetResult(path);
+            // 允许旧请求在页面返回后才结束。安装版模拟清单服务不可用，不发起下载。
+            await _release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            return path == "/updates"
+                ? new HttpResponseMessage { Content = new StringContent("""
+                    {"latestVersion":"1.2.3","downloadUrl":"https://example.invalid/download"}
+                    """) }
+                : new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+        }
+    }
+
     private static InstalledAppContext Installed(Fixture fixture)
     {
         var root = Path.Combine(Path.GetDirectoryName(fixture.DatabasePath)!, "install");
-        Directory.CreateDirectory(Path.Combine(root, "app-2.1.2")); File.WriteAllText(Path.Combine(root, "state.json"), "{}");
-        return new InstalledAppContext(Path.Combine(root, "app-2.1.2", "AniMeido.App.exe"));
+        var version = Directory.CreateDirectory(InstallLayout.VersionDirectory(root, "2.1.2"));
+        var app = Path.Combine(version.FullName, InstallLayout.AppFileName);
+        File.WriteAllText(app, "isolated test executable; never launched");
+        new InstallStateStore(root).Write(new InstallState { Current = "2.1.2" });
+        return new InstalledAppContext(app);
     }
     private static Task WaitForSettingsAsync(AppSettingsPage page)
         => page.PendingActivation.WaitAsync(TimeSpan.FromSeconds(10));
