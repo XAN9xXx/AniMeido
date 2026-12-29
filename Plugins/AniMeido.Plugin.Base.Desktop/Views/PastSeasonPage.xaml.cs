@@ -130,18 +130,9 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     private bool NeedsSeasonLoad() => !ViewModel.IsLoading
         && (ViewModel.Season != _selected || ViewModel.LoadedAnime.Count == 0);
 
-    internal static (int Year, Season Season) GetLatestCompletedSeason(DateTime now)
-        => now.Month switch
-        {
-            <= 3 => (now.Year - 1, Season.Fall),
-            <= 6 => (now.Year, Season.Winter),
-            <= 9 => (now.Year, Season.Spring),
-            _ => (now.Year, Season.Summer),
-        };
-
     private static PastSeasonTarget LatestSeason()
     {
-        var (year, season) = GetLatestCompletedSeason(DateTime.Now);
+        var (year, season) = BroadcastSeason.Previous(DateOnly.FromDateTime(DateTime.Today));
         return new(year, season);
     }
 
@@ -357,12 +348,12 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
     {
         var latest = LatestSeason();
         SeasonLabel.Text = _holdingSeason
-            ? $"{_selected.Year} {PastSeasonBrowse.SeasonName(_selected.Season)}"
+            ? $"{_selected.Year} {BroadcastSeason.ShortName(_selected.Season)}"
             : "选择季度";
         SeasonSwitchHint.Visibility = _holdingSeason ? Visibility.Visible : Visibility.Collapsed;
         if (!_holdingSeason)
             SeasonSummary.Text = !_seasonPending && ViewModel.Season == _selected
-                ? ViewModel.SummaryText : $"{_selected.Year} 年{PastSeasonBrowse.SeasonName(_selected.Season)}季";
+                ? ViewModel.SummaryText : _selected.Caption;
         PrevSeasonButton.IsEnabled = PastSeasonBrowse.Step(_selected, -1, FirstSeason, latest) is not null;
         NextSeasonButton.IsEnabled = PastSeasonBrowse.Step(_selected, 1, FirstSeason, latest) is not null;
     }
@@ -386,7 +377,7 @@ public sealed partial class PastSeasonPage : Page, INavigationAware, IDesktopLoa
             {
                 var button = new ToggleButton
                 {
-                    Content = PastSeasonBrowse.SeasonName(season), Tag = season,
+                    Content = BroadcastSeason.ShortName(season), Tag = season,
                     HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0, 8, 0, 8),
                 };
                 button.Click += (_, _) => SelectSeason(new(_flyoutYear, season), false);

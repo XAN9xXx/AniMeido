@@ -29,6 +29,18 @@ public sealed class TodayPlanEntriesTests
     }
 
     [Fact]
+    public void EveryPersistedPriorityUsesTheSameLabelInRowsAndInThePicker()
+    {
+        var priorities = Enum.GetValues<AnimePlanPriority>();
+        Assert.Equal(priorities.Length, PlanPriorityText.Choices.Count);
+        foreach (var priority in priorities)
+        {
+            var row = Assert.Single(Build([Plan(1, null, priority)]));
+            Assert.Equal(PlanPriorityText.Choices[(int)priority], row.PriorityText);
+        }
+    }
+
+    [Fact]
     public void DefaultValues_AreNotRepeatedOnEveryRow()
     {
         // 未排期、无提醒、普通优先级都是默认值，行内不再逐条重复。

@@ -8,7 +8,6 @@ using AniMeido.Tests;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
@@ -79,14 +78,11 @@ public sealed class DesktopPersonResultScrollTests
                 await SettleAsync(root);
                 Assert.InRange(Math.Abs(Top(Card()) - before), 0, 0.5);
 
-                var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-                var at = viewer.TransformToVisual(root).TransformPoint(new(160, 90));
+                var mouse = new DesktopTestMouse(root);
                 var trace = new List<double> { viewer.VerticalOffset };
                 viewer.ViewChanged += (_, _) => trace.Add(viewer.VerticalOffset);
-                mouse.InjectMouseInput([
-                    new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)at.X, DeltaY = (int)at.Y },
-                    new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120, TimeOffsetInMilliseconds = 1 },
-                ]);
+                mouse.MoveTo(viewer, 160, 90);
+                mouse.Wheel(-120, elapsed: 1);
                 await SettleAsync(root);
                 Assert.True(viewer.VerticalOffset > offset + 15);
                 Assert.All(trace.Zip(trace.Skip(1)), pair => Assert.True(pair.Second >= pair.First - 0.5));

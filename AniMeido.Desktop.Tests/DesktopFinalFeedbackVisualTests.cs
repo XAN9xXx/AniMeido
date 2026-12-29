@@ -7,7 +7,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Foundation;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
@@ -137,11 +136,7 @@ public sealed class DesktopFinalFeedbackVisualTests
                 {
                     await UnoVisualEvidence.WaitForAsync(() => item.IsLoaded);
                     Assert.True(item.Focus(FocusState.Keyboard));
-                    var keyboard = Assert.IsType<InputInjector>(InputInjector.TryCreate());
-                    keyboard.InjectKeyboardInput([
-                        new() { VirtualKey = (ushort)Windows.System.VirtualKey.Enter },
-                        new() { VirtualKey = (ushort)Windows.System.VirtualKey.Enter, KeyOptions = InjectedInputKeyOptions.KeyUp },
-                    ]);
+                    new DesktopTestMouse(root, includePopups: true).Key(Windows.System.VirtualKey.Enter);
                     await UnoVisualEvidence.WaitForAsync(() =>
                         !VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot!).Any(p => p.IsOpen));
                     await page.PendingOperation;

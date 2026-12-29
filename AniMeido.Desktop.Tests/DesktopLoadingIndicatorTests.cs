@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Xunit;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -75,7 +76,7 @@ public sealed class DesktopLoadingIndicatorTests
             var frames = indicator.RenderedFrameCount;
             indicator.Visibility = Visibility.Collapsed;
             parent.Visibility = Visibility.Visible;
-            await Task.Delay(60);
+            await UnoVisualEvidence.NextFrameAsync();
             Assert.Equal(frames, indicator.RenderedFrameCount);
             indicator.Visibility = Visibility.Visible;
             Assert.True(indicator.HasFrameSubscription);
@@ -156,30 +157,4 @@ public sealed class DesktopLoadingIndicatorTests
             Assert.False(indicator.HasFrameSubscription);
             await DetachAsync(root, indicator);
         });
-
-    private static async Task AttachAsync(Grid root, FrameworkElement element)
-    {
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Loaded(object sender, RoutedEventArgs args) => ready.TrySetResult();
-        element.Loaded += Loaded;
-        try
-        {
-            root.Children.Add(element);
-            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        }
-        finally { element.Loaded -= Loaded; }
-    }
-
-    private static async Task DetachAsync(Grid root, FrameworkElement element)
-    {
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Unloaded(object sender, RoutedEventArgs args) => ready.TrySetResult();
-        element.Unloaded += Unloaded;
-        try
-        {
-            root.Children.Remove(element);
-            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        }
-        finally { element.Unloaded -= Unloaded; }
-    }
 }

@@ -36,6 +36,7 @@
     <Compile Include="../Shared/PreferenceDialog.cs" Link="Views/PreferenceDialog.cs" />
     <Compile Include="../Shared/PageActionGate.cs" Link="Services/PageActionGate.cs" />
     <Compile Include="../Shared/ArchiveScreenshotText.cs" Link="Models/ArchiveScreenshotText.cs" />
+    <Compile Include="../Shared/PlanPriorityText.cs" Link="Models/PlanPriorityText.cs" />
     <ApplicationDefinition Include="App.xaml" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3.android" />
     <!-- Android RID 也会匹配 Linux 资产；此处只打包 Android AAR 里的 SQLite。 -->

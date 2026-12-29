@@ -1,14 +1,17 @@
 ﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
+using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;
 
-internal sealed class DesktopTestMouse(Grid root, uint moveMilliseconds = 0)
+internal sealed class DesktopTestMouse(Grid root, uint moveMilliseconds = 0, bool includePopups = false)
 {
-    private readonly InputInjector _mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
+    // Popup 是独立的可视树，绑定页面根的注入器命不中其内容。
+    private readonly InputInjector _mouse = Assert.IsType<InputInjector>(
+        includePopups ? InputInjector.TryCreate() : InputInjector.TryCreate(root));
     private int _x;
     private int _y;
 
@@ -16,13 +19,18 @@ internal sealed class DesktopTestMouse(Grid root, uint moveMilliseconds = 0)
     {
         var point = target.TransformToVisual(root).TransformPoint(
             new Point(x ?? target.ActualWidth / 2, y ?? target.ActualHeight / 2));
-        var (nextX, nextY) = ((int)point.X, (int)point.Y);
+        MoveBy((int)point.X - _x, (int)point.Y - _y);
+    }
+
+    internal void MoveBy(int dx, int dy)
+    {
         _mouse.InjectMouseInput([new()
         {
-            MouseOptions = InjectedInputMouseOptions.Move, DeltaX = nextX - _x, DeltaY = nextY - _y,
+            MouseOptions = InjectedInputMouseOptions.Move, DeltaX = dx, DeltaY = dy,
             TimeOffsetInMilliseconds = moveMilliseconds,
         }]);
-        (_x, _y) = (nextX, nextY);
+        _x += dx;
+        _y += dy;
     }
 
     internal void Click(FrameworkElement target, double? x = null, double? y = null)
@@ -50,19 +58,30 @@ internal sealed class DesktopTestMouse(Grid root, uint moveMilliseconds = 0)
     internal void DragAcross(FrameworkElement target, double fromX, double toX)
     {
         MoveTo(target, fromX);
-        _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftDown }]);
-        MoveTo(target, (fromX + toX) / 2);
-        MoveTo(target, toX);
-        _mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftUp }]);
+        Press();
+        try
+        {
+            MoveTo(target, (fromX + toX) / 2);
+            MoveTo(target, toX);
+        }
+        finally { Release(); }
     }
 
-    internal void KeyDown(Windows.System.VirtualKey key)
+    // Uno 的离屏注入器用 DeltaY 传轮值。滚动方向由 Wheel / HWheel 区分。
+    internal void Wheel(int delta, uint elapsed = 25, bool horizontal = false)
+        => _mouse.InjectMouseInput([new()
+        {
+            MouseOptions = horizontal ? InjectedInputMouseOptions.HWheel : InjectedInputMouseOptions.Wheel,
+            DeltaX = horizontal ? delta : 0, DeltaY = delta, TimeOffsetInMilliseconds = elapsed,
+        }]);
+
+    internal void KeyDown(VirtualKey key)
         => _mouse.InjectKeyboardInput([new() { VirtualKey = (ushort)key }]);
 
-    internal void KeyUp(Windows.System.VirtualKey key)
+    internal void KeyUp(VirtualKey key)
         => _mouse.InjectKeyboardInput([new() { VirtualKey = (ushort)key, KeyOptions = InjectedInputKeyOptions.KeyUp }]);
 
-    internal void Key(Windows.System.VirtualKey key) => _mouse.InjectKeyboardInput([
+    internal void Key(VirtualKey key) => _mouse.InjectKeyboardInput([
         new() { VirtualKey = (ushort)key },
         new() { VirtualKey = (ushort)key, KeyOptions = InjectedInputKeyOptions.KeyUp },
     ]);

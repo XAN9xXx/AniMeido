@@ -18,10 +18,12 @@ public sealed class LinkedSourceTests
 
         var sources = LinkedSources(root, projectPath);
         Assert.NotEmpty(sources);
-        Assert.All(sources, physicalPath =>
+        // 测试支持目录整体接受平台分析；混合目录只要求真正链接进 Core 的文件。
+        var sections = sources.Select(path => Path.GetDirectoryName(path) == "TestSupport" ? "TestSupport/*.cs" : path);
+        Assert.All(sections.Distinct(), pattern =>
         {
             var section = Assert.Single(Regex.Matches(configuration,
-                @"^\[" + Regex.Escape(physicalPath) + @"\][ \t]*\r?\n(?<settings>.*?)(?=^\[|\z)",
+                @"^\[" + Regex.Escape(pattern) + @"\][ \t]*\r?\n(?<settings>.*?)(?=^\[|\z)",
                 RegexOptions.Multiline | RegexOptions.Singleline));
             Assert.True(section.Index > defaultSection);
             Assert.Matches(@"(?m)^[ \t]*dotnet_diagnostic\.CA1416\.severity[ \t]*=[ \t]*warning[ \t]*\r?$",

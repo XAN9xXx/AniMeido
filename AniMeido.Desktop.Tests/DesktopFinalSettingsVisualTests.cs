@@ -8,8 +8,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Windows.Foundation;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
@@ -72,9 +70,7 @@ public sealed class DesktopFinalSettingsVisualTests
                 if (style == "Paper")
                 {
                     var item = Assert.IsType<ListBoxItem>(segments.ContainerFromIndex(1));
-                    var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-                    var hit = item.TransformToVisual(root).TransformPoint(new Point(item.ActualWidth / 2, item.ActualHeight / 2));
-                    mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)hit.X, DeltaY = (int)hit.Y }]);
+                    new DesktopTestMouse(root).MoveTo(item);
                     await UnoVisualEvidence.CaptureAsync(page, "A-settings", $"appearance-Paper-{dark}-hover");
                     var xamlRoot = root.XamlRoot!;
                     try

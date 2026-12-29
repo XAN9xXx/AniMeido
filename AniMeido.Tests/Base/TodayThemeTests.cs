@@ -69,13 +69,6 @@ public sealed partial class TodayThemeTests : DbTestBase
     }
 
     [Fact]
-    public void PreviousSeason_WrapsFromWinterToLastFall()
-    {
-        Assert.Equal((2025, Season.Fall), TodayThemeService.PreviousSeason((2026, Season.Winter)));
-        Assert.Equal((2026, Season.Spring), TodayThemeService.PreviousSeason((2026, Season.Summer)));
-    }
-
-    [Fact]
     public void RankUnmarked_SkipsMarkedUnscoredAndTodaysDailyPick()
     {
         var context = new TodayThemeContext(
@@ -271,7 +264,7 @@ public sealed partial class TodayThemeTests : DbTestBase
         await vm.LoadForDateAsync(date);
         var blocked = vm.Items[0];
         var followedId = vm.Items[1].Anime.ID;
-        var seasonRequests = source.SeasonRequests;
+        var seasonRequests = source.SeasonRequests.ToArray();
         var searchRequests = source.SearchCount;
         await tracking.SetStatusAsync(blocked.Anime.ID, AnimeTrackingStatus.Blocked);
         await tracking.SetStatusAsync(followedId, AnimeTrackingStatus.Following);
@@ -581,7 +574,7 @@ public sealed partial class TodayThemeTests : DbTestBase
         Assert.Equal("上一季的高分作品", vm.Title);
         Assert.Empty(vm.Items);
         Assert.True(vm.HasStatusText);
-        Assert.Equal(1, source.SeasonRequests);
+        Assert.Single(source.SeasonRequests);
     }
 
     [Fact]
@@ -630,21 +623,21 @@ public sealed partial class TodayThemeTests : DbTestBase
         var source = new ThemeSource();
         await NewViewModel(source, tracking).LoadForDateAsync(date);
         await NewViewModel(source, tracking).LoadForDateAsync(date);
-        Assert.Equal(1, source.SeasonRequests);
+        Assert.Single(source.SeasonRequests);
 
         var replacement = new ThemeSource { IdOffset = 1000 };
         var other = NewViewModel(replacement, tracking);
         await other.LoadForDateAsync(date);
-        Assert.Equal(1, replacement.SeasonRequests);
+        Assert.Single(replacement.SeasonRequests);
         Assert.All(other.Items, item => Assert.True(item.Anime.ID > 1000));
 
         source.CacheStamp = new MetadataCacheStamp("new-version", 0);
         await NewViewModel(source, tracking).LoadForDateAsync(date);
-        Assert.Equal(2, source.SeasonRequests);
+        Assert.Equal(2, source.SeasonRequests.Count);
 
         source.CacheStamp = new MetadataCacheStamp("new-version", 1);
         await NewViewModel(source, tracking).LoadForDateAsync(date);
-        Assert.Equal(3, source.SeasonRequests);
+        Assert.Equal(3, source.SeasonRequests.Count);
     }
 
     [Fact]
@@ -688,9 +681,9 @@ public sealed partial class TodayThemeTests : DbTestBase
             new ArchiveService(DbFactory),
             new ActionCenterService(DbFactory), NullLogger.Instance);
 
-    private static DateOnly DateWith(TodayThemeKind kind)
+    private static DateOnly DateWith(TodayThemeKind kind, DateOnly? from = null)
     {
-        var date = Start;
+        var date = from ?? Start;
         while (TodayThemeSchedule.For(date).Kind != kind)
             date = date.AddDays(1);
 
@@ -736,14 +729,14 @@ public sealed partial class TodayThemeTests : DbTestBase
 
         public int SeasonSize { get; init; } = 20;
 
-        public int SeasonRequests { get; private set; }
+        public List<(int Year, Season Season)> SeasonRequests { get; } = [];
 
         public int SearchCount { get; private set; }
 
         // 每一季 20 部带评分的作品。
         public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
         {
-            SeasonRequests++;
+            SeasonRequests.Add((year, season));
             return Fails
                 ? Task.FromException<List<Anime>>(new HttpRequestException("offline"))
                 : Task.FromResult(EmptySeasons

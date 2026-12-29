@@ -131,7 +131,11 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
     }
 
     [Theory]
+    [InlineData("2024-02", 2024, 1)]
     [InlineData("2026-05", 2026, 4)]
+    [InlineData("2026-09", 2026, 7)]
+    [InlineData("2026-12", 2026, 10)]
+    [InlineData("2026-13", 0, 0)]
     [InlineData("2026", 0, 0)]
     [InlineData(null, 0, 0)]
     public async Task Detail_PartialDateHasNoAirDateAndMissingBangumiScoreStaysNull(string? date, int year, int month)

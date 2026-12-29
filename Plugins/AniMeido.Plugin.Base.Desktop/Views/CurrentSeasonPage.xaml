@@ -377,10 +377,8 @@
                         <ColumnDefinition/>
                     </controls:CalendarDiscoveryGrid.ColumnDefinitions>
                     <Border x:Name="DailyPickPanel"
-                            Height="272"
                             Style="{StaticResource AniMeidoCardStyle}"
                             Padding="16,14"
-                            VerticalAlignment="Top"
                             Visibility="Collapsed">
                         <Grid RowDefinitions="Auto,*" RowSpacing="10">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Padding="2,0,0,0">
@@ -500,10 +498,8 @@
                     <!-- 番剧时光机：每次打开从往年同一季随机翻出几部，已标记的保留并显示状态 -->
                     <Border x:Name="DiscoverPanel"
                             Grid.Column="1"
-                            Height="272"
                             Style="{StaticResource AniMeidoCardStyle}"
-                            Padding="16,14"
-                            VerticalAlignment="Top">
+                            Padding="16,14">
                         <Grid RowDefinitions="Auto,*" RowSpacing="10">
                             <Grid x:Name="TimeMachineHeader"
                                   ColumnDefinitions="*,Auto"

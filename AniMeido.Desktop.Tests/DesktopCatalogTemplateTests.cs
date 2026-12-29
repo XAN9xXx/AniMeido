@@ -21,7 +21,6 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using System.Diagnostics;
 using Windows.Foundation;
 using Windows.System;
-using Windows.UI.Input.Preview.Injection;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
@@ -426,12 +425,9 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             Assert.Equal(0, clicks);
             Assert.Equal(layers + 1, body.Children.Count);
             Assert.False(rows.IsHitTestVisible);
-            var point = viewer.TransformToVisual(root).TransformPoint(new Point(106, 80));
-            var input = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-            input.InjectMouseInput([
-                new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y },
-                new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120, TimeOffsetInMilliseconds = 10 },
-            ]);
+            var input = new DesktopTestMouse(root);
+            input.MoveTo(viewer, 106, 80);
+            input.Wheel(-120, elapsed: 10);
             Assert.Equal(layers, body.Children.Count);
             Assert.True(rows.IsHitTestVisible);
             await WaitAsync(root, () => viewer.VerticalOffset > 10);
@@ -576,8 +572,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 await WaitAsync(root, () => !page.IsLoaded);
                 frame.Content = page;
                 await WaitAsync(root, () => page.IsLoaded && VisibleCards(rows).Length > 0);
-                var point = viewer.TransformToVisual(root).TransformPoint(new Point(160, 90));
-                var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
+                var mouse = new DesktopTestMouse(root);
                 var trace = new List<double>();
                 viewer.ViewChanged += (_, _) => trace.Add(viewer.VerticalOffset);
                 var received = new List<(int Delta, bool Horizontal)>();
@@ -586,9 +581,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                     var properties = args.GetCurrentPoint(viewer).Properties;
                     received.Add((properties.MouseWheelDelta, properties.IsHorizontalMouseWheel));
                 }), handledEventsToo: true);
-                mouse.InjectMouseInput([
-                    new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y },
-                ]);
+                mouse.MoveTo(viewer, 160, 90);
                 await RollAsync(-120);
                 Assert.True(viewer.VerticalOffset > offset + 15, "返回番剧库后向下滚动不应被拉回。");
                 await RollAsync(120);
@@ -599,10 +592,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                     received.Clear();
                     trace.Clear();
                     trace.Add(before);
-                    // Uno 7.0 的离屏注入器用 DeltaY 传轮值；在实际滚动容器验证收到的方向和幅度。
-                    mouse.InjectMouseInput([
-                        new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = delta, TimeOffsetInMilliseconds = 1 },
-                    ]);
+                    mouse.Wheel(delta, elapsed: 1);
                     await SettleAsync();
                     await SettleAsync();
                     Assert.Equal((delta, false), Assert.Single(received));
@@ -1044,14 +1034,14 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 await WaitAsync(root, () => !page.ViewModel.IsLoading && page.ViewModel.LoadedAnime.Count == 2);
                 await page.ViewModel.ReloadStatusesAsync();
                 await AssertCardsAsync(root, page, 2023, requests);
-                await SelectThroughFlyoutAsync(root, page, 2024, Season.Spring);
+                await SelectThroughFlyoutAsync(root, page, 2024, "春");
                 await WaitAsync(root, () => requests.Contains(new(2024, Season.Spring)));
                 if (!lateOldReply)
                 {
                     await WaitAsync(root, () => !page.ViewModel.IsLoading);
                     await AssertCardsAsync(root, page, 2024, requests);
                 }
-                await SelectThroughFlyoutAsync(root, page, 2025, Season.Spring);
+                await SelectThroughFlyoutAsync(root, page, 2025, "春");
                 await WaitAsync(root, () => requests.Contains(new(2025, Season.Spring)) && !page.ViewModel.IsLoading);
                 await AssertCardsAsync(root, page, 2025, requests, singleNewEntry ? 1 : 2);
                 output.WriteLine($"detailed={detailed}; lateOld={lateOldReply}; requests={string.Join(",", requests)}; vm={string.Join(",", page.ViewModel.Entries.Select(entry => entry.Anime.ID))}; cards={string.Join(",", VisibleCards(rows).Select(card => card.Anime!.ID))}");
@@ -1097,7 +1087,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             {
                 await AttachAsync(root, page);
                 await WaitAsync(root, () => VisibleCards(rows).Length == 2);
-                await SelectThroughFlyoutAsync(root, page, 2024, Season.Spring);
+                await SelectThroughFlyoutAsync(root, page, 2024, "春");
                 Assert.Equal(Visibility.Visible, hint.Visibility);
                 if (fail) response.SetException(new HttpRequestException("合成断网"));
                 else response.SetResult([]);
@@ -1105,21 +1095,22 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 Assert.Equal(fail, page.ViewModel.IsError);
                 Assert.Equal(!fail, page.ViewModel.HasNoResults);
                 Assert.Equal(Visibility.Collapsed, hint.Visibility);
-                Assert.Contains("2024", ((TextBlock)page.FindName("SeasonSummary")).Text);
-                await SelectThroughFlyoutAsync(root, page, 2025, Season.Spring);
+                Assert.Contains("2024 年春季", ((TextBlock)page.FindName("SeasonSummary")).Text);
+                await SelectThroughFlyoutAsync(root, page, 2025, "春");
                 await WaitAsync(root, () => VisibleCards(rows).Length == 2 && rows.IsHitTestVisible);
                 Assert.All(VisibleCards(rows), card => Assert.Equal(2025, card.Anime!.SeasonYear));
             }
             finally { response.TrySetResult([]); await DetachAsync(root, page); }
         });
 
-    private static async Task SelectThroughFlyoutAsync(Grid root, PastSeasonPage page, int year, Season season)
+    private static async Task SelectThroughFlyoutAsync(Grid root, PastSeasonPage page, int year, string seasonLabel)
     {
         var picker = (Button)page.FindName("SeasonPickerButton");
         var flyout = Assert.IsType<Flyout>(picker.Flyout);
         flyout.ShowAt(picker);
         DescendantsAndSelf<NumberBox>((DependencyObject)flyout.Content).Single().Value = year;
-        var button = DescendantsAndSelf<ToggleButton>((DependencyObject)flyout.Content).Single(item => Equals(item.Content, PastSeasonBrowse.SeasonName(season)));
+        var button = Assert.Single(DescendantsAndSelf<ToggleButton>((DependencyObject)flyout.Content),
+            item => Equals(item.Content, seasonLabel));
         await ChooseQuarterAsync(root, flyout, button);
     }
 

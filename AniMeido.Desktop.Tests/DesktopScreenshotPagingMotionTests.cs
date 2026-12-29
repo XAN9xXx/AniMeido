@@ -10,7 +10,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SkiaSharp;
 using System.Runtime.InteropServices.WindowsRuntime;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
@@ -192,12 +191,9 @@ public sealed class DesktopScreenshotPagingMotionTests
                     more.Click += (_, _) => invoked = true;
                     new DesktopTestMouse(root).Click(more);
                     Assert.False(invoked);
-                    var point = viewer.TransformToVisual(root).TransformPoint(new(70, 60));
-                    var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-                    mouse.InjectMouseInput([
-                        new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y },
-                        new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120, TimeOffsetInMilliseconds = 12 },
-                    ]);
+                    var mouse = new DesktopTestMouse(root);
+                    mouse.MoveTo(viewer, 70, 60);
+                    mouse.Wheel(-120, elapsed: 12);
                     Assert.Equal(layers.Preview, details.Children.Count);
                     Assert.True(((Grid)page.FindName("DesktopScreenshotDetailActions")).IsHitTestVisible);
                     await WaitForAsync(() => viewer.VerticalOffset > 10);

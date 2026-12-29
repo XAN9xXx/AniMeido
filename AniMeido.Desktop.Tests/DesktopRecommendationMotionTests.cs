@@ -5,7 +5,6 @@ using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
@@ -104,29 +103,30 @@ public sealed class DesktopRecommendationMotionTests
             var card = Assert.IsType<AnimeCard>(((ItemsRepeater)page.FindName("RecommendationCandidates")).TryGetElement(5));
             var start = shelf.HorizontalOffset;
             Assert.Equal(5 * 136 + 4, card.TransformToVisual(shelf).TransformPoint(default).X + start, 0);
-            var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-            var point = card.TransformToVisual(root).TransformPoint(new(40, 40));
-            mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y }]);
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(card, 40, 40);
             Invoke((Button)page.FindName("DesktopNextRecommendationButton"));
-            mouse.InjectMouseInput([new()
-            {
-                MouseOptions = wheel ? InjectedInputMouseOptions.Wheel : InjectedInputMouseOptions.LeftDown,
-                DeltaY = wheel ? 120 : 0,
-            }]);
-            await WaitForAsync(() => preview.RenderTransform == null);
             if (wheel)
             {
+                mouse.Wheel(120, elapsed: 0);
+                await WaitForAsync(() => preview.RenderTransform == null);
                 await WaitForAsync(() => shelf.HorizontalOffset < start - 100);
                 return;
             }
-            Assert.Equal(start, shelf.HorizontalOffset);
-            mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftUp }]);
+
+            mouse.Press();
+            try
+            {
+                await WaitForAsync(() => preview.RenderTransform == null);
+                Assert.Equal(start, shelf.HorizontalOffset);
+            }
+            finally { mouse.Release(); }
             Assert.Equal(6, page.ViewModel.SelectedItem?.Anime.ID);
             Assert.True(Assert.IsType<CompositeTransform>(preview.RenderTransform).TranslateX < 0);
             await WaitForAsync(() => preview.RenderTransform == null);
             Assert.Equal(start, shelf.HorizontalOffset);
-            mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftDown },
-                new() { MouseOptions = InjectedInputMouseOptions.LeftUp }]);
+            mouse.Press();
+            mouse.Release();
             Assert.Null(preview.RenderTransform);
         });
 
@@ -138,19 +138,18 @@ public sealed class DesktopRecommendationMotionTests
             outer.ChangeView(null, outer.ScrollableHeight, null, true);
             root.UpdateLayout();
             var shelf = (ScrollViewer)page.FindName("CandidateScroll");
-            var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-            var point = shelf.TransformToVisual(root).TransformPoint(new(260, 40));
-            mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y }]);
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(shelf, 260, 40);
             var start = shelf.HorizontalOffset;
-            mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120 },
-                new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120 }]);
+            mouse.Wheel(-120, elapsed: 0);
+            mouse.Wheel(-120, elapsed: 0);
             await WaitForAsync(() => shelf.HorizontalOffset > start + 1);
             var displayed = shelf.HorizontalOffset;
             var next = (Button)page.FindName("DesktopNextRecommendationButton");
             Invoke(next);
             Invoke(next);
             Assert.Equal(displayed, shelf.HorizontalOffset);
-            mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = 120 }]);
+            mouse.Wheel(120, elapsed: 0);
             enable(false);
             Assert.Equal(displayed - 120, shelf.HorizontalOffset, 0);
             await Task.Delay(300);

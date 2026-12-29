@@ -16,8 +16,6 @@ namespace AniMeido.Plugin.Base.Views;
 
 public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingPage
 {
-    private readonly ActionCenterService _actionCenter;
-    private readonly ArchiveService _archive;
     private readonly PlanReminderCoordinator _reminders;
     private readonly IPluginNavigator _navigator;
     private readonly IAnimePlaybackLauncher _playback;
@@ -45,8 +43,6 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
         ActionCenterService actionCenter, PlanReminderCoordinator reminders, BrowseHistoryService browseHistory,
         ArchiveService archive, IPluginNavigator navigator, IAnimePlaybackLauncher playbackLauncher, ILogger<TodayPage> logger)
     {
-        _actionCenter = actionCenter;
-        _archive = archive;
         _reminders = reminders;
         _navigator = navigator;
         _playback = playbackLauncher;

@@ -27,6 +27,7 @@
     <Compile Include="../TestSupport/OperationSamples.cs" Link="TestSupport/OperationSamples.cs" />
     <Compile Include="../TestSupport/PausedUiContext.cs" Link="TestSupport/PausedUiContext.cs" />
     <Compile Include="../TestSupport/ServiceTestTime.cs" Link="TestSupport/ServiceTestTime.cs" />
+    <Compile Include="../TestSupport/RecordingPlanNotifications.cs" Link="TestSupport/RecordingPlanNotifications.cs" />
     <Compile Include="../TestSupport/StrictAnimeDataSource.cs" Link="TestSupport/StrictAnimeDataSource.cs" />
     <Compile Include="../TestSupport/TestBuild.Repository.cs" Link="TestSupport/TestBuild.Repository.cs" />
     <Compile Include="../TestSupport/TestDatabaseLock.cs" Link="TestSupport/TestDatabaseLock.cs" />

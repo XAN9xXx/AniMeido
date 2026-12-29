@@ -30,7 +30,7 @@ internal sealed class CachedImage : IDisposable, IAsyncDisposable
         if (ready) WriteImage();
     }
     // 只用于交互前的基准帧，不能在过程中重试，否则会漏掉闪白帧。
-    internal static async Task WaitForBlueAreaAsync(FrameworkElement target, int threshold, string style)
+    internal static async Task<int> WaitForBlueAreaAsync(FrameworkElement target, int threshold, string style)
     {
         var pixels = await BluePixelsAsync(target);
         for (var i = 0; pixels <= threshold && i < 8; ++i)
@@ -40,6 +40,7 @@ internal sealed class CachedImage : IDisposable, IAsyncDisposable
         }
         Assert.True(pixels > threshold,
             $"{style} 初始封面面积 {pixels}，应大于 {threshold}，画面 {target.ActualWidth} × {target.ActualHeight}");
+        return pixels;
     }
 
     // 用缓存夹具实际绘出的深蓝色面积检查中间帧。Source 和解码宽度都有值时，画面仍可能是空的。

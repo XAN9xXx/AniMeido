@@ -13,6 +13,7 @@
     <Compile Include="../../Shared/PreferenceDialog.cs" Link="Views/PreferenceDialog.cs" />
     <Compile Include="../../Shared/PageActionGate.cs" Link="Services/PageActionGate.cs" />
     <Compile Include="../../Shared/ArchiveScreenshotText.cs" Link="Models/ArchiveScreenshotText.cs" />
+    <Compile Include="../../Shared/PlanPriorityText.cs" Link="Models/PlanPriorityText.cs" />
     <None Remove="**/*.xaml" />
   </ItemGroup>
   <ItemGroup>

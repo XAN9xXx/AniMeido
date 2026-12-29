@@ -1,4 +1,5 @@
 ﻿using AniMeido.Contracts.Models;
+using AniMeido.Plugin.Base.Models;
 using System.Globalization;
 
 namespace AniMeido.Plugin.Base.Services;
@@ -42,7 +43,7 @@ public sealed partial class MetadataDataSource
         if (value is { Length: >= 7 }
             && DateOnly.TryParseExact(value[..7] + "-01", "yyyy-MM-dd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-            return (date.Year, (date.Month - 1) / 3 * 3 + 1);
+            return (date.Year, BroadcastSeason.From(date).StartMonth);
         return (0, 0);
     }
 

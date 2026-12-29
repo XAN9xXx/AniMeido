@@ -2,6 +2,7 @@
 using AniMeido.App.Views;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views.Controls;
+using AniMeido.Tests;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -143,7 +144,7 @@ public sealed class DesktopSettingsSaveFailureWiringTests
         {
             await using var fixture = await Fixture.CreateAsync();
             using var reminders = new PlanReminderCoordinator(
-                new ActionCenterService(fixture.Factory), new Notifications(), fixture.Navigation, initiallyEnabled: false);
+                new ActionCenterService(fixture.Factory), new RecordingPlanNotifications(), fixture.Navigation, initiallyEnabled: false);
             var store = new DesktopSettingsStore(fixture);
             await store.SaveAsync(new DesktopSettings { PrivacyAccepted = true });
             await using var theme = new ThemeService(store, reminders);

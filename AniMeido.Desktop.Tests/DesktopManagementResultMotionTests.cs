@@ -11,7 +11,6 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using System.Collections.Specialized;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.System;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
@@ -333,12 +332,9 @@ public sealed class DesktopManagementResultMotionTests
             {
                 var viewer = Scroll(list);
                 var before = viewer.VerticalOffset;
-                var at = viewer.TransformToVisual(root).TransformPoint(new(180, 110));
-                var input = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-                input.InjectMouseInput([
-                    new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)at.X, DeltaY = (int)at.Y },
-                    new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = delta, TimeOffsetInMilliseconds = 1 },
-                ]);
+                var input = new DesktopTestMouse(root);
+                input.MoveTo(viewer, 180, 110);
+                input.Wheel(delta, elapsed: 1);
                 await WaitForAsync(() => (before - viewer.VerticalOffset) * Math.Sign(delta) > 10);
             }
         });

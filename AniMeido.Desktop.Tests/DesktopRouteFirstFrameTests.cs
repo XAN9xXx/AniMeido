@@ -388,7 +388,10 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
             await WaitAsync(() => scroller.Opacity == 1);
             Assert.Same(scroller, page.LoadSurface.ReadyTarget);
             Assert.True(scroller.IsEnabled);
-            Assert.Equal(Visibility.Collapsed, overlay.Visibility);
+            // 正文首次排版后即可显示，遮罩在退场动画结束时才折叠。
+            await UnoVisualEvidence.WaitForAsync(() => overlay.Visibility == Visibility.Collapsed);
+            Assert.False(overlay.IsHitTestVisible);
+            Assert.False(Find<ProgressRing>(page, "LoadingRing").IsActive);
             Assert.False(page.ViewModel.IsError);
             Assert.Equal(failFirst, page.ViewModel.HasDailyPick);
             if (!failFirst) Assert.Equal(Visibility.Collapsed, Find<Border>(page, "DailyPickPanel").Visibility);

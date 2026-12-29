@@ -248,9 +248,9 @@ namespace AniMeido.Plugin.Base.ViewModels
             SummaryText = Season is not { } season
                 ? ""
                 : IsLoading
-                    ? $"{season.Year} 年{PastSeasonBrowse.SeasonName(season.Season)}季 · 加载中"
+                    ? $"{season.Caption} · 加载中"
                     : IsError
-                        ? $"{season.Year} 年{PastSeasonBrowse.SeasonName(season.Season)}季"
+                        ? season.Caption
                         : PastSeasonBrowse.Summary(season, Entries.Count, total);
 
             HasNoResults = !IsLoading && !IsError && Season is not null && Entries.Count == 0;

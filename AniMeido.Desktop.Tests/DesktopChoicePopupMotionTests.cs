@@ -10,7 +10,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Numerics;
 using Windows.System;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
@@ -343,8 +342,9 @@ public sealed class DesktopChoicePopupMotionTests
                 popup = await PopupAsync(root);
                 await WaitForAsync(() => popup.Opacity == 1);
                 var before = scroll.VerticalOffset;
-                var input = PointAt(root, popup);
-                input.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120 }]);
+                var input = new DesktopTestMouse(root, includePopups: true);
+                input.MoveTo(popup);
+                input.Wheel(-120, elapsed: 0);
                 await WaitForAsync(() => scroll.VerticalOffset > before);
                 mouse.Key(VirtualKey.Escape);
                 await WaitForAsync(() => !combo.IsDropDownOpen);
@@ -516,22 +516,8 @@ public sealed class DesktopChoicePopupMotionTests
         }
     }
 
-    private static InputInjector PointAt(Grid root, FrameworkElement option)
-    {
-        // 页面根注入器不会命中独立的 Popup 树。
-        var input = Assert.IsType<InputInjector>(InputInjector.TryCreate());
-        var point = option.TransformToVisual(root).TransformPoint(new(option.ActualWidth / 2, option.ActualHeight / 2));
-        input.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y }]);
-        return input;
-    }
-
     private static void ClickOption(Grid root, FrameworkElement option)
-    {
-        PointAt(root, option).InjectMouseInput([
-            new() { MouseOptions = InjectedInputMouseOptions.LeftDown },
-            new() { MouseOptions = InjectedInputMouseOptions.LeftUp, TimeOffsetInMilliseconds = 30 },
-        ]);
-    }
+        => new DesktopTestMouse(root, includePopups: true).Click(option);
 
     private static async Task<FrameworkElement> PopupAsync(Grid root)
     {

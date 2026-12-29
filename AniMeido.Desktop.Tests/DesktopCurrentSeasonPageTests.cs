@@ -1,9 +1,7 @@
-﻿using AniMeido.Contracts;
-using AniMeido.Contracts.Models;
+﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -12,12 +10,12 @@ using Microsoft.UI.Xaml.Media;
 using DesktopVisualStyle = AniMeido.App.Services.DesktopVisualStyle;
 using Windows.System;
 using Windows.Foundation;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using Xunit.Abstractions;
 using AniMeido.Plugin.Base.Views.Controls;
 using AniMeido.Tests;
 using System.Reflection;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -53,6 +51,65 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 {
                     var ratio = UnoVisualEvidence.Contrast(text, fill);
                     Assert.True(ratio >= 4.5, $"{visual} 今天 {text} / {fill} = {ratio:F2}");
+                }
+            }
+            finally { await fixture.StopPageAsync(root, page); }
+        });
+
+    [Fact]
+    public Task ResizingCalendarReflowsTheSamePicksAndHeaderWithoutRefetching()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await CalendarFixture.CreateAsync();
+            var reads = 0;
+            var page = fixture.Page(new CalendarSource
+            {
+                ReadSchedule = _ => Task.FromResult(new List<Anime> { Item(11, "本周作品", 8) }),
+                ReadSeason = (year, _) =>
+                {
+                    if (year == DateTime.Today.Year) return Task.FromResult(new List<Anime>());
+                    reads++;
+                    return Task.FromResult(Enumerable.Range(101, 6).Select(id => Item(id, $"往年作品{id}", 8)).ToList());
+                },
+            });
+            page.Width = 1280;
+            page.Height = 510;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.ViewModel.PendingTimeMachineLoad;
+                var body = (ScrollViewer)page.FindName("BodyScroller");
+                var daily = (Border)page.FindName("DailyPickPanel");
+                var discover = (Border)page.FindName("DiscoverPanel");
+                var header = (StackPanel)page.FindName("TimeMachineHeaderActions");
+                var repeater = (ItemsRepeater)page.FindName("DesktopTimeMachineRepeater");
+                var picks = page.ViewModel.TimeMachinePicks;
+                var order = picks.ToArray();
+                Assert.Equal(4, order.Length);
+
+                Check(1280, 0, 0, Orientation.Horizontal, 4);
+                Check(1000, 0, 1, Orientation.Horizontal, 4);
+                Check(810, 1, 0, Orientation.Horizontal, 4);
+                Check(480, 1, 1, Orientation.Horizontal, 2);
+                Check(380, 1, 1, Orientation.Vertical, 2);
+                Check(1280, 0, 0, Orientation.Horizontal, 4);
+                Assert.Equal(1, reads);
+
+                void Check(double width, int panelRow, int headerRow, Orientation orientation, int count)
+                {
+                    page.Width = width;
+                    root.UpdateLayout();
+                    Assert.True(body.ScrollableHeight > 0);
+                    Assert.Equal(Visibility.Visible, daily.Visibility);
+                    Assert.Equal(272, daily.ActualHeight);
+                    Assert.Equal(daily.ActualHeight, discover.ActualHeight);
+                    Assert.Equal(panelRow, Grid.GetRow(discover));
+                    Assert.Equal(headerRow, Grid.GetRow(header));
+                    Assert.Equal(orientation, header.Orientation);
+                    Assert.Equal(count / 2, ((UniformGridLayout)repeater.Layout).MaximumRowsOrColumns);
+                    Assert.Same(picks, page.ViewModel.TimeMachinePicks);
+                    Assert.Equal(order.Take(count), picks);
                 }
             }
             finally { await fixture.StopPageAsync(root, page); }
@@ -831,17 +888,24 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 await AttachAsync(root, page);
                 await page.PendingActivation;
                 page.ViewModel.SelectDay(4);
+                await UnoVisualEvidence.WaitForAsync(() => shelf.TryGetElement(0) is Grid { ActualWidth: > 0 });
+                var target = Find<AnimeCard>(shelf.TryGetElement(0), _ => true);
+                var mouse = new DesktopTestMouse(root);
+                var over = false;
+                target.PointerEntered += (_, _) => over = true;
+                target.PointerExited += (_, _) => over = false;
                 using var work = new ImageWorkSample();
                 for (var frame = 0; frame < 80; frame++)
                 {
-                    if (frame is 15 or 25)
+                    if (frame == 15)
                     {
-                        foreach (var card in cards)
-                        {
-                            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-                            typeof(AnimeCard).GetField("_pointerOver", flags)!.SetValue(card, frame == 15);
-                            typeof(AnimeCard).GetMethod("RefreshInteraction", flags)!.Invoke(card, null);
-                        }
+                        mouse.MoveTo(target, 32, 24);
+                        Assert.True(over);
+                    }
+                    if (frame == 25)
+                    {
+                        mouse.MoveTo(page, 4, 4);
+                        Assert.False(over);
                     }
                     if (frame == 30) page.Width = 620;
                     if (frame == 40) page.Width = 680;
@@ -866,8 +930,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 await fixture.StopPageAsync(root, page);
                 foreach (var image in traces.Keys) ManagedImageLoader.Cancel(image);
                 foreach (var trace in traces.Values) trace.Dispose();
-                await Task.Delay(1500);
-                foreach (var entry in cached) entry.Dispose();
+                foreach (var entry in cached) await entry.DisposeAsync();
             }
         });
 
@@ -1194,12 +1257,9 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 await UnoVisualEvidence.WaitForAsync(() => panel.Children.Count > count
                     && panel.Children[^1] is FrameworkElement { IsLoaded: true, ActualHeight: > 0 }
                     && (filtering ? target.ScrollableHeight : target.ScrollableWidth) > 200);
-                var point = target.TransformToVisual(root).TransformPoint(new Point(90, 68));
-                var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-                mouse.InjectMouseInput([
-                    new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y },
-                    new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120, TimeOffsetInMilliseconds = 380 },
-                ]);
+                var mouse = new DesktopTestMouse(root);
+                mouse.MoveTo(target, 90, 68);
+                mouse.Wheel(-120, elapsed: 380);
                 Assert.Equal(count, panel.Children.Count);
                 await UnoVisualEvidence.WaitForAsync(() => (filtering ? target.VerticalOffset : target.HorizontalOffset) > 10);
                 Assert.True(((ItemsRepeater)page.FindName("ShelfRepeater")).IsHitTestVisible);
@@ -1237,12 +1297,8 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 var viewportY = origin.Y - body.TransformToVisual(root).TransformPoint(default).Y;
                 Assert.InRange(viewportY, 0, body.ActualHeight);
                 Assert.True(body.IsEnabled);
-                var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-                mouse.InjectMouseInput([new()
-                {
-                    MouseOptions = InjectedInputMouseOptions.Move,
-                    DeltaX = (int)origin.X, DeltaY = (int)origin.Y,
-                }]);
+                var mouse = new DesktopTestMouse(root);
+                mouse.MoveTo(shelf, 38, -14);
                 var shelfHits = 0;
                 var height = body.ScrollableHeight;
                 var jumps = new List<double>();
@@ -1253,28 +1309,22 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 }
                 shelf.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => shelfHits++), true);
 
-                Wheel(1);
+                mouse.Wheel(-120, elapsed: 1);
                 await UnoVisualEvidence.WaitForAsync(() => body.VerticalOffset > 20);
                 Assert.Equal(0, shelfHits);
                 var offset = body.VerticalOffset;
 
-                Wheel(40);
+                mouse.Wheel(-120, elapsed: 40);
                 Assert.Equal(1, shelfHits);
                 await UnoVisualEvidence.WaitForAsync(() => body.VerticalOffset > offset + 20 || shelf.HorizontalOffset > 20);
                 Assert.True(body.VerticalOffset > offset + 20);
                 Assert.Equal(0, shelf.HorizontalOffset);
 
-                Wheel(350);
+                mouse.Wheel(-120, elapsed: 350);
                 await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset > 20);
                 Assert.Equal(2, shelfHits);
                 body.LayoutUpdated -= CheckHeight;
                 Assert.Empty(jumps);
-
-                void Wheel(uint elapsed) => mouse.InjectMouseInput([new()
-                {
-                    MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120,
-                    TimeOffsetInMilliseconds = elapsed,
-                }]);
             }
             finally { await fixture.StopPageAsync(root, page); }
         });
@@ -1287,50 +1337,17 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
             score, MediaFormat: AnimeMediaFormat.Television);
     }
 
-    private static async Task AttachAsync(Grid root, Page page)
+    private sealed class CalendarFixture(Fixture pages) : IAsyncDisposable
     {
-        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnLoaded(object sender, RoutedEventArgs args) => loaded.TrySetResult();
-        page.Loaded += OnLoaded;
-        try { root.Children.Add(page); await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
-        finally { page.Loaded -= OnLoaded; }
-    }
-
-    private static async Task DetachAsync(Grid root, Page page)
-    {
-        if (!root.Children.Contains(page)) return;
-        var unloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnUnloaded(object sender, RoutedEventArgs args) => unloaded.TrySetResult();
-        page.Unloaded += OnUnloaded;
-        try { root.Children.Remove(page); await unloaded.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
-        finally { page.Unloaded -= OnUnloaded; }
-    }
-
-    private sealed class CalendarFixture : IAppDataPaths, IAsyncDisposable
-    {
-        private readonly string _directory = Directory.CreateTempSubdirectory("AniMeido-calendar-ui-").FullName;
-        internal SqliteConnectionFactory Factory { get; }
-        private CalendarFixture() => Factory = new(this);
-        public string DatabasePath => Path.Combine(_directory, "personal.db");
-        public string BackupDirectory => Path.Combine(_directory, "backups");
-        public string LogDirectory => Path.Combine(_directory, "logs");
+        internal SqliteConnectionFactory Factory => pages.Factory;
+        internal Navigator Navigation => pages.Navigation;
 
         internal static async Task<CalendarFixture> CreateAsync()
         {
-            var fixture = new CalendarFixture();
-            using var connection = await fixture.Factory.OpenAsync();
-            await PersonalDatabaseSchema.CreateInitialBusinessTablesBeforeConfigAsync(connection);
-            using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE config(Key TEXT PRIMARY KEY, Value TEXT NOT NULL)";
-            await command.ExecuteNonQueryAsync();
-            await PersonalDatabaseSchema.CreateInitialBusinessTablesAfterConfigAsync(connection);
-            await PersonalDatabaseSchema.RunMigrationsAsync(connection);
-            await PersonalDatabaseSchema.UpgradeEmptyDatabaseAsync(connection);
+            var pages = await Fixture.CreateAsync();
             CurrentSeasonViewModel.ResetTimeMachineSession();
-            return fixture;
+            return new(pages);
         }
-
-        internal DesktopTestPages.Navigator Navigation { get; } = new();
 
         internal CurrentSeasonPage Page(CalendarSource source)
         {
@@ -1350,13 +1367,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 page.ViewModel.PendingTimeMachineShownSave);
         }
 
-        public async ValueTask DisposeAsync()
-        {
-            await Factory.StopAsync();
-            using var connection = Factory.CreateConnection();
-            SqliteConnection.ClearPool(connection);
-            Directory.Delete(_directory, recursive: true);
-        }
+        public ValueTask DisposeAsync() => pages.DisposeAsync();
     }
 
     private sealed class CalendarSource : StrictAnimeDataSource

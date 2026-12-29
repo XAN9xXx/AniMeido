@@ -1,5 +1,4 @@
-﻿using AniMeido.Contracts.Notifications;
-using AniMeido.Contracts.Models;
+﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 
@@ -24,9 +23,9 @@ public sealed partial class TodayViewModelLoadTests
         var entered = NewCompletion();
         var scheduling = NewCompletion();
         var calls = 0;
-        var notifications = new LifetimeNotifications
+        var notifications = new RecordingPlanNotifications
         {
-            Schedule = () =>
+            BeforeSchedule = () =>
             {
                 if (Interlocked.Increment(ref calls) > 1)
                     return Task.CompletedTask;
@@ -84,31 +83,6 @@ public sealed partial class TodayViewModelLoadTests
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
             await Task.WhenAll(firstTheme, vm.Theme.PendingLoad).WaitAsync(Budget);
-        }
-    }
-
-    private sealed class LifetimeNotifications : IAppNotificationService
-    {
-        public bool IsSupported { get; set; } = true;
-        public bool NotificationsEnabled => true;
-        public required Func<Task> Schedule { get; init; }
-
-        public Task ScheduleAsync(AppNotificationRequest request, CancellationToken cancellationToken = default)
-            => Schedule();
-        public Task CancelAsync(string group, string tag, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-        public Task CancelGroupAsync(string group, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-        public Task OpenNotificationSettingsAsync() => Task.CompletedTask;
-        public IDisposable RegisterActivationHandler(
-            string category, Func<AppNotificationActivation, CancellationToken, Task> handler)
-            => new Registration();
-
-        private sealed class Registration : IDisposable
-        {
-            public void Dispose()
-            {
-            }
         }
     }
 }

@@ -9,7 +9,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.System;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
@@ -311,13 +310,12 @@ public sealed class DesktopDialogPickerEscapeTests
             // 同一次按住会重复发出 KeyDown；NumberBox 到 KeyUp 才撤销未确认的文字。
             if (hold)
             {
-                var keyboard = Assert.IsType<InputInjector>(InputInjector.TryCreate());
-                keyboard.InjectKeyboardInput([
-                    new() { VirtualKey = (ushort)VirtualKey.Escape },
-                    new() { VirtualKey = (ushort)VirtualKey.Escape },
-                    new() { VirtualKey = (ushort)VirtualKey.Escape },
-                    new() { VirtualKey = (ushort)VirtualKey.Escape, KeyOptions = InjectedInputKeyOptions.KeyUp },
-                ]);
+                var keyboard = new DesktopTestMouse(root, includePopups: true);
+                try
+                {
+                    for (var i = 0; i < 3; i++) keyboard.KeyDown(VirtualKey.Escape);
+                }
+                finally { keyboard.KeyUp(VirtualKey.Escape); }
             }
             else new DesktopTestMouse(root).Key(VirtualKey.Escape);
             Assert.Equal(0, attempts);
@@ -340,15 +338,7 @@ public sealed class DesktopDialogPickerEscapeTests
     }
 
     private static void Click(Grid root, FrameworkElement target)
-    {
-        var point = target.TransformToVisual(root).TransformPoint(new(target.ActualWidth / 2, Math.Max(1, target.ActualHeight - 16)));
-        var input = Assert.IsType<InputInjector>(InputInjector.TryCreate());
-        input.InjectMouseInput([
-            new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y },
-            new() { MouseOptions = InjectedInputMouseOptions.LeftDown },
-            new() { MouseOptions = InjectedInputMouseOptions.LeftUp, TimeOffsetInMilliseconds = 30 },
-        ]);
-    }
+        => new DesktopTestMouse(root, includePopups: true).Click(target, y: Math.Max(1, target.ActualHeight - 16));
 
     private static Task WithThemeAsync(string style, bool motion, Func<Grid, Fixture, Task> check, string? appearance = null)
         => UnoHeadlessTestHost.RunAsync(async root =>

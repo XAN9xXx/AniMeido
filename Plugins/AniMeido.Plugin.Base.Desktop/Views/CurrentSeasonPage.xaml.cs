@@ -340,28 +340,29 @@ public sealed partial class CurrentSeasonPage : Page, IDesktopLoadingPage
     private void PrepareDiscoveryLayout(double width)
     {
         if (ViewModel.IsFiltering) return;
-        var layout = DesktopCalendarLayout.Calculate(width, ViewModel.HasDailyPick);
+        var layout = new DesktopCalendarLayout(width, ViewModel.HasDailyPick);
         if (_discoveryLayout == layout) return;
         _discoveryLayout = layout;
         DiscoverHost.RowDefinitions[0].Height = new(DesktopCalendarLayout.PanelHeight);
         DiscoverHost.RowDefinitions[1].Height = new(layout.StackPanels ? DesktopCalendarLayout.PanelHeight : 0);
         DiscoverHost.ColumnDefinitions[0].Width = layout.StackPanels ? new(1, GridUnitType.Star) : new(layout.DailyPickWidth);
         DiscoverHost.ColumnDefinitions[1].Width = new(layout.StackPanels ? 0 : 1, GridUnitType.Star);
-        DiscoverHost.RowSpacing = layout.StackPanels ? DesktopCalendarLayout.PanelSpacing : 0;
-        DiscoverHost.ColumnSpacing = !layout.StackPanels && ViewModel.HasDailyPick ? DesktopCalendarLayout.PanelSpacing : 0;
-        DailyPickPanel.Visibility = ViewModel.HasDailyPick ? Visibility.Visible : Visibility.Collapsed;
+        DiscoverHost.RowSpacing = layout.RowSpacing;
+        DiscoverHost.ColumnSpacing = layout.ColumnSpacing;
+        DailyPickPanel.Visibility = layout.HasDailyPick ? Visibility.Visible : Visibility.Collapsed;
         Grid.SetRow(DiscoverPanel, layout.StackPanels ? 1 : 0);
         Grid.SetColumn(DiscoverPanel, layout.StackPanels ? 0 : 1);
-        var headerWraps = layout.DiscoverWidth < 700;
+
+        var headerWraps = layout.WrapHeader;
         Grid.SetRow(TimeMachineHeaderActions, headerWraps ? 1 : 0);
         Grid.SetColumn(TimeMachineHeaderActions, headerWraps ? 0 : 1);
         Grid.SetColumnSpan(TimeMachineHeaderActions, headerWraps ? 2 : 1);
         TimeMachineHeader.RowSpacing = headerWraps ? 8 : 0;
         TimeMachineHeaderActions.HorizontalAlignment = headerWraps ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        TimeMachineHeaderActions.Orientation = layout.DiscoverWidth < 360 ? Orientation.Vertical : Orientation.Horizontal;
-        TimeMachineHeaderActions.Spacing = layout.DiscoverWidth < 360 ? 4 : 12;
+        TimeMachineHeaderActions.Orientation = layout.StackActions ? Orientation.Vertical : Orientation.Horizontal;
+        TimeMachineHeaderActions.Spacing = layout.StackActions ? 4 : 12;
         TimeMachineLayout.MaximumRowsOrColumns = layout.Columns;
-        TimeMachineLayout.MinItemWidth = DesktopCalendarLayout.TimeMachineMinimumItemWidth(layout.DiscoverWidth, layout.Columns);
+        TimeMachineLayout.MinItemWidth = layout.MinimumItemWidth;
         ViewModel.SetDiscoverCapacity(layout.Capacity);
     }
 

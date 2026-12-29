@@ -24,7 +24,7 @@ internal sealed class TodayPageFixture<TSource> : IDisposable where TSource : IA
         ActionCenter = new ActionCenterService(database);
         FeatureState = new PersonalFeatureStateStore(database);
         _reminders = new PlanReminderCoordinator(
-            ActionCenter, notifications ?? new NoopNotifications(), new NoopNavigator());
+            ActionCenter, notifications ?? new RecordingPlanNotifications(), new RecordingPlanNavigation());
         ViewModel = new TodayViewModel(
             source, Tracking, FeatureState, ActionCenter, _reminders,
             new BrowseHistoryService(database), new ArchiveService(database), logger ?? NullLogger.Instance);
@@ -55,32 +55,6 @@ internal sealed class TodayPageFixture<TSource> : IDisposable where TSource : IA
         ViewModel.SuspendPlanDetails();
         ViewModel.Theme.CancelLoad();
         _reminders.Dispose();
-    }
-
-    private sealed class NoopNotifications : IAppNotificationService
-    {
-        public bool IsSupported => true;
-        public bool NotificationsEnabled => true;
-        public Task ScheduleAsync(AppNotificationRequest request, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-        public Task CancelAsync(string group, string tag, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-        public Task CancelGroupAsync(string group, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-        public Task OpenNotificationSettingsAsync() => Task.CompletedTask;
-        public IDisposable RegisterActivationHandler(
-            string category, Func<AppNotificationActivation, CancellationToken, Task> handler)
-            => new Registration();
-
-        private sealed class Registration : IDisposable
-        {
-            public void Dispose() { }
-        }
-    }
-
-    private sealed class NoopNavigator : IPlanReminderNavigation
-    {
-        public void OpenPlan(int animeId) { }
     }
 }
 

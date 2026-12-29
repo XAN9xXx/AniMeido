@@ -1,6 +1,5 @@
 ﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Exceptions;
-using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
@@ -87,7 +86,7 @@ public partial class TodayViewModel
         var blocked = statuses.Where(pair => pair.Value == AnimeTrackingStatus.Blocked)
             .Select(pair => pair.Key).ToHashSet();
         var plansTask = _actionCenter.GetPlansAsync(cancellationToken: load.Token);
-        var remindersTask = _actionCenter.GetRemindersAsync(state: PlanReminderState.Pending, cancellationToken: load.Token);
+        var remindersTask = PendingRemindersAsync(load.Token);
         load.Browse = LoadBrowseHistoryAsync(blocked, load);
         await Task.WhenAll(plansTask, remindersTask);
         if (!load.CanPublish) return;
@@ -152,6 +151,12 @@ public partial class TodayViewModel
         if (load.OwnsPage) IsLoadInterrupted = false;
     }
 
+    internal async Task ApplyThemeStatusAsync(TodayThemeItem item, AnimeTrackingStatus status, CancellationToken token)
+    {
+        if (await Theme.ApplyStatusAsync(item, status) && !token.IsCancellationRequested)
+            await RefreshAfterStatusChangeAsync(token);
+    }
+
     /// <summary>
     /// 在今日主题里改了标记之后调用：只重读标记、计划与提醒，刷新补番计划、今日放送与“还没开始看”。
     /// 放送日程与封面沿用本次已加载的，不重跑今日主题、浏览记录、播放记录与提醒对账。
@@ -172,9 +177,7 @@ public partial class TodayViewModel
             // 刚标成补番的作品还没有计划记录，与整页加载一样先补建，再读取计划。
             await EnsureMissingPlansAsync(trackingRows, _seasonal, load);
             var plans = await _actionCenter.GetPlansAsync(cancellationToken: load.Token);
-            var reminders = await _actionCenter.GetRemindersAsync(
-                state: PlanReminderState.Pending,
-                cancellationToken: load.Token);
+            var reminders = await PendingRemindersAsync(load.Token);
             if (!load.CanPublish)
                 return;
 

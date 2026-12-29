@@ -7,9 +7,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
-using Windows.Foundation;
 using Windows.System;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
@@ -52,7 +50,7 @@ public sealed class DesktopPlanDeckMotionTests
                 AssertAction("还有 6 项");
                 Invoke(button);
                 AssertAction("收起计划");
-                PopupInput(root);
+                new DesktopTestMouse(root, includePopups: true).Click(root, 100, 100);
                 AssertRestored(page);
                 AssertAction("还有 6 项");
                 // 归位后先恢复布局尺寸，直接触发按钮动作，不等上一轮的 Closed 通知。
@@ -120,7 +118,7 @@ public sealed class DesktopPlanDeckMotionTests
             Assert.Null(list.Clip);
             Assert.Null(button.RenderTransform);
 
-            PopupInput(root, button);
+            new DesktopTestMouse(root, includePopups: true).Click(button);
             await WaitForAsync(() => surface.Clip == null || surface.Clip.Rect.Bottom < expanded - 1);
             Assert.NotNull(surface.Clip);
             Assert.True(surface.Clip.Rect.Bottom > folded);
@@ -186,7 +184,7 @@ public sealed class DesktopPlanDeckMotionTests
             Assert.True(hidden.TransformToVisual(surface).TransformPoint(default).Y > surface.Clip.Rect.Bottom);
             var clicked = false;
             hidden.Click += (_, _) => clicked = true;
-            PopupInput(root, hidden);
+            new DesktopTestMouse(root, includePopups: true).Click(hidden);
             Assert.False(clicked);
             AssertRestored(page);
             root.UpdateLayout();
@@ -217,13 +215,14 @@ public sealed class DesktopPlanDeckMotionTests
             root.UpdateLayout();
             var canvas = (Canvas)page.FindName("PlanDismissCanvas");
             await WaitForAsync(() => canvas.IsLoaded && canvas.ActualWidth > 0);
-            PopupInput(root);
+            var popupInput = new DesktopTestMouse(root, includePopups: true);
+            popupInput.Click(root, 100, 100);
             AssertRestored(page);
             root.UpdateLayout();
             Invoke(button);
             root.UpdateLayout();
             await WaitForAsync(() => canvas.IsLoaded && canvas.ActualWidth > 0);
-            PopupInput(root, wheel: true);
+            popupInput.Wheel(-120, elapsed: 0);
             AssertRestored(page);
             root.UpdateLayout();
             Invoke(button);
@@ -253,18 +252,6 @@ public sealed class DesktopPlanDeckMotionTests
         Assert.Null(((ScrollViewer)page.FindName("PlanScroll")).Clip);
         Assert.Null(((Button)page.FindName("DesktopPlanMoreButton")).RenderTransform);
         Assert.Null(((StackPanel)page.FindName("PlanFooter")).RenderTransform);
-    }
-
-    private static void PopupInput(Grid root, Button? button = null, bool wheel = false)
-    {
-        // 指定页面根的注入器不会命中独立的 Popup 树。
-        var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate());
-        var pt = button == null ? new Point(100, 100)
-            : button.TransformToVisual(root).TransformPoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
-        mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)pt.X, DeltaY = (int)pt.Y }]);
-        if (wheel) mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120 }]);
-        else mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.LeftDown },
-            new() { MouseOptions = InjectedInputMouseOptions.LeftUp, TimeOffsetInMilliseconds = 30 }]);
     }
 
     private static Task WithDeckAsync(string style, Func<Grid, TodayPage, Action<bool>, Task> check, Source? source = null)

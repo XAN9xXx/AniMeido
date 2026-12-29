@@ -26,13 +26,17 @@ public sealed partial class TodayThemeTests
     }
 
     [Theory]
-    [InlineData(TodayThemeKind.LastSeasonTop, "2026 年春季 · 你还没标记的 · 综合评分")]
-    [InlineData(TodayThemeKind.OneYearAgoSeason, "2025 年秋季 · 你还没标记的 · 综合评分")]
-    public async Task SeasonSourceText_UsesCompositeRatingWithoutChangingCandidatesCacheOrStoredTheme(
-        TodayThemeKind kind, string expectedCaption)
+    [InlineData(TodayThemeKind.LastSeasonTop, 1, 2025, Season.Fall, "2025 年秋季")]
+    [InlineData(TodayThemeKind.LastSeasonTop, 4, 2026, Season.Winter, "2026 年冬季")]
+    [InlineData(TodayThemeKind.LastSeasonTop, 7, 2026, Season.Spring, "2026 年春季")]
+    [InlineData(TodayThemeKind.LastSeasonTop, 10, 2026, Season.Summer, "2026 年夏季")]
+    [InlineData(TodayThemeKind.OneYearAgoSeason, 10, 2025, Season.Fall, "2025 年秋季")]
+    public async Task SeasonTheme_UsesTheRequestedQuarterForItsCaptionAndReusesCandidates(
+        TodayThemeKind kind, int month, int expectedYear, Season expectedSeason, string heading)
     {
         await RunProductionMigrationAsync();
-        var date = DateWith(kind);
+        var date = DateWith(kind, new DateOnly(2026, month, 1));
+        var expectedCaption = $"{heading} · 你还没标记的 · 综合评分";
         var tracking = new TrackingService(DbFactory);
         await tracking.SetStatusAsync(120, AnimeTrackingStatus.Completed);
         await _featureState.SaveCalendarDailyPickAsync(date, 119);
@@ -53,7 +57,7 @@ public sealed partial class TodayThemeTests
         Assert.Equal(TodayThemeSource.Bangumi, TodayThemeCatalog.GetSource(kind));
         Assert.False(TodayThemeCatalog.UsesPersonalData(kind));
         Assert.Same(content, await service.BuildAsync(kind, context, CancellationToken.None).WaitAsync(LoggingBudget));
-        Assert.Equal(1, source.SeasonRequests);
+        Assert.Equal((expectedYear, expectedSeason), Assert.Single(source.SeasonRequests));
 
         var vm = NewViewModel(source, tracking);
         await vm.LoadForDateAsync(date).WaitAsync(LoggingBudget);
@@ -73,6 +77,6 @@ public sealed partial class TodayThemeTests
         Assert.Equal(kind, stored.Theme);
         Assert.False(stored.IsFallback);
         Assert.Equal(vm.Items.Select(item => item.Anime.ID).Order(), stored.AnimeIds.Order());
-        Assert.Equal(1, source.SeasonRequests);
+        Assert.Equal((expectedYear, expectedSeason), Assert.Single(source.SeasonRequests));
     }
 }

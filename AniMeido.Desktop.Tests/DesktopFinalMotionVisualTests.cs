@@ -10,7 +10,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
@@ -316,8 +315,8 @@ public sealed class DesktopFinalMotionVisualTests
             await new TrackingService(fixture.Factory).SetStatusAsync(1, AnimeTrackingStatus.Watching);
             var gate = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
             var page = fixture.Today(new Source { Schedule = (_, _) => gate.Task });
-            var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-            mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = 5, DeltaY = 12 }]);
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 5, 12);
             try
             {
                 await AttachAsync(root, page);
@@ -335,8 +334,7 @@ public sealed class DesktopFinalMotionVisualTests
                     await UnoVisualEvidence.CaptureAsync(page, "C-motion", $"today-{i:00}-enter");
                     await Task.Delay(16);
                 }
-                var target = button.TransformToVisual(root).TransformPoint(new Point(80, 28));
-                mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)target.X - 5, DeltaY = (int)target.Y - 12 }]);
+                mouse.MoveTo(button, 80, 28);
                 Assert.NotNull(surface.BackgroundTransition);
                 Assert.Same(Application.Current.Resources["DesktopCardHoverBrush"], surface.Background);
                 Assert.True(surface.BorderThickness.Left > 0);

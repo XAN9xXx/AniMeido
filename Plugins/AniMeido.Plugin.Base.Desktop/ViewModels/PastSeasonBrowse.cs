@@ -216,19 +216,10 @@ public static class PastSeasonBrowse
 
     private static int Index(PastSeasonTarget target) => target.Year * 4 + (int)target.Season - 1;
 
-    public static string SeasonName(Season season) => season switch
-    {
-        Season.Winter => "冬",
-        Season.Spring => "春",
-        Season.Summer => "夏",
-        Season.Fall => "秋",
-        _ => "",
-    };
-
     /// <summary>“2026 年春季 · 247 部”；筛选后为“2026 年春季 · 显示 12 / 247 部”。</summary>
     public static string Summary(PastSeasonTarget season, int shown, int total)
     {
-        var name = $"{season.Year} 年{SeasonName(season.Season)}季";
+        var name = season.Caption;
         return shown == total
             ? $"{name} · {total} 部"
             : $"{name} · 显示 {shown} / {total} 部";

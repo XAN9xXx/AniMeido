@@ -180,37 +180,25 @@ public sealed class ActionCenterServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    [Trait("Category", "Mechanism")]
-    public async Task RecordAsync_DeduplicatesAndDoesNotRegressEpisode()
+    public async Task RecordAsync_DeduplicatesAcrossHistoryAndProgressWithoutRewindingTheCurrentEpisode()
     {
         var service = new ActionCenterService(DbFactory);
-        var observedAt = DateTimeOffset.UtcNow;
-        var completed = new AnimePlaybackProgress(
-            "event-1",
-            100,
-            2,
-            540,
-            600,
-            false,
-            observedAt);
+        var archive = new ArchiveService(DbFactory);
+        var at = new DateTimeOffset(2026, 10, 30, 12, 0, 0, TimeSpan.Zero);
+        var completed = new AnimePlaybackProgress("event-1", 100, 2, 540, 600, false, at);
 
         await service.RecordAsync(completed);
         await service.RecordAsync(completed with { EpisodeNumber = 3 });
-        await service.RecordAsync(completed with
-        {
-            EventId = "event-2",
-            EpisodeNumber = 1,
-            ObservedAt = observedAt.AddMinutes(1),
-        });
+        await service.RecordAsync(new("event-2", 100, 1, 539, 600, false, at.AddMinutes(1)));
 
         var progress = await service.GetProgressAsync();
-        Assert.Equal(2, progress[100].CurrentEpisode);
-        using var connection = new SqliteConnection(ConnectionString);
-        await connection.OpenAsync();
-        using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT COUNT(*) FROM watch_sessions WHERE AnimeId = 100";
-        Assert.Equal(2, Convert.ToInt32(await command.ExecuteScalarAsync()));
+        Assert.Equal(new AnimeProgressSnapshot(100, 2, 540, 600, at.AddMinutes(1)), progress[100]);
+
+        var history = await archive.GetWatchHistoryAsync(100);
+        Assert.Equal(new[] { ("event-2", 1), ("event-1", 2) }, history.Select(row => (row.EventId, row.EpisodeFrom)));
+        var stats = await archive.GetStatisticsAsync();
+        Assert.Equal(1, stats.CompletedEpisodeCount);
+        Assert.Equal(10, stats.EstimatedWatchMinutes);
     }
 
     [Fact]

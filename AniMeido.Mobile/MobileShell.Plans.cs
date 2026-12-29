@@ -7,8 +7,6 @@ namespace AniMeido.Mobile;
 
 public sealed partial class MobileShell
 {
-    private static readonly string[] PriorityNames = ["低", "普通", "高", "最高"];
-
     private void ShowPlanButton(int id) => DetailPlan.Visibility = _marks.GetValueOrDefault(id) == AnimeTrackingStatus.PlanToWatch
         ? Visibility.Visible : Visibility.Collapsed;
 
@@ -25,7 +23,7 @@ public sealed partial class MobileShell
             var button = ActionButton(plan.Title, () => EditPlanAsync(plan.Id, plan.Title));
             var info = plan.Date?.ToString("M 月 d 日") ?? "未定日期";
             button.Content = new StackPanel { Children = { Label(plan.Title, 17),
-                Label($"{info}　{PriorityNames[(int)plan.Priority]}优先级", 14) } };
+                Label($"{info}　{PlanPriorityText.Choices[(int)plan.Priority]}优先级", 14) } };
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"调整{plan.Title}的计划，{info}");
@@ -49,7 +47,7 @@ public sealed partial class MobileShell
                 day.Date = new DateTimeOffset(target.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local));
             var clear = new Button { Content = "清除日期", MinHeight = 48 };
             clear.Click += (_, _) => day.Date = null;
-            var priority = new ComboBox { Header = "优先级", ItemsSource = PriorityNames,
+            var priority = new ComboBox { Header = "优先级", ItemsSource = PlanPriorityText.Choices,
                 SelectedIndex = (int)(plan?.Priority ?? AnimePlanPriority.Normal) };
             var form = new StackPanel { Spacing = 10, Children = { day, clear, priority } };
             var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = title, Content = form,

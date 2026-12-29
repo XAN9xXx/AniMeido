@@ -11,7 +11,6 @@ using System.Net;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Text.Json;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
@@ -32,13 +31,11 @@ public sealed class DesktopSeasonGuideTests
     }
 
     [Fact]
-    public void GuideIsAnIndependentBaseRouteAndWinterBelongsToNextYear()
+    public void GuideIsAnIndependentBaseRoute()
     {
         var item = Assert.Single(new BasePlugin().GetNavigationItems(), i => i.Label == "新番导视");
         Assert.Equal(typeof(SeasonGuidePage), item.PageType);
         Assert.False(item.IsSettingsPage);
-        Assert.Equal((2027, Season.Winter), SeasonGuidePage.NextSeason(new(2026, 12, 31)));
-        Assert.Equal((2027, Season.Spring), SeasonGuidePage.NextSeason(new(2027, 1, 1)));
     }
 
     [Theory]
@@ -151,8 +148,7 @@ public sealed class DesktopSeasonGuideTests
                     .OfType<Image>().Any(i => i.Source is BitmapImage { PixelWidth: > 0 }));
                 var body = (Grid)page.FindName("GuideBody");
                 var original = body.Children.Count;
-                var before = await CachedImage.BluePixelsAsync(body);
-                Assert.True(before > 15_000);
+                var before = await CachedImage.WaitForBlueAreaAsync(body, 15_000, "新番导视");
                 if (!previousPainted)
                     Assert.Single(UnoVisualEvidence.Descendants(spotlight).OfType<Image>()).Source = null;
                 double PreviewTop() => spotlight.TransformToVisual(body).TransformPoint(default).Y;
@@ -439,18 +435,15 @@ public sealed class DesktopSeasonGuideTests
                         Assert.InRange(Math.Abs(x - (i - first) % columns * (entries.ActualWidth + gap) / columns), 0, 2);
                     }
                 }
-                var injector = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
-                var point = scroll.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(200, 220));
-                injector.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move,
-                    DeltaX = (int)point.X, DeltaY = (int)point.Y }]);
+                var mouse = new DesktopTestMouse(root);
+                mouse.MoveTo(scroll, 200, 220);
                 var previous = scroll.VerticalOffset;
                 foreach (var direction in new[] { -1, 1 })
                 {
                     var start = previous;
                     for (var i = 0; i < 40; i++)
                     {
-                        injector.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Wheel,
-                            DeltaY = direction * 120, TimeOffsetInMilliseconds = 50 }]);
+                        mouse.Wheel(direction * 120, elapsed: 50);
                         await Task.Delay(35);
                         var next = scroll.VerticalOffset;
                         Assert.True((next - previous) * direction <= 1, $"滚动反向：{previous} → {next}");

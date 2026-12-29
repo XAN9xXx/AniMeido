@@ -104,16 +104,11 @@ namespace AniMeido.Plugin.Base.Services
             switch (kind)
             {
                 case TodayThemeKind.LastSeasonTop:
-                {
-                    var (year, season) = PreviousSeason(SeasonOf(context.Date));
-                    return await BuildSeasonAsync(year, season, context, ct);
-                }
+                    return await BuildSeasonAsync(BroadcastSeason.Previous(context.Date), context, ct);
 
                 case TodayThemeKind.OneYearAgoSeason:
-                {
-                    var (year, season) = SeasonOf(context.Date);
-                    return await BuildSeasonAsync(year - 1, season, context, ct);
-                }
+                    var current = BroadcastSeason.From(context.Date);
+                    return await BuildSeasonAsync(current with { Year = current.Year - 1 }, context, ct);
 
                 case TodayThemeKind.Movies:
                     return await BuildMoviesAsync(context, ct);
@@ -142,17 +137,16 @@ namespace AniMeido.Plugin.Base.Services
         }
 
         private async Task<TodayThemeContent?> BuildSeasonAsync(
-            int year,
-            Season season,
+            BroadcastSeason target,
             TodayThemeContext context,
             CancellationToken ct)
         {
-            var items = await dataSource.GetAnimeBySeasonAsync(year, season, ct);
+            var items = await dataSource.GetAnimeBySeasonAsync(target.Year, target.Season, ct);
             var ranked = RankUnmarked(items, context);
             return ranked.Count == 0
                 ? null
                 : new TodayThemeContent(
-                    $"{year} 年{SeasonName(season)} · 你还没标记的 · 综合评分",
+                    $"{target.Caption} · 你还没标记的 · 综合评分",
                     ranked.Select(anime => new TodayThemeCandidate(anime, BuildMeta(anime))).ToList(),
                     TodayThemeRowKind.Mark);
         }
@@ -213,15 +207,15 @@ namespace AniMeido.Plugin.Base.Services
             TodayThemeContext context,
             CancellationToken ct)
         {
-            var (year, season) = SeasonOf(context.Date);
-            var seasonAnime = await dataSource.GetAnimeBySeasonAsync(year, season, ct);
+            var target = BroadcastSeason.From(context.Date);
+            var seasonAnime = await dataSource.GetAnimeBySeasonAsync(target.Year, target.Season, ct);
             var rated = (await archive.GetPersonalRatingsAsync(ct)).Keys.ToHashSet();
             var progress = await actionCenter.GetProgressAsync(ct);
             var picked = context.SelectUnrated(seasonAnime, rated);
             return picked.Count == 0
                 ? null
                 : new TodayThemeContent(
-                    $"{year} 年{SeasonName(season)} · 你看完或正在追、还没打分的",
+                    $"{target.Caption} · 你看完或正在追、还没打分的",
                     picked.Select(anime => new TodayThemeCandidate(
                             anime,
                             JoinParts(FormatText(anime.MediaFormat), DescribeProgress(anime.ID, context, progress))))
@@ -517,7 +511,7 @@ namespace AniMeido.Plugin.Base.Services
                 work.CoverURL,
                 string.Empty,
                 work.AirDate?.Year ?? 0,
-                work.AirDate is { } date ? SeasonHelper.ToMonth(SeasonHelper.FromMonth(date.Month)) : 0,
+                work.AirDate is { } date ? BroadcastSeason.From(date).StartMonth : 0,
                 Score: work.Score);
 
         internal static bool IsAnimationProduction(string? staff)
@@ -612,14 +606,6 @@ namespace AniMeido.Plugin.Base.Services
             _ => "加进补番计划",
         };
 
-        internal static (int Year, Season Season) SeasonOf(DateOnly date)
-            => (date.Year, SeasonHelper.FromMonth(date.Month));
-
-        internal static (int Year, Season Season) PreviousSeason((int Year, Season Season) current)
-            => current.Season == Season.Winter
-                ? (current.Year - 1, Season.Fall)
-                : (current.Year, current.Season - 1);
-
         /// <summary>形态与年份，例如“TV · 2016”“剧场版 · 2002”。</summary>
         internal static string BuildMeta(Anime anime)
         {
@@ -640,14 +626,6 @@ namespace AniMeido.Plugin.Base.Services
 
         private static string JoinParts(params string[] parts)
             => string.Join(" · ", parts.Where(part => part.Length > 0));
-
-        internal static string SeasonName(Season season) => season switch
-        {
-            Season.Winter => "冬季",
-            Season.Spring => "春季",
-            Season.Summer => "夏季",
-            _ => "秋季",
-        };
 
         /// <summary>解析标记时间；格式不一（可能来自导入），解析不了返回 null。</summary>
         internal static DateTimeOffset? ParseTimestamp(string value)

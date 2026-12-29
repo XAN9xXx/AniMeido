@@ -8,6 +8,7 @@ using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
 using AniMeido.Plugin.Base.Views.Controls;
+using AniMeido.Tests;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -63,10 +64,10 @@ public sealed class DesktopSettingsAdmissionTests
             var scheduled = DateTimeOffset.Now.AddHours(-1);
             await action.AddReminderAsync(new("startup-reminder", 91, PlanReminderKind.Absolute, null, null,
                 scheduled, scheduled, PlanReminderState.Pending, null, null));
-            var notifications = new ReminderNotifications
+            var notifications = new RecordingPlanNotifications
             {
-                Supported = supported,
-                Scheduling = supported ? Task.FromException(new InvalidOperationException("合成排期失败")) : Task.CompletedTask,
+                IsSupported = supported,
+                BeforeSchedule = () => throw new InvalidOperationException("合成排期失败"),
             };
             using var reminders = new PlanReminderCoordinator(action, notifications, fixture.Navigation, initiallyEnabled: false);
             var store = new DesktopSettingsStore(fixture);
@@ -97,11 +98,15 @@ public sealed class DesktopSettingsAdmissionTests
                     .FirstOrDefault(text => text.IsLoaded && text.Text == "补番提醒尚未完成，请重试。")) is not null);
                 var toast = Assert.IsType<Grid>(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(message!));
                 Assert.Null(Assert.Single(await action.GetRemindersAsync()).CatchUpSentAt);
-                notifications.Supported = true;
-                notifications.Scheduling = Task.CompletedTask;
+                Assert.Empty(notifications.Requests);
+                notifications.IsSupported = true;
+                notifications.BeforeSchedule = null;
                 Invoke(toast.Children.OfType<Button>().Single(button => button.Content as string == "重试"));
                 await DesktopUiWork.DrainAsync();
                 Assert.NotNull(Assert.Single(await action.GetRemindersAsync()).CatchUpSentAt);
+                var sent = Assert.Single(notifications.Requests);
+                Assert.Equal("startup-reminder", sent.Tag);
+                Assert.Equal("anime-plan-91", sent.Group);
                 // 补发任务已结束，提示要到退场动画完成时才卸载。
                 await UnoVisualEvidence.WaitForAsync(() => !message!.IsLoaded);
                 Assert.IsType<SearchStatePage>(((Frame)shell.FindName("ContentFrame")).Content);
@@ -117,7 +122,7 @@ public sealed class DesktopSettingsAdmissionTests
             var services = new ServiceCollection();
             await new AniMeido.Plugin.Base.BasePlugin().InitializeAsync(services);
             services.AddSingleton(new ActionCenterService(fixture.Factory));
-            services.AddSingleton<IAppNotificationService>(new ReminderNotifications());
+            services.AddSingleton<IAppNotificationService>(new RecordingPlanNotifications());
             services.AddSingleton<AniMeido.Contracts.IPluginNavigator>(fixture.Navigation);
             using var provider = services.BuildServiceProvider();
             Assert.False(provider.GetRequiredService<PlanReminderCoordinator>().NotificationsAvailable);
@@ -175,16 +180,21 @@ public sealed class DesktopSettingsAdmissionTests
             await action.UpsertPlanAsync(90, "待提醒作品", AnimePlanPriority.Normal, null, 0);
             await action.AddReminderAsync(new("pending", 90, PlanReminderKind.Absolute, null, null,
                 DateTimeOffset.Now.AddDays(1), DateTimeOffset.Now.AddDays(1), PlanReminderState.Pending, null, null));
-            var notifications = new ReminderNotifications();
+            var notifications = new RecordingPlanNotifications();
             using var reminders = new PlanReminderCoordinator(action, notifications, fixture.Navigation, initiallyEnabled: false);
             var store = new DesktopSettingsStore(fixture);
             await using var theme = new ThemeService(store, reminders);
             await theme.InitializeThemeAsync(root);
             await theme.PlanReminders.InitializeAsync();
-            Assert.Contains("anime-plan-90", notifications.Cancelled);
+            Assert.Contains("anime-plan-90", notifications.CancelledGroups);
             var page = fixture.AppSettings(store, theme);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            notifications.Scheduling = release.Task;
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            notifications.BeforeSchedule = () =>
+            {
+                entered.TrySetResult();
+                return release.Task;
+            };
             try
             {
                 await AttachAsync(root, page);
@@ -192,7 +202,7 @@ public sealed class DesktopSettingsAdmissionTests
                 var toggle = (ToggleSwitch)page.FindName("PlanRemindersToggle");
                 Assert.False(toggle.IsOn);
                 toggle.IsOn = true;
-                await WaitForLoadAsync(() => notifications.ScheduleEntered);
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 toggle.IsOn = false;
                 await DetachAsync(root, page);
                 var drain = DesktopUiWork.DrainAsync();
@@ -201,6 +211,7 @@ public sealed class DesktopSettingsAdmissionTests
                 await drain;
                 Assert.False((await store.LoadAsync()).ShowPlanReminders);
                 Assert.False(reminders.NotificationsAvailable);
+                Assert.Equal("pending", Assert.Single(notifications.Requests).Tag);
                 Assert.Empty(notifications.Scheduled);
                 Assert.Equal(PlanReminderState.Pending, Assert.Single(await action.GetRemindersAsync()).State);
             }
@@ -215,7 +226,7 @@ public sealed class DesktopSettingsAdmissionTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var action = new ActionCenterService(fixture.Factory);
-            var notifications = new ReminderNotifications();
+            var notifications = new RecordingPlanNotifications();
             using var reminders = new PlanReminderCoordinator(action, notifications, fixture.Navigation, initiallyEnabled: false);
             var store = new DesktopSettingsStore(fixture);
             await store.SaveAsync(new DesktopSettings { ShowPlanReminders = enabled });
@@ -224,29 +235,6 @@ public sealed class DesktopSettingsAdmissionTests
             Assert.Equal(enabled, reminders.NotificationsAvailable);
             Assert.Equal(enabled, (await store.LoadAsync()).ShowPlanReminders);
         });
-
-    private sealed class ReminderNotifications : IAppNotificationService
-    {
-        internal bool Supported { get; set; } = true;
-        public bool IsSupported => Supported;
-        public bool NotificationsEnabled => true;
-        internal List<string> Cancelled { get; } = [];
-        internal HashSet<string> Scheduled { get; } = [];
-        internal bool ScheduleEntered { get; private set; }
-        internal Task Scheduling { get; set; } = Task.CompletedTask;
-        public async Task ScheduleAsync(AppNotificationRequest request, CancellationToken cancellationToken = default)
-        {
-            if (!IsSupported || !NotificationsEnabled) throw new InvalidOperationException("系统通知不可用");
-            ScheduleEntered = true; await Scheduling; Scheduled.Add(request.Tag);
-        }
-        public Task CancelAsync(string group, string tag, CancellationToken cancellationToken = default)
-        { Scheduled.Remove(tag); return Task.CompletedTask; }
-        public Task CancelGroupAsync(string group, CancellationToken cancellationToken = default)
-        { Cancelled.Add(group); Scheduled.Clear(); return Task.CompletedTask; }
-        public IDisposable RegisterActivationHandler(string category, Func<AppNotificationActivation, CancellationToken, Task> handler) => new Registration();
-        public Task OpenNotificationSettingsAsync() => Task.CompletedTask;
-        private sealed class Registration : IDisposable { public void Dispose() { } }
-    }
 
     [Theory]
     [InlineData(DesktopVisualStyle.Fluent10)]

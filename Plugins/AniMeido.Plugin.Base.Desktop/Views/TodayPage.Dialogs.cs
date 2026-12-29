@@ -1,5 +1,4 @@
-﻿using AniMeido.Contracts.Models;
-using AniMeido.Plugin.Base.Models;
+﻿using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views.Controls;
@@ -19,17 +18,32 @@ public sealed partial class TodayPage
                 await ViewModel.ClearBrowseHistoryCommand.ExecuteAsync(null);
         });
 
-    private void OnEditPlanClick(object sender, RoutedEventArgs args)
+    private void OnEditPlanClick(object sender, RoutedEventArgs args) => ChangePlan(sender, EditPlanAsync);
+
+    private void OnAddReminderClick(object sender, RoutedEventArgs args) => ChangePlan(sender, AddReminderAsync);
+
+    private void OnManageRemindersClick(object sender, RoutedEventArgs args)
     {
-        if (Plan(sender) is { } entry) _ = RunOperationAsync(token => EditPlanAsync(entry, token));
+        var anchor = DesktopDialogAnchor.Capture(sender);
+        ChangePlan(sender, (entry, token) => ManageRemindersAsync(entry, anchor, token));
     }
 
-    private async Task EditPlanAsync(TodayPlanEntry entry, CancellationToken token)
+    private void ChangePlan(object sender, Func<TodayPlanEntry, CancellationToken, Task<bool>> change)
+    {
+        if (Plan(sender) is not { } entry) return;
+        _ = RunOperationAsync(async token =>
+        {
+            if (await change(entry, token) && !token.IsCancellationRequested)
+                await ActivateAsync(token, reload: true);
+        });
+    }
+
+    private async Task<bool> EditPlanAsync(TodayPlanEntry entry, CancellationToken token)
     {
         var priority = new ComboBox
         {
             Header = "优先级", SelectedIndex = (int)entry.Plan.Priority,
-            ItemsSource = new[] { "低", "普通", "高", "最高" },
+            ItemsSource = PlanPriorityText.Choices,
         };
         var useDate = new CheckBox { Content = "设置目标日期", IsChecked = entry.Plan.TargetStartDate.HasValue };
         var date = new CalendarDatePicker
@@ -44,30 +58,25 @@ public sealed partial class TodayPage
             Header = "排序（较小的排在前面）", Minimum = 0, Maximum = 10000, Value = entry.Plan.SortOrder,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
         };
-        var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(priority); panel.Children.Add(useDate); panel.Children.Add(date); panel.Children.Add(order);
+        var panel = new StackPanel { Spacing = 10, Children = { priority, useDate, date, order } };
         var dialog = Confirm($"调整《{entry.Title}》的计划", panel, "保存");
-        if (await Dialogs.ShowAsync(dialog, token) != ContentDialogResult.Primary) return;
+        if (await Dialogs.ShowAsync(dialog, token) != ContentDialogResult.Primary) return false;
 
         DateOnly? selectedDate = useDate.IsChecked == true && date.Date is { } value
             ? DateOnly.FromDateTime(value.LocalDateTime) : null;
-        // 确认后的整项保存使用服务自身的写入生命周期；离页只取消随后展示。
-        await _actionCenter.UpsertPlanAsync(entry.Plan.AnimeId, entry.Plan.TitleSnapshot,
-            (AnimePlanPriority)Math.Clamp(priority.SelectedIndex, 0, 3), selectedDate,
+        var selectedPriority = (AnimePlanPriority)Math.Clamp(priority.SelectedIndex, 0, PlanPriorityText.Choices.Count - 1);
+        await ViewModel.UpdatePlanAsync(entry.Plan, selectedPriority, selectedDate,
             double.IsFinite(order.Value) ? (int)order.Value : entry.Plan.SortOrder);
-        if (await _actionCenter.GetPlanAsync(entry.Plan.AnimeId) is { } updated)
-            await _reminders.RescheduleAnimeAsync(updated);
-        if (!token.IsCancellationRequested) await ActivateAsync(token, reload: true);
+        return true;
     }
 
-    private void OnAddReminderClick(object sender, RoutedEventArgs args)
+    private async Task<bool> AddReminderAsync(TodayPlanEntry entry, CancellationToken token)
     {
-        if (Plan(sender) is { } entry) _ = RunOperationAsync(token => AddReminderAsync(entry, token));
-    }
-
-    private async Task AddReminderAsync(TodayPlanEntry entry, CancellationToken token)
-    {
-        if (!_reminders.NotificationsAvailable) { Notify("系统通知不可用，请先检查通知设置。", error: true); return; }
+        if (!_reminders.NotificationsAvailable)
+        {
+            Notify("系统通知不可用，请先检查通知设置。", error: true);
+            return false;
+        }
         var kind = new ComboBox
         {
             Header = "提醒类型", ItemsSource = new[] { "相对目标日期", "自定义日期时间" },
@@ -87,9 +96,9 @@ public sealed partial class TodayPage
         }
         kind.SelectionChanged += (_, _) => UpdateFields();
         UpdateFields();
-        var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(kind); panel.Children.Add(days); panel.Children.Add(date); panel.Children.Add(time);
-        if (await Dialogs.ShowAsync(Confirm($"添加《{entry.Title}》提醒", panel, "添加"), token) != ContentDialogResult.Primary) return;
+        var panel = new StackPanel { Spacing = 10, Children = { kind, days, date, time } };
+        var dialog = Confirm($"添加《{entry.Title}》提醒", panel, "添加");
+        if (await Dialogs.ShowAsync(dialog, token) != ContentDialogResult.Primary) return false;
         try
         {
             if (kind.SelectedIndex == 0)
@@ -100,31 +109,31 @@ public sealed partial class TodayPage
         catch (InvalidOperationException error)
         {
             if (!token.IsCancellationRequested) Notify(error.Message, error: true);
-            return;
+            return false;
         }
-        if (!token.IsCancellationRequested) await ActivateAsync(token, reload: true);
+        return true;
     }
 
-    private void OnManageRemindersClick(object sender, RoutedEventArgs args)
+    private async Task<bool> ManageRemindersAsync(TodayPlanEntry entry, DesktopDialogAnchor? anchor, CancellationToken token)
     {
-        var anchor = DesktopDialogAnchor.Capture(sender);
-        if (Plan(sender) is { } entry) _ = RunOperationAsync(async token =>
+        var reminders = await ViewModel.PendingRemindersAsync(token, entry.Plan.AnimeId);
+        if (token.IsCancellationRequested) return false;
+        if (reminders.Count == 0)
         {
-            var reminders = await _actionCenter.GetRemindersAsync(entry.Plan.AnimeId, PlanReminderState.Pending, token);
-            if (token.IsCancellationRequested) return;
-            if (reminders.Count == 0) { Notify("这条计划当前没有待处理提醒。"); return; }
-            var list = new ListView
-            {
-                ItemsSource = reminders.Select(reminder => new ReminderChoice(reminder)).ToArray(),
-                SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320,
-            };
-            var dialog = Confirm($"管理《{entry.Title}》提醒", list, "删除所选");
-            anchor?.Bind(dialog);
-            if (await Dialogs.ShowAsync(dialog, token) != ContentDialogResult.Primary
-                || list.SelectedItem is not ReminderChoice choice) return;
-            await _reminders.RemoveReminderAsync(choice.Reminder);
-            if (!token.IsCancellationRequested) await ActivateAsync(token, reload: true);
-        });
+            Notify("这条计划当前没有待处理提醒。");
+            return false;
+        }
+        var list = new ListView
+        {
+            ItemsSource = reminders.Select(reminder => new ReminderChoice(reminder)).ToArray(),
+            SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320,
+        };
+        var dialog = Confirm($"管理《{entry.Title}》提醒", list, "删除所选");
+        anchor?.Bind(dialog);
+        if (await Dialogs.ShowAsync(dialog, token) != ContentDialogResult.Primary
+            || list.SelectedItem is not ReminderChoice choice) return false;
+        await _reminders.RemoveReminderAsync(choice.Reminder);
+        return true;
     }
 
     private void OnThemePrimaryClick(object sender, RoutedEventArgs args)
@@ -134,24 +143,17 @@ public sealed partial class TodayPage
         {
             if (item.RowKind == TodayThemeRowKind.Rate)
             {
-                if (await _archive.GetArchiveAsync(item.Anime.ID) is null)
-                    await _archive.UpsertArchiveAsync(item.Anime.ID, item.Anime.Title, null, string.Empty);
+                await ViewModel.Theme.PrepareRatingAsync(item);
                 if (!token.IsCancellationRequested) _navigator.Navigate(typeof(ArchivePage), item.Anime.ID);
             }
-            else if (item.PrimaryStatus is { } status) await ApplyThemeStatusAsync(item, status, token);
+            else if (item.PrimaryStatus is { } status) await ViewModel.ApplyThemeStatusAsync(item, status, token);
         });
     }
 
     private void OnThemeSecondaryClick(object sender, RoutedEventArgs args)
     {
         if (sender is FrameworkElement { Tag: TodayThemeItem { SecondaryStatus: { } status } item })
-            _ = RunOperationAsync(token => ApplyThemeStatusAsync(item, status, token));
-    }
-
-    private async Task ApplyThemeStatusAsync(TodayThemeItem item, AnimeTrackingStatus status, CancellationToken token)
-    {
-        if (await ViewModel.Theme.ApplyStatusAsync(item, status) && !token.IsCancellationRequested)
-            await ViewModel.RefreshAfterStatusChangeAsync(token);
+            _ = RunOperationAsync(token => ViewModel.ApplyThemeStatusAsync(item, status, token));
     }
 
     private void OnNotificationSettingsClick(object sender, RoutedEventArgs args)

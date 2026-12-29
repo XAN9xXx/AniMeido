@@ -1,6 +1,7 @@
 ﻿using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Exceptions;
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Data.Sqlite;
@@ -31,7 +32,7 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
     private double _jumpTarget;
     private double _jumpElapsed;
     private string _layout = "";
-    private (int Year, Season Season) _target;
+    private BroadcastSeason _target;
     private double _offset;
     public DesktopPageLoadSurface LoadSurface { get; }
     internal Task PendingLoad { get; private set; } = Task.CompletedTask;
@@ -196,12 +197,6 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         _jumpSample = 0;
     }
 
-    internal static (int Year, Season Season) NextSeason(DateOnly today)
-    {
-        var next = today.AddMonths(3);
-        return (next.Year, SeasonHelper.FromMonth(next.Month));
-    }
-
     private void StartLoad()
     {
         _visit?.Cancel();
@@ -213,7 +208,7 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
     private async Task LoadAsync(CancellationTokenSource visit)
     {
         var token = visit.Token;
-        var target = NextSeason(DateOnly.FromDateTime(DateTime.Today));
+        var target = BroadcastSeason.Next(DateOnly.FromDateTime(DateTime.Today));
         if (_target != target)
         {
             _guide = null;
@@ -223,9 +218,7 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
             _offset = 0;
             _target = target;
         }
-        var seasonName = target.Season switch { Season.Winter => "冬", Season.Spring => "春", Season.Summer => "夏", _ => "秋" };
-        var caption = $"{target.Year} 年{seasonName}季";
-        if (_guide is null) SeasonCaption.Text = caption;
+        if (_guide is null) SeasonCaption.Text = target.Caption;
         Notice.IsOpen = false;
         MessagePanel.Visibility = Visibility.Collapsed;
         if (_guide is null) LoadSurface.Reset();

@@ -1,6 +1,7 @@
 ﻿using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Exceptions;
+using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Extensions.Logging;
 using System.Collections.ObjectModel;
@@ -235,14 +236,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         private DateOnly Today => DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
 
-        private (int Year, Season Season) CurrentSeason
-        {
-            get
-            {
-                var today = Today;
-                return (today.Year, SeasonHelper.FromMonth(today.Month));
-            }
-        }
+        private BroadcastSeason CurrentSeason => BroadcastSeason.From(Today);
 
         /// <summary>搜索有内容或只看“我的”时，结果跨越多天，改用网格显示。</summary>
         public bool IsFiltering =>
@@ -304,7 +298,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             }
         }
 
-        /// <summary>按剩余高度能完整放下的行数更新番剧时光机的条数。</summary>
+        /// <summary>按日历布局更新番剧时光机的可见条数。</summary>
         public void SetDiscoverCapacity(int capacity)
         {
             capacity = Math.Max(0, capacity);
@@ -664,9 +658,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             var view = new CalendarProjection(_calendar, _catalogState, SelectedWeekday, SearchText, ShowMineOnly);
             TotalCountText = _calendar.Entries.Count.ToString(CultureInfo.InvariantCulture);
             MineCountText = view.MineCount.ToString(CultureInfo.InvariantCulture);
-            var (year, season) = CurrentSeason;
-            SeasonSummary =
-                $"{year} 年{GetSeasonName(season)} · 共 {_calendar.Entries.Count} 部 · 上线时间以平台为准";
+            SeasonSummary = $"{CurrentSeason.Caption} · 共 {_calendar.Entries.Count} 部 · 上线时间以平台为准";
 
             foreach (var day in Days)
             {
@@ -686,13 +678,5 @@ namespace AniMeido.Plugin.Base.ViewModels
             if (!keepUnchangedList || !ordered.SequenceEqual(VisibleEntries))
                 VisibleEntries = new ObservableCollection<CalendarEntry>(ordered);
         }
-
-        private static string GetSeasonName(Season season) => season switch
-        {
-            Season.Winter => "冬季",
-            Season.Spring => "春季",
-            Season.Summer => "夏季",
-            _ => "秋季",
-        };
     }
 }

@@ -154,6 +154,17 @@ public partial class TodayViewModel : ObservableObject
         "M月d日 dddd",
         System.Globalization.CultureInfo.GetCultureInfo("zh-CN"));
 
+    internal Task<IReadOnlyList<PlanReminder>> PendingRemindersAsync(CancellationToken token, int? animeId = null)
+        => _actionCenter.GetRemindersAsync(animeId, PlanReminderState.Pending, token);
+
+    // 用户已确认的计划和提醒一起完成；页面离开只取消随后的刷新。
+    internal async Task UpdatePlanAsync(AnimePlan plan, AnimePlanPriority priority, DateOnly? target, int order)
+    {
+        await _actionCenter.UpsertPlanAsync(plan.AnimeId, plan.TitleSnapshot, priority, target, order);
+        if (await _actionCenter.GetPlanAsync(plan.AnimeId) is { } updated)
+            await _reminders.RescheduleAnimeAsync(updated);
+    }
+
     public async Task RemoveBlockedEntriesAsync(
         CancellationToken cancellationToken = default)
     {

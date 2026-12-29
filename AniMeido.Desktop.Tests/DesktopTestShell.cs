@@ -10,6 +10,7 @@ using AniMeido.Plugin.Base.Views;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using AniMeido.Tests;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -58,7 +59,7 @@ internal static class DesktopTestShell
             services.AddSingleton<ILogger<CurrentSeasonPage>>(NullLogger<CurrentSeasonPage>.Instance);
             services.AddSingleton<ILogger<TodayPage>>(NullLogger<TodayPage>.Instance);
             services.AddSingleton<AniMeido.Contracts.Playback.IAnimePlaybackLauncher, Playback>();
-            services.AddSingleton<AniMeido.Contracts.Notifications.IAppNotificationService, Notifications>();
+            services.AddSingleton<AniMeido.Contracts.Notifications.IAppNotificationService, RecordingPlanNotifications>();
         }
         await using var provider = services.BuildServiceProvider();
         navigation = new NavigationService(new PageFactory(provider), NullLogger<NavigationService>.Instance);

@@ -20,6 +20,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../TestSupport/CapturedLog.cs" Link="TestSupport/CapturedLog.cs" />
+    <Compile Include="../TestSupport/RecordingPlanNotifications.cs" Link="TestSupport/RecordingPlanNotifications.cs" />
     <Compile Include="../TestSupport/StrictAnimeDataSource.cs" Link="TestSupport/StrictAnimeDataSource.cs" />
     <Compile Include="../TestSupport/TestBuild.Repository.cs" Link="TestSupport/TestBuild.Repository.cs" />
     <Compile Include="../TestSupport/TestDatabaseLock.cs" Link="TestSupport/TestDatabaseLock.cs" />

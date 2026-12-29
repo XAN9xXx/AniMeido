@@ -9,7 +9,6 @@ using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views;
 using AniMeido.Plugin.Base.Views.Controls;
 using AniMeido.Tests;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
@@ -19,9 +18,9 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -36,7 +35,7 @@ public sealed class DesktopSearchPageTests
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await SearchFixture.CreateAsync(new SearchSource());
-            var settings = new DesktopSettingsStore(fixture);
+            var settings = new DesktopSettingsStore(fixture.Paths);
             await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Dark" });
             await using var theme = new ThemeService(settings);
             await theme.InitializeThemeAsync(root);
@@ -265,7 +264,7 @@ public sealed class DesktopSearchPageTests
             {
                 Search = (query, _, _) => { queries.Add(query); return Task.FromResult((new List<Anime> { Item(1, "合成作品") }, 1, 1)); },
             });
-            var settings = new DesktopSettingsStore(fixture);
+            var settings = new DesktopSettingsStore(fixture.Paths);
             await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Dark", FontStyle = "Serif" });
             await using var theme = new ThemeService(settings);
             await theme.InitializeThemeAsync(root);
@@ -275,7 +274,7 @@ public sealed class DesktopSearchPageTests
                 await AttachAsync(root, page);
                 await page.PendingActivation;
                 root.UpdateLayout();
-                await Task.Delay(30);
+                await NextFrameAsync();
                 var box = (AutoSuggestBox)page.FindName("SearchBox");
                 Assert.True(box.ActualWidth > 200, $"搜索框宽度为 {box.ActualWidth}");
                 Assert.True(Assert.Single(DescendantsAndSelf<TextBox>(box)).ActualWidth > 200);
@@ -291,8 +290,7 @@ public sealed class DesktopSearchPageTests
                 scope.SelectedIndex = 0;
                 box.Text = "合成作品";
                 DesktopTestPages.Invoke(DescendantsAndSelf<Button>(page).Single(button => button.Content as string == "搜索"));
-                var deadline = DateTime.UtcNow.AddSeconds(5);
-                while (page.ViewModel.Results.Count == 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
+                await WaitForLoadAsync(() => page.ViewModel.Results.Count > 0);
                 Assert.Equal("合成作品", Assert.Single(queries));
                 Assert.Equal(1, Assert.Single(page.ViewModel.Results).Anime.ID);
                 Assert.Equal(Visibility.Visible, ((Grid)page.FindName("SearchResultsLayout")).Visibility);
@@ -484,6 +482,104 @@ public sealed class DesktopSearchPageTests
             }
         });
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task SearchReturnResumesOnlyLocalDetailsAndKeepsTheRemoteOutcome(bool switchKind, bool offline)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            var budget = TimeSpan.FromSeconds(5);
+            var started = NewCompletion();
+            var oldDetail = NewCompletion<Anime?>();
+            var detailCalls = 0;
+            var remoteCalls = 0;
+            await using var fixture = await SearchFixture.CreateAsync(new SearchSource
+            {
+                Detail = (id, _) =>
+                {
+                    if (Interlocked.Increment(ref detailCalls) != 1)
+                        return Task.FromResult<Anime?>(Item(id, "灯塔 本地"));
+                    started.TrySetResult();
+                    return oldDetail.Task;
+                },
+                Search = (_, _, _) =>
+                {
+                    ++remoteCalls;
+                    return offline
+                        ? Task.FromException<(List<Anime>, int, int)>(new HttpRequestException("offline"))
+                        : Task.FromResult((new List<Anime> { Item(2, "灯塔 远程") }, 1, 1));
+                },
+            });
+            var tracking = new TrackingService(fixture.Factory);
+            await tracking.SetStatusAsync(1, AnimeTrackingStatus.Following);
+            var page = fixture.SearchPage();
+            var model = page.ViewModel;
+            Task search = Task.CompletedTask;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var box = (AutoSuggestBox)page.FindName("SearchBox");
+                box.Text = "灯塔";
+                search = page.SearchAsync(box.Text);
+                await started.Task.WaitAsync(budget);
+                await WaitForLoadAsync(() => offline ? model.IsError : model.Results.Count == 1);
+                Assert.True(model.IsSearching);
+                Assert.False(search.IsCompleted);
+
+                if (switchKind)
+                {
+                    var kind = (ComboBox)page.FindName("SearchKind");
+                    kind.SelectedIndex = 1;
+                    Assert.False(model.IsSearching);
+                    kind.SelectedIndex = 0;
+                    await WaitForLoadAsync(() => !model.IsSearching && model.LocalMatches.Count == 1);
+                }
+                else
+                {
+                    await DetachAsync(root, page);
+                    Assert.False(model.IsSearching);
+                    await tracking.SetStatusAsync(1, AnimeTrackingStatus.Completed);
+                    await AttachAsync(root, page);
+                    await page.PendingActivation.WaitAsync(budget);
+                }
+
+                Assert.Equal("灯塔 本地", Assert.Single(model.LocalMatches).Anime.Title);
+                oldDetail.SetResult(Item(1, "灯塔 旧答复"));
+                await search.WaitAsync(budget);
+
+                Assert.False(model.IsSearching);
+                Assert.Equal(2, detailCalls);
+                Assert.Equal(1, remoteCalls);
+                var match = Assert.Single(model.LocalMatches);
+                Assert.Equal("灯塔 本地", match.Anime.Title);
+                Assert.Equal(switchKind ? AnimeTrackingStatus.Following : AnimeTrackingStatus.Completed, match.Status);
+                Assert.Same(match, Assert.Single(((ListView)page.FindName("LocalMatchesList")).Items));
+                var results = (GridView)page.FindName("ResultGrid");
+                Assert.Equal(offline, model.IsError);
+                if (offline)
+                {
+                    Assert.Empty(results.Items);
+                    Assert.Contains("offline", model.ErrorMessage);
+                    Assert.Contains(DescendantsAndSelf<TextBlock>(results), text => text.Text == model.ErrorMessage);
+                }
+                else
+                {
+                    var result = Assert.Single(model.Results);
+                    Assert.Equal(2, result.Anime.ID);
+                    Assert.Same(result, Assert.Single(results.Items));
+                }
+            }
+            finally
+            {
+                oldDetail.TrySetResult(null);
+                await DetachAsync(root, page);
+                await Task.WhenAll(search, page.PendingActivation).WaitAsync(budget);
+            }
+        });
+
     [Fact]
     public Task ClearingTheActualSearchBoxRejectsTheLateReplyAndKeepsTheRecentQuery()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -505,8 +601,7 @@ public sealed class DesktopSearchPageTests
                 search = page.SearchAsync(box.Text);
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 box.Text = string.Empty;
-                await Task.Delay(30); // Uno 在调度队列中发布 TextChanged。
-                Assert.True(page.ViewModel.IsLanding);
+                await WaitForAsync(() => page.ViewModel.IsLanding);
                 reply.TrySetResult(([Item(1, "迟到作品")], 1, 1));
                 await search;
                 Assert.True(page.ViewModel.IsLanding);
@@ -718,7 +813,6 @@ public sealed class DesktopSearchPageTests
         {
             var grid = (GridView)page.FindName("ResultGrid");
             var viewer = DescendantsAndSelf<ScrollViewer>(grid).First();
-            var injector = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
             Assert.True(viewer.ScrollableHeight > 0);
             var layout = (Grid)page.FindName("SearchResultsLayout");
             var original = layout.Children.Count;
@@ -726,16 +820,14 @@ public sealed class DesktopSearchPageTests
             Assert.Equal(0, viewer.VerticalOffset);
             Assert.Equal(original + 1, layout.Children.Count);
             if (afterLayerLoaded)
-        {
-            var layer = Assert.IsType<Border>(layout.Children[^1]);
-            await UnoVisualEvidence.WaitForAsync(() => layer.IsLoaded && layer.ActualHeight > 0);
-            Assert.Equal(original + 1, layout.Children.Count);
-        }
-        var point = FirstCard(grid).TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(50, 60));
-            injector.InjectMouseInput([
-                new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)point.X, DeltaY = (int)point.Y },
-                new() { MouseOptions = InjectedInputMouseOptions.Wheel, DeltaY = -120, TimeOffsetInMilliseconds = 25 },
-            ]);
+            {
+                var layer = Assert.IsType<Border>(layout.Children[^1]);
+                await UnoVisualEvidence.WaitForAsync(() => layer.IsLoaded && layer.ActualHeight > 0);
+                Assert.Equal(original + 1, layout.Children.Count);
+            }
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(FirstCard(grid), 50, 60);
+            mouse.Wheel(-120);
             Assert.Equal(original, layout.Children.Count);
             Assert.True(grid.ItemsPanelRoot.IsHitTestVisible);
             Assert.True(((UIElement)grid.Footer).IsHitTestVisible);
@@ -919,8 +1011,7 @@ public sealed class DesktopSearchPageTests
                 Content = entry, DataContext = entry,
                 ContentTemplate = (DataTemplate)page.Resources["ResultCardTemplate"],
             };
-            root.Children.Add(presenter);
-            await Task.Delay(50);
+            await AttachAsync(root, presenter);
             root.UpdateLayout();
             var card = Assert.Single(DescendantsAndSelf<AnimeCard>(presenter));
             Assert.Same(entry.Anime, card.Anime);
@@ -1158,7 +1249,7 @@ public sealed class DesktopSearchPageTests
                 await page.OnNavigatedToAsync((2, "新人物"));
                 oldReply.TrySetResult([new(1, "旧作品", "配音")]);
                 await old;
-                await Task.Delay(50);
+                await WaitForAsync(() => DescendantsAndSelf<AnimeCard>(page).Any(card => card.Anime != null));
                 root.UpdateLayout();
                 Assert.Equal("声优作品：新人物", ((TextBlock)page.FindName("TitleBlock")).Text);
                 Assert.Equal(7, Assert.Single(page.ViewModel.Results).ID);
@@ -1231,80 +1322,48 @@ public sealed class DesktopSearchPageTests
     private static Anime Item(int id, string title) => new(id, title, null, [], new DateOnly(2026, 7, 1), null,
         "合成详情", 2026, 7, Score: 8, MediaFormat: AnimeMediaFormat.Television);
 
-    private static async Task AttachAsync(Grid root, Page page)
+    private sealed class SearchFixture(Fixture pages, ServiceProvider services) : IAsyncDisposable
     {
-        var ready = NewCompletion();
-        void Loaded(object sender, RoutedEventArgs args) => ready.TrySetResult();
-        page.Loaded += Loaded;
-        try { root.Children.Add(page); await ready.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
-        finally { page.Loaded -= Loaded; }
-    }
-    private static async Task DetachAsync(Grid root, Page page)
-    {
-        if (!root.Children.Contains(page)) return;
-        var ready = NewCompletion();
-        void Unloaded(object sender, RoutedEventArgs args) => ready.TrySetResult();
-        page.Unloaded += Unloaded;
-        try { root.Children.Remove(page); await ready.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
-        finally { page.Unloaded -= Unloaded; }
-    }
-    private sealed class SearchFixture : IAppDataPaths, IAsyncDisposable
-    {
-        private readonly string _directory = Directory.CreateTempSubdirectory("AniMeido-search-ui-").FullName;
-        private ServiceProvider _services = null!;
-        internal SqliteConnectionFactory Factory { get; }
-        internal SavedTagService SavedTags => _services.GetRequiredService<SavedTagService>();
-        private SearchFixture() => Factory = new(this);
-        public string DatabasePath => Path.Combine(_directory, "personal.db");
-        public string BackupDirectory => Path.Combine(_directory, "backups");
-        public string LogDirectory => Path.Combine(_directory, "logs");
+        internal IAppDataPaths Paths => pages;
+        internal SqliteConnectionFactory Factory => pages.Factory;
+        internal SavedTagService SavedTags => services.GetRequiredService<SavedTagService>();
 
         internal static async Task<SearchFixture> CreateAsync(SearchSource source)
         {
-            var fixture = new SearchFixture();
-            using var connection = await fixture.Factory.OpenAsync();
-            await PersonalDatabaseSchema.CreateInitialBusinessTablesBeforeConfigAsync(connection);
-            using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE config(Key TEXT PRIMARY KEY, Value TEXT NOT NULL)";
-            await command.ExecuteNonQueryAsync();
-            await PersonalDatabaseSchema.CreateInitialBusinessTablesAfterConfigAsync(connection);
-            await PersonalDatabaseSchema.RunMigrationsAsync(connection);
-            await PersonalDatabaseSchema.UpgradeEmptyDatabaseAsync(connection);
-            var services = new ServiceCollection();
-            services.AddLogging();
-            await new BasePlugin().InitializeAsync(services);
-            services.AddSingleton(fixture.Factory);
-            services.AddSingleton<IAnimeDataSource>(source);
-            fixture._services = services.BuildServiceProvider();
-            return fixture;
+            var registrations = new ServiceCollection().AddLogging();
+            await new BasePlugin().InitializeAsync(registrations);
+            var pages = await Fixture.CreateAsync();
+            try
+            {
+                registrations.AddSingleton(pages.Factory);
+                registrations.AddSingleton<IAnimeDataSource>(source);
+                return new(pages, pages.BuildServices(registrations));
+            }
+            catch
+            {
+                await pages.DisposeAsync();
+                throw;
+            }
         }
+
         internal GlobalSearchViewModel SearchModel(IAnimeDataSource source) => new(source,
-            _services.GetRequiredService<TrackingService>(), _services.GetRequiredService<PersonalFeatureStateStore>(),
-            _services.GetRequiredService<LocalSearchService>(), SavedTags, NullLogger.Instance);
-        internal GlobalSearchPage SearchPage(IAnimeDataSource? source = null) => new(_services.GetRequiredService<DragDropService>(),
-            source ?? _services.GetRequiredService<IAnimeDataSource>(), _services.GetRequiredService<TrackingService>(),
-            _services.GetRequiredService<PersonalFeatureStateStore>(), _services.GetRequiredService<LocalSearchService>(),
-            SavedTags, new Navigator(), NullLogger<GlobalSearchPage>.Instance);
+            services.GetRequiredService<TrackingService>(), services.GetRequiredService<PersonalFeatureStateStore>(),
+            services.GetRequiredService<LocalSearchService>(), SavedTags, NullLogger.Instance);
+        internal GlobalSearchPage SearchPage(IAnimeDataSource? source = null) => new(services.GetRequiredService<DragDropService>(),
+            source ?? services.GetRequiredService<IAnimeDataSource>(), services.GetRequiredService<TrackingService>(),
+            services.GetRequiredService<PersonalFeatureStateStore>(), services.GetRequiredService<LocalSearchService>(),
+            SavedTags, pages.Navigation, NullLogger<GlobalSearchPage>.Instance);
         internal TagSearchResultsViewModel TagViewModel(Func<string, int, int, CancellationToken, Task<List<Anime>>> load)
-            => new(load, _services.GetRequiredService<TrackingService>().GetBlockedAnimeIdsAsync, NullLogger.Instance);
+            => new(load, services.GetRequiredService<TrackingService>().GetBlockedAnimeIdsAsync, NullLogger.Instance);
         internal TagSearchResultPage TagPage(TagSearchResultsViewModel vm)
-            => new(vm, _services.GetRequiredService<DragDropService>(), SavedTags, new Navigator(), NullLogger<TagSearchResultPage>.Instance);
-        internal PersonSearchResultPage PersonPage(IAnimeDataSource? source = null) => new(source ?? _services.GetRequiredService<IAnimeDataSource>(),
-            _services.GetRequiredService<TrackingService>(), _services.GetRequiredService<DragDropService>(),
-            new Navigator(), NullLogger<PersonSearchResultPage>.Instance);
-        public async ValueTask DisposeAsync()
-        {
-            await _services.DisposeAsync();
-            await Factory.StopAsync();
-            using var connection = Factory.CreateConnection();
-            SqliteConnection.ClearPool(connection);
-            Directory.Delete(_directory, recursive: true);
-        }
+            => new(vm, services.GetRequiredService<DragDropService>(), SavedTags, pages.Navigation, NullLogger<TagSearchResultPage>.Instance);
+        internal PersonSearchResultPage PersonPage(IAnimeDataSource? source = null) => new(source ?? services.GetRequiredService<IAnimeDataSource>(),
+            services.GetRequiredService<TrackingService>(), services.GetRequiredService<DragDropService>(),
+            pages.Navigation, NullLogger<PersonSearchResultPage>.Instance);
+
+        public ValueTask DisposeAsync() => pages.DisposeAsync();
     }
-    private sealed class Navigator : IPluginNavigator
-    {
-        public void Navigate(Type pageType, object? parameter = null) { }
-    }
+
     private sealed class SearchSource : StrictAnimeDataSource
     {
         internal Func<string, int, CancellationToken, Task<(List<Anime>, int, int)>> Search { get; init; }

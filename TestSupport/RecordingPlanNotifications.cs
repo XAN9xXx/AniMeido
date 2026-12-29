@@ -1,5 +1,6 @@
 ﻿using AniMeido.Contracts.Notifications;
 using AniMeido.Plugin.Base.Services;
+using Xunit;
 
 namespace AniMeido.Tests;
 
@@ -7,7 +8,7 @@ internal sealed class RecordingPlanNotifications : IAppNotificationService
 {
     private Func<AppNotificationActivation, CancellationToken, Task>? _handler;
 
-    public bool IsSupported => true;
+    public bool IsSupported { get; set; } = true;
     public bool NotificationsEnabled => true;
     internal List<AppNotificationRequest> Requests { get; } = [];
     internal List<string> CancelledGroups { get; } = [];
@@ -16,6 +17,7 @@ internal sealed class RecordingPlanNotifications : IAppNotificationService
 
     public async Task ScheduleAsync(AppNotificationRequest request, CancellationToken cancellationToken = default)
     {
+        if (!IsSupported) throw new InvalidOperationException("系统通知不可用");
         if (BeforeSchedule is { } before) await before();
         Requests.Add(request);
         Scheduled.Add(request.Tag);
@@ -38,7 +40,7 @@ internal sealed class RecordingPlanNotifications : IAppNotificationService
     {
         Assert.Equal(PlanReminderCoordinator.NotificationCategory, category);
         _handler = handler;
-        return new Registration(() => _handler = null);
+        return new Registration(() => { if (ReferenceEquals(_handler, handler)) _handler = null; });
     }
 
     public Task OpenNotificationSettingsAsync() => Task.CompletedTask;

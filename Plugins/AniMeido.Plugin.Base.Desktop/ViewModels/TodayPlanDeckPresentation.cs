@@ -16,13 +16,7 @@ public sealed record TodayPlanEntry(
     public bool HasSubtitle => Subtitle.Length > 0;
     public bool HasPriority => Plan.Priority is AnimePlanPriority.High or AnimePlanPriority.Critical;
 
-    public string PriorityText => Plan.Priority switch
-    {
-        AnimePlanPriority.Critical => "最高",
-        AnimePlanPriority.High => "高",
-        AnimePlanPriority.Normal => "普通",
-        _ => "低",
-    };
+    public string PriorityText => PlanPriorityText.For(Plan.Priority);
 
     /// <summary>日期、提醒与较高优先级合成一行；默认值不显示。</summary>
     public string Meta => string.Join(

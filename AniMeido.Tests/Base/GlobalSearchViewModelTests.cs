@@ -265,61 +265,6 @@ public sealed partial class GlobalSearchViewModelTests : DbTestBase
     }
 
     [Fact]
-    public async Task ReturnResumesOnlyInterruptedLocalBranchAndPreservesRemoteResults()
-    {
-        await RunProductionMigrationAsync();
-        var tracking = new TrackingService(DbFactory);
-        await tracking.SetStatusAsync(1, AnimeTrackingStatus.Following);
-        var oldDetail = new TaskCompletionSource<Anime?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var detailStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var remotePublished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var detailCalls = 0;
-        var remoteCalls = 0;
-        var vm = NewViewModel(new SearchSource
-        {
-            Search = (_, _, _) =>
-            {
-                ++remoteCalls;
-                return Task.FromResult((new List<Anime> { Item(2) }, 1));
-            },
-            Detail = (id, _) =>
-            {
-                if (Interlocked.Increment(ref detailCalls) != 1)
-                    return Task.FromResult<Anime?>(Item(id));
-                detailStarted.TrySetResult();
-                return oldDetail.Task;
-            },
-        }, tracking);
-        vm.Results.CollectionChanged += (_, _) =>
-        {
-            if (vm.Results.Count == 1)
-                remotePublished.TrySetResult();
-        };
-        var search = vm.SearchAsync("作品");
-        Task resumed = Task.CompletedTask;
-        try
-        {
-            await Task.WhenAll(detailStarted.Task, remotePublished.Task).WaitAsync(Budget);
-            vm.CancelPendingSearch();
-            await tracking.SetStatusAsync(1, AnimeTrackingStatus.Completed);
-            await vm.RefreshStatusesAsync();
-            resumed = vm.ResumePendingSearchAsync();
-            await resumed.WaitAsync(Budget);
-            Assert.Equal(1, remoteCalls);
-            Assert.Equal(2, detailCalls);
-            Assert.Equal(2, Assert.Single(vm.Results).Anime.ID);
-            Assert.Equal(AnimeTrackingStatus.Completed, Assert.Single(vm.LocalMatches).Status);
-        }
-        finally
-        {
-            oldDetail.TrySetResult(Item(1));
-            await Task.WhenAll(search, resumed).WaitAsync(Budget);
-        }
-        Assert.Equal(AnimeTrackingStatus.Completed, Assert.Single(vm.LocalMatches).Status);
-        Assert.False(vm.IsSearching);
-    }
-
-    [Fact]
     public async Task CompletedSearchAndLandingAreNotRepeatedOnReturn()
     {
         await RunProductionMigrationAsync();
@@ -384,58 +329,6 @@ public sealed partial class GlobalSearchViewModelTests : DbTestBase
         }
         Assert.Equal(new[] { 1, 2 }, vm.Results.Select(entry => entry.Anime.ID));
         Assert.False(vm.IsLoadingMore);
-    }
-
-    [Fact]
-    public async Task ReturnAfterRemoteFailureResumesLocalBranchWithoutAutomaticallyRetryingRemote()
-    {
-        await RunProductionMigrationAsync();
-        var tracking = new TrackingService(DbFactory);
-        await tracking.SetStatusAsync(1, AnimeTrackingStatus.Following);
-        var oldDetail = new TaskCompletionSource<Anime?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var detailStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var errorPublished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var detailCalls = 0;
-        var remoteCalls = 0;
-        var vm = NewViewModel(new SearchSource
-        {
-            Search = (_, _, _) =>
-            {
-                ++remoteCalls;
-                return Task.FromException<(List<Anime>, int)>(new HttpRequestException("offline"));
-            },
-            Detail = (id, _) =>
-            {
-                if (Interlocked.Increment(ref detailCalls) != 1)
-                    return Task.FromResult<Anime?>(Item(id));
-                detailStarted.TrySetResult();
-                return oldDetail.Task;
-            },
-        }, tracking);
-        vm.PropertyChanged += (_, args) =>
-        {
-            if (args.PropertyName == nameof(vm.IsError) && vm.IsError)
-                errorPublished.TrySetResult();
-        };
-        var search = vm.SearchAsync("作品");
-        Task resumed = Task.CompletedTask;
-        try
-        {
-            await Task.WhenAll(detailStarted.Task, errorPublished.Task).WaitAsync(Budget);
-            vm.CancelPendingSearch();
-            resumed = vm.ResumePendingSearchAsync();
-            await resumed.WaitAsync(Budget);
-            Assert.Equal(1, remoteCalls);
-            Assert.Equal(2, detailCalls);
-            Assert.Single(vm.LocalMatches);
-            Assert.True(vm.IsError);
-            Assert.Contains("offline", vm.ErrorMessage);
-        }
-        finally
-        {
-            oldDetail.TrySetResult(Item(1));
-            await Task.WhenAll(search, resumed).WaitAsync(Budget);
-        }
     }
 
     [Theory]

@@ -12,6 +12,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using AniMeido.Tests;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -107,15 +108,30 @@ internal static class DesktopTestPages
         internal static async Task<Fixture> CreateAsync()
         {
             var fixture = new Fixture();
-            using var connection = await fixture.Factory.OpenAsync();
-            await PersonalDatabaseSchema.CreateInitialBusinessTablesBeforeConfigAsync(connection);
-            using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE config(Key TEXT PRIMARY KEY, Value TEXT NOT NULL)";
-            await command.ExecuteNonQueryAsync();
-            await PersonalDatabaseSchema.CreateInitialBusinessTablesAfterConfigAsync(connection);
-            await PersonalDatabaseSchema.RunMigrationsAsync(connection);
-            await PersonalDatabaseSchema.UpgradeEmptyDatabaseAsync(connection);
-            return fixture;
+            try
+            {
+                using var connection = await fixture.Factory.OpenAsync();
+                await PersonalDatabaseSchema.CreateInitialBusinessTablesBeforeConfigAsync(connection);
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE config(Key TEXT PRIMARY KEY, Value TEXT NOT NULL)";
+                await command.ExecuteNonQueryAsync();
+                await PersonalDatabaseSchema.CreateInitialBusinessTablesAfterConfigAsync(connection);
+                await PersonalDatabaseSchema.RunMigrationsAsync(connection);
+                await PersonalDatabaseSchema.UpgradeEmptyDatabaseAsync(connection);
+                return fixture;
+            }
+            catch
+            {
+                await fixture.DisposeAsync();
+                throw;
+            }
+        }
+
+        internal ServiceProvider BuildServices(IServiceCollection services)
+        {
+            var provider = services.BuildServiceProvider();
+            _services.Add(provider);
+            return provider;
         }
 
         internal PastSeasonPage PastSeason(IAnimeDataSource source, (double Width, double Height)? size = null)
@@ -138,17 +154,16 @@ internal static class DesktopTestPages
             var services = new ServiceCollection().AddLogging().AddSingleton(Factory);
             services.AddMetadataService();
             services.AddHttpClient("AniMeidoMetadata").ConfigurePrimaryHttpMessageHandler(responses);
-            var provider = services.BuildServiceProvider();
-            _services.Add(provider);
+            var provider = BuildServices(services);
             return new SeasonGuidePage(provider.GetRequiredService<MetadataDataSource>(),
                 provider.GetRequiredService<TrackingService>(), Navigation, NullLogger<SeasonGuidePage>.Instance)
                 { Width = width, Height = height };
         }
 
-        internal TodayPage Today(Source source)
+        internal TodayPage Today(Source source, IAppNotificationService? notifications = null)
         {
             var action = new ActionCenterService(Factory);
-            var reminders = new PlanReminderCoordinator(action, new Notifications(), Navigation);
+            var reminders = new PlanReminderCoordinator(action, notifications ?? new RecordingPlanNotifications(), Navigation);
             _registrations.Add(reminders);
             return new(source, new TrackingService(Factory), new PersonalFeatureStateStore(Factory), action,
                 reminders, new BrowseHistoryService(Factory), new ArchiveService(Factory), Navigation,
@@ -317,17 +332,5 @@ internal static class DesktopTestPages
             result.Headers.Add("X-Data-Version", "fixture-v1");
             return Task.FromResult(result);
         }
-    }
-
-    internal sealed class Notifications : IAppNotificationService, IDisposable
-    {
-        public bool IsSupported => true;
-        public bool NotificationsEnabled => true;
-        public Task ScheduleAsync(AppNotificationRequest request, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task CancelAsync(string group, string tag, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task CancelGroupAsync(string group, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public IDisposable RegisterActivationHandler(string category, Func<AppNotificationActivation, CancellationToken, Task> handler) => this;
-        public Task OpenNotificationSettingsAsync() => Task.CompletedTask;
-        public void Dispose() { }
     }
 }

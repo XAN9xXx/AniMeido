@@ -104,14 +104,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             }
         }
 
-        public string TimeMachineCaption
-        {
-            get
-            {
-                var target = TimeMachineTarget;
-                return $"{target.Year} 年{GetSeasonName(target.Season)}";
-            }
-        }
+        public string TimeMachineCaption => TimeMachineTarget.Caption;
 
         public bool HasTimeMachinePicks => TimeMachinePicks.Count > 0;
 

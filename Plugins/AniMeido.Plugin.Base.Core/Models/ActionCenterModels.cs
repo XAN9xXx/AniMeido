@@ -1,5 +1,3 @@
-using AniMeido.Contracts.Models;
-
 namespace AniMeido.Plugin.Base.Models;
 
 public enum AnimePlanPriority
@@ -100,27 +98,3 @@ public sealed record AnimeProgressSnapshot(
     double PositionSeconds,
     double DurationSeconds,
     DateTimeOffset LastWatchedAt);
-
-public sealed record EpisodeProgress(
-    int AnimeId,
-    int EpisodeNumber,
-    double PositionSeconds,
-    double DurationSeconds,
-    bool IsCompleted,
-    DateTimeOffset LastWatchedAt);
-
-public sealed record WatchSession(
-    string EventId,
-    int AnimeId,
-    int EpisodeNumber,
-    double PositionSeconds,
-    double DurationSeconds,
-    bool IsCompleted,
-    DateTimeOffset ObservedAt);
-
-public sealed record ActionCenterItem(
-    Anime Anime,
-    AnimeTrackingStatus? TrackingStatus,
-    AnimePlan? Plan,
-    AnimeProgressSnapshot? Progress,
-    bool IsOverdue);

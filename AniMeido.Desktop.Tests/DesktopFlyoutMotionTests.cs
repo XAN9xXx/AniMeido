@@ -8,7 +8,6 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Numerics;
 using Windows.System;
-using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
@@ -108,17 +107,16 @@ public sealed class DesktopFlyoutMotionTests
                 await WaitForAsync(() => presenter.Opacity == 1);
                 var item = menu.Items[index];
                 var surface = Assert.IsType<Grid>(VisualTreeHelper.GetChild(item, 0));
-                var input = Assert.IsType<InputInjector>(InputInjector.TryCreate());
-                var center = item.TransformToVisual(root).TransformPoint(new(item.ActualWidth / 2, item.ActualHeight / 2));
+                var input = new DesktopTestMouse(root, includePopups: true);
                 var initial = await AlphaAsync(surface);
-                input.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)center.X, DeltaY = (int)center.Y }]);
+                input.MoveTo(item);
                 var hovered = Assert.IsType<SolidColorBrush>(surface.Background).Color.A;
                 Assert.True(hovered > initial);
                 await AssertTransitionAsync(surface, initial, hovered);
                 await Task.Delay(230);
                 Assert.Equal(hovered, await AlphaAsync(surface));
                 Assert.True(await AlphaAsync(surface, top: true) > hovered + 10);
-                input.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = -260 }]);
+                input.MoveBy(-260, 0);
                 await AssertTransitionAsync(surface, hovered, initial);
                 var start = System.Diagnostics.Stopwatch.GetTimestamp();
                 while (await AlphaAsync(surface, top: true) != initial && System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalSeconds < 2)
@@ -160,12 +158,7 @@ public sealed class DesktopFlyoutMotionTests
                 }
                 else
                 {
-                    var input = Assert.IsType<InputInjector>(InputInjector.TryCreate());
-                    input.InjectMouseInput([
-                        new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = 5, DeltaY = 5 },
-                        new() { MouseOptions = InjectedInputMouseOptions.LeftDown },
-                        new() { MouseOptions = InjectedInputMouseOptions.LeftUp, TimeOffsetInMilliseconds = 30 },
-                    ]);
+                    new DesktopTestMouse(root, includePopups: true).Click(root, 5, 5);
                     await WaitForAsync(() => !next.IsLoaded);
                 }
                 Assert.Equal(1, next.Opacity);
@@ -192,15 +185,14 @@ public sealed class DesktopFlyoutMotionTests
                 var pointer = VisualStateManager.GetVisualStateGroups(surface).SelectMany(g => g.States)
                     .Single(s => s.Name == "PointerOver");
                 var fill = pointer.Setters.OfType<Setter>().Single(s => s.Target?.Path?.Path == nameof(Panel.Background));
-                var mouse = Assert.IsType<InputInjector>(InputInjector.TryCreate());
-                var pt = item.TransformToVisual(root).TransformPoint(new(35, 13));
-                mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = (int)pt.X, DeltaY = (int)pt.Y }]);
+                var mouse = new DesktopTestMouse(root, includePopups: true);
+                mouse.MoveTo(item, 35, 13);
                 Assert.True(Assert.IsType<SolidColorBrush>(surface.Background).Color.A > 0);
                 menu.Hide();
                 await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
                 Assert.Null(surface.BackgroundTransition);
                 Assert.NotSame(item, fill.Target!.Target);
-                mouse.InjectMouseInput([new() { MouseOptions = InjectedInputMouseOptions.Move, DeltaX = -220 }]);
+                mouse.MoveBy(-220, 0);
                 presenter = await OpenAsync(button);
                 await WaitForAsync(() => presenter.Opacity == 1);
                 var reused = Assert.IsType<Grid>(VisualTreeHelper.GetChild(item, 0));

@@ -124,6 +124,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         private readonly TodayThemeService _service;
         private readonly TrackingService _tracking;
+        private readonly ArchiveService _archive;
         private readonly PersonalFeatureStateStore _featureState;
         private readonly ILogger _logger;
         private CancellationTokenSource? _cts;
@@ -147,6 +148,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         {
             _service = new TodayThemeService(dataSource, tracking, browseHistory, archive, actionCenter, logger);
             _tracking = tracking;
+            _archive = archive;
             _featureState = featureState;
             _logger = logger;
         }
@@ -367,6 +369,13 @@ namespace AniMeido.Plugin.Base.ViewModels
                 BatchSize,
                 IsSelectable));
             await TrySaveStateAsync();
+        }
+
+        internal async Task PrepareRatingAsync(TodayThemeItem item)
+        {
+            var anime = item.Anime;
+            if (await _archive.GetArchiveAsync(anime.ID) is null)
+                await _archive.UpsertArchiveAsync(anime.ID, anime.Title, null, string.Empty);
         }
 
         /// <summary>
