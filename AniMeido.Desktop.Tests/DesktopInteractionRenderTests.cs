@@ -143,7 +143,7 @@ public sealed class DesktopInteractionRenderTests
             field.SelectedText = "XY";
             Assert.Equal("abXYef", field.Text);
             Assert.True(VisualStateManager.GoToState(field, "Focused", false));
-            var border = FindChild<Border>(field, "BorderElement");
+            var border = DesktopTestPages.Find<Border>(field, "BorderElement");
             Assert.Equal((Thickness)Application.Current.Resources["DesktopTextFieldFocusThickness"], border.BorderThickness);
             Assert.Equal((CornerRadius)Application.Current.Resources["DesktopControlRadius"], border.CornerRadius);
             Assert.Equal(ColorOf((Brush)Application.Current.Resources["DesktopTextFieldFocusBrush"]), ColorOf(border.BorderBrush));
@@ -166,24 +166,6 @@ public sealed class DesktopInteractionRenderTests
                 return presenter;
         }
         throw new InvalidOperationException("控件没有自己的 Surface。");
-    }
-
-    private static T FindChild<T>(DependencyObject node, string name) where T : FrameworkElement
-    {
-        if (node is T element && element.Name == name) return element;
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(node); index++)
-        {
-            if (TryFind(VisualTreeHelper.GetChild(node, index)) is { } found) return found;
-        }
-        throw new InvalidOperationException($"模板缺少 {name}。");
-
-        T? TryFind(DependencyObject parent)
-        {
-            if (parent is T candidate && candidate.Name == name) return candidate;
-            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
-                if (TryFind(VisualTreeHelper.GetChild(parent, index)) is { } found) return found;
-            return null;
-        }
     }
 
     private static Color ColorOf(Brush brush) => Assert.IsType<SolidColorBrush>(brush).Color;

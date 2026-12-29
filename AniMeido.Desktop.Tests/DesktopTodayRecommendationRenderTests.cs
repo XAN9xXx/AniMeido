@@ -11,9 +11,9 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using AniMeido.Plugin.Base.Views.Controls;
 using SkiaSharp;
-using System.Runtime.InteropServices.WindowsRuntime;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -35,13 +35,9 @@ public sealed class DesktopTodayRecommendationRenderTests
     [Theory]
     [MemberData(nameof(Modes))]
     public Task BothPagesRenderTheirOwnContentAndDesktopLayout(DesktopVisualStyle visual, bool dark, int width, bool serif)
-        => UnoHeadlessTestHost.RunAsync(async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            var settings = new DesktopSettingsStore(fixture);
-            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = dark ? "Dark" : "Light", FontStyle = serif ? "Serif" : "System" });
-            await using var theme = new ThemeService(settings);
-            await theme.InitializeThemeAsync(root);
             var suffix = serif ? "-serif" : "";
             SeedCoverImages();
             await new TrackingService(fixture.Factory).SetStatusAsync(1, AnimeTrackingStatus.Following);
@@ -64,7 +60,7 @@ public sealed class DesktopTodayRecommendationRenderTests
                 today.ViewModel.Theme.Title = "在宇宙中旅行";
                 today.ViewModel.Theme.Items = new(Enumerable.Range(10, 6).Select(id => new TodayThemeItem(VisualItem(id), "", "", TodayThemeRowKind.Mark)));
                 root.UpdateLayout();
-                await Task.Delay(20);
+                await WaitForAsync(() => ((ItemsRepeater)today.FindName("PersonalBroadcastList")).TryGetElement(0) is Button { ActualWidth: > 0 });
                 Assert.Equal(width < 1088 ? 1 : 0, Grid.GetRow((Grid)today.FindName("PlanCard")));
                 Assert.Equal(1, Assert.Single(today.ViewModel.PersonalBroadcasts).Anime.ID);
                 var broadcastHost = (Grid)today.FindName("TodayContent");
@@ -74,18 +70,19 @@ public sealed class DesktopTodayRecommendationRenderTests
                 Assert.Null(broadcasts.TryGetElement(1));
                 var recent = (ScrollViewer)today.FindName("RecentBrowseScroll");
                 Assert.Equal(ScrollBarVisibility.Hidden, recent.HorizontalScrollBarVisibility);
-                var entry = Assert.Single(VisualChildren<Button>(recent), button => AutomationProperties.GetName(button) == browseTitle);
+                var entry = Assert.Single(DescendantsAndSelf<Button>(recent), button => AutomationProperties.GetName(button) == browseTitle);
                 Assert.Equal(196, entry.ActualWidth, 0);
                 Assert.True(entry.IsTabStop);
-                var initial = Assert.Single(VisualChildren<TextBlock>(entry), text => text.Name == "BrowseInitial");
+                var initial = Assert.Single(DescendantsAndSelf<TextBlock>(entry), text => text.Name == "BrowseInitial");
                 Assert.Equal("没", initial.Text);
-                Assert.Equal(0, Assert.Single(VisualChildren<Image>(entry), image => image.Name == "BrowseCover").Opacity);
-                Assert.Equal(2, Assert.Single(VisualChildren<TextBlock>(entry), text => text.Name == "BrowseTitle").MaxLines);
-                await Task.Delay(80);
-                await RenderAsync(today, $"today-{visual}-{dark}-{width}{suffix}");
+                Assert.Equal(0, Assert.Single(DescendantsAndSelf<Image>(entry), image => image.Name == "BrowseCover").Opacity);
+                Assert.Equal(2, Assert.Single(DescendantsAndSelf<TextBlock>(entry), text => text.Name == "BrowseTitle").MaxLines);
+                await WaitForLoadAsync(() => DescendantsAndSelf<Image>(today)
+                    .Any(image => image.Source is BitmapImage { PixelWidth: > 0 }));
+                await AssertRenderedAsync(today, $"today-{visual}-{dark}-{width}{suffix}");
                 await today.OpenPlansAsync();
-                await Task.Delay(20);
-                await RenderAsync((Grid)today.FindName("PlanVisual"), $"plans-expanded-{visual}-{dark}-{width}{suffix}");
+                await NextFrameAsync();
+                await AssertRenderedAsync((Grid)today.FindName("PlanVisual"), $"plans-expanded-{visual}-{dark}-{width}{suffix}");
             }
             finally { await DetachAsync(root, today); await today.PendingActivation; await today.ViewModel.Theme.PendingLoad; }
 
@@ -100,10 +97,10 @@ public sealed class DesktopTodayRecommendationRenderTests
                 await AttachAsync(root, feed);
                 await feed.PendingActivation;
                 root.UpdateLayout();
-                await Task.Delay(20);
+                var candidates = (ItemsRepeater)feed.FindName("RecommendationCandidates");
+                await WaitForAsync(() => candidates.TryGetElement(1) is AnimeCard { ActualWidth: > 0 });
                 Assert.Equal("星海中的远行", ((StackPanel)feed.FindName("SelectedPreviewContent")).Children.OfType<TextBlock>().First().Text);
                 Assert.Equal("1 / 3", ((TextBlock)feed.FindName("DesktopRecommendationPageText")).Text);
-                var candidates = (ItemsRepeater)feed.FindName("RecommendationCandidates");
                 var candidate = Assert.IsType<AnimeCard>(candidates.TryGetElement(0));
                 Assert.True(candidate.IsSelected);
                 Assert.Equal(124, ((Grid)candidate.FindName("CoverHost")).ActualWidth, 0);
@@ -124,28 +121,26 @@ public sealed class DesktopTodayRecommendationRenderTests
                 Assert.Equal((CornerRadius)Application.Current.Resources["DesktopCoverRadius"], ((Border)candidate.FindName("CardSurface")).CornerRadius);
                 Assert.Equal("星海中的远行", ((TextBlock)candidate.FindName("TitleText")).Text);
                 Assert.True(((TextBlock)candidate.FindName("TitleText")).ActualHeight > 0);
-                await Task.Delay(80);
-                await RenderAsync(feed, $"recommendation-{visual}-{dark}-{width}{suffix}");
+                var cover = (Image)candidate.FindName("CoverImage");
+                await WaitForLoadAsync(() => cover.Source is BitmapImage { PixelWidth: > 0 });
+                await AssertRenderedAsync(feed, $"recommendation-{visual}-{dark}-{width}{suffix}");
                 ((Expander)feed.FindName("TagPreferencesExpander")).IsExpanded = true;
                 root.UpdateLayout();
-                await Task.Delay(20);
-                await RenderAsync((Grid)feed.FindName("TagPackVisual"), $"tags-expanded-{visual}-{dark}-{width}{suffix}");
+                await feed.PendingTags;
+                await NextFrameAsync();
+                await AssertRenderedAsync((Grid)feed.FindName("TagPackVisual"), $"tags-expanded-{visual}-{dark}-{width}{suffix}");
             }
             finally { await DetachAsync(root, feed); await feed.PendingTags; await feed.PendingPrefetch; }
-        });
+        }, serif ? DesktopFontStyle.Serif : DesktopFontStyle.System);
 
     [Theory]
     [InlineData(680, DesktopVisualStyle.Fluent11, false)]
     [InlineData(860, DesktopVisualStyle.Paper, true)]
     [InlineData(1280, DesktopVisualStyle.Fluent10, false)]
     public Task TastePanelShowsTheLearningSampleAndActualExamples(int width, DesktopVisualStyle visual, bool dark)
-        => UnoHeadlessTestHost.RunAsync(async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            var settings = new DesktopSettingsStore(fixture);
-            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = dark ? "Dark" : "Light" });
-            await using var theme = new ThemeService(settings);
-            await theme.InitializeThemeAsync(root);
             var state = State();
             state.Section = "profile";
             state.Profile =
@@ -171,10 +166,10 @@ public sealed class DesktopTodayRecommendationRenderTests
                 await AttachAsync(root, feed);
                 await feed.PendingActivation;
                 root.UpdateLayout();
-                await Task.Delay(20);
                 var panel = Assert.IsType<Grid>(feed.FindName("ProfilePanel"));
+                await WaitForAsync(() => panel.ActualWidth > 0);
                 Assert.Equal(Visibility.Visible, panel.Visibility);
-                var summary = Assert.Single(VisualChildren<TextBlock>(panel), b => b.Text.Contains("未表态 55 部"));
+                var summary = Assert.Single(DescendantsAndSelf<TextBlock>(panel), b => b.Text.Contains("未表态 55 部"));
                 Assert.Contains("已看完 126 部", summary.Text);
                 Assert.Contains("70 部有题材资料", summary.Text);
                 Assert.Contains("组合", summary.Text);
@@ -183,10 +178,10 @@ public sealed class DesktopTodayRecommendationRenderTests
                 Assert.True(summary.TransformToVisual(button).TransformPoint(new(0, 0)).Y >= button.ActualHeight);
                 Assert.True(summary.TransformToVisual(panel).TransformPoint(new(summary.ActualWidth, 0)).X <= panel.ActualWidth);
                 Assert.True(summary.ActualHeight <= 64);
-                var examples = Assert.Single(VisualChildren<TextBlock>(panel), b => b.Text.Contains("不喜欢《漫长"));
+                var examples = Assert.Single(DescendantsAndSelf<TextBlock>(panel), b => b.Text.Contains("不喜欢《漫长"));
                 Assert.Equal(2, examples.MaxLines);
                 Assert.True(examples.ActualHeight > 0);
-                await RenderAsync(feed, $"taste-{visual}-{width}");
+                await AssertRenderedAsync(feed, $"taste-{visual}-{width}");
             }
             finally { await DetachAsync(root, feed); await feed.PendingTags; await feed.PendingPrefetch; }
         });
@@ -256,17 +251,16 @@ public sealed class DesktopTodayRecommendationRenderTests
                 await AttachAsync(root, today);
                 await today.PendingActivation;
                 root.UpdateLayout();
-                await Task.Delay(30);
-                root.UpdateLayout();
-                Assert.Equal(new[] { 1, 2 }, today.ViewModel.PersonalBroadcasts.Select(entry => entry.Anime.ID).Order());
                 var list = (ItemsRepeater)today.FindName("PersonalBroadcastList");
+                await WaitForAsync(() => list.TryGetElement(1) is Button { ActualWidth: > 0 });
+                Assert.Equal(new[] { 1, 2 }, today.ViewModel.PersonalBroadcasts.Select(entry => entry.Anime.ID).Order());
                 var first = Assert.IsType<Button>(list.TryGetElement(0));
                 var second = Assert.IsType<Button>(list.TryGetElement(1));
                 var offset = second.TransformToVisual(first).TransformPoint(new Windows.Foundation.Point());
                 Assert.Equal(twoColumns, offset.X > 0);
                 Assert.Equal(!twoColumns, offset.Y > 0);
                 Assert.True(first.ActualWidth >= 205);
-                Assert.Equal(2, Assert.Single(VisualChildren<TextBlock>(first), title => title.Text.StartsWith("作品", StringComparison.Ordinal)).MaxLines);
+                Assert.Equal(2, Assert.Single(DescendantsAndSelf<TextBlock>(first), title => title.Text.StartsWith("作品", StringComparison.Ordinal)).MaxLines);
             }
             finally { await DetachAsync(root, today); await today.PendingActivation; await today.ViewModel.Theme.PendingLoad; }
         });
@@ -276,13 +270,9 @@ public sealed class DesktopTodayRecommendationRenderTests
     [InlineData(DesktopVisualStyle.Paper, 900, true)]
     [InlineData(DesktopVisualStyle.Fluent10, 1280, false)]
     public Task TodayDoesNotFlashEmptySectionsBeforeTheirLocalReads(DesktopVisualStyle visual, int width, bool seeded)
-        => UnoHeadlessTestHost.RunAsync(async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async (root, _) =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            var settings = new DesktopSettingsStore(fixture);
-            await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Light" });
-            await using var theme = new ThemeService(settings, null, () => false);
-            await theme.InitializeThemeAsync(root);
             if (seeded)
             {
                 await new ActionCenterService(fixture.Factory).UpsertPlanAsync(2, "计划", AnimePlanPriority.Normal, null, 0);
@@ -293,7 +283,7 @@ public sealed class DesktopTodayRecommendationRenderTests
             var initial = new TaskCompletionSource<(bool Plan, bool Browse, bool PreparingTheme)>(TaskCreationOptions.RunContinuationsAsynchronously);
             var source = new Source { Detail = (id, _) => id == 3 ? detail.Task : Task.FromResult<Anime?>(Item(id)) };
             var page = fixture.Today(source);
-            bool Showing(string text) => VisualChildren<TextBlock>(page).Any(label =>
+            bool Showing(string text) => DescendantsAndSelf<TextBlock>(page).Any(label =>
             {
                 if (label.Text != text) return false;
                 for (DependencyObject? current = label; current != null; current = VisualTreeHelper.GetParent(current))
@@ -330,7 +320,7 @@ public sealed class DesktopTodayRecommendationRenderTests
                 await page.ViewModel.Theme.PendingLoad;
                 await DetachAsync(root, page);
             }
-        });
+        }, animations: () => false);
 
     [Fact]
     public Task TodayThemeLoadingTextNeverMovesBelowAPublishedBatch()
@@ -394,7 +384,7 @@ public sealed class DesktopTodayRecommendationRenderTests
                 }
                 Task ReadyAsync(CachedImage cover) => UnoVisualEvidence.WaitForAsync(() =>
                     layout.Children.Count == count && rows.IsHitTestVisible &&
-                    VisualChildren<Image>(rows).Any(i => i.Source is BitmapImage { PixelWidth: > 0 } image
+                    DescendantsAndSelf<Image>(rows).Any(i => i.Source is BitmapImage { PixelWidth: > 0 } image
                         && image.UriSource == new Uri(cover.Path)));
 
                 Show(Item(first.Id) with { CoverURL = first.Url });
@@ -425,13 +415,6 @@ public sealed class DesktopTodayRecommendationRenderTests
         Description = "沿着星光出发，和伙伴一起走过遥远的城镇。每一段旅程，都留下一点新的发现。",
     };
 
-    private static IEnumerable<T> VisualChildren<T>(DependencyObject parent) where T : DependencyObject
-    {
-        if (parent is T match) yield return match;
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
-            foreach (var child in VisualChildren<T>(VisualTreeHelper.GetChild(parent, index))) yield return child;
-    }
-
     private static void SeedCoverImages()
     {
         foreach (var id in Enumerable.Range(1, 15))
@@ -452,20 +435,5 @@ public sealed class DesktopTodayRecommendationRenderTests
             using var file = File.Create(path);
             encoded.SaveTo(file);
         }
-    }
-
-    private static async Task RenderAsync(FrameworkElement page, string name)
-    {
-        var bitmap = new RenderTargetBitmap();
-        await bitmap.RenderAsync(page);
-        var pixels = (await bitmap.GetPixelsAsync()).ToArray();
-        Assert.True(bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0);
-        Assert.Contains(pixels, value => value != 0);
-        if (Environment.GetEnvironmentVariable("ANIMEIDO_TEST_CAPTURE_DIR") is not { Length: > 0 } directory) return;
-        Directory.CreateDirectory(directory);
-        using var image = SKImage.FromPixelCopy(new SKImageInfo(bitmap.PixelWidth, bitmap.PixelHeight, SKColorType.Bgra8888, SKAlphaType.Premul), pixels);
-        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
-        using var file = File.Create(Path.Combine(directory, name + ".png"));
-        png.SaveTo(file);
     }
 }

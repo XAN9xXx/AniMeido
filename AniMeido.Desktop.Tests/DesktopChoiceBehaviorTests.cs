@@ -25,9 +25,10 @@ public sealed class DesktopChoiceBehaviorTests
             var choice = new DesktopChoice { Width = 420, SelectedIndex = 1 };
             choice.Items.Add("喜欢"); choice.Items.Add("未设置"); choice.Items.Add("减少");
             root.Children.Add(choice);
-            await Task.Delay(30);
             root.UpdateLayout();
             var segments = Assert.IsType<Grid>(choice.Content).Children.OfType<ListBox>().Single();
+            await UnoVisualEvidence.WaitForAsync(() => segments.ContainerFromIndex(1)
+                is ListBoxItem { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 });
             Assert.Equal(Visibility.Visible, segments.Visibility);
             var selected = Assert.IsType<ListBoxItem>(segments.ContainerFromIndex(1));
             Assert.Same(Application.Current.Resources["DesktopSegmentItemStyle"], selected.Style);

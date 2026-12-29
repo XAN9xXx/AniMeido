@@ -55,7 +55,7 @@ public sealed class DesktopWheelShelfTests
             mouse.MoveTo(shelf);
             mouse.Tick(-120);
             mouse.Tick(-120);
-            await UntilAsync(() => shelf.HorizontalOffset > 0);
+            await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset > 0);
             Assert.True(shelf.HorizontalOffset < 240);
             enabled = false;
             theme.RefreshSystemMotionPreference();
@@ -102,18 +102,18 @@ public sealed class DesktopWheelShelfTests
             var mouse = new Mouse(root);
             mouse.MoveTo(scene.Header, 80, 170);
             mouse.Tick(-120);
-            await UntilAsync(() => scene.Body.VerticalOffset > 135);
+            await UnoVisualEvidence.WaitForAsync(() => scene.Body.VerticalOffset > 135);
             var down = scene.Body.VerticalOffset;
 
             mouse.MoveTo(shelf);
             mouse.Tick(120);
-            await UntilAsync(() => scene.Body.VerticalOffset < down - 10);
+            await UnoVisualEvidence.WaitForAsync(() => scene.Body.VerticalOffset < down - 10);
             Assert.Equal(0, shelf.HorizontalOffset);
 
             mouse.MoveTo(shelf);
             mouse.Tick(-120, elapsed: 250);
             mouse.Tick(-120);
-            await UntilAsync(() => shelf.HorizontalOffset == 240);
+            await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset == 240);
         });
 
     [Theory]
@@ -141,7 +141,7 @@ public sealed class DesktopWheelShelfTests
             type.GetField("_scrollElapsed", flags)!.SetValue(shelf, elapsed - 32);
             sample.SetValue(shelf, 1L);
             type.GetMethod("OnScrollFrame", flags)!.Invoke(shelf, [null, root]);
-            await UntilAsync(() => (long)sample.GetValue(shelf)! == 0);
+            await UnoVisualEvidence.WaitForAsync(() => (long)sample.GetValue(shelf)! == 0);
 
             mouse.Tick(delta);
             Assert.Equal([true, true, false], handled);
@@ -166,17 +166,17 @@ public sealed class DesktopWheelShelfTests
             mouse.Tick(-120);
             mouse.Tick(-120);
             Assert.Equal([true, true, false], handled);
-            await UntilAsync(() => shelf.HorizontalOffset == limit && scene.Body.VerticalOffset > 15);
+            await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset == limit && scene.Body.VerticalOffset > 15);
 
             mouse.MoveTo(shelf, y: 70);
             mouse.Tick(120);
             Assert.True(handled[^1]);
-            await UntilAsync(() => shelf.HorizontalOffset == limit - 120);
+            await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset == limit - 120);
 
             mouse.Tick(120);
             mouse.Tick(120);
             Assert.Equal([true, false], handled.TakeLast(2));
-            await UntilAsync(() => shelf.HorizontalOffset == 0);
+            await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset == 0);
         });
 
     [Fact]
@@ -194,7 +194,7 @@ public sealed class DesktopWheelShelfTests
 
             mouse.Tick(-120);
             mouse.Tick(-120);
-            await UntilAsync(() => inner.HorizontalOffset == 120 && scene.Body.VerticalOffset > 20);
+            await UnoVisualEvidence.WaitForAsync(() => inner.HorizontalOffset == 120 && scene.Body.VerticalOffset > 20);
             Assert.Equal(0, outer.HorizontalOffset);
 
             inner.Content = Blocks(160);
@@ -202,7 +202,7 @@ public sealed class DesktopWheelShelfTests
             Assert.Equal(0, inner.ScrollableWidth);
             mouse.MoveTo(inner, y: 60);
             mouse.Tick(-120, elapsed: 300);
-            await UntilAsync(() => outer.HorizontalOffset == 120);
+            await UnoVisualEvidence.WaitForAsync(() => outer.HorizontalOffset == 120);
         });
 
     [Fact]
@@ -218,12 +218,12 @@ public sealed class DesktopWheelShelfTests
             Assert.Equal(0, fit.ScrollableWidth);
             mouse.MoveTo(fit);
             mouse.Tick(-120);
-            await UntilAsync(() => scene.Body.VerticalOffset > 20);
+            await UnoVisualEvidence.WaitForAsync(() => scene.Body.VerticalOffset > 20);
 
             mouse.MoveTo(editor);
             var before = scene.Body.VerticalOffset;
             mouse.Tick(-120, elapsed: 300);
-            await UntilAsync(() => scene.Body.VerticalOffset > before + 20);
+            await UnoVisualEvidence.WaitForAsync(() => scene.Body.VerticalOffset > before + 20);
             Assert.Equal(0, wide.HorizontalOffset);
             Assert.Equal("我的搜索词", editor.Text);
         });
@@ -238,18 +238,18 @@ public sealed class DesktopWheelShelfTests
             var mouse = new Mouse(root);
             mouse.MoveTo(scene.Header);
             mouse.Tick(-120);
-            await UntilAsync(() => scene.Body.VerticalOffset > 15);
+            await UnoVisualEvidence.WaitForAsync(() => scene.Body.VerticalOffset > 15);
 
             mouse.MoveTo(shelf);
             mouse.Tick(120, horizontal: true);
-            await UntilAsync(() => shelf.HorizontalOffset > 25);
+            await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset > 25);
             mouse.Key(VirtualKey.Shift);
             try
             {
                 mouse.MoveTo(shelf);
                 var before = shelf.HorizontalOffset;
                 mouse.Tick(-120);
-                await UntilAsync(() => shelf.HorizontalOffset > before + 25);
+                await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset > before + 25);
             }
             finally { mouse.Key(VirtualKey.Shift, up: true); }
 
@@ -278,22 +278,22 @@ public sealed class DesktopWheelShelfTests
             popup.IsOpen = true;
             try
             {
-                await UntilAsync(() => popupBody.IsLoaded && popupBody.ScrollableHeight > 0);
+                await UnoVisualEvidence.WaitForAsync(() => popupBody.IsLoaded && popupBody.ScrollableHeight > 0);
                 root.UpdateLayout();
                 var popupHits = 0;
                 popupBody.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => popupHits++), true);
                 mouse.MoveTo(popupBody);
                 mouse.Tick(-120);
                 Assert.Equal(1, popupHits);
-                await UntilAsync(() => popupBody.VerticalOffset > 0);
+                await UnoVisualEvidence.WaitForAsync(() => popupBody.VerticalOffset > 0);
                 Assert.Equal(0, scene.Body.VerticalOffset);
                 Assert.Equal(0, shelf.HorizontalOffset);
             }
             finally { popup.IsOpen = false; }
-            await UntilAsync(() => !popupBody.IsLoaded);
+            await UnoVisualEvidence.WaitForAsync(() => !popupBody.IsLoaded);
             mouse.MoveTo(shelf);
             mouse.Tick(-120);
-            await UntilAsync(() => shelf.HorizontalOffset == 120);
+            await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset == 120);
         });
 
     [Fact]
@@ -306,7 +306,7 @@ public sealed class DesktopWheelShelfTests
             var mouse = new Mouse(root);
             mouse.MoveTo(scene.Header);
             mouse.Tick(-120);
-            await UntilAsync(() => scene.Body.VerticalOffset > 20);
+            await UnoVisualEvidence.WaitForAsync(() => scene.Body.VerticalOffset > 20);
 
             var anchor = shelf.TransformToVisual(root).TransformPoint(new Point(270, 65));
             var touch = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
@@ -321,7 +321,7 @@ public sealed class DesktopWheelShelfTests
                     TouchAt(140, contact | InjectedInputPointerOptions.Update),
                     TouchAt(140, InjectedInputPointerOptions.FirstButton | InjectedInputPointerOptions.PointerUp),
                 ]);
-                await UntilAsync(() => shelf.HorizontalOffset > 65);
+                await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset > 65);
             }
             finally { touch.UninitializeTouchInjection(); }
 
@@ -347,21 +347,21 @@ public sealed class DesktopWheelShelfTests
             mouse.MoveTo(first.Header);
             mouse.Tick(-120);
             Assert.True(root.Children.Remove(first.Page));
-            await UntilAsync(() => !firstShelf.IsLoaded);
+            await UnoVisualEvidence.WaitForAsync(() => !firstShelf.IsLoaded);
 
             var secondShelf = Shelf(900);
             var second = new Scene(secondShelf);
             await second.AttachAsync(root);
             mouse.MoveTo(secondShelf);
             mouse.Tick(-120);
-            await UntilAsync(() => secondShelf.HorizontalOffset == 120);
+            await UnoVisualEvidence.WaitForAsync(() => secondShelf.HorizontalOffset == 120);
 
             Assert.True(root.Children.Remove(second.Page));
-            await UntilAsync(() => !secondShelf.IsLoaded);
+            await UnoVisualEvidence.WaitForAsync(() => !secondShelf.IsLoaded);
             await first.AttachAsync(root);
             mouse.MoveTo(firstShelf);
             mouse.Tick(-120);
-            await UntilAsync(() => firstShelf.HorizontalOffset == 120);
+            await UnoVisualEvidence.WaitForAsync(() => firstShelf.HorizontalOffset == 120);
         });
 
     private static DesktopWheelShelf Shelf(double extent, double width = double.NaN, UIElement? child = null)
@@ -383,12 +383,6 @@ public sealed class DesktopWheelShelfTests
             panel.Children.Add(child);
         }
         return panel;
-    }
-
-    private static async Task UntilAsync(Func<bool> done)
-    {
-        for (var frame = 0; frame < 125 && !done(); frame++) await Task.Delay(16);
-        Assert.True(done(), "滚动容器未到达预期偏移。");
     }
 
     private sealed class Scene
@@ -415,7 +409,7 @@ public sealed class DesktopWheelShelfTests
         {
             root.Children.Add(Page);
             root.UpdateLayout();
-            await UntilAsync(() => Page.IsLoaded && Body.ScrollableHeight > 0);
+            await UnoVisualEvidence.WaitForAsync(() => Page.IsLoaded && Body.ScrollableHeight > 0);
         }
     }
 

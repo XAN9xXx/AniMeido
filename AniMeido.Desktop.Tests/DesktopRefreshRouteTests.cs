@@ -34,10 +34,10 @@ public sealed class DesktopRefreshRouteTests
             for (var i = 1; i <= 35; ++i)
                 await archive.UpsertArchiveAsync(i, $"合成档案 {i:D2}", null, "");
             var side = SidebarButton(window, navigation, typeof(ArchivePage));
-            await WaitUntil(() => side.IsLoaded && side.ActualWidth > 0);
+            await WaitForAsync(() => side.IsLoaded && side.ActualWidth > 0);
             mouse.Click(side);
             var page = Assert.IsType<ArchivePage>(frame.Content);
-            await WaitUntil(() => page.IsLoaded);
+            await WaitForAsync(() => page.IsLoaded);
             await page.PendingActivation;
             Assert.Same(side, FocusManager.GetFocusedElement(root.XamlRoot!));
             var archives = Part<ListView>(page, "ArchiveList");
@@ -46,15 +46,15 @@ public sealed class DesktopRefreshRouteTests
             await page.PendingRead;
             var scroll = Descendants(archives).OfType<ScrollViewer>().First(viewer => viewer.ScrollableHeight > 200);
             scroll.ChangeView(null, 200, null, true);
-            await WaitUntil(() => scroll.VerticalOffset == 200);
+            await WaitForAsync(() => scroll.VerticalOffset == 200);
             var timeline = Part<ListView>(page, "EntryList");
             Assert.DoesNotContain(Descendants(root).OfType<TextBlock>(), text => text.IsLoaded && text.Text == "档案已刷新");
             const string sidebarNote = "从侧栏刷新可见的记录";
             await archive.AddEntryAsync(24, DateTimeOffset.Now, 1, sidebarNote);
             mouse.Key(VirtualKey.F5);
             await page.PendingRead;
-            await WaitUntil(() => Sees(sidebarNote));
-            await WaitUntil(() => Descendants(root).OfType<TextBlock>().Any(text => text.IsLoaded && text.Text == "档案已刷新"));
+            await WaitForAsync(() => Sees(sidebarNote));
+            await WaitForAsync(() => Descendants(root).OfType<TextBlock>().Any(text => text.IsLoaded && text.Text == "档案已刷新"));
             Assert.False(Part<InfoBar>(page, "StatusInfoBar").IsOpen);
             Assert.Same(side, FocusManager.GetFocusedElement(root.XamlRoot!));
             Assert.Equal(200, scroll.VerticalOffset);
@@ -68,7 +68,7 @@ public sealed class DesktopRefreshRouteTests
             const string bodyNote = "从正文刷新可见的记录";
             await archive.AddEntryAsync(24, DateTimeOffset.Now, 2, bodyNote);
             mouse.Key(VirtualKey.F5);
-            await WaitUntil(() => Sees(bodyNote));
+            await WaitForAsync(() => Sees(bodyNote));
 
             var field = Part<TextBox>(page, "ArchiveFilter");
             Assert.True(field.Focus(FocusState.Keyboard));
@@ -78,7 +78,7 @@ public sealed class DesktopRefreshRouteTests
             field.Text = "合成";
             field.Select(1, 1);
             mouse.Key(VirtualKey.F5);
-            await WaitUntil(() => Sees(fieldNote));
+            await WaitForAsync(() => Sees(fieldNote));
             Assert.Same(field, FocusManager.GetFocusedElement(root.XamlRoot!));
             Assert.Equal("合成", field.Text);
             Assert.Equal(1, field.SelectionStart);
@@ -89,17 +89,17 @@ public sealed class DesktopRefreshRouteTests
             const string whilePopup = "菜单打开时不应刷新";
             await archive.AddEntryAsync(24, DateTimeOffset.Now, 4, whilePopup);
             body.IsDropDownOpen = true;
-            await WaitUntil(() => VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot!).Any(p => p.IsOpen));
+            await WaitForAsync(() => VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot!).Any(p => p.IsOpen));
             mouse.Key(VirtualKey.F5);
             await page.PendingRead;
             Assert.False(Sees(whilePopup));
             body.IsDropDownOpen = false;
-            await WaitUntil(() => !VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot!).Any(p => p.IsOpen));
+            await WaitForAsync(() => !VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot!).Any(p => p.IsOpen));
             Assert.True(field.Focus(FocusState.Keyboard));
             await UnoVisualEvidence.CaptureAsync(root, "G-shortcuts", "archive-f5-retained");
 
             navigation.NavigateTopLevel(typeof(OtherPage));
-            await WaitUntil(() => !page.IsLoaded && frame.Content is OtherPage { IsLoaded: true });
+            await WaitForAsync(() => !page.IsLoaded && frame.Content is OtherPage { IsLoaded: true });
             Assert.True(((OtherPage)frame.Content).Input.Focus(FocusState.Keyboard));
             mouse.Key(VirtualKey.F5);
             await page.PendingRead;
@@ -113,10 +113,10 @@ public sealed class DesktopRefreshRouteTests
         => RunAsync(async (root, window, navigation, frame, mouse, _) =>
         {
             var side = SidebarButton(window, navigation, typeof(RecommendationPage));
-            await WaitUntil(() => side.IsLoaded && side.ActualWidth > 0);
+            await WaitForAsync(() => side.IsLoaded && side.ActualWidth > 0);
             mouse.Click(side);
             var page = Assert.IsType<RecommendationPage>(frame.Content);
-            await WaitUntil(() => page.IsLoaded);
+            await WaitForAsync(() => page.IsLoaded);
             await page.PendingActivation;
             var launches = 0;
             page.ViewModel.PropertyChanged += (_, evt) =>
@@ -126,13 +126,13 @@ public sealed class DesktopRefreshRouteTests
             Assert.Same(side, FocusManager.GetFocusedElement(root.XamlRoot!));
             mouse.Key(VirtualKey.F5);
             mouse.Key(VirtualKey.F5);
-            await WaitUntil(() => launches == 1);
+            await WaitForAsync(() => launches == 1);
             await page.PendingOperation;
             Assert.Equal(1, launches);
             Assert.Null(page.FindName("RefreshButton"));
             var message = page.ViewModel.Message;
             Assert.False(string.IsNullOrWhiteSpace(message));
-            await WaitUntil(() => Descendants(root).OfType<TextBlock>().Any(element =>
+            await WaitForAsync(() => Descendants(root).OfType<TextBlock>().Any(element =>
                 element.IsLoaded && element.Text == message && !Descendants(page).Contains(element)));
             Assert.False(Part<InfoBar>(page, "StatusInfoBar").IsOpen);
             await UnoVisualEvidence.CaptureAsync(root, "G-shortcuts", "recommendation-real-f5");
@@ -140,10 +140,10 @@ public sealed class DesktopRefreshRouteTests
             var body = Part<ToggleButton>(page, "RecommendationsSectionButton");
             Assert.True(body.Focus(FocusState.Keyboard));
             mouse.Key(VirtualKey.F5);
-            await WaitUntil(() => launches == 2);
+            await WaitForAsync(() => launches == 2);
             await page.PendingOperation;
             navigation.NavigateTopLevel(typeof(OtherPage));
-            await WaitUntil(() => !page.IsLoaded && frame.Content is OtherPage { IsLoaded: true });
+            await WaitForAsync(() => !page.IsLoaded && frame.Content is OtherPage { IsLoaded: true });
             Assert.True(((OtherPage)frame.Content).Input.Focus(FocusState.Keyboard));
             mouse.Key(VirtualKey.F5);
             Assert.Equal(2, launches);
@@ -192,12 +192,12 @@ public sealed class DesktopRefreshRouteTests
                 navigation.NavigateTopLevel(typeof(OtherPage));
                 if (page is ArchivePage archives)
                 {
-                    await WaitUntil(() => !archives.IsLoaded);
+                    await WaitForAsync(() => !archives.IsLoaded);
                     await archives.PendingRead;
                 }
                 if (page is RecommendationPage recommendation)
                 {
-                    await WaitUntil(() => !recommendation.IsLoaded);
+                    await WaitForAsync(() => !recommendation.IsLoaded);
                     await Task.WhenAll(recommendation.PendingOperation, recommendation.PendingTags, recommendation.PendingPrefetch);
                 }
                 navigation.Stop();
@@ -221,7 +221,6 @@ public sealed class DesktopRefreshRouteTests
 
     private static T Part<T>(FrameworkElement element, string name) where T : FrameworkElement
         => Assert.IsAssignableFrom<T>(element.FindName(name));
-    private static Task WaitUntil(Func<bool> done) => UnoVisualEvidence.WaitForAsync(done);
 
     private sealed class OtherPage : Page
     {

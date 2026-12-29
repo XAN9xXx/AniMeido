@@ -79,7 +79,7 @@ public sealed class DesktopFinalSettingsVisualTests
                     var xamlRoot = root.XamlRoot!;
                     try
                     {
-                        var preview = Assert.IsType<Expander>(FindExpander(page));
+                        var preview = Assert.IsType<Expander>(DescendantsAndSelf<Expander>(page).FirstOrDefault());
                         preview.IsExpanded = true;
                         foreach (var scale in new[] { 125, 150 })
                         {
@@ -140,12 +140,4 @@ public sealed class DesktopFinalSettingsVisualTests
             }
             finally { root.Children.Remove(page); await page.PendingOperation; }
         });
-
-    private static Expander? FindExpander(DependencyObject node)
-    {
-        if (node is Expander expander) return expander;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); ++i)
-            if (FindExpander(VisualTreeHelper.GetChild(node, i)) is { } child) return child;
-        return null;
-    }
 }

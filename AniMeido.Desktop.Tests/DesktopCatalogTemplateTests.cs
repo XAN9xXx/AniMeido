@@ -23,6 +23,7 @@ using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -76,11 +77,11 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 await page.OnNavigatedToAsync(new PastSeasonTarget(2023, Season.Spring));
                 await AttachAsync(root, page);
                 await WaitAsync(root, () => page.ViewModel.Entries.Count == 2);
-                Assert.Empty(Children<NumberBox>(content));
+                Assert.Empty(DescendantsAndSelf<NumberBox>(content));
                 flyout.ShowAt(picker);
-                var year = Assert.Single(Children<NumberBox>(content));
+                var year = Assert.Single(DescendantsAndSelf<NumberBox>(content));
                 Assert.Equal(2023, year.Value);
-                ToggleButton[] Choices() => Children<ToggleButton>(content).Where(b => b.Content is string).ToArray();
+                ToggleButton[] Choices() => DescendantsAndSelf<ToggleButton>(content).Where(b => b.Content is string).ToArray();
                 var choices = Choices();
                 Assert.Equal(4, choices.Length);
                 Assert.True(choices[1].IsChecked);
@@ -90,7 +91,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 await ChooseQuarterAsync(root, flyout, choices[2]);
                 await WaitAsync(root, () => page.ViewModel.Entries.FirstOrDefault()?.Anime.SeasonYear == 2024 && !flyout.IsOpen);
                 flyout.ShowAt(picker);
-                Assert.Same(year, Assert.Single(Children<NumberBox>(content)));
+                Assert.Same(year, Assert.Single(DescendantsAndSelf<NumberBox>(content)));
                 Assert.Equal(2024, year.Value);
                 Assert.Equal(choices, Choices());
                 Assert.True(choices[2].IsChecked);
@@ -1064,7 +1065,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 Assert.Equal(expected, VisibleCards(rows).Select(card => card.Anime!.ID).Order().ToArray());
                 if (singleNewEntry)
                 {
-                    var right = Children<ContentPresenter>(rows).Single(item => Grid.GetColumn(item) == 1
+                    var right = DescendantsAndSelf<ContentPresenter>(rows).Single(item => Grid.GetColumn(item) == 1
                         && ReferenceEquals(item.ContentTemplate, page.Resources["DesktopDetailedTemplate"]));
                     Assert.Null(right.Content);
                     Assert.Equal(Visibility.Collapsed, right.Visibility);
@@ -1117,8 +1118,8 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         var picker = (Button)page.FindName("SeasonPickerButton");
         var flyout = Assert.IsType<Flyout>(picker.Flyout);
         flyout.ShowAt(picker);
-        Children<NumberBox>((DependencyObject)flyout.Content).Single().Value = year;
-        var button = Children<ToggleButton>((DependencyObject)flyout.Content).Single(item => Equals(item.Content, PastSeasonBrowse.SeasonName(season)));
+        DescendantsAndSelf<NumberBox>((DependencyObject)flyout.Content).Single().Value = year;
+        var button = DescendantsAndSelf<ToggleButton>((DependencyObject)flyout.Content).Single(item => Equals(item.Content, PastSeasonBrowse.SeasonName(season)));
         await ChooseQuarterAsync(root, flyout, button);
     }
 
@@ -1146,7 +1147,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         finally
         {
             output.WriteLine($"expectedYear={year}; requests={string.Join(",", requests)}; vmSeason={page.ViewModel.Season}; vm={string.Join(",", page.ViewModel.Entries.Select(entry => entry.Anime.ID))}; cards={string.Join(",", VisibleCards(rows).Select(card => card.Anime?.ID.ToString() ?? "null"))}");
-            output.WriteLine($"rowContext={Describe((rows.TryGetElement(0) as FrameworkElement)?.DataContext)}; presenters={string.Join(";", Children<ContentPresenter>(rows).Where(item => ReferenceEquals(item.ContentTemplate, page.Resources["DesktopDetailedTemplate"])).Select(item => $"content={Describe(item.Content)}/context={Describe(item.DataContext)}/visibility={item.Visibility}"))}");
+            output.WriteLine($"rowContext={Describe((rows.TryGetElement(0) as FrameworkElement)?.DataContext)}; presenters={string.Join(";", DescendantsAndSelf<ContentPresenter>(rows).Where(item => ReferenceEquals(item.ContentTemplate, page.Resources["DesktopDetailedTemplate"])).Select(item => $"content={Describe(item.Content)}/context={Describe(item.DataContext)}/visibility={item.Visibility}"))}");
         }
     }
 
@@ -1165,7 +1166,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(rows))
             .Select(i => VisualTreeHelper.GetChild(rows, i)).OfType<UIElement>()
             .Where(row => rows.GetElementIndex(row) >= 0)
-            .SelectMany(Children<AnimeCard>)
+            .SelectMany(DescendantsAndSelf<AnimeCard>)
             .Where(card => card.ActualWidth > 0 && card.ActualHeight > 0 && IsVisible(card, rows));
 
     private static bool IsVisible(DependencyObject element, ItemsRepeater rows)
@@ -1206,8 +1207,8 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
             root.Children.Add(presenter);
-            await WaitAsync(root, () => Children<AnimeCard>(presenter).Count(card => card.IsLoaded && card.ActualWidth > 0) == 2);
-            var cards = Children<AnimeCard>(presenter).ToArray();
+            await WaitAsync(root, () => DescendantsAndSelf<AnimeCard>(presenter).Count(card => card.IsLoaded && card.ActualWidth > 0) == 2);
+            var cards = DescendantsAndSelf<AnimeCard>(presenter).ToArray();
             Assert.Equal(2, cards.Length);
             Assert.Equal(new[] { 1, 2 }, cards.Select(card => card.Anime!.ID));
             Assert.Equal(new[] { AnimeTrackingStatus.Watching, AnimeTrackingStatus.Following }, cards.Select(card => card.TrackingStatus));
@@ -1276,13 +1277,6 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         Assert.Equal(PastSeasonSortKey.Title, vm.SortKey);
         Assert.False(vm.SortAscending);
         Assert.True(vm.HideCompleted);
-    }
-
-    private static IEnumerable<T> Children<T>(DependencyObject parent) where T : DependencyObject
-    {
-        if (parent is T item) yield return item;
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); ++index)
-            foreach (var child in Children<T>(VisualTreeHelper.GetChild(parent, index))) yield return child;
     }
 
     private static Anime Item(int id, string title) => new(id, title, null, [], new DateOnly(2026, 7, 1), null,

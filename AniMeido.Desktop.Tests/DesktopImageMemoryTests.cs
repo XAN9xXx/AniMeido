@@ -5,14 +5,15 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SkiaSharp;
 using System.Diagnostics;
-using System.Reflection;
 using Xunit;
 using Xunit.Abstractions;
+using static AniMeido.Desktop.Tests.UnoImageProbe;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
 [Collection(UnoHeadlessTestHost.CollectionName)]
+[Trait("Category", "Mechanism")]
 public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
 {
     [Fact]
@@ -28,8 +29,8 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
                 root.Children.Add(first); root.Children.Add(second); root.UpdateLayout();
                 ManagedImageLoader.ConfigureLocal(first, path, 100);
                 ManagedImageLoader.ConfigureLocal(second, path, 100);
-                var a = await LoadedBitmapAsync(first);
-                var b = await LoadedBitmapAsync(second);
+                var a = await WaitForBitmapAsync(first);
+                var b = await WaitForBitmapAsync(second);
                 Assert.NotSame(a, b);
                 Assert.Same(Surface(a), Surface(b));
                 root.Children.Remove(first);
@@ -59,7 +60,7 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
                 var old = Assert.IsType<BitmapImage>(image.Source);
                 if (leaveAndReturn) { root.Children.Remove(image); root.Children.Add(image); root.UpdateLayout(); }
                 ManagedImageLoader.ConfigureLocal(image, second, 100);
-                var current = await LoadedBitmapAsync(image);
+                var current = await WaitForBitmapAsync(image);
                 await Task.Delay(50);
                 Assert.NotSame(old, current);
                 Assert.Same(current, image.Source);
@@ -80,15 +81,6 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
         return path;
     }
 
-    private static async Task<BitmapSource> LoadedBitmapAsync(Image image)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while ((image.Source as BitmapSource)?.PixelWidth is not > 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
-        var source = Assert.IsAssignableFrom<BitmapSource>(image.Source);
-        Assert.True(source.PixelWidth > 0);
-        return source;
-    }
-
     [Fact]
     public Task LeavingGalleryDropsTheDecodedDetailPreviewAndReopeningLoadsItAgain()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -104,8 +96,7 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
                 var image = Assert.IsType<Image>(page.FindName("ScreenshotDetailImage"));
-                await UnoVisualEvidence.WaitForAsync(() => image.Source is BitmapSource decoded && Surface(decoded) is not null);
-                var surface = Surface((BitmapSource)image.Source)!;
+                var surface = Surface(await WaitForBitmapAsync(image))!;
                 var before = SurfaceBytes(surface);
                 Assert.True(before > 0);
                 await DetachAsync(root, page);
@@ -114,7 +105,7 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
                 output.WriteLine($"gallery-detail decodedBytes={before}; afterLeave={SurfaceBytes(surface)}");
                 await page.OnNavigatedToAsync("preview");
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-                await UnoVisualEvidence.WaitForAsync(() => image.Source is BitmapSource reopened && DecodedBytes(reopened) > 0);
+                await WaitForBitmapAsync(image);
             }
             finally { await DetachAsync(root, page); await page.PendingRead; }
         });
@@ -154,8 +145,10 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
 
             async Task CheckWidthAsync(int expected)
             {
-                for (var i = 0; i < 30; i++) { root.UpdateLayout(); await Task.Delay(16); }
-                Assert.Equal(expected, Assert.IsType<BitmapImage>(image.Source).PixelWidth);
+                root.UpdateLayout();
+                var bitmap = await WaitForBitmapAsync(image, expected);
+                await UnoVisualEvidence.NextFrameAsync();
+                Assert.Equal(expected, bitmap.PixelWidth);
                 Assert.Equal(new[] { expected }, trace.Widths);
                 trace.Widths.Clear();
             }
@@ -182,8 +175,7 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
             pixels.Erase(SKColors.DarkBlue);
             using var encoded = pixels.Encode(SKEncodedImageFormat.Jpeg, 90);
             var unloaded = new List<Image>();
-            var sources = new List<WeakReference<BitmapSource>>();
-            var surfaces = new List<WeakReference<object>>();
+            var trace = new DecodedImageTrace();
             Sample("empty");
             try
             {
@@ -207,12 +199,9 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
                     }
                     root.Children.Add(gallery);
                     root.UpdateLayout();
-                    var deadline = DateTime.UtcNow.AddSeconds(5);
-                    while (thumbnails.Any(image => (image.Source as BitmapSource)?.PixelWidth != 300)
-                        && DateTime.UtcNow < deadline) await Task.Delay(10);
-                    Assert.All(thumbnails, image => Assert.Equal(300, Assert.IsAssignableFrom<BitmapSource>(image.Source).PixelWidth));
-                    sources.AddRange(thumbnails.Select(image => new WeakReference<BitmapSource>((BitmapSource)image.Source)));
-                    surfaces.AddRange(thumbnails.Select(image => new WeakReference<object>(Surface((BitmapSource)image.Source)!)));
+                    await UnoVisualEvidence.WaitForLoadAsync(() => thumbnails.All(image =>
+                        image.Source is BitmapSource { PixelWidth: 300 } bitmap && DecodedBytes(bitmap) > 0));
+                    trace.Observe(thumbnails);
                     root.Children.Remove(gallery);
                     unloaded.AddRange(thumbnails);
                     await Task.Delay(300);
@@ -222,17 +211,12 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
                 root.InvalidateMeasure();
                 root.UpdateLayout();
                 Sample("idle");
-                var decodedBytes = sources.Sum(reference => reference.TryGetTarget(out var source) ? DecodedBytes(source) : 0);
-                var unique = new HashSet<object>(ReferenceEqualityComparer.Instance);
-                foreach (var reference in surfaces)
-                    if (reference.TryGetTarget(out var surface) && SurfaceBytes(surface) > 0) unique.Add(surface);
-                var uniqueBytes = unique.Sum(SurfaceBytes);
-                output.WriteLine($"visibleImages=0; unloadedImages={unloaded.Count}; retainedSources={unloaded.Count(image => image.Source is not null)}; sourceDecodedBytes={decodedBytes}; uniqueSurfaces={unique.Count}; uniqueDecodedBytes={uniqueBytes}");
+                var idle = trace.Sample();
+                output.WriteLine($"visibleImages=0; unloadedImages={unloaded.Count}; retainedSources={unloaded.Count(image => image.Source is not null)}; sourceDecodedBytes={idle.SourceBytes}; uniqueSurfaces={idle.Count}; uniqueDecodedBytes={idle.Bytes}");
                 Assert.All(unloaded, image => Assert.Null(image.Source));
-                Assert.Empty(unique);
-                Assert.Equal(0L, decodedBytes);
-                foreach (var reference in sources)
-                    if (reference.TryGetTarget(out var source)) Assert.Equal(0, Subscribers(source));
+                Assert.Equal(0, idle.Count);
+                Assert.Equal(0L, idle.SourceBytes);
+                Assert.Equal(0, idle.Subscriptions);
             }
             finally
             {
@@ -267,57 +251,19 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
                 root.Children.Add(image);
                 root.UpdateLayout();
                 ManagedImageLoader.ConfigureLocal(image, path, 100);
-                var deadline = DateTime.UtcNow.AddSeconds(5);
-                while ((image.Source as BitmapSource)?.PixelWidth is not > 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
-                var bitmap = Assert.IsAssignableFrom<BitmapSource>(image.Source);
+                var bitmap = await WaitForBitmapAsync(image);
                 using var process = Process.GetCurrentProcess(); process.Refresh();
                 output.WriteLine($"decoded={bitmap.PixelWidth}x{bitmap.PixelHeight}; workingMiB={process.WorkingSet64 / 1048576d:F1}; privateMiB={process.PrivateMemorySize64 / 1048576d:F1}; heapMiB={GC.GetTotalMemory(false) / 1048576d:F1}; skiaResourceMiB={SKGraphics.GetResourceCacheTotalBytesUsed() / 1048576d:F1}; fontMiB={SKGraphics.GetFontCacheUsed() / 1048576d:F1}");
                 Assert.InRange(bitmap.PixelWidth, 1, 100);
                 Assert.InRange(bitmap.PixelHeight, 1, 150);
-                Assert.True(DecodedBytes(bitmap, trace: true) > 0);
+                output.WriteLine(Describe(bitmap));
+                Assert.True(DecodedBytes(bitmap) > 0);
                 root.Children.Remove(image);
-                await Task.Delay(1500);
-                root.InvalidateMeasure();
-                root.UpdateLayout();
-                Assert.Equal(0, Subscribers(bitmap));
+                await UnoVisualEvidence.WaitForLoadAsync(() => Subscribers(bitmap) == 0);
                 root.Children.Add(image);
                 root.UpdateLayout();
-                deadline = DateTime.UtcNow.AddSeconds(5);
-                while ((image.Source as BitmapSource)?.PixelWidth is not > 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
-                Assert.Equal(100, Assert.IsAssignableFrom<BitmapSource>(image.Source).PixelWidth);
+                Assert.Equal(100, (await WaitForBitmapAsync(image)).PixelWidth);
             }
             finally { root.Children.Remove(image); ManagedImageLoader.Cancel(image); directory.Delete(true); }
         });
-
-    // Uno 的 PixelWidth 会保留占位尺寸；检查实际解码画面，避免把 Source 引用误当作像素保留。
-    private long DecodedBytes(BitmapSource source, bool trace = false)
-    {
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-        var data = typeof(Microsoft.UI.Xaml.Media.ImageSource).GetField("_imageData", flags)!.GetValue(source)!;
-        var surface = data.GetType().GetProperty("CompositionSurface", flags)!.GetValue(data);
-        if (trace)
-        {
-            var subscriptions = typeof(Microsoft.UI.Xaml.Media.ImageSource).GetField("_subscriptions", flags)!.GetValue(source)!;
-            var pending = typeof(Microsoft.UI.Xaml.Media.ImageSource).GetField("_pendingRelease", flags)!.GetValue(source);
-            output.WriteLine($"shared={data.GetType().GetProperty("IsShared", flags)!.GetValue(data)}; subscriptions={subscriptions.GetType().GetProperty("Count", flags)!.GetValue(subscriptions)}; pendingRelease={pending is not null}");
-        }
-        return surface is null ? 0 : (long)surface.GetType().GetProperty("DecodedByteCount", flags)!.GetValue(surface)!;
-    }
-
-    private static object? Surface(BitmapSource source)
-    {
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-        var data = typeof(Microsoft.UI.Xaml.Media.ImageSource).GetField("_imageData", flags)!.GetValue(source)!;
-        return data.GetType().GetProperty("CompositionSurface", flags)!.GetValue(data);
-    }
-
-    private static long SurfaceBytes(object surface)
-        => (long)surface.GetType().GetProperty("DecodedByteCount", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(surface)!;
-
-    private static int Subscribers(BitmapSource source)
-    {
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-        var subscriptions = typeof(Microsoft.UI.Xaml.Media.ImageSource).GetField("_subscriptions", flags)!.GetValue(source)!;
-        return (int)subscriptions.GetType().GetProperty("Count", flags)!.GetValue(subscriptions)!;
-    }
 }

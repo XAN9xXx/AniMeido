@@ -15,7 +15,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;
@@ -50,16 +49,12 @@ internal static class DesktopTestPages
     }
 
     internal static T Find<T>(DependencyObject root, Func<T, bool> predicate) where T : DependencyObject
-    {
-        return Search(root) ?? throw new InvalidOperationException($"页面缺少 {typeof(T).Name}。");
-        T? Search(DependencyObject node)
-        {
-            if (node is T element && predicate(element)) return element;
-            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(node); index++)
-                if (Search(VisualTreeHelper.GetChild(node, index)) is { } child) return child;
-            return null;
-        }
-    }
+        => UnoVisualEvidence.DescendantsAndSelf<T>(root).FirstOrDefault(predicate)
+            ?? throw new InvalidOperationException($"页面缺少 {typeof(T).Name}。");
+
+    internal static T Find<T>(DependencyObject root, string name) where T : FrameworkElement
+        => UnoVisualEvidence.DescendantsAndSelf<T>(root).FirstOrDefault(item => item.Name == name)
+            ?? throw new InvalidOperationException($"模板缺少 {name}。");
 
     internal static Task<SqliteConnection> LockDatabaseAsync(Fixture fixture)
         => AniMeido.Tests.TestDatabaseLock.AcquireAsync(fixture.Factory);
@@ -74,23 +69,23 @@ internal static class DesktopTestPages
         null, "合成作品简介", DateTime.Today.Year, DateTime.Today.Month,
         DateTime.Today.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)DateTime.Today.DayOfWeek);
 
-    internal static async Task AttachAsync(Grid root, Page page)
+    internal static async Task AttachAsync(Grid root, FrameworkElement element)
     {
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Loaded(object sender, RoutedEventArgs args) => loaded.TrySetResult();
-        page.Loaded += Loaded;
-        try { root.Children.Add(page); await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
-        finally { page.Loaded -= Loaded; }
+        element.Loaded += Loaded;
+        try { root.Children.Add(element); await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
+        finally { element.Loaded -= Loaded; }
     }
 
-    internal static async Task DetachAsync(Grid root, Page page)
+    internal static async Task DetachAsync(Grid root, FrameworkElement element)
     {
-        if (!root.Children.Contains(page)) return;
+        if (!root.Children.Contains(element)) return;
         var unloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Unloaded(object sender, RoutedEventArgs args) => unloaded.TrySetResult();
-        page.Unloaded += Unloaded;
-        try { root.Children.Remove(page); await unloaded.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
-        finally { page.Unloaded -= Unloaded; }
+        element.Unloaded += Unloaded;
+        try { root.Children.Remove(element); await unloaded.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
+        finally { element.Unloaded -= Unloaded; }
     }
 
     internal sealed class Fixture : IAsyncDisposable, IAppDataPaths

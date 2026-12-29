@@ -12,11 +12,11 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Shape = Microsoft.UI.Xaml.Shapes.Shape;
-using System.Reflection;
 using System.Xml.Linq;
 using Xunit;
 using Xunit.Abstractions;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -79,9 +79,9 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
             await Task.Delay(30);
             await page.PendingActivation;
             root.UpdateLayout();
-            for (var attempt = 0; attempt < 20 && !Children<Button>(page).Any(button => button.Tag is TrackingStatusSection); attempt++)
+            for (var attempt = 0; attempt < 20 && !DescendantsAndSelf<Button>(page).Any(button => button.Tag is TrackingStatusSection); attempt++)
             { await Task.Delay(16); root.UpdateLayout(); }
-            var buttons = Children<Button>(page).Where(button => button.Tag is TrackingStatusSection).ToArray();
+            var buttons = DescendantsAndSelf<Button>(page).Where(button => button.Tag is TrackingStatusSection).ToArray();
             Assert.NotEmpty(buttons);
             var selected = buttons.First(button => ((TrackingStatusSection)button.Tag).IsSelected);
             var normal = buttons.First(button => !((TrackingStatusSection)button.Tag).IsSelected);
@@ -123,7 +123,7 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
             root.UpdateLayout();
             await Task.Delay(20);
             root.UpdateLayout();
-            var shape = Children<FrameworkElement>(checkbox).Single(element => element.Name == "NormalRectangle");
+            var shape = DescendantsAndSelf<FrameworkElement>(checkbox).Single(element => element.Name == "NormalRectangle");
             var prefix = indeterminate ? "Indeterminate" : "Checked";
             foreach (var (suffix, brush) in new[]
             {
@@ -150,7 +150,7 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
             root.Children.Add(action);
             root.UpdateLayout();
             await Task.Yield();
-            var surface = Children<ContentPresenter>(action).Single(p => p.Name == "Surface");
+            var surface = DescendantsAndSelf<ContentPresenter>(action).Single(p => p.Name == "Surface");
             var fill = ColorOf(surface.Background);
             Assert.Equal(byte.MaxValue, fill.A);
             Assert.Equal(ColorOf((Brush)resources["DesktopButtonBrush"]), fill);
@@ -165,7 +165,7 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
             Assert.True(Application.Current.Resources.TryGetValue("DesktopSmallActionButtonStyle", out var value));
             var style = Assert.IsType<Style>(value);
             var originalScale = root.XamlRoot!.RasterizationScale;
-            SetScale(root.XamlRoot, scale);
+            UnoVisualEvidence.SetScale(root.XamlRoot, scale);
             try
             {
                 var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -181,13 +181,13 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
                     Assert.Equal(new Thickness(10, 4, 10, 4), button.Padding);
                     Assert.Equal(30, button.MinHeight);
                     Assert.True(button.ActualHeight >= 30);
-                    var text = Children<TextBlock>(button).Single(item => item.Text == label);
+                    var text = DescendantsAndSelf<TextBlock>(button).Single(item => item.Text == label);
                     output.WriteLine($"scale={scale}; label={label}; button={button.ActualWidth}x{button.ActualHeight}; text={text.ActualWidth}x{text.ActualHeight}; padding={button.Padding}");
                     Assert.True(button.ActualWidth >= text.ActualWidth + 20);
                     Assert.True(Math.Round(button.ActualHeight, 2) >= Math.Round(text.ActualHeight + 8, 2));
                 }
             }
-            finally { SetScale(root.XamlRoot, originalScale); }
+            finally { UnoVisualEvidence.SetScale(root.XamlRoot, originalScale); }
         }, DesktopFontStyle.Serif);
 
     [Theory]
@@ -271,11 +271,11 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
             await page.PendingActivation;
             await Task.Delay(30);
             root.UpdateLayout();
-            var selected = Children<Button>(page).First(button => button.Tag is TrackingStatusSection { IsSelected: true });
+            var selected = DescendantsAndSelf<Button>(page).First(button => button.Tag is TrackingStatusSection { IsSelected: true });
             var panel = (Grid)selected.Content;
             var selection = (Border)panel.Children[0];
             var marker = (Border)panel.Children[1];
-            var box = Children<FrameworkElement>(checkbox).Single(element => element.Name == "NormalRectangle");
+            var box = DescendantsAndSelf<FrameworkElement>(checkbox).Single(element => element.Name == "NormalRectangle");
             var score = (Border)card.FindName("ScoreBadge");
             foreach (var visual in new[] { DesktopVisualStyle.Fluent10, DesktopVisualStyle.Fluent11, DesktopVisualStyle.Paper })
             {
@@ -303,18 +303,4 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
 
     private static Brush Fill(FrameworkElement element) => element is Shape shape ? shape.Fill : ((Border)element).Background;
     private static Windows.UI.Color ColorOf(Brush brush) => Assert.IsType<SolidColorBrush>(brush).Color;
-    private static IEnumerable<T> Children<T>(DependencyObject parent) where T : DependencyObject
-    {
-        if (parent is T match) yield return match;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-            foreach (var child in Children<T>(VisualTreeHelper.GetChild(parent, i))) yield return child;
-    }
-    private static void SetScale(XamlRoot root, double value)
-    {
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        var tree = typeof(XamlRoot).GetProperty("VisualTree", flags)!.GetValue(root)!;
-        var scale = tree.GetType().GetProperty("RootScale", flags)!.GetValue(tree)!;
-        scale.GetType().GetMethod("SetTestOverride", flags)!.Invoke(scale, [(float)value]);
-        typeof(XamlRoot).GetMethod("RaiseChangedEvent", flags)!.Invoke(root, null);
-    }
 }

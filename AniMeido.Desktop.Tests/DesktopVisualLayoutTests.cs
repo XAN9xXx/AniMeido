@@ -172,7 +172,7 @@ public sealed class DesktopVisualLayoutTests
         {
             var xamlRoot = root.XamlRoot!;
             var original = xamlRoot.RasterizationScale;
-            SetScale(xamlRoot, scale);
+            UnoVisualEvidence.SetScale(xamlRoot, scale);
             try
             {
                 var longTitle = string.Concat(Enumerable.Repeat("很长的标题", 12));
@@ -196,7 +196,7 @@ public sealed class DesktopVisualLayoutTests
                 Assert.Equal(Visibility.Collapsed, ((TextBlock)card.FindName("DetailedScore")).Visibility);
                 Assert.Equal(Visibility.Collapsed, ((Grid)card.FindName("QuickActions")).Visibility);
             }
-            finally { SetScale(xamlRoot, original); }
+            finally { UnoVisualEvidence.SetScale(xamlRoot, original); }
         }, DesktopFontStyle.Serif);
 
     [Theory]
@@ -230,10 +230,10 @@ public sealed class DesktopVisualLayoutTests
                 var list = (ListView)page.FindName("ArchiveList");
                 var record = Assert.IsType<ArchiveListItem>(list.SelectedItem);
                 var item = Assert.IsType<ListViewItem>(list.ContainerFromItem(record));
-                var indicator = Child<Border>(item, "DesktopListIndicator");
-                var rowTitle = Child<TextBlock>(item, "ArchiveRowTitle");
-                var count = Child<TextBlock>(item, "ArchiveRowCount");
-                var rating = Child<TextBlock>(item, "ArchiveRowRating");
+                var indicator = Find<Border>(item, "DesktopListIndicator");
+                var rowTitle = Find<TextBlock>(item, "ArchiveRowTitle");
+                var count = Find<TextBlock>(item, "ArchiveRowCount");
+                var rating = Find<TextBlock>(item, "ArchiveRowRating");
                 Assert.Equal(title, rowTitle.Text);
                 Assert.Equal(2, rowTitle.MaxLines);
                 Assert.Equal("8.5 分", rating.Text);
@@ -250,7 +250,7 @@ public sealed class DesktopVisualLayoutTests
                     Assert.Same(record, list.SelectedItem);
                 }
                 var unrated = list.Items.OfType<ArchiveListItem>().Single(entry => entry.Archive.AnimeId == 2);
-                Assert.Equal(Visibility.Collapsed, Child<TextBlock>((ListViewItem)list.ContainerFromItem(unrated), "ArchiveRowRating").Visibility);
+                Assert.Equal(Visibility.Collapsed, Find<TextBlock>((ListViewItem)list.ContainerFromItem(unrated), "ArchiveRowRating").Visibility);
                 var detail = (FrameworkElement)page.FindName("DesktopArchiveDetailPane");
                 page.Width = 860;
                 await Task.Delay(40);
@@ -331,31 +331,6 @@ public sealed class DesktopVisualLayoutTests
             }
             finally { await DetachAsync(root, page); await page.PendingRead; }
         });
-
-    private static T Child<T>(DependencyObject parent, string name) where T : FrameworkElement
-    {
-        if (parent is T match && match.Name == name) return match;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-            if (Find<T>(VisualTreeHelper.GetChild(parent, i), name) is { } child) return child;
-        throw new InvalidOperationException($"找不到 {name}。");
-    }
-
-    private static T? Find<T>(DependencyObject parent, string name) where T : FrameworkElement
-    {
-        if (parent is T match && match.Name == name) return match;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-            if (Find<T>(VisualTreeHelper.GetChild(parent, i), name) is { } child) return child;
-        return null;
-    }
-
-    private static void SetScale(XamlRoot root, double value)
-    {
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-        var tree = typeof(XamlRoot).GetProperty("VisualTree", flags)!.GetValue(root)!;
-        var scale = tree.GetType().GetProperty("RootScale", flags)!.GetValue(tree)!;
-        scale.GetType().GetMethod("SetTestOverride", flags)!.Invoke(scale, [(float)value]);
-        typeof(XamlRoot).GetMethod("RaiseChangedEvent", flags)!.Invoke(root, null);
-    }
 
     private static XElement Named(XDocument page, string name) => Assert.Single(page.Descendants(), e =>
         (string?)e.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == name);

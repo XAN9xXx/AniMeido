@@ -5,10 +5,10 @@ using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Xunit;
 using Xunit.Abstractions;
+using static AniMeido.Desktop.Tests.UnoImageProbe;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -26,7 +26,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             root.Children.Add(host);
             try
             {
-                await UntilAsync(() => image.Source is BitmapImage { PixelWidth: > 0 });
+                await UnoVisualEvidence.WaitForLoadAsync(() => image.Source is BitmapImage { PixelWidth: > 0 });
                 root.UpdateLayout();
                 new DesktopImageHandoff().Hold(image);
                 Assert.Single(host.Children);
@@ -45,7 +45,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             root.Children.Add(host);
             try
             {
-                await UntilAsync(() => image.Source is BitmapImage { PixelWidth: > 0 });
+                await UnoVisualEvidence.WaitForLoadAsync(() => image.Source is BitmapImage { PixelWidth: > 0 });
                 root.UpdateLayout();
                 var handoff = new DesktopImageHandoff();
                 handoff.Hold(poster);
@@ -53,7 +53,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.UpdateLayout();
                 Assert.Equal(2, host.Children.Count);
                 Assert.Equal(poster.ActualHeight, ((FrameworkElement)host.Children[1]).ActualHeight);
-                await UntilAsync(() => host.Children.Count == 1);
+                await UnoVisualEvidence.WaitForLoadAsync(() => host.Children.Count == 1);
             }
             finally { root.Children.Remove(host); }
         });
@@ -67,7 +67,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             toolbar.Click += (_, _) => ++clicks;
             results.Children.Add(toolbar);
             root.UpdateLayout();
-            await UntilAsync(() => toolbar.IsLoaded && toolbar.ActualWidth > 0);
+            await UnoVisualEvidence.WaitForLoadAsync(() => toolbar.IsLoaded && toolbar.ActualWidth > 0);
             var mouse = new DesktopTestMouse(root);
             mouse.Click(toolbar);
             Assert.Equal(1, clicks);
@@ -91,7 +91,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             target.Click += (_, _) => ++clicks;
             results.Children.Add(target);
             root.UpdateLayout();
-            await UntilAsync(() => target.IsLoaded && target.ActualWidth > 0);
+            await UnoVisualEvidence.WaitForLoadAsync(() => target.IsLoaded && target.ActualWidth > 0);
             handoff.Hold(results);
             root.UpdateLayout();
             var mouse = new DesktopTestMouse(root);
@@ -168,7 +168,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             try
             {
                 cached.Configure(image);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 root.UpdateLayout();
                 await run(root, host, results, new DesktopImageHandoff());
             }
@@ -194,7 +194,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             try
             {
                 cached.Configure(image);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 root.UpdateLayout();
                 var white = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White);
                 var area = await CachedImage.BluePixelsAsync(host);
@@ -223,7 +223,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 Assert.Single(host.Children);
                 image.Visibility = Visibility.Visible;
                 root.UpdateLayout();
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 handoff.Hold(results, white);
                 host.Children.Remove(results);
                 await UnoVisualEvidence.WaitForAsync(() => host.Children.Count == 0);
@@ -254,11 +254,11 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             {
                 first.Configure(image);
                 root.Children.Add(image);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 root.Children.Remove(image);
                 next.Configure(image);
                 root.Children.Add(image);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 Assert.Equal(new Uri(next.Path), Assert.IsType<BitmapImage>(image.Source).UriSource);
                 Assert.Equal(0, placeholders);
             }
@@ -291,7 +291,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             root.Children.Add(image);
             try
             {
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 Assert.Equal([ManagedImageLoadState.Loading, ManagedImageLoadState.Loaded], states);
                 Assert.Equal(new Uri(entry.Path), Assert.IsType<BitmapImage>(image.Source).UriSource);
             }
@@ -313,7 +313,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             root.Children.Add(image);
             try
             {
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 Assert.Contains(ManagedImageLoadState.Loaded, states);
                 Assert.DoesNotContain(ManagedImageLoadState.Loading, states);
             }
@@ -359,20 +359,20 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.UpdateLayout();
                 Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Observe;
                 ManagedImageLoader.ConfigureCover(image, delayed.Id, delayed.Url, image.Width, Change, cardPresentation: true);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 Assert.True(loading);
                 Assert.False(usedIllustration);
-                if (motion) await UntilAsync(() => samples.Any(value => value is > 0 and < 1), "下载完成的封面没有过渡。");
+                if (motion) await UnoVisualEvidence.WaitForLoadAsync(() => samples.Any(value => value is > 0 and < 1), "下载完成的封面没有过渡。");
                 if (recycle)
                 {
                     ManagedImageLoader.ConfigureCover(image, local.Id, local.Url, image.Width, Change, cardPresentation: true);
                     Assert.Equal(1, image.Opacity);
-                    await ReadyAsync(image);
+                    await WaitForBitmapAsync(image);
                     Assert.Equal(new Uri(local.Path), Assert.IsType<BitmapImage>(image.Source).UriSource);
                 }
                 else
                 {
-                    await UntilAsync(() => samples.Count > 3 && samples[^1] == 1);
+                    await UnoVisualEvidence.WaitForLoadAsync(() => samples.Count > 3 && samples[^1] == 1);
                     Assert.Equal(motion, samples.Any(value => value is > 0 and < 1));
                 }
             }
@@ -411,39 +411,41 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
     public Task ActualCardKeepsOneDecodeSizeAfterLayoutSettles(int pixelWidth, int pixelHeight)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
-            using var entry = new CachedImage(avatar: false, pixelWidth, pixelHeight);
+            await using var entry = new CachedImage(avatar: false, pixelWidth, pixelHeight);
             var card = new AnimeCard
             {
                 Anime = new Anime(entry.Id, "真实卡片尺寸回归", null, [], new DateOnly(2026, 1, 1), entry.Url, "简介", 2026, 1),
                 ShowQuickActions = true,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
             };
             var image = (Image)card.FindName("CoverImage");
             using var trace = new ImageReloadTrace(image);
             try
             {
                 using var work = new ImageWorkSample();
+                var mouse = new DesktopTestMouse(root, 16);
+                mouse.MoveTo(root, 8, 8);
                 root.Children.Add(card);
-                for (var frame = 0; frame < 100; frame++)
-                {
-                    if (frame is 35 or 55)
-                    {
-                        typeof(AnimeCard).GetField("_pointerOver", Flags)!.SetValue(card, frame == 35);
-                        typeof(AnimeCard).GetMethod("RefreshInteraction", Flags)!.Invoke(card, null);
-                    }
-                    root.UpdateLayout();
-                    await Task.Delay(16);
-                }
+                root.UpdateLayout();
+                await WaitForBitmapAsync(image);
+                var actions = (Grid)card.FindName("QuickActions");
+                mouse.MoveTo(card, 8, 32);
+                await UnoVisualEvidence.WaitForAsync(() => actions.IsHitTestVisible && actions.Visibility == Visibility.Visible);
+                mouse.MoveTo(root, 8, 8);
+                await UnoVisualEvidence.WaitForAsync(() => actions.Visibility == Visibility.Collapsed);
                 output.WriteLine($"image={pixelWidth}x{pixelHeight}; {trace}; {work}");
                 Assert.Equal(1, trace.Loaded);
                 Assert.Equal(0, trace.Unloaded);
                 Assert.InRange(trace.Widths.Count, 1, 3);
-                Assert.True(Bytes(Surface(image)) > 0);
+                Assert.True(SurfaceBytes(Surface(image)) > 0);
                 card.CardWidth = 190;
-                for (var frame = 0; frame < 30; frame++) { root.UpdateLayout(); await Task.Delay(16); }
+                root.UpdateLayout();
+                await WaitForBitmapAsync(image, 190);
                 Assert.Equal(190, trace.Widths[^1]);
                 var settled = trace.Widths.Count;
                 using var idle = new ImageWorkSample();
-                for (var frame = 0; frame < 40; frame++) { root.UpdateLayout(); await Task.Delay(16); }
+                await ObserveIdleLayoutAsync(root);
                 output.WriteLine($"afterResizeSources={trace.Widths.Count}; finalWidth={trace.Widths[^1]}; idleSourceChanges={trace.Widths.Count - settled}; idle: {idle}");
                 Assert.Equal(settled, trace.Widths.Count);
             }
@@ -451,7 +453,6 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             {
                 root.Children.Remove(card);
                 ManagedImageLoader.Cancel(image);
-                await Task.Delay(1500);
             }
         });
 
@@ -473,15 +474,15 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.UpdateLayout();
                 entry.Configure(first);
                 entry.Configure(second);
-                await ReadyAsync(first);
-                await ReadyAsync(second);
+                var unloaded = await WaitForBitmapAsync(first);
+                await WaitForBitmapAsync(second);
                 var visibleSource = second.Source;
                 root.Children.Remove(first);
                 await SettleAsync(root);
                 Assert.Same(visibleSource, second.Source);
-                Assert.True(Bytes(Surface(second)) > 0);
+                Assert.True(SurfaceBytes(Surface(second)) > 0);
                 Assert.Equal(secondWidth, Assert.IsAssignableFrom<BitmapSource>(second.Source).PixelWidth);
-                Assert.Equal(0, Subscriptions(first));
+                Assert.Equal(0, Subscribers(unloaded));
             }
             finally { ManagedImageLoader.Cancel(first); ManagedImageLoader.Cancel(second); }
         });
@@ -490,7 +491,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
     public Task ActualCardReconfiguresOnceWhenTheRootDpiChangesAndThenSettles()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
-            using var entry = new CachedImage(false, 900, 600);
+            await using var entry = new CachedImage(false, 900, 600);
             var card = new AnimeCard
             {
                 Anime = new Anime(entry.Id, "DPI 变化", null, [], new DateOnly(2026, 1, 1), entry.Url, "简介", 2026, 1),
@@ -503,17 +504,17 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             {
                 root.Children.Add(card);
                 root.UpdateLayout();
-                await ReadyAsync(image);
-                SetRootScale(xamlRoot, 2);
-                for (var frame = 0; frame < 40; frame++) { root.UpdateLayout(); await Task.Delay(16); }
+                await WaitForBitmapAsync(image);
+                UnoVisualEvidence.SetScale(xamlRoot, 2);
+                await WaitForBitmapAsync(image, 300);
                 output.WriteLine($"scale={xamlRoot.RasterizationScale}; {trace}");
                 Assert.Equal(2, xamlRoot.RasterizationScale);
                 Assert.Equal(300, Assert.IsType<BitmapImage>(image.Source).DecodePixelWidth);
                 var settled = trace.Widths.Count;
-                for (var frame = 0; frame < 40; frame++) { root.UpdateLayout(); await Task.Delay(16); }
+                await ObserveIdleLayoutAsync(root);
                 Assert.Equal(settled, trace.Widths.Count);
-                SetRootScale(xamlRoot, 0);
-                for (var frame = 0; frame < 40; frame++) { root.UpdateLayout(); await Task.Delay(16); }
+                UnoVisualEvidence.SetScale(xamlRoot, 0);
+                await WaitForBitmapAsync(image, 150);
                 Assert.Equal(150, Assert.IsType<BitmapImage>(image.Source).DecodePixelWidth);
                 output.WriteLine($"restoredScale={xamlRoot.RasterizationScale}; {trace}");
             }
@@ -521,9 +522,8 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             {
                 root.Children.Remove(card);
                 ManagedImageLoader.Cancel(image);
-                SetRootScale(xamlRoot, 0);
+                UnoVisualEvidence.SetScale(xamlRoot, 0);
                 root.UpdateLayout();
-                await Task.Delay(1500);
             }
         });
 
@@ -533,7 +533,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
     public Task ExplicitViewportWidthChangesReloadEvenWhenTheFilledImageWidthStaysTheSame(bool avatar)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
-            using var entry = new CachedImage(avatar, 600, 600);
+            await using var entry = new CachedImage(avatar, 600, 600);
             var image = new Image { Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill };
             var viewport = new Border { Width = 100, Height = 225, Child = image };
             using var trace = new ImageReloadTrace(image);
@@ -543,12 +543,14 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.UpdateLayout();
                 if (avatar) ManagedImageLoader.ConfigureAvatar(image, entry.Url, 200);
                 else ManagedImageLoader.ConfigureCover(image, entry.Id, entry.Url, 200);
-                await ReadyAsync(image);
-                for (var frame = 0; frame < 10; frame++) { root.UpdateLayout(); await Task.Delay(16); }
+                await WaitForBitmapAsync(image, 100);
+                root.UpdateLayout();
                 Assert.Equal(100, Assert.IsType<BitmapImage>(image.Source).DecodePixelWidth);
                 var drawnWidth = image.ActualWidth;
                 viewport.Width = 140;
-                for (var frame = 0; frame < 40; frame++) { root.UpdateLayout(); await Task.Delay(16); }
+                root.UpdateLayout();
+                await WaitForBitmapAsync(image, 140);
+                root.UpdateLayout();
                 output.WriteLine($"avatar={avatar}; drawnWidth={drawnWidth}->{image.ActualWidth}; {trace}");
                 Assert.Equal(drawnWidth, image.ActualWidth);
                 Assert.Equal(140, Assert.IsType<BitmapImage>(image.Source).DecodePixelWidth);
@@ -558,7 +560,6 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             {
                 root.Children.Remove(viewport);
                 ManagedImageLoader.Cancel(image);
-                await Task.Delay(1500);
             }
         });
 
@@ -566,7 +567,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
     public Task RootSubscriptionsFollowFastReentryAndRootMovesWithoutRetainingAnUnloadedImage()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
-            using var entry = new CachedImage(false, 900, 600);
+            await using var entry = new CachedImage(false, 900, 600);
             var image = NewImage(150);
             var firstRoot = root.XamlRoot!;
             var otherContent = new Grid();
@@ -578,42 +579,41 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.Children.Add(image);
                 root.UpdateLayout();
                 entry.Configure(image);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 Assert.Equal(1, RootSubscriptions(firstRoot, image));
-                SetRootScale(firstRoot, 2);
-                // 同步发出根通知，使重配排进队列；随后先离页、重入，再搬到另一个根。
-                typeof(XamlRoot).GetMethod("RaiseChangedEvent", Flags)!.Invoke(firstRoot, null);
+                // SetScale 同步发出根通知，使重配排进队列；随后先离页、重入，再搬到另一个根。
+                UnoVisualEvidence.SetScale(firstRoot, 2);
                 root.Children.Remove(image);
                 Assert.Equal(0, RootSubscriptions(firstRoot, image));
                 root.Children.Add(image);
                 root.UpdateLayout();
-                await UntilAsync(() => RootSubscriptions(firstRoot, image) == 1);
+                await UnoVisualEvidence.WaitForLoadAsync(() => RootSubscriptions(firstRoot, image) == 1);
                 root.Children.Remove(image);
                 // Uno 保留离树元素的根；按公开 API 在重新挂载前指定目标窗口的根。
                 image.XamlRoot = otherContent.XamlRoot;
                 otherContent.Children.Add(image);
                 otherContent.UpdateLayout();
                 var secondRoot = otherContent.XamlRoot!;
-                try { await UntilAsync(() => RootSubscriptions(secondRoot, image) == 1); }
+                try { await UnoVisualEvidence.WaitForLoadAsync(() => RootSubscriptions(secondRoot, image) == 1); }
                 finally
                 {
                     output.WriteLine($"move: imageLoaded={image.IsLoaded}; oldRoot={ReferenceEquals(image.XamlRoot, firstRoot)}; newRoot={ReferenceEquals(image.XamlRoot, secondRoot)}; oldSubscriptions={RootSubscriptions(firstRoot, image)}; newSubscriptions={RootSubscriptions(secondRoot, image)}; {trace}");
                 }
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 Assert.NotSame(firstRoot, secondRoot);
                 Assert.Equal(0, RootSubscriptions(firstRoot, image));
                 Assert.Equal(1, RootSubscriptions(secondRoot, image));
-                SetRootScale(firstRoot, 0);
-                for (var frame = 0; frame < 30; frame++) { otherContent.UpdateLayout(); await Task.Delay(16); }
+                UnoVisualEvidence.SetScale(firstRoot, 0);
+                await UnoVisualEvidence.NextFrameAsync();
+                await WaitForBitmapAsync(image, 150);
                 Assert.Equal(150, Assert.IsType<BitmapImage>(image.Source).DecodePixelWidth);
                 var settled = trace.Widths.Count;
                 otherContent.Children.Remove(image);
                 Assert.Equal(0, RootSubscriptions(secondRoot, image));
-                SetRootScale(secondRoot, 2);
-                typeof(XamlRoot).GetMethod("RaiseChangedEvent", Flags)!.Invoke(secondRoot, null);
-                await Task.Delay(50);
+                UnoVisualEvidence.SetScale(secondRoot, 2);
+                await UnoVisualEvidence.NextFrameAsync();
                 Assert.Equal(settled, trace.Widths.Count);
-                SetRootScale(secondRoot, 0);
+                UnoVisualEvidence.SetScale(secondRoot, 0);
                 otherContent.Children.Add(image);
                 otherContent.UpdateLayout();
                 ManagedImageLoader.Cancel(image);
@@ -625,10 +625,9 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.Children.Remove(image);
                 otherContent.Children.Remove(image);
                 ManagedImageLoader.Cancel(image);
-                SetRootScale(firstRoot, 0);
-                if (otherContent.XamlRoot is { } secondRoot) SetRootScale(secondRoot, 0);
+                UnoVisualEvidence.SetScale(firstRoot, 0);
+                if (otherContent.XamlRoot is { } secondRoot) UnoVisualEvidence.SetScale(secondRoot, 0);
                 otherWindow.Close();
-                await Task.Delay(1500);
             }
         });
 
@@ -645,19 +644,18 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.Children.Add(image);
                 root.UpdateLayout();
                 entry.Configure(image);
-                await ReadyAsync(image);
-                var oldSurface = Surface(image);
+                var original = await WaitForBitmapAsync(image);
+                var oldSurface = Surface(original);
                 root.Children.Remove(image);
-                await SettleAsync(root);
-                await UntilAsync(() => Bytes(oldSurface) == 0, "离屏画面应在 5 秒内释放。");
-                output.WriteLine($"offscreenBytes={Bytes(oldSurface)}; subscriptions={Subscriptions(image)}");
-                Assert.Equal(0, Subscriptions(image));
-                Assert.Equal(0, Bytes(oldSurface));
+                await UnoVisualEvidence.WaitForLoadAsync(() => SurfaceBytes(oldSurface) == 0, "离屏画面应在 5 秒内释放。");
+                output.WriteLine($"offscreenBytes={SurfaceBytes(oldSurface)}; subscriptions={Subscribers(original)}");
+                Assert.Equal(0, Subscribers(original));
+                Assert.Equal(0, SurfaceBytes(oldSurface));
                 root.Children.Add(image);
                 root.UpdateLayout();
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 Assert.Equal(new Uri(entry.Path), Assert.IsType<BitmapImage>(image.Source).UriSource);
-                Assert.True(Bytes(Surface(image)) > 0);
+                Assert.True(SurfaceBytes(Surface(image)) > 0);
             }
             finally { ManagedImageLoader.Cancel(image); }
         });
@@ -681,11 +679,11 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 var oldSource = image.Source;
                 if (leaveAndReturn) { root.Children.Remove(image); root.Children.Add(image); root.UpdateLayout(); }
                 newEntry.Configure(image);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 await Task.Delay(100);
                 Assert.NotSame(oldSource, image.Source);
                 Assert.Equal(new Uri(newEntry.Path), Assert.IsType<BitmapImage>(image.Source).UriSource);
-                Assert.True(Bytes(Surface(image)) > 0);
+                Assert.True(SurfaceBytes(Surface(image)) > 0);
             }
             finally { ManagedImageLoader.Cancel(image); }
         });
@@ -703,7 +701,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.Children.Add(image);
                 root.UpdateLayout();
                 entry.Configure(image);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 var first = image.Source;
                 image.Width = 180;
                 image.Height = 270;
@@ -712,8 +710,8 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.UpdateLayout();
                 try
                 {
-                    await UntilAsync(() => !ReferenceEquals(first, image.Source)
-                        && image.Source is BitmapSource { PixelWidth: 180 } && Bytes(Surface(image)) > 0);
+                    await UnoVisualEvidence.WaitForLoadAsync(() => !ReferenceEquals(first, image.Source)
+                        && image.Source is BitmapSource { PixelWidth: 180 } && SurfaceBytes(Surface(image)) > 0);
                 }
                 finally
                 {
@@ -748,7 +746,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.Children.Add(image);
                 root.UpdateLayout();
                 entry.Configure(image);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 Assert.True(replaced);
                 Assert.Equal(new Uri(entry.Path), Assert.IsType<BitmapImage>(image.Source).UriSource);
             }
@@ -784,10 +782,10 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                 root.UpdateLayout();
                 entry.Configure(image);
                 // 损坏缓存触发一次自动重试；被禁止的测试域名使下载立即失败，无外网请求。
-                await UntilAsync(() => placeholders >= 2 && !File.Exists(entry.Path));
+                await UnoVisualEvidence.WaitForLoadAsync(() => placeholders >= 2 && !File.Exists(entry.Path));
                 replacementReady = true;
                 ManagedImageLoader.Retry(image);
-                await ReadyAsync(image);
+                await WaitForBitmapAsync(image);
                 Assert.Equal(new Uri(entry.Path), Assert.IsType<BitmapImage>(image.Source).UriSource);
             }
             finally
@@ -810,7 +808,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
         {
             var entries = Enumerable.Range(0, 200).Select(_ => new CachedImage(avatar)).ToArray();
             var pages = new List<StackPanel>();
-            var surfaces = new List<WeakReference<object>>();
+            var trace = new DecodedImageTrace();
             var initialReady = new List<double>();
             using var memory = new MemorySample();
             var allocated = GC.GetTotalAllocatedBytes(precise: false);
@@ -826,31 +824,32 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
                     root.Children.Add(page);
                     root.UpdateLayout();
                     for (var i = 0; i < 20; i++) entries[visit * 20 + i].Configure((Image)page.Children[i]);
-                    await UntilAsync(() => page.Children.Cast<Image>().All(image => Bytes(Surface(image)) > 0));
+                    await UnoVisualEvidence.WaitForLoadAsync(() => page.Children.Cast<Image>().All(image => SurfaceBytes(Surface(image)) > 0));
                     initialReady.Add(load.Elapsed.TotalMilliseconds);
-                    Observe(page, surfaces);
+                    trace.Observe(page.Children.Cast<Image>());
                     root.Children.Remove(page);
                     await SettleAsync(root);
                 }
                 var idle = memory.Current();
-                var retained = UniqueBytes(surfaces);
-                var beforeRevisit = surfaces.Count;
+                var retained = trace.Sample();
+                var beforeRevisit = trace.SeenSurfaces;
                 var revisit = Stopwatch.StartNew();
                 root.Children.Add(pages[0]);
                 root.UpdateLayout();
-                await UntilAsync(() => pages[0].Children.Cast<Image>().All(image => Bytes(Surface(image)) > 0));
+                await UnoVisualEvidence.WaitForLoadAsync(() => pages[0].Children.Cast<Image>().All(image => SurfaceBytes(Surface(image)) > 0));
                 var revisitMs = revisit.Elapsed.TotalMilliseconds;
-                Observe(pages[0], surfaces);
-                var revisitDecodes = surfaces.Count - beforeRevisit;
+                trace.Observe(pages[0].Children.Cast<Image>());
+                var revisitDecodes = trace.SeenSurfaces - beforeRevisit;
                 root.Children.Remove(pages[0]);
                 await SettleAsync(root);
-                var afterRevisit = UniqueBytes(surfaces);
+                var afterRevisit = trace.Sample();
                 var final = memory.Current();
                 var allocation = GC.GetTotalAllocatedBytes(precise: false) - allocated;
                 output.WriteLine($"kind={(avatar ? "Avatar" : "Cover")}; initialDecodedSurfaces={beforeRevisit}; revisitNewSurfaces={revisitDecodes}; initialReadyMs=[{string.Join(",", initialReady.Select(ms => ms.ToString("F1")))}]; revisitReadyMs={revisitMs:F1}; elapsedMs={elapsed.Elapsed.TotalMilliseconds:F1}");
                 output.WriteLine($"idleUniqueSurfaces={retained.Count}; idleDecodedBytes={retained.Bytes}; afterRevisitUniqueSurfaces={afterRevisit.Count}; afterRevisitDecodedBytes={afterRevisit.Bytes}; allocatedBytes={allocation}");
                 output.WriteLine($"startPrivateMiB={memory.StartPrivate:F2}; peakPrivateMiB={memory.PeakPrivate:F2}; idlePrivateMiB={idle.Private:F2}; finalPrivateMiB={final.Private:F2}; peakWorkingMiB={memory.PeakWorking:F2}; finalWorkingMiB={final.Working:F2}");
-                Assert.All(pages.SelectMany(page => page.Children.Cast<Image>()), image => Assert.Equal(0, Subscriptions(image)));
+                Assert.Equal(0, retained.Subscriptions);
+                Assert.Equal(0, afterRevisit.Subscriptions);
                 Assert.Equal(0, retained.Bytes);
                 Assert.Equal(0, afterRevisit.Bytes);
             }
@@ -863,63 +862,24 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
         });
 
     private static Image NewImage(double width = 100) => new() { Width = width, Height = width * 1.5 };
-    private static Task ReadyAsync(Image image) => UntilAsync(() => image.Source is BitmapImage bitmap
-        && bitmap.UriSource != ImageCacheHelper.PlaceholderUri && Bytes(Surface(image)) > 0);
-    private static async Task UntilAsync(Func<bool> condition, string failure = "图片应在 5 秒内完成解码。")
+
+    // 已完成首次解码后继续推动布局，检查空闲期间有没有重复发起解码。
+    private static async Task ObserveIdleLayoutAsync(Grid root)
     {
-        var timeout = Stopwatch.StartNew();
-        while (!condition() && timeout.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(10);
-        Assert.True(condition(), failure);
+        for (var frame = 0; frame < 40; frame++)
+        {
+            root.UpdateLayout();
+            await UnoVisualEvidence.NextFrameAsync();
+        }
     }
 
+    // 共享表面和跨页采样都必须经过 Uno 的延迟释放窗口，不能只等 Unloaded。
     private static async Task SettleAsync(Grid root)
     {
         await Task.Delay(1500);
         root.InvalidateMeasure();
         root.UpdateLayout();
-        await Task.Delay(50);
-    }
-
-    private static void Observe(StackPanel page, List<WeakReference<object>> surfaces)
-    {
-        foreach (var image in page.Children.Cast<Image>())
-            if (Surface(image) is { } surface && !surfaces.Any(reference => reference.TryGetTarget(out var known) && ReferenceEquals(known, surface)))
-                surfaces.Add(new(surface));
-    }
-
-    private static (int Count, long Bytes) UniqueBytes(List<WeakReference<object>> surfaces)
-    {
-        var unique = new HashSet<object>(ReferenceEqualityComparer.Instance);
-        foreach (var reference in surfaces)
-            if (reference.TryGetTarget(out var surface) && Bytes(surface) > 0) unique.Add(surface);
-        return (unique.Count, unique.Sum(Bytes));
-    }
-
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-    private static void SetRootScale(XamlRoot root, float value)
-    {
-        var tree = typeof(XamlRoot).GetProperty("VisualTree", Flags)!.GetValue(root)!;
-        var scale = tree.GetType().GetProperty("RootScale", Flags)!.GetValue(tree)!;
-        scale.GetType().GetMethod("SetTestOverride", Flags)!.Invoke(scale, [value]);
-        // Headless 没有原生 DPI 消息循环，按宿主路径发出已改变缩放的根通知。
-        typeof(XamlRoot).GetMethod("RaiseChangedEvent", Flags)!.Invoke(root, null);
-    }
-    private static int RootSubscriptions(XamlRoot root, Image image)
-        => (typeof(XamlRoot).GetField("Changed", Flags)!.GetValue(root) as Delegate)?.GetInvocationList().Count(handler =>
-            handler.Target is { } target && target.GetType().DeclaringType == typeof(ManagedImageLoader)
-                && ReferenceEquals(target.GetType().GetField("_image", Flags)!.GetValue(target), image)) ?? 0;
-    private static object? Surface(Image image)
-    {
-        if (image.Source is not BitmapSource source) return null;
-        var data = typeof(Microsoft.UI.Xaml.Media.ImageSource).GetField("_imageData", Flags)!.GetValue(source)!;
-        return data.GetType().GetProperty("CompositionSurface", Flags)!.GetValue(data);
-    }
-    private static long Bytes(object? surface) => surface is null ? 0 : (long)surface.GetType().GetProperty("DecodedByteCount", Flags)!.GetValue(surface)!;
-    private static int Subscriptions(Image image)
-    {
-        if (image.Source is not BitmapSource source) return 0;
-        var subscriptions = typeof(Microsoft.UI.Xaml.Media.ImageSource).GetField("_subscriptions", Flags)!.GetValue(source)!;
-        return (int)subscriptions.GetType().GetProperty("Count", Flags)!.GetValue(subscriptions)!;
+        await UnoVisualEvidence.NextFrameAsync();
     }
 
     private sealed class MemorySample : IDisposable

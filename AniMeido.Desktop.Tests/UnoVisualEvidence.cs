@@ -5,7 +5,9 @@ using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using AniMeido.Plugin.Base.Views;
+using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Reflection;
 using System.Runtime.InteropServices.WindowsRuntime;
 using SkiaSharp;
@@ -15,10 +17,37 @@ namespace AniMeido.Desktop.Tests;
 
 internal static class UnoVisualEvidence
 {
-    internal static async Task WaitForAsync(Func<bool> done)
+    // 界面条件、异步加载、下一次真正渲染是三种不同的等待，不能用一次延时替代。
+    internal static async Task WaitForAsync(Func<bool> done,
+        [CallerArgumentExpression(nameof(done))] string? condition = null)
     {
-        for (var i = 0; i < 150 && !done(); ++i) await Task.Delay(16);
-        Assert.True(done());
+        for (var i = 0; i < 150; ++i)
+        {
+            if (done()) return;
+            await Task.Delay(16);
+        }
+        Assert.True(done(), $"界面未达到预期状态：{condition}");
+    }
+
+    internal static async Task WaitForLoadAsync(Func<bool> done, string? failure = null,
+        [CallerArgumentExpression(nameof(done))] string? condition = null)
+    {
+        var timeout = Stopwatch.StartNew();
+        while (timeout.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            if (done()) return;
+            await Task.Delay(10);
+        }
+        Assert.True(done(), failure ?? $"5 秒内未完成加载：{condition}");
+    }
+
+    internal static async Task NextFrameAsync()
+    {
+        var frame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnRendering(object? sender, object args) => frame.TrySetResult();
+        CompositionTarget.Rendering += OnRendering;
+        try { await frame.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { CompositionTarget.Rendering -= OnRendering; }
     }
 
     internal static Task AfterQueuedShowsAsync(FrameworkElement element)
@@ -63,6 +92,9 @@ internal static class UnoVisualEvidence
             panel.ActualHeight * aperture.TopInset / (aperture.TopInset + aperture.BottomInset));
     }
 
+    internal static IEnumerable<T> DescendantsAndSelf<T>(DependencyObject root) where T : DependencyObject
+        => Descendants(root).Prepend(root).OfType<T>();
+
     internal static IEnumerable<DependencyObject> Descendants(DependencyObject element)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
@@ -89,26 +121,36 @@ internal static class UnoVisualEvidence
     internal static async Task CaptureAsync(FrameworkElement element, string batch, string name)
     {
         if (Environment.GetEnvironmentVariable("ANIMEIDO_FINAL_VISUAL_DIR") is not { Length: > 0 } root) return;
+        await RenderAsync(element, Path.Combine(root, batch), $"Skia-{name}");
+    }
+
+    internal static Task AssertRenderedAsync(FrameworkElement element, string name)
+        => RenderAsync(element, Environment.GetEnvironmentVariable("ANIMEIDO_TEST_CAPTURE_DIR"), name);
+
+    private static async Task RenderAsync(FrameworkElement element, string? directory, string name)
+    {
         element.UpdateLayout();
         var bitmap = new RenderTargetBitmap();
         await bitmap.RenderAsync(element);
         var pixels = (await bitmap.GetPixelsAsync()).ToArray();
         Assert.True(bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0);
         Assert.Contains(pixels, value => value != 0);
-        var directory = Directory.CreateDirectory(Path.Combine(root, batch));
+        if (string.IsNullOrEmpty(directory)) return;
+        Directory.CreateDirectory(directory);
         using var image = SKImage.FromPixelCopy(new SKImageInfo(bitmap.PixelWidth, bitmap.PixelHeight,
             SKColorType.Bgra8888, SKAlphaType.Premul), pixels);
         using var png = image.Encode(SKEncodedImageFormat.Png, 100);
-        using var file = File.Create(Path.Combine(directory.FullName, $"Skia-{name}.png"));
+        using var file = File.Create(Path.Combine(directory, $"{name}.png"));
         png.SaveTo(file);
     }
 
-    internal static void SetScale(XamlRoot root, float scale)
+    internal static void SetScale(XamlRoot root, double scale)
     {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         var tree = typeof(XamlRoot).GetProperty("VisualTree", flags)!.GetValue(root)!;
         var engine = tree.GetType().GetProperty("RootScale", flags)!.GetValue(tree)!;
-        engine.GetType().GetMethod("SetTestOverride", flags)!.Invoke(engine, [scale]);
+        engine.GetType().GetMethod("SetTestOverride", flags)!.Invoke(engine, [(float)scale]);
+        // Headless 没有原生 DPI 消息循环，按宿主路径发出已改变缩放的根通知。
         typeof(XamlRoot).GetMethod("RaiseChangedEvent", flags)!.Invoke(root, null);
     }
 }

@@ -21,6 +21,7 @@ using Microsoft.UI.Xaml.Input;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -49,8 +50,8 @@ public sealed class DesktopSearchPageTests
                 page.Participants.Items.Add(new(1, "有图", "", art.Url));
                 page.Participants.Items.Add(new(2, "无图", "", null));
                 var host = (Grid)page.FindName("ParticipantHost");
-                Button? Card(int id) => Children<Button>(host).FirstOrDefault(b => b.Tag is ParticipantNameResult p && p.Id == id);
-                Image Avatar(Button card) => Children<Image>(card).Single(i => i.Name == "ParticipantAvatar");
+                Button? Card(int id) => DescendantsAndSelf<Button>(host).FirstOrDefault(b => b.Tag is ParticipantNameResult p && p.Id == id);
+                Image Avatar(Button card) => DescendantsAndSelf<Image>(card).Single(i => i.Name == "ParticipantAvatar");
                 double Top(FrameworkElement e) => e.TransformToVisual(host).TransformPoint(default).Y;
                 double Left(FrameworkElement e) => e.TransformToVisual(host).TransformPoint(default).X;
                 await UnoVisualEvidence.WaitForAsync(() => Card(2) is not null && Card(1) is { } card && Avatar(card).ActualWidth > 0);
@@ -58,13 +59,13 @@ public sealed class DesktopSearchPageTests
                 var plain = Card(2)!;
                 foreach (var button in new[] { portrait, plain })
                 {
-                    Assert.Contains(Children<FontIcon>(button), icon => icon.Glyph == "\uE76C" && icon.ActualWidth > 0);
+                    Assert.Contains(DescendantsAndSelf<FontIcon>(button), icon => icon.Glyph == "\uE76C" && icon.ActualWidth > 0);
                     Assert.True(button.UseSystemFocusVisuals);
                 }
                 var image = Avatar(portrait);
                 var bitmap = Assert.IsType<Microsoft.UI.Xaml.Media.Imaging.BitmapImage>(image.Source);
                 Assert.Equal(new Uri(art.Path), bitmap.UriSource);
-                Assert.True(Top(Children<TextBlock>(portrait).Single(b => b.Text == "有图")) >= Top(image) + image.ActualHeight);
+                Assert.True(Top(DescendantsAndSelf<TextBlock>(portrait).Single(b => b.Text == "有图")) >= Top(image) + image.ActualHeight);
                 Assert.True(portrait.ActualHeight > portrait.ActualWidth);
                 Assert.True(Left(plain) >= Left(portrait) + portrait.ActualWidth);
                 Assert.True(plain.ActualHeight < portrait.ActualHeight / 2);
@@ -124,8 +125,8 @@ public sealed class DesktopSearchPageTests
                 await UnoVisualEvidence.WaitForAsync(() => layout.RenderTransform == null && grid.ActualHeight > 0);
                 Assert.Equal(wide ? 1 : 0, Grid.GetColumn(grid));
                 Assert.Equal(local, page.ViewModel.LocalMatches.Count);
-                var viewer = Children<ScrollViewer>(grid).First();
-                var button = Children<Button>(grid).Single(b => b.Content as string == "加载更多");
+                var viewer = DescendantsAndSelf<ScrollViewer>(grid).First();
+                var button = DescendantsAndSelf<Button>(grid).Single(b => b.Content as string == "加载更多");
                 var top = viewer.TransformToVisual(page).TransformPoint(default).Y;
                 Assert.InRange(viewer.ViewportHeight, 120, page.ActualHeight - top + 1);
                 if (local > 0)
@@ -133,7 +134,7 @@ public sealed class DesktopSearchPageTests
                     var list = (ListView)page.FindName("LocalMatchesList");
                     Assert.True(list.ActualHeight >= 80);
                     Assert.True(list.TransformToVisual(page).TransformPoint(default).Y + list.ActualHeight <= (wide ? page.ActualHeight : top));
-                    Assert.True(Children<ScrollViewer>(list).First().ScrollableHeight > 0);
+                    Assert.True(DescendantsAndSelf<ScrollViewer>(list).First().ScrollableHeight > 0);
                 }
                 var mouse = new DesktopTestMouse(root);
                 foreach (var count in new[] { 20, 40, 60 })
@@ -207,7 +208,7 @@ public sealed class DesktopSearchPageTests
                 var grid = (GridView)page.FindName("ResultGrid");
                 var form = (Border)page.FindName("SearchFormHost");
                 await UnoVisualEvidence.WaitForAsync(() => ((Grid)page.FindName("SearchResultsLayout")).RenderTransform is null);
-                await UnoVisualEvidence.WaitForAsync(() => Children<ToggleButton>(grid)
+                await UnoVisualEvidence.WaitForAsync(() => DescendantsAndSelf<ToggleButton>(grid)
                     .Any(b => b.IsLoaded && b.Tag is PastSeasonFormatChip && b.IsChecked == true));
                 foreach (var (width, columns) in new[] { (900, 5), (680, 3), (1110, 6) })
                 {
@@ -218,7 +219,7 @@ public sealed class DesktopSearchPageTests
                     await UnoVisualEvidence.CaptureAsync(page, "catalog", $"search-{visual}-{width}");
                     var covers = Enumerable.Range(0, columns + 1).Select(i =>
                     {
-                        var card = Assert.Single(Children<AnimeCard>((GridViewItem)grid.ContainerFromIndex(i)));
+                        var card = Assert.Single(DescendantsAndSelf<AnimeCard>((GridViewItem)grid.ContainerFromIndex(i)));
                         var cover = (FrameworkElement)card.FindName("CoverHost");
                         var p = cover.TransformToVisual(form).TransformPoint(default);
                         return (p.X, p.Y, Right: p.X + cover.ActualWidth, Height: card.ActualHeight);
@@ -228,12 +229,12 @@ public sealed class DesktopSearchPageTests
                     Assert.All(covers.Take(columns), cover => Assert.InRange(Math.Abs(cover.Y - covers[0].Y), 0, 1));
                     Assert.True(covers[columns].Y - covers[0].Y >= covers[0].Height + 10);
                 }
-                var active = Children<ToggleButton>(grid)
+                var active = DescendantsAndSelf<ToggleButton>(grid)
                     .Single(b => b.Tag is PastSeasonFormatChip && b.IsChecked == true);
                 Assert.Equal(DesktopElementRole.UnderlinedSection, DesktopElementAppearance.GetRole(active));
                 var template = visual == DesktopVisualStyle.Paper ? "DesktopToggleButtonTemplate" : "DesktopWindowsSectionTabTemplate";
                 Assert.Same(Application.Current.Resources[template], active.Template);
-                var count = Children<TextBlock>(active).Single(b => b.Text == "20");
+                var count = DescendantsAndSelf<TextBlock>(active).Single(b => b.Text == "20");
                 Assert.Equal(1, count.Opacity);
                 Assert.Equal(((SolidColorBrush)active.Foreground).Color, ((SolidColorBrush)count.Foreground).Color);
                 Assert.Equal(1, reads);
@@ -276,7 +277,7 @@ public sealed class DesktopSearchPageTests
                 await Task.Delay(30);
                 var box = (AutoSuggestBox)page.FindName("SearchBox");
                 Assert.True(box.ActualWidth > 200, $"搜索框宽度为 {box.ActualWidth}");
-                Assert.True(Assert.Single(Children<TextBox>(box)).ActualWidth > 200);
+                Assert.True(Assert.Single(DescendantsAndSelf<TextBox>(box)).ActualWidth > 200);
                 Assert.True(((FrameworkElement)((ScrollViewer)page.FindName("LandingScroll")).Content).ActualWidth > 200);
                 var scope = (ComboBox)page.FindName("SearchKind");
                 Assert.Equal("人物与制作方", ((ComboBoxItem)scope.Items[1]).Content);
@@ -288,7 +289,7 @@ public sealed class DesktopSearchPageTests
                 Assert.Empty(queries);
                 scope.SelectedIndex = 0;
                 box.Text = "合成作品";
-                DesktopTestPages.Invoke(Children<Button>(page).Single(button => button.Content as string == "搜索"));
+                DesktopTestPages.Invoke(DescendantsAndSelf<Button>(page).Single(button => button.Content as string == "搜索"));
                 var deadline = DateTime.UtcNow.AddSeconds(5);
                 while (page.ViewModel.Results.Count == 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
                 Assert.Equal("合成作品", Assert.Single(queries));
@@ -296,9 +297,9 @@ public sealed class DesktopSearchPageTests
                 Assert.Equal(Visibility.Visible, ((Grid)page.FindName("SearchResultsLayout")).Visibility);
                 var grid = (GridView)page.FindName("ResultGrid");
                 await UnoVisualEvidence.WaitForAsync(() => grid.ContainerFromIndex(0) is GridViewItem item
-                    && Children<AnimeCard>(item).Any());
+                    && DescendantsAndSelf<AnimeCard>(item).Any());
                 var container = (GridViewItem)grid.ContainerFromIndex(0);
-                var card = Assert.Single(Children<AnimeCard>(container));
+                var card = Assert.Single(DescendantsAndSelf<AnimeCard>(container));
                 Assert.True(card.IsTabStop);
                 foreach (var state in new[] { "PointerOver", "Pressed" })
                 {
@@ -348,8 +349,8 @@ public sealed class DesktopSearchPageTests
                 root.UpdateLayout();
                 var local = (ListView)page.FindName("LocalMatchesList");
                 var remote = (GridView)page.FindName("ResultGrid");
-                var left = Children<ScrollViewer>(local).First();
-                var right = Children<ScrollViewer>(remote).First();
+                var left = DescendantsAndSelf<ScrollViewer>(local).First();
+                var right = DescendantsAndSelf<ScrollViewer>(remote).First();
                 await UnoVisualEvidence.WaitForAsync(() => left.ScrollableHeight > 100 && right.ScrollableHeight > 100);
                 left.ChangeView(null, left.ScrollableHeight, null, true);
                 right.ChangeView(null, right.ScrollableHeight, null, true);
@@ -361,7 +362,7 @@ public sealed class DesktopSearchPageTests
                 Assert.Equal(offsets, (left.VerticalOffset, right.VerticalOffset));
                 Assert.Null(results.RenderTransform);
                 box.Text = "灯";
-                new DesktopTestMouse(root).Click(Children<Button>(page).Single(b => b.Content as string == "搜索"));
+                new DesktopTestMouse(root).Click(DescendantsAndSelf<Button>(page).Single(b => b.Content as string == "搜索"));
                 await UnoVisualEvidence.WaitForAsync(() => page.ViewModel.Query == "灯" && !page.ViewModel.IsSearching);
                 root.UpdateLayout();
                 Assert.Equal(12, local.Items.Count);
@@ -386,7 +387,7 @@ public sealed class DesktopSearchPageTests
                 await page.PendingActivation;
                 ((ComboBox)page.FindName("SearchKind")).SelectedIndex = 1;
                 var host = (Grid)page.FindName("ParticipantHost");
-                var viewer = Children<ScrollViewer>(host).First();
+                var viewer = DescendantsAndSelf<ScrollViewer>(host).First();
                 await SubmitAsync("灯塔");
                 await UnoVisualEvidence.WaitForAsync(() => host.RenderTransform is null && viewer.ScrollableHeight > 100);
                 viewer.ChangeView(null, viewer.ScrollableHeight, null, true);
@@ -561,7 +562,7 @@ public sealed class DesktopSearchPageTests
                 Assert.All(changes, action => Assert.Equal(NotifyCollectionChangedAction.Add, action));
                 await UnoVisualEvidence.WaitForAsync(() => ((Grid)page.FindName("SearchResultsLayout")).RenderTransform is null
                     && grid.ContainerFromIndex(0) is GridViewItem { ActualHeight: > 0 });
-                var viewer = Children<ScrollViewer>(grid).First();
+                var viewer = DescendantsAndSelf<ScrollViewer>(grid).First();
                 var mouse = new DesktopTestMouse(root);
                 Assert.True(sort.Focus(FocusState.Keyboard));
                 await SortAsync(VirtualKey.Down, SearchSortKey.Score, reverse: true);
@@ -596,7 +597,7 @@ public sealed class DesktopSearchPageTests
                         $"{count} 部按 {expected} 排序：通知 {changes.Count} 次，其中 Move {changes.Count(c => c == NotifyCollectionChangedAction.Move)} 次，首帧正文轮廓 {edges}");
                     Assert.Equal(0, viewer.VerticalOffset, 1);
                     var first = Assert.IsType<GridViewItem>(grid.ContainerFromIndex(0));
-                    Assert.Equal(ordered[0].ID, Assert.Single(Children<AnimeCard>(first)).Anime?.ID);
+                    Assert.Equal(ordered[0].ID, Assert.Single(DescendantsAndSelf<AnimeCard>(first)).Anime?.ID);
                 }
             }
             finally { await DetachAsync(root, page); await page.PendingActivation; }
@@ -645,7 +646,7 @@ public sealed class DesktopSearchPageTests
             Assert.Equal(page.ViewModel.Results[0].Anime.ID, FirstCard(grid).Anime?.ID);
             Assert.True(await CachedImage.BluePixelsAsync(grid) > 30_000);
 
-            ToggleButton Chip(AnimeMediaFormat format) => Children<ToggleButton>(grid)
+            ToggleButton Chip(AnimeMediaFormat format) => DescendantsAndSelf<ToggleButton>(grid)
                 .Single(button => button.Tag is PastSeasonFormatChip chip && chip.Format == format);
         });
 
@@ -670,7 +671,7 @@ public sealed class DesktopSearchPageTests
             Assert.True(model.IsSearching);
             Assert.Equal(original, layout.Children.Count);
             Assert.Same(first, model.Results[0]);
-            Assert.True(Assert.Single(Children<ProgressRing>(layout), ring => ring.IsActive).ActualHeight < 24);
+            Assert.True(Assert.Single(DescendantsAndSelf<ProgressRing>(layout), ring => ring.IsActive).ActualHeight < 24);
             release.SetResult();
             await UnoVisualEvidence.WaitForAsync(() => !model.IsSearching);
             Assert.Equal(fail, model.IsError);
@@ -678,7 +679,7 @@ public sealed class DesktopSearchPageTests
             {
                 Assert.Equal(original, layout.Children.Count);
                 Assert.Equal(first, model.Results[0]);
-                var retry = Children<Button>(grid).Single(b => b.Content as string == "重试");
+                var retry = DescendantsAndSelf<Button>(grid).Single(b => b.Content as string == "重试");
                 await UnoVisualEvidence.WaitForAsync(() => retry.ActualHeight > 0);
                 mouse.Click(retry);
                 await UnoVisualEvidence.WaitForAsync(() => !model.IsSearching && !model.IsError);
@@ -715,7 +716,7 @@ public sealed class DesktopSearchPageTests
         => WithCachedSearchAsync(DesktopVisualStyle.Paper, async (root, page, _) =>
         {
             var grid = (GridView)page.FindName("ResultGrid");
-            var viewer = Children<ScrollViewer>(grid).First();
+            var viewer = DescendantsAndSelf<ScrollViewer>(grid).First();
             var injector = Assert.IsType<InputInjector>(InputInjector.TryCreate(root));
             Assert.True(viewer.ScrollableHeight > 0);
             var layout = (Grid)page.FindName("SearchResultsLayout");
@@ -756,22 +757,22 @@ public sealed class DesktopSearchPageTests
             Assert.Equal(original, layout.Children.Count);
             var pending = await CachedImage.BluePixelsAsync(layout);
             Assert.True(before > 30_000 && pending < before / 10, $"提交新查询仍可见旧封面：{before} → {pending}");
-            var ring = Assert.Single(Children<ProgressRing>(layout), item => item.IsActive);
+            var ring = Assert.Single(DescendantsAndSelf<ProgressRing>(layout), item => item.IsActive);
             var edges = await CountSearchCardEdgesAsync((GridView)page.FindName("ResultGrid"), (ComboBox)page.FindName("SortComboBox"));
             Assert.True(ring.ActualHeight >= 24 && edges > 50, $"新查询首帧加载环高度：{ring.ActualHeight}，页头以下轮廓：{edges}");
             release.SetResult();
             await search;
             root.UpdateLayout();
             Assert.True(page.ViewModel.HasNoResults);
-            Assert.Contains(Children<TextBlock>(layout), label => label.Text == page.ViewModel.EmptyText && label.ActualHeight > 0);
-            Assert.DoesNotContain(Children<ProgressRing>(layout), ring => ring.IsActive);
+            Assert.Contains(DescendantsAndSelf<TextBlock>(layout), label => label.Text == page.ViewModel.EmptyText && label.ActualHeight > 0);
+            Assert.DoesNotContain(DescendantsAndSelf<ProgressRing>(layout), ring => ring.IsActive);
         });
 
     private static AnimeCard FirstCard(GridView grid)
-        => Assert.Single(Children<AnimeCard>(Assert.IsType<GridViewItem>(grid.ContainerFromIndex(0))));
+        => Assert.Single(DescendantsAndSelf<AnimeCard>(Assert.IsType<GridViewItem>(grid.ContainerFromIndex(0))));
 
     private static bool HasDecodedCover(GridView grid)
-        => Children<Image>(grid).Count(i => i.Name == "CoverImage" && i.Source is BitmapImage { PixelWidth: > 0 }) >= 4;
+        => DescendantsAndSelf<Image>(grid).Count(i => i.Name == "CoverImage" && i.Source is BitmapImage { PixelWidth: > 0 }) >= 4;
 
     private static Task WithCachedSearchAsync(DesktopVisualStyle visual, Func<Grid, GlobalSearchPage, TaskCompletionSource, Task> check,
         Func<CachedImage[], Task, HttpMessageHandler>? metadata = null)
@@ -920,10 +921,10 @@ public sealed class DesktopSearchPageTests
             root.Children.Add(presenter);
             await Task.Delay(50);
             root.UpdateLayout();
-            var card = Assert.Single(Children<AnimeCard>(presenter));
+            var card = Assert.Single(DescendantsAndSelf<AnimeCard>(presenter));
             Assert.Same(entry.Anime, card.Anime);
             Assert.Equal("作品标题", ((TextBlock)card.FindName("TitleText")).Text);
-            var alias = Assert.Single(Children<TextBlock>(presenter), text => text.Text == entry.MatchedName && text.ActualHeight > 0);
+            var alias = Assert.Single(DescendantsAndSelf<TextBlock>(presenter), text => text.Text == entry.MatchedName && text.ActualHeight > 0);
             Assert.Equal(card.ActualWidth, alias.ActualWidth);
         });
 
@@ -1160,11 +1161,11 @@ public sealed class DesktopSearchPageTests
                 root.UpdateLayout();
                 Assert.Equal("声优作品：新人物", ((TextBlock)page.FindName("TitleBlock")).Text);
                 Assert.Equal(7, Assert.Single(page.ViewModel.Results).ID);
-                var card = Assert.Single(Children<AnimeCard>(page));
+                var card = Assert.Single(DescendantsAndSelf<AnimeCard>(page));
                 Assert.Equal(7, card.Anime!.ID);
                 Assert.Equal(card.Anime.Title, ((TextBlock)card.FindName("TitleText")).Text);
-                Assert.Contains(Children<TextBlock>(page), text => text.Text == "2026");
-                Assert.Contains(Children<TextBlock>(page), text => text.Text == "配音");
+                Assert.Contains(DescendantsAndSelf<TextBlock>(page), text => text.Text == "2026");
+                Assert.Contains(DescendantsAndSelf<TextBlock>(page), text => text.Text == "配音");
             }
             finally { oldReply.TrySetResult([]); await old; await DetachAsync(root, page); await page.PendingActivation; }
         });
@@ -1184,9 +1185,9 @@ public sealed class DesktopSearchPageTests
                 Assert.Equal("合成专辑", Assert.Single(page.ViewModel.Albums).DisplayTitle);
                 var scroller = (ScrollViewer)page.FindName("ResultScroller");
                 await UnoVisualEvidence.WaitForAsync(() => ReferenceEquals(scroller, page.LoadSurface.ReadyTarget) &&
-                    Children<TextBlock>(scroller).Any(t => t.Text == "合成专辑" && t.ActualHeight > 0));
+                    DescendantsAndSelf<TextBlock>(scroller).Any(t => t.Text == "合成专辑" && t.ActualHeight > 0));
                 foreach (var label in new[] { "参与专辑", "作曲、编曲", "2026-11-25" })
-                    Assert.Contains(Children<TextBlock>(scroller), t => t.Text == label && t.ActualHeight > 0);
+                    Assert.Contains(DescendantsAndSelf<TextBlock>(scroller), t => t.Text == label && t.ActualHeight > 0);
 
                 await page.OnNavigatedToAsync((7, "音乐人"));
                 await UnoVisualEvidence.WaitForAsync(() => ReferenceEquals(page.FindName("ResultCount"), page.LoadSurface.ReadyTarget));
@@ -1246,13 +1247,6 @@ public sealed class DesktopSearchPageTests
         try { root.Children.Remove(page); await ready.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
         finally { page.Unloaded -= Unloaded; }
     }
-    private static IEnumerable<T> Children<T>(DependencyObject root) where T : DependencyObject
-    {
-        if (root is T value) yield return value;
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); ++index)
-            foreach (var child in Children<T>(VisualTreeHelper.GetChild(root, index))) yield return child;
-    }
-
     private sealed class SearchFixture : IAppDataPaths, IAsyncDisposable
     {
         private readonly string _directory = Directory.CreateTempSubdirectory("AniMeido-search-ui-").FullName;

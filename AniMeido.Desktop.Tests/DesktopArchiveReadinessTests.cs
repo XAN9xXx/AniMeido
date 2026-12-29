@@ -697,13 +697,4 @@ public sealed class DesktopArchiveReadinessTests
         new DesktopTestMouse(root).Key(VirtualKey.Space);
         Assert.True(button.IsChecked);
     }
-
-    private static async Task NextFrameAsync()
-    {
-        var frame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnRendering(object? sender, object args) => frame.TrySetResult();
-        CompositionTarget.Rendering += OnRendering;
-        try { await frame.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
-        finally { CompositionTarget.Rendering -= OnRendering; }
-    }
 }

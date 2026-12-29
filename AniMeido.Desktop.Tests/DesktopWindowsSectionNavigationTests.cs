@@ -1,89 +1,56 @@
-﻿using AniMeido.Tests;
-using System.Xml.Linq;
+﻿using AniMeido.App.Controls;
+using AniMeido.App.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using Xunit;
+using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
 
+[Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopWindowsSectionNavigationTests
 {
-    private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
-
-    [Fact]
-    [Trait("Category", "Mechanism")]
-    public void WindowsSectionNavigationKeepsTheToggleButtonContentAndNativeFocusTarget()
-    {
-        var template = ReadTemplate();
-        Assert.Equal("ToggleButton", (string?)template.Attribute("TargetType"));
-        var presenter = Assert.Single(template.Descendants(), element => element.Name.LocalName == "ContentPresenter");
-        foreach (var property in new[] { "Content", "ContentTemplate", "ContentTemplateSelector", "ContentTransitions",
-                     "Padding", "HorizontalContentAlignment", "VerticalContentAlignment" })
-            Assert.Equal($"{{TemplateBinding {property}}}", (string?)presenter.Attribute(property));
-        Assert.Equal("{ThemeResource DesktopTextBrush}", (string?)presenter.Attribute("Foreground"));
-        Assert.Contains(template.Descendants().Attributes(), attribute =>
-            attribute.Name.LocalName == "Control.IsTemplateFocusTarget" && attribute.Value == "True");
-        Assert.DoesNotContain(template.Descendants(), element => element.Name.LocalName == "Button");
-        Assert.Null(presenter.Attribute("Width"));
-        Assert.Null(presenter.Attribute("Height"));
-    }
-
-    [Fact]
-    [Trait("Category", "Mechanism")]
-    public void SelectionUsesAnAccentMarkerAtTheBottomInsteadOfAnAccentFilledSurface()
-    {
-        var template = ReadTemplate();
-        var marker = Assert.Single(template.Descendants(), element =>
-            (string?)element.Attribute("Background") == "{ThemeResource DesktopAccentBrush}");
-        Assert.Equal("Bottom", (string?)marker.Attribute("VerticalAlignment"));
-        Assert.Equal("3", (string?)marker.Attribute("Height"));
-        Assert.Equal("0", (string?)marker.Attribute("Opacity"));
-        var markerName = Assert.IsType<string>((string?)marker.Attribute(Xaml + "Name"));
-        foreach (var state in new[] { "Checked", "CheckedPointerOver", "CheckedPressed", "CheckedDisabled" })
-            Assert.Contains(State(template, state).Descendants(), element => element.Name.LocalName == "Setter"
-                && (string?)element.Attribute("Target") == markerName + ".Opacity"
-                && (string?)element.Attribute("Value") == "1");
-        Assert.DoesNotContain(template.Descendants().Where(element => element.Name.LocalName == "Setter"), setter =>
-            (string?)setter.Attribute("Value") == "{ThemeResource DesktopAccentBrush}");
-    }
-
     [Theory]
+    [InlineData("DesktopFilledSectionTabStyle", false)]
+    [InlineData("DesktopFilledSectionTabStyle", true)]
+    [InlineData("DesktopUnderlinedSectionTabStyle", false)]
+    [InlineData("DesktopUnderlinedSectionTabStyle", true)]
     [Trait("Category", "Mechanism")]
-    [InlineData("PointerOver", "DesktopButtonHoverBrush")]
-    [InlineData("Pressed", "DesktopButtonPressedBrush")]
-    [InlineData("CheckedPointerOver", "DesktopButtonHoverBrush")]
-    [InlineData("CheckedPressed", "DesktopButtonPressedBrush")]
-    public void PointerFeedbackUsesSharedNeutralSurfaceResources(string state, string brush)
-    {
-        Assert.Contains(State(ReadTemplate(), state).Descendants(), element => element.Name.LocalName == "Setter"
-            && ((string?)element.Attribute("Target"))?.EndsWith(".(controls:DesktopButtonSurfaceMotion.Fill)", StringComparison.Ordinal) == true
-            && (string?)element.Attribute("Value") == $"{{ThemeResource {brush}}}");
-    }
+    public Task DisabledTabDimsItsRootKeepsItsSelectionAndIgnoresClicks(string style, bool selected)
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent11, dark: false, async root =>
+        {
+            var tab = new ToggleButton
+            {
+                Style = (Style)Application.Current.Resources[style],
+                IsChecked = selected,
+                Content = "分区",
+                Width = 156,
+                Height = 48,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            root.Children.Add(tab);
+            await UnoVisualEvidence.WaitForAsync(() => tab.IsLoaded && tab.ActualWidth > 0);
+            var panel = Find<Grid>(tab, "LayoutRoot");
+            var surface = Find<ContentPresenter>(panel, "ContentPresenter");
+            var mouse = new DesktopTestMouse(root);
+            mouse.MoveTo(root, 4, 4);
+            var normal = Assert.IsType<SolidColorBrush>(DesktopButtonSurfaceMotion.GetFill(surface)).Color;
+            Assert.Equal(1, panel.Opacity);
 
-    [Theory]
-    [Trait("Category", "Mechanism")]
-    [InlineData("Disabled")]
-    [InlineData("CheckedDisabled")]
-    public void DisabledNavigationDimsBothContentAndSelection(string state)
-    {
-        var template = ReadTemplate();
-        var rootName = Assert.IsType<string>((string?)template.Elements().Single().Attribute(Xaml + "Name"));
-        Assert.Contains(State(template, state).Descendants(), element => element.Name.LocalName == "Setter"
-            && (string?)element.Attribute("Target") == rootName + ".Opacity"
-            && double.TryParse((string?)element.Attribute("Value"), System.Globalization.CultureInfo.InvariantCulture,
-                out var opacity) && opacity > 0 && opacity < 1);
-    }
+            tab.IsEnabled = false;
+            await UnoVisualEvidence.WaitForAsync(() => panel.Opacity is > 0 and < 1);
+            mouse.Click(tab);
+            Assert.Equal(selected, tab.IsChecked);
+            Assert.Equal(normal, Assert.IsType<SolidColorBrush>(DesktopButtonSurfaceMotion.GetFill(surface)).Color);
+            if (style == "DesktopUnderlinedSectionTabStyle")
+                Assert.Equal(selected ? 1 : 0, Find<Border>(panel, "SelectionMarker").Opacity);
 
-    private static XElement State(XElement template, string name)
-        => Assert.Single(template.Descendants(), element => element.Name.LocalName == "VisualState"
-            && (string?)element.Attribute(Xaml + "Name") == name);
-
-    private static XElement ReadTemplate()
-    {
-        var file = Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Themes", "DesktopWindowsSectionNavigation.xaml");
-        Assert.True(File.Exists(file), "Windows 分区导航需要独立的下沿标记模板。");
-        var dictionary = XDocument.Load(file).Root!;
-        var template = Assert.Single(dictionary.Elements());
-        Assert.Equal("ControlTemplate", template.Name.LocalName);
-        Assert.Equal("DesktopWindowsSectionTabTemplate", (string?)template.Attribute(Xaml + "Key"));
-        return template;
-    }
+            tab.IsEnabled = true;
+            await UnoVisualEvidence.WaitForAsync(() => panel.Opacity == 1);
+            mouse.Click(tab);
+            Assert.Equal(!selected, tab.IsChecked);
+        });
 }

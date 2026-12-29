@@ -344,15 +344,6 @@ public sealed class DesktopFlyoutMotionTests
         return bytes[index * 4 + 3];
     }
 
-    private static async Task NextFrameAsync()
-    {
-        var frame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Tick(object? sender, object args) => frame.TrySetResult();
-        CompositionTarget.Rendering += Tick;
-        try { await frame.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
-        finally { CompositionTarget.Rendering -= Tick; }
-    }
-
     private static FlyoutBase Create(bool menu) => menu
         ? new MenuFlyout
         {

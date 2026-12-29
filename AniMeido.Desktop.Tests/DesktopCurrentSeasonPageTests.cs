@@ -746,7 +746,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 search.Text = "放";
                 await UnoVisualEvidence.WaitForAsync(() => grid.ScrollableHeight > 500);
                 grid.ChangeView(null, grid.ScrollableHeight, null, disableAnimation: true);
-                await WaitForScrollAsync(() => grid.VerticalOffset > 500);
+                await UnoVisualEvidence.WaitForAsync(() => grid.VerticalOffset > 500);
                 foreach (var (query, firstId) in new[] { ("放送", 1), ("放送甲", 1), ("放送", 1), ("放送乙", 6), ("放送", 1), ("放送甲", 1) })
                 {
                     search.Text = query;
@@ -993,7 +993,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 var shelf = (ScrollViewer)page.FindName("ShelfScroller");
                 shelf.ChangeView(240, null, null, disableAnimation: true);
                 body.ChangeView(null, body.ScrollableHeight, null, disableAnimation: true);
-                await WaitForScrollAsync(() => body.VerticalOffset > 200 && shelf.HorizontalOffset > 200);
+                await UnoVisualEvidence.WaitForAsync(() => body.VerticalOffset > 200 && shelf.HorizontalOffset > 200);
                 var position = (body.VerticalOffset, shelf.HorizontalOffset);
                 var mouse = new DesktopTestMouse(root);
                 var pick = (Button)page.FindName("DailyPickCoverButton");
@@ -1038,7 +1038,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 var results = (ScrollViewer)page.FindName("ResultsScroller");
                 await UnoVisualEvidence.WaitForAsync(() => results.ScrollableHeight > 500);
                 results.ChangeView(null, 400, null, disableAnimation: true);
-                await WaitForScrollAsync(() => results.VerticalOffset > 350);
+                await UnoVisualEvidence.WaitForAsync(() => results.VerticalOffset > 350);
                 var offset = results.VerticalOffset;
 
                 await DetachAsync(root, page);
@@ -1073,8 +1073,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 await page.PendingActivation;
                 var filter = (TextBox)page.FindName("FilterBox");
                 filter.Text = "作品";
-                await Task.Delay(30); // 等待 TextChanged 更新结果区。
-                Assert.True(page.ViewModel.IsFiltering);
+                await UnoVisualEvidence.WaitForAsync(() => page.ViewModel.IsFiltering);
                 Assert.Equal(Visibility.Visible, ((ScrollViewer)page.FindName("ResultsScroller")).Visibility);
                 Assert.Equal(Visibility.Collapsed, ((Grid)page.FindName("DiscoverHost")).Visibility);
                 ((ComboBox)page.FindName("SortBox")).SelectedIndex = 2;
@@ -1255,18 +1254,18 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 shelf.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => shelfHits++), true);
 
                 Wheel(1);
-                await WaitForScrollAsync(() => body.VerticalOffset > 20);
+                await UnoVisualEvidence.WaitForAsync(() => body.VerticalOffset > 20);
                 Assert.Equal(0, shelfHits);
                 var offset = body.VerticalOffset;
 
                 Wheel(40);
                 Assert.Equal(1, shelfHits);
-                await WaitForScrollAsync(() => body.VerticalOffset > offset + 20 || shelf.HorizontalOffset > 20);
+                await UnoVisualEvidence.WaitForAsync(() => body.VerticalOffset > offset + 20 || shelf.HorizontalOffset > 20);
                 Assert.True(body.VerticalOffset > offset + 20);
                 Assert.Equal(0, shelf.HorizontalOffset);
 
                 Wheel(350);
-                await WaitForScrollAsync(() => shelf.HorizontalOffset > 20);
+                await UnoVisualEvidence.WaitForAsync(() => shelf.HorizontalOffset > 20);
                 Assert.Equal(2, shelfHits);
                 body.LayoutUpdated -= CheckHeight;
                 Assert.Empty(jumps);
@@ -1279,12 +1278,6 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
             }
             finally { await fixture.StopPageAsync(root, page); }
         });
-
-    private static async Task WaitForScrollAsync(Func<bool> moved)
-    {
-        for (var frame = 0; frame < 100 && !moved(); frame++) await Task.Delay(16);
-        Assert.True(moved(), "滚动容器未到达预期偏移。");
-    }
 
     private static Anime Item(int id, string title, double score)
     {

@@ -284,13 +284,4 @@ public sealed class DesktopCardDragTests
             try { await verify(host, card, overlay, drag, new DesktopTestMouse(root), fixture); }
             finally { drag.PrepareForWindowClose(); }
         });
-
-    private static async Task NextFrameAsync()
-    {
-        var frame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Tick(object? sender, object args) => frame.TrySetResult();
-        CompositionTarget.Rendering += Tick;
-        try { await frame.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
-        finally { CompositionTarget.Rendering -= Tick; }
-    }
 }

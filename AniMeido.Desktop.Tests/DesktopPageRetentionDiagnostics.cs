@@ -17,7 +17,9 @@ using System.Reflection;
 using Windows.Foundation;
 using Xunit;
 using Xunit.Abstractions;
+using static AniMeido.Desktop.Tests.UnoImageProbe;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -251,20 +253,13 @@ public sealed class DesktopPageRetentionDiagnostics(ITestOutputHelper output)
         Assert.True(ready(), "合成季度数据应完成加载。");
     }
 
-    private static IEnumerable<T> Children<T>(DependencyObject parent) where T : DependencyObject
-    {
-        if (parent is T match) yield return match;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-            foreach (var child in Children<T>(VisualTreeHelper.GetChild(parent, i))) yield return child;
-    }
-
     private static bool OnScreen(FrameworkElement item, Grid root)
     {
         if (!item.IsLoaded || item.ActualWidth <= 0 || item.ActualHeight <= 0) return false;
         for (DependencyObject? current = item; current is not null; current = VisualTreeHelper.GetParent(current))
             if (current is UIElement { Visibility: Visibility.Collapsed }) return false;
         var bounds = item.TransformToVisual(root).TransformBounds(new Rect(0, 0, item.ActualWidth, item.ActualHeight));
-        var viewport = Children<ScrollViewer>(root).FirstOrDefault(scroll => scroll.Name == "CatalogScroller");
+        var viewport = DescendantsAndSelf<ScrollViewer>(root).FirstOrDefault(scroll => scroll.Name == "CatalogScroller");
         var visible = viewport is null ? new Rect(0, 0, root.ActualWidth, root.ActualHeight)
             : viewport.TransformToVisual(root).TransformBounds(new Rect(0, 0, viewport.ActualWidth, viewport.ActualHeight));
         return bounds.Left < visible.Right && bounds.Right > visible.Left && bounds.Top < visible.Bottom && bounds.Bottom > visible.Top;
@@ -307,9 +302,9 @@ public sealed class DesktopPageRetentionDiagnostics(ITestOutputHelper output)
 
         internal void Observe(Grid root)
         {
-            foreach (var page in Children<Page>(root)) Add(Pages, page);
-            foreach (var card in Children<AnimeCard>(root)) { Add(_cards, card); if (card.Anime is { } anime) Add(_models, anime); }
-            foreach (var image in Children<Image>(root)) Add(_images, image);
+            foreach (var page in DescendantsAndSelf<Page>(root)) Add(Pages, page);
+            foreach (var card in DescendantsAndSelf<AnimeCard>(root)) { Add(_cards, card); if (card.Anime is { } anime) Add(_models, anime); }
+            foreach (var image in DescendantsAndSelf<Image>(root)) Add(_images, image);
             foreach (var image in Live(_images))
                 if (image.Source is BitmapImage { DecodePixelWidth: > 0 } bitmap)
                 {
@@ -324,29 +319,24 @@ public sealed class DesktopPageRetentionDiagnostics(ITestOutputHelper output)
             var cards = Live(_cards).ToArray();
             var images = Live(_images).ToArray();
             var sources = Live(_sources).ToArray();
-            var surfaces = Live(_surfaces).Where(surface => Bytes(surface) > 0).ToArray();
-            var rootSubscriptions = (typeof(XamlRoot).GetField("Changed", Flags)!.GetValue(root.XamlRoot) as Delegate)?.GetInvocationList()
-                .Count(handler => handler.Target?.GetType().DeclaringType == typeof(ManagedImageLoader)) ?? 0;
+            var surfaces = Live(_surfaces).Where(surface => SurfaceBytes(surface) > 0).ToArray();
+            var rootSubscriptions = RootSubscriptions(root.XamlRoot!);
             var pageEvents = StaticSubscriptions("Changed", typeof(PastSeasonPage))
                 + StaticSubscriptions("AppearanceChanged", typeof(AnimeDetailPage));
             var cardEvents = StaticSubscriptions("AppearanceChanged", typeof(AnimeCard));
-            var subscriptions = sources.Sum(source =>
-            {
-                var list = typeof(ImageSource).GetField("_subscriptions", Flags)!.GetValue(source)!;
-                return (int)list.GetType().GetProperty("Count", Flags)!.GetValue(list)!;
-            });
+            var subscriptions = sources.Sum(Subscribers);
             var visible = new HashSet<object>(ReferenceEqualityComparer.Instance);
             foreach (var image in images.Where(image => OnScreen(image, root)))
                 if (image.Source is BitmapImage { DecodePixelWidth: > 0 } bitmap && Surface(bitmap) is { } surface) visible.Add(surface);
-            var loading = sources.Count(source => Bytes(Surface(source)) == 0 && images.Any(image => image.IsLoaded && ReferenceEquals(image.Source, source)));
+            var loading = sources.Count(source => DecodedBytes(source) == 0 && images.Any(image => image.IsLoaded && ReferenceEquals(image.Source, source)));
             var states = images.Select(LoaderState).Where(state => state is not null).Cast<object>().ToArray();
             var pendingRequests = states.Count(state => state.GetType().GetField("_cancellation", Flags)!.GetValue(state) is not null);
             var roles = states.GroupBy(state => state.GetType().GetField("_request", Flags)!.GetValue(state) is { } request
                 ? request.GetType().GetProperty("Kind")!.GetValue(request)!.ToString() : "None")
                 .Select(group => $"{group.Key}:{group.Count()}");
             using var process = Process.GetCurrentProcess();
-            var library = Children<PastSeasonPage>(root).FirstOrDefault();
-            var currentRows = Children<ItemsRepeater>(root).Where(item => item.Name == "CatalogRows")
+            var library = DescendantsAndSelf<PastSeasonPage>(root).FirstOrDefault();
+            var currentRows = DescendantsAndSelf<ItemsRepeater>(root).Where(item => item.Name == "CatalogRows")
                 .Sum(item => item.ItemsSource is System.Collections.IEnumerable values ? values.Cast<object>().Count() : 0);
             var catalogScroll = library?.FindName("CatalogScroller") as ScrollViewer;
             var firstCard = catalogScroll is null ? null : cards.Where(card => OnScreen(card, root))
@@ -360,8 +350,8 @@ public sealed class DesktopPageRetentionDiagnostics(ITestOutputHelper output)
                     && method.GetParameters().Length == 0)
                 .Select(method => $"{method.Name}={method.Invoke(null, null)}");
             output.WriteLine($"skia-stage={name}; {string.Join(";", caches)}");
-            output.WriteLine($"detailed={detailed}; stage={name}; viewport={root.ActualWidth}x{root.ActualHeight}; stack={StackCount(navigation)}; frame={navigation.CurrentPageType?.Name}; weakPages={Live(Pages).Count()}/{Pages.Count}; weakLibrary=[{string.Join(",", retained)}]; models={Live(_models).Count()}/{_models.Count}; observedCards={_cards.Count}; liveCards={cards.Length}; loadedCards={cards.Count(card => card.IsLoaded)}; visibleCards={cards.Count(card => OnScreen(card, root))}; currentRows={currentRows}; entries={library?.ViewModel.Entries.Count ?? 0}; sources={sources.Length}/{_sources.Count}; decodedSurfaces={surfaces.Length}; decodedBytes={surfaces.Sum(Bytes)}; visibleBytes={visible.Sum(Bytes)}; offscreenBytes={surfaces.Where(surface => !visible.Contains(surface)).Sum(Bytes)}; decodePending={loading}; requestPending={pendingRequests}; imageRoles=[{string.Join(",", roles)}]; bitmapSubscriptions={subscriptions}; rootManagedSubscriptions={rootSubscriptions}; pagePreferenceSubscriptions={pageEvents}; cardPreferenceSubscriptions={cardEvents}; heapMiB={GC.GetTotalMemory(false) / 1048576d:F1}; committedMiB={GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576d:F1}; privateMiB={process.PrivateMemorySize64 / 1048576d:F1}; workingMiB={process.WorkingSet64 / 1048576d:F1}; gen2={GC.CollectionCount(2) - _startGen2}");
-            return new(cards.Count(card => card.IsLoaded), rootSubscriptions, pageEvents + cardEvents, surfaces.Sum(Bytes), subscriptions);
+            output.WriteLine($"detailed={detailed}; stage={name}; viewport={root.ActualWidth}x{root.ActualHeight}; stack={StackCount(navigation)}; frame={navigation.CurrentPageType?.Name}; weakPages={Live(Pages).Count()}/{Pages.Count}; weakLibrary=[{string.Join(",", retained)}]; models={Live(_models).Count()}/{_models.Count}; observedCards={_cards.Count}; liveCards={cards.Length}; loadedCards={cards.Count(card => card.IsLoaded)}; visibleCards={cards.Count(card => OnScreen(card, root))}; currentRows={currentRows}; entries={library?.ViewModel.Entries.Count ?? 0}; sources={sources.Length}/{_sources.Count}; decodedSurfaces={surfaces.Length}; decodedBytes={surfaces.Sum(SurfaceBytes)}; visibleBytes={visible.Sum(SurfaceBytes)}; offscreenBytes={surfaces.Where(surface => !visible.Contains(surface)).Sum(SurfaceBytes)}; decodePending={loading}; requestPending={pendingRequests}; imageRoles=[{string.Join(",", roles)}]; bitmapSubscriptions={subscriptions}; rootManagedSubscriptions={rootSubscriptions}; pagePreferenceSubscriptions={pageEvents}; cardPreferenceSubscriptions={cardEvents}; heapMiB={GC.GetTotalMemory(false) / 1048576d:F1}; committedMiB={GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576d:F1}; privateMiB={process.PrivateMemorySize64 / 1048576d:F1}; workingMiB={process.WorkingSet64 / 1048576d:F1}; gen2={GC.CollectionCount(2) - _startGen2}");
+            return new(cards.Count(card => card.IsLoaded), rootSubscriptions, pageEvents + cardEvents, surfaces.Sum(SurfaceBytes), subscriptions);
         }
 
         private static int StaticSubscriptions(string name, Type owner)
@@ -381,12 +371,6 @@ public sealed class DesktopPageRetentionDiagnostics(ITestOutputHelper output)
         {
             foreach (var reference in references) if (reference.TryGetTarget(out var value)) yield return value;
         }
-        private static object? Surface(BitmapSource source)
-        {
-            var data = typeof(ImageSource).GetField("_imageData", Flags)!.GetValue(source)!;
-            return data.GetType().GetProperty("CompositionSurface", Flags)!.GetValue(data);
-        }
-        private static long Bytes(object? surface) => surface is null ? 0 : (long)surface.GetType().GetProperty("DecodedByteCount", Flags)!.GetValue(surface)!;
     }
 
     private sealed class CatalogSource : IAnimeDataSource, IDisposable
