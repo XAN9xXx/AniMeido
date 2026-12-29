@@ -20,7 +20,8 @@ public sealed class DesktopLifetimeTests
                 steps.Add("hide");
                 return true;
             },
-            beginShutdown: () =>
+            stopWindow: () => { },
+            stopServices: () =>
             {
                 Assert.True(startup.IsCancellationRequested);
                 Assert.True(lifetime.IsStopping);
@@ -52,7 +53,8 @@ public sealed class DesktopLifetimeTests
         var closes = 0;
         Task Close() => lifetime.CloseAsync(
             tryHide: () => throw new InvalidOperationException("Explicit exit must bypass the tray."),
-            beginShutdown: () => { stops++; return services.Task; },
+            stopWindow: () => { },
+            stopServices: () => { stops++; return services.Task; },
             finalClose: () => closes++);
 
         Task? reentered = null;
@@ -83,7 +85,64 @@ public sealed class DesktopLifetimeTests
     }
 
     [Fact]
-    public async Task ShutdownFailureIsReportedOnceBeforeTheFinalWindowClose()
+    public async Task CancellationCallbackFailureStillWaitsForShutdownAndOnlyClosesOnce()
+    {
+        using var log = new CapturedLog();
+        var lifetime = new DesktopLifetime();
+        var failure = new IOException("cancel");
+        using var registration = lifetime.Token.Register(() => throw failure);
+        var services = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var steps = new List<string>();
+        Task Close() => lifetime.CloseAsync(
+            tryHide: () => { steps.Add("hide"); return false; },
+            stopWindow: () => { },
+            stopServices: () => { steps.Add("stop"); return services.Task; },
+            finalClose: () => steps.Add("close"));
+
+        var closing = Close();
+        try
+        {
+            await Close();
+            Assert.Equal(["hide", "stop"], steps);
+            Assert.False(closing.IsCompleted);
+        }
+        finally
+        {
+            services.TrySetResult();
+            await closing.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        await Close();
+        Assert.True(lifetime.IsClosed);
+        Assert.Equal(["hide", "stop", "close"], steps);
+        var aggregate = Assert.IsType<AggregateException>(Assert.Single(log.Events).Exception);
+        Assert.Same(failure, Assert.Single(aggregate.Flatten().InnerExceptions));
+    }
+
+    [Fact]
+    public async Task WindowFailureCannotSkipServiceDrainOrHideItsFailure()
+    {
+        using var log = new CapturedLog();
+        var lifetime = new DesktopLifetime();
+        var window = new IOException("window");
+        var services = new IOException("services");
+        var steps = new List<string>();
+
+        await lifetime.CloseAsync(
+            tryHide: () => false,
+            stopWindow: () => { steps.Add("window"); throw window; },
+            stopServices: () => { steps.Add("drain"); return Task.FromException(services); },
+            finalClose: () => steps.Add("close"));
+
+        Assert.Equal(["window", "drain", "close"], steps);
+        var error = Assert.IsType<AggregateException>(Assert.Single(log.Events).Exception);
+        Assert.Equal([window, services], error.InnerExceptions);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShutdownFailureIsReportedOnceBeforeTheFinalWindowClose(bool synchronous)
     {
         using var log = new CapturedLog();
         var lifetime = new DesktopLifetime();
@@ -92,7 +151,8 @@ public sealed class DesktopLifetimeTests
 
         await lifetime.CloseAsync(
             tryHide: () => false,
-            beginShutdown: () => Task.FromException(failure),
+            stopWindow: () => { },
+            stopServices: () => synchronous ? throw failure : Task.FromException(failure),
             finalClose: () =>
             {
                 Assert.True(lifetime.IsClosed);

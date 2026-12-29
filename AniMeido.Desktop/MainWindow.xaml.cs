@@ -173,21 +173,24 @@ public sealed partial class MainWindow : Window
         if (_isClosing) return;
         _isClosing = true;
         StopPageMotion();
-        _closing.Cancel();
-        DataReady.TrySetCanceled();
-        StartupRing.IsActive = false;
-        _contributions.Changed -= OnContributionsChanged;
-        _navigation.Navigated -= OnNavigated;
-        _theme.ThemeChanged -= OnThemeChanged;
-        Activated -= OnActivated;
-        _navigation.Stop();
-        _titleBarRegions.Dispose();
-        _dragDrop.Dispose();
-        BackButton.IsEnabled = false;
-        NavigationPane.IsHitTestVisible = false;
-        // 在窗口仍有效时触发页面 Unloaded，让正在读取的页面立即取消。
-        ContentFrame.Content = null;
-        AlternateFrame.Content = null;
+        try { _closing.Cancel(); }
+        finally
+        {
+            DataReady.TrySetCanceled();
+            StartupRing.IsActive = false;
+            _contributions.Changed -= OnContributionsChanged;
+            _navigation.Navigated -= OnNavigated;
+            _theme.ThemeChanged -= OnThemeChanged;
+            Activated -= OnActivated;
+            _navigation.Stop();
+            _titleBarRegions.Dispose();
+            _dragDrop.Dispose();
+            BackButton.IsEnabled = false;
+            NavigationPane.IsHitTestVisible = false;
+            // 在窗口仍有效时触发页面 Unloaded，让正在读取的页面立即取消。
+            ContentFrame.Content = null;
+            AlternateFrame.Content = null;
+        }
     }
 
     private void OnClosed(object sender, WindowEventArgs args)

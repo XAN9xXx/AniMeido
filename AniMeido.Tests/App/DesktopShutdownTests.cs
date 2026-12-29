@@ -37,7 +37,7 @@ public sealed class DesktopShutdownTests
 
         var stopping = DesktopShutdown.StopAsync(
             notifications, new Cleanup(() => Step("services", Task.CompletedTask)),
-            finishStartup: () => [startup.Task],
+            finishStartup: [() => startup.Task],
             resolveProducers: () =>
             {
                 // 宿主首次解析时仍可注册提醒；真正停接点击后不再允许注册。
@@ -117,7 +117,7 @@ public sealed class DesktopShutdownTests
                 Assert.False(notifications.IsSupported);
                 return Task.FromException(new AggregateException(failures[3], failures[6]));
             }),
-            finishStartup: () => [Task.FromException(failures[0]), Task.FromException(failures[1])],
+            finishStartup: [() => Task.FromException(failures[0]), () => Task.FromException(failures[1])],
             resolveProducers: () => new(
                 new Cleanup(() => Task.FromException(failures[3])),
                 new Cleanup(() => Task.FromException(failures[4])),
@@ -126,6 +126,37 @@ public sealed class DesktopShutdownTests
 
         Assert.Equal(failures.Length, error.InnerExceptions.Count);
         Assert.All(failures, failure => Assert.Contains(failure, error.InnerExceptions));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task SynchronousProducerFailureCannotSkipAnotherProducerOrReleaseItsResourcesEarly(int throwing)
+    {
+        await using var notifications = Notifications();
+        await notifications.InitializeAsync(isolated: false, () => { });
+        var steps = new ConcurrentQueue<string>();
+        var failure = new IOException("producer");
+        var pending = Signal();
+        Task Stop(int index)
+        {
+            steps.Enqueue($"stop-{index}");
+            return index == throwing ? throw failure : pending.Task;
+        }
+
+        var stopping = DesktopShutdown.StopAsync(
+            notifications, new Cleanup(() => { steps.Enqueue("services"); return Task.CompletedTask; }),
+            finishStartup: [],
+            resolveProducers: () => new(new Cleanup(() => Stop(0)), new Cleanup(() => Stop(1)), () => Stop(2)),
+            drainAndStopPlugins: () => { steps.Enqueue("plugins"); return Task.CompletedTask; });
+        var beforeRelease = steps.ToArray();
+        pending.SetResult();
+        var error = await Assert.ThrowsAsync<AggregateException>(() => stopping.WaitAsync(Budget));
+
+        Assert.Equal(["stop-0", "stop-1", "stop-2"], beforeRelease);
+        Assert.Equal([.. beforeRelease, "plugins", "services"], steps);
+        Assert.Same(failure, Assert.Single(error.InnerExceptions));
     }
 
     [Fact]
@@ -145,7 +176,7 @@ public sealed class DesktopShutdownTests
                 steps.Add("services");
                 return Task.CompletedTask;
             }),
-            finishStartup: () => throw startup,
+            finishStartup: [() => throw startup, () => { steps.Add("startup"); return Task.CompletedTask; }],
             resolveProducers: () => throw resolve,
             drainAndStopPlugins: () =>
             {
@@ -154,7 +185,7 @@ public sealed class DesktopShutdownTests
             }));
 
         Assert.Equal([startup, resolve], error.InnerExceptions);
-        Assert.Equal(["drain", "services"], steps);
+        Assert.Equal(["startup", "drain", "services"], steps);
     }
 
     private static WindowsAppNotificationService Notifications() =>

@@ -7,6 +7,37 @@ namespace AniMeido.Tests;
 public sealed class TrayIconInteropTests
 {
     [Theory]
+    [InlineData(1, 0, "open")]
+    [InlineData(2, 0, "exit")]
+    [InlineData(0, 0, null)]
+    [InlineData(3, 0, null)]
+    [InlineData(0xffff, 0, null)]
+    [InlineData(0x10002, 0, null)] // 加速键的低位恰好等于退出编号
+    [InlineData(2, 123, null)]     // 控件通知
+    [Trait("Category", "Mechanism")]
+    public void OnlyKnownPopupMenuCommandsCanQueueATrayAction(int command, int sender, string? expected)
+    {
+        var queued = new List<Action>();
+        var calls = new List<string>();
+        var session = new TrayIconSession(() => calls.Add("open"), () => calls.Add("exit"), () => calls.Add("lost"));
+        session.MarkReady();
+        var tray = new TrayIconWindow(session, queued.Add);
+        // 直接调用本轮会话的窗口过程，不创建系统托盘窗口。
+        var dispatch = typeof(TrayIconWindow).GetMethod("WindowProc", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .CreateDelegate<Func<nint, uint, nuint, nint, nint>>(tray);
+
+        const uint wmCommand = 0x0111;
+        dispatch(0, wmCommand, (nuint)command, sender);
+        Assert.Empty(calls);
+        if (expected is null) Assert.Empty(queued);
+        else
+        {
+            Assert.Single(queued)();
+            Assert.Equal(expected, Assert.Single(calls));
+        }
+    }
+
+    [Theory]
     [InlineData("RegisterClassEx")]
     [InlineData("CreateWindowEx")]
     [InlineData("LoadIcon")]

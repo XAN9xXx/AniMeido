@@ -18,30 +18,39 @@ internal sealed class DesktopLifetime
 
     internal void RequestExit() => _exitRequested = true;
 
-    internal async Task CloseAsync(Func<bool> tryHide, Func<Task> beginShutdown, Action finalClose)
+    internal async Task CloseAsync(
+        Func<bool> tryHide, Action stopWindow, Func<Task> stopServices, Action finalClose)
     {
-        if (IsClosed || (!_exitRequested && tryHide())) return;
-        if (IsStopping) return;
+        if (IsStopping || (!_exitRequested && tryHide())) return;
 
         // Cancel 可能同步重入窗口关闭事件，必须先发布状态。
         _phase = Phase.Stopping;
-        _shutdown.Cancel();
-        var stopping = beginShutdown();
+        var failures = new List<Exception>();
         try
         {
-            await stopping;
-        }
-#pragma warning disable CA1031 // 所有服务收尾后的失败要报告，但不能让窗口永远关不掉。
-        catch (Exception error)
-        {
-            Log.Error(error, "应用关闭清理失败");
-        }
+            Attempt(_shutdown.Cancel);
+            Attempt(stopWindow);
+            try { await stopServices(); }
+#pragma warning disable CA1031 // 退出时汇总失败，仍须排空已接纳的工作并关窗。
+            catch (Exception error) { failures.Add(error); }
 #pragma warning restore CA1031
+
+            if (failures.Count > 0)
+                Log.Error(failures.Count == 1 ? failures[0] : new AggregateException(failures), "应用关闭清理失败");
+        }
         finally
         {
             _shutdown.Dispose();
             _phase = Phase.Closed;
             finalClose();
+        }
+
+        void Attempt(Action stop)
+        {
+            try { stop(); }
+#pragma warning disable CA1031 // 窗口或取消回调失败不能跳过服务收尾。
+            catch (Exception error) { failures.Add(error); }
+#pragma warning restore CA1031
         }
     }
 }

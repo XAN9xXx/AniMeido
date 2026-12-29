@@ -305,7 +305,7 @@ namespace AniMeido.App
             if (_lifetime.IsClosed) return;
 
             args.Handled = true;
-            await _lifetime.CloseAsync(TryHideInTray, BeginShutdown, FinishShutdown);
+            await _lifetime.CloseAsync(TryHideInTray, () => _window?.BeginShutdown(), StopServicesAsync, FinishShutdown);
         }
 
         private bool TryHideInTray()
@@ -315,13 +315,12 @@ namespace AniMeido.App
             return true;
         }
 
-        private Task BeginShutdown()
+        private Task StopServicesAsync()
         {
-            _window?.BeginShutdown();
             var restorePreparation = _installedApp.StopRestorePreparationAsync();
             var provider = _serviceProvider;
             _serviceProvider = null;
-            return provider is null ? Task.CompletedTask : StopApplicationServicesAsync(provider, restorePreparation);
+            return provider is null ? restorePreparation : StopApplicationServicesAsync(provider, restorePreparation);
         }
 
         private void FinishShutdown()
@@ -338,12 +337,12 @@ namespace AniMeido.App
             await DesktopShutdown.StopAsync(
                 provider.GetRequiredService<WindowsAppNotificationService>(),
                 provider,
-                finishStartup: () =>
+                finishStartup:
                 [
-                    _dataStartup, _startupNotices, _updateStartup, _trayStartup, _themeStartup,
-                    restorePreparation,
-                    provider.GetRequiredService<TrayIconService>().DisposeAsync().AsTask(),
-                    _window?.WaitForStartupAsync() ?? Task.CompletedTask,
+                    () => _dataStartup, () => _startupNotices, () => _updateStartup,
+                    () => _trayStartup, () => _themeStartup, () => restorePreparation,
+                    () => provider.GetRequiredService<TrayIconService>().DisposeAsync().AsTask(),
+                    () => _window?.WaitForStartupAsync() ?? Task.CompletedTask,
                 ],
                 resolveProducers: () =>
                 {

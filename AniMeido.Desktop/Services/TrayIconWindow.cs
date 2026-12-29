@@ -177,8 +177,11 @@ internal sealed class TrayIconWindow : ITrayIconLoop
         }
         else if (message == WmCommand)
         {
-            var command = unchecked((int)(wParam & 0xffff));
-            _enqueue(command == OpenCommand ? session.InvokeOpen : session.InvokeExit);
+            // 菜单命令的高字和 lParam 都为零，不把控件通知或加速键当成托盘操作。
+            if (lParam == 0 && wParam == OpenCommand)
+                _enqueue(session.InvokeOpen);
+            else if (lParam == 0 && wParam == ExitCommand)
+                _enqueue(session.InvokeExit);
             return 0;
         }
         else if (message == WmDestroy)
