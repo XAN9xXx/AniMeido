@@ -5,6 +5,12 @@ namespace AniMeido.Plugin.Base.ViewModels;
 
 internal sealed record RatingPresentation(IReadOnlyList<RatingSourceRow> Rows, string Score, string SampleNotice)
 {
+    internal const string VersionLabel = "算法版本：" + CompositeRating.ParameterVersion;
+
+    internal static string Thresholds { get; } =
+        $"人数不跨站相加。至少一站达到 {CompositeRating.LowVoteMinimum} 人，详情页才显示综合分。首播日期在未来的作品只显示各站原始分。"
+        + $"评分排序默认要求 {CompositeRating.DefaultMinimum} 人，在搜索或标签页勾选「包含评分人数较少的作品」可降至 {CompositeRating.LowVoteMinimum} 人。";
+
     private static readonly (string Platform, string Name, string Format, string Scale)[] Platforms =
     [
         ("bangumi", "Bangumi", "F1", "10"),

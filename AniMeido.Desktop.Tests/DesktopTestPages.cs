@@ -329,13 +329,26 @@ internal static class DesktopTestPages
         public bool TryGetWindowHandle(out nint handle) { handle = 0; return false; }
     }
 
-    private sealed class RatingHandler : HttpMessageHandler
+    internal sealed class RatingHandler(int bangumiVotes = 12000, int malVotes = 18000) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var result = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
             {
-                Content = new StringContent("""{"dataVersion":"fixture-v1","data":{"id":1,"firstDate":"2020-01-01","ratings":[{"platform":"bangumi","score":8.1,"votes":12000},{"platform":"mal","score":8.4,"votes":18000}]}}""", System.Text.Encoding.UTF8, "application/json"),
+                Content = System.Net.Http.Json.JsonContent.Create(new
+                {
+                    dataVersion = "fixture-v1",
+                    data = new
+                    {
+                        id = 1,
+                        firstDate = "2020-01-01",
+                        ratings = new[]
+                        {
+                            new { platform = "bangumi", score = 8.1, votes = bangumiVotes },
+                            new { platform = "mal", score = 8.4, votes = malVotes },
+                        },
+                    },
+                }),
             };
             result.Headers.Add("X-Data-Version", "fixture-v1");
             return Task.FromResult(result);

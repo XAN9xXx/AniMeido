@@ -1028,6 +1028,56 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             }
         });
 
+    [Theory]
+    [InlineData(49, 640, "—", false)]
+    [InlineData(50, 640, "8.2", true)]
+    [InlineData(300, 1140, "8.2", false)]
+    public Task RatingHelpIsAvailableEvenWhenOnlyPlatformScoresAreShown(
+        int votes, int width, string score, bool hasNotice)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var client = new HttpClient(new RatingHandler(votes, votes - 1)) { BaseAddress = new Uri("http://localhost") };
+            var page = fixture.Details(new Source(), client);
+            page.Width = width;
+            await page.OnNavigatedToAsync(1);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                var ratings = Find<StackPanel>(page, "RatingsSection");
+                Assert.Equal(Visibility.Visible, ratings.Visibility);
+                var labels = UnoVisualEvidence.Descendants(ratings).OfType<TextBlock>()
+                    .Where(block => block.Visibility == Visibility.Visible).Select(block => block.Text).ToArray();
+                Assert.Contains("8.40", labels);
+                Assert.Contains(score, labels);
+                Assert.Equal(hasNotice, labels.Contains("评分人数较少"));
+
+                var button = Find<Button>(ratings, b => b.Content as string == "评分说明");
+                button.StartBringIntoView();
+                await UnoVisualEvidence.WaitForAsync(() => button.IsLoaded && button.ActualWidth > 0);
+                Assert.True(button.TransformToVisual(ratings).TransformPoint(default).X + button.ActualWidth <= ratings.ActualWidth + 1);
+                var help = Assert.IsType<Flyout>(button.Flyout);
+                Assert.False(help.IsOpen);
+                try
+                {
+                    Invoke(button);
+                    var content = Assert.IsAssignableFrom<FrameworkElement>(help.Content);
+                    await UnoVisualEvidence.WaitForAsync(() => help.IsOpen && content.IsLoaded && content.ActualHeight > 0);
+                    var text = UnoVisualEvidence.Descendants(content).OfType<TextBlock>()
+                        .Where(block => block.ActualHeight > 0).ToArray();
+                    Assert.Contains(text, b => b.IsTextSelectionEnabled && b.Text.Contains(CompositeRating.ParameterVersion));
+                    var explanation = string.Join(" ", text.Select(block => block.Text));
+                    Assert.Contains($"{CompositeRating.LowVoteMinimum} 人", explanation);
+                    Assert.Contains($"{CompositeRating.DefaultMinimum} 人", explanation);
+                    Assert.Contains("Bangumi", explanation);
+                    Assert.Contains("查看日期", explanation);
+                }
+                finally { help.Hide(); }
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
     [Fact]
     public Task DetailsDeferNavigationUntilAttached()
         => UnoHeadlessTestHost.RunAsync(async _ =>

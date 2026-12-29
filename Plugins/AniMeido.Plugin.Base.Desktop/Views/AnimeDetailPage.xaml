@@ -80,11 +80,29 @@
                 </StackPanel>
                 <StackPanel x:Name="RatingsSection" Grid.Row="5" Grid.ColumnSpan="2" Spacing="10" MaxWidth="780" HorizontalAlignment="Left"
                             Visibility="{x:Bind local:AnimeDetailPage.BooleanToVisibility(ViewModel.HasRatingData), Mode=OneWay}">
-                    <StackPanel Orientation="Horizontal" Spacing="18">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="18">
                         <TextBlock Text="综合评分" Style="{StaticResource AniMeidoSectionTitleStyle}" VerticalAlignment="Center"/>
-                        <TextBlock Text="{Binding CompositeRatingText}" FontSize="24"/>
-                        <TextBlock Text="{Binding CompositeSampleNotice}" Style="{StaticResource DesktopDataTextStyle}" VerticalAlignment="Center"/>
-                    </StackPanel>
+                        <TextBlock Grid.Column="1" Text="{Binding CompositeRatingText}" FontSize="24" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" Text="{Binding CompositeSampleNotice}" Style="{StaticResource DesktopDataTextStyle}"
+                                   TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        <Button Grid.Column="3" Content="评分说明" Style="{StaticResource DesktopButtonStyle}">
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedRight">
+                                    <ScrollViewer MaxWidth="340" MaxHeight="360" HorizontalScrollBarVisibility="Disabled">
+                                        <StackPanel Spacing="10">
+                                            <TextBlock Text="{x:Bind vm:RatingPresentation.VersionLabel}" IsTextSelectionEnabled="True"
+                                                       Style="{StaticResource DesktopControlTextStyle}"/>
+                                            <TextBlock Style="{StaticResource DesktopReadingTextStyle}"
+                                                       Text="各站评分先换成十分制。只有一个来源时，直接用换算后的分数。多个来源时，Bangumi 单独一组，其余平台一组。组内评分人数越多，分数占比越大。合并两组时，各组的占比由组内人数最多的平台决定。"/>
+                                            <TextBlock Text="{x:Bind vm:RatingPresentation.Thresholds}" Style="{StaticResource DesktopReadingTextStyle}"/>
+                                            <TextBlock Style="{StaticResource DesktopDataTextStyle}" TextWrapping="Wrap"
+                                                       Text="反馈时请提供作品名、查看日期、算法版本和各站评分及人数的截图，并说明哪里不合理。"/>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </Grid>
                     <Grid ColumnDefinitions="*,130,110" ColumnSpacing="18" Margin="0,8,0,0">
                         <TextBlock Text="来源" Style="{StaticResource DesktopDataTextStyle}"/>
                         <TextBlock Grid.Column="1" Text="评分" Style="{StaticResource DesktopDataTextStyle}"/>
