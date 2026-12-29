@@ -100,15 +100,15 @@ public sealed class DesktopFinalMotionVisualTests
                 var arrow = Find<FrameworkElement>(button, element => element.Name == "ChevronIcon");
                 var mouse = new DesktopTestMouse(root);
                 await UnoVisualEvidence.CaptureAsync(button, "I-final-motion", $"tracking-arrow-{style}-00-rest");
-                mouse.Click(button);
-                await UnoVisualEvidence.WaitForAsync(() => flyout.IsOpen);
                 if (style == "Paper")
                 {
                     var rotation = Assert.IsType<RotateTransform>(Find<FontIcon>(arrow, item => item.Glyph == "\uE70D").RenderTransform);
-                    await CaptureAngles(rotation, 0, 180, "open");
-                    mouse.Key(Windows.System.VirtualKey.Escape);
-                    await UnoVisualEvidence.WaitForAsync(() => !flyout.IsOpen);
-                    await CaptureAngles(rotation, 180, 0, "close");
+                    await CheckRotationAsync(rotation, 180, () => mouse.Click(button),
+                        i => UnoVisualEvidence.CaptureAsync(button, "I-final-motion", $"tracking-arrow-{style}-open-{i:00}"));
+                    Assert.True(flyout.IsOpen);
+                    await CheckRotationAsync(rotation, 0, () => mouse.Key(Windows.System.VirtualKey.Escape),
+                        i => UnoVisualEvidence.CaptureAsync(button, "I-final-motion", $"tracking-arrow-{style}-close-{i:00}"));
+                    Assert.False(flyout.IsOpen);
                     motionEnabled = false;
                     theme.RefreshSystemMotionPreference();
                     double? openedAngle = null;
@@ -124,23 +124,11 @@ public sealed class DesktopFinalMotionVisualTests
                 }
                 else
                 {
+                    mouse.Click(button);
+                    await UnoVisualEvidence.WaitForAsync(() => flyout.IsOpen);
                     await Task.Delay(180);
                     Assert.True(arrow.RenderTransform is not RotateTransform fluent || fluent.Angle == 0);
                     flyout.Hide();
-                }
-
-                async Task CaptureAngles(RotateTransform rotation, double start, double end, string name)
-                {
-                    var angles = new List<double>();
-                    for (var i = 1; i <= 6; i++)
-                    {
-                        await Task.Delay(18);
-                        angles.Add(rotation.Angle);
-                        await UnoVisualEvidence.CaptureAsync(button, "I-final-motion", $"tracking-arrow-{style}-{name}-{i:00}");
-                    }
-                    Assert.Contains(angles, angle => angle is > 2 and < 178);
-                    await UnoVisualEvidence.WaitForAsync(() => Math.Abs(rotation.Angle - end) < .1);
-                    Assert.All(angles.Zip(angles.Skip(1)), pair => Assert.True((pair.Second - pair.First) * (end - start) >= 0));
                 }
             }
             finally { await DetachAsync(root, page); }
@@ -178,17 +166,9 @@ public sealed class DesktopFinalMotionVisualTests
             async Task CheckAsync(Button owner, Func<bool> open, Action close, string name)
             {
                 var angle = Assert.IsType<RotateTransform>(Find<FontIcon>(owner, icon => icon.Glyph == "\uE70D").RenderTransform);
-                pointer.Click(owner);
-                await UnoVisualEvidence.WaitForAsync(open);
-                var angles = new List<double>();
-                for (var i = 1; i <= 6; ++i)
-                {
-                    await Task.Delay(18);
-                    angles.Add(angle.Angle);
-                    await UnoVisualEvidence.CaptureAsync(owner, "I-final-motion", $"{name}-arrow-{i:00}-open");
-                }
-                Assert.Contains(angles, value => value is > 2 and < 178);
-                await UnoVisualEvidence.WaitForAsync(() => Math.Abs(angle.Angle - 180) < .1);
+                await CheckRotationAsync(angle, 180, () => pointer.Click(owner),
+                    i => UnoVisualEvidence.CaptureAsync(owner, "I-final-motion", $"{name}-arrow-{i:00}-open"));
+                Assert.True(open());
                 close();
                 await UnoVisualEvidence.WaitForAsync(() => !open() && Math.Abs(angle.Angle) < .1);
             }
@@ -212,34 +192,42 @@ public sealed class DesktopFinalMotionVisualTests
             var rotation = Assert.IsType<RotateTransform>(arrow.RenderTransform);
             var mouse = new DesktopTestMouse(root);
             await UnoVisualEvidence.CaptureAsync(panel, "C-motion", "disclosure-00-rest");
-            mouse.Click(Find<ToggleButton>(expander, item => item.Name == "ExpanderHeader"));
-            var angles = new List<double>();
-            for (var i = 0; i < 6; i++)
-            {
-                await Task.Delay(23);
-                angles.Add(rotation.Angle);
-                await UnoVisualEvidence.CaptureAsync(panel, "C-motion", $"disclosure-{i + 1:00}-open");
-            }
-            Assert.Contains(angles, angle => angle is > 2 and < 178);
-            await UnoVisualEvidence.WaitForAsync(() => Math.Abs(rotation.Angle - 180) < 0.1);
+            await CheckRotationAsync(rotation, 180,
+                () => mouse.Click(Find<ToggleButton>(expander, item => item.Name == "ExpanderHeader")),
+                i => UnoVisualEvidence.CaptureAsync(panel, "C-motion", $"disclosure-{i:00}-open"));
+            Assert.True(expander.IsExpanded);
             var comboRotation = Assert.IsType<RotateTransform>(Find<FontIcon>(combo, icon => icon.Glyph == "\uE70D").RenderTransform);
-            mouse.Click(combo);
-            var comboAngles = new List<double>();
-            for (var i = 1; i <= 6; i++)
-            {
-                await Task.Delay(18);
-                comboAngles.Add(comboRotation.Angle);
-                await UnoVisualEvidence.CaptureAsync(combo, "I-final-motion", $"combo-arrow-{i:00}-open");
-            }
+            await CheckRotationAsync(comboRotation, 180, () => mouse.Click(combo),
+                i => UnoVisualEvidence.CaptureAsync(combo, "I-final-motion", $"combo-arrow-{i:00}-open"));
             Assert.True(combo.IsDropDownOpen);
-            Assert.Contains(comboAngles, angle => angle is > 2 and < 178);
-            await UnoVisualEvidence.WaitForAsync(() => Math.Abs(comboRotation.Angle - 180) < 0.1);
             combo.IsDropDownOpen = false;
             Application.Current.Resources["DesktopMotionEnabled"] = false;
             expander.IsExpanded = false;
             Assert.Equal(0, rotation.Angle, 1);
             await UnoVisualEvidence.CaptureAsync(panel, "C-motion", "disclosure-07-reduced");
         });
+
+    private static async Task CheckRotationAsync(RotateTransform rotation, double target, Action trigger, Func<int, Task> capture)
+    {
+        // 截图耗时不稳定。点击前就开始逐帧记录，六张截图只用来做视觉对照。
+        var angles = new List<double>();
+        void Sample(object? sender, object args) => angles.Add(rotation.Angle);
+        CompositionTarget.Rendering += Sample;
+        try
+        {
+            trigger();
+            for (var i = 1; i <= 6; i++)
+            {
+                await UnoVisualEvidence.NextFrameAsync();
+                await capture(i);
+            }
+            await UnoVisualEvidence.WaitForAsync(() => Math.Abs(rotation.Angle - target) < .1);
+        }
+        finally { CompositionTarget.Rendering -= Sample; }
+        Assert.Contains(angles, value => value is > 2 and < 178);
+        Assert.All(angles.Zip(angles.Skip(1)), pair =>
+            Assert.True(target == 180 ? pair.Second >= pair.First : pair.Second <= pair.First));
+    }
 
     [Fact]
     public Task SavingATagKeepsBothActualButtonsAndUpdatesOnlyTheirStatus()

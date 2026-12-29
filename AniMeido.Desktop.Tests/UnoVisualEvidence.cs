@@ -41,12 +41,29 @@ internal static class UnoVisualEvidence
         Assert.True(done(), failure ?? $"5 秒内未完成加载：{condition}");
     }
 
-    internal static async Task NextFrameAsync()
+    internal static Task NextFrameAsync() => WaitForFrameAsync(() => true);
+
+    // 动效中间态可能在两次定时轮询之间就结束。直接在渲染回调中检查，不依赖测试线程何时恢复。
+    internal static async Task WaitForFrameAsync(Func<bool> done,
+        [CallerArgumentExpression(nameof(done))] string? condition = null)
     {
         var frame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnRendering(object? sender, object args) => frame.TrySetResult();
+        void OnRendering(object? sender, object args)
+        {
+            if (frame.Task.IsCompleted) return;
+            // 条件里的断言失败要交还当前用例，不能让异常退出整个界面线程。
+            var failure = Record.Exception(() =>
+            {
+                if (done()) frame.TrySetResult();
+            });
+            if (failure is not null) frame.TrySetException(failure);
+        }
         CompositionTarget.Rendering += OnRendering;
         try { await frame.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (TimeoutException) when (!frame.Task.IsCompleted)
+        {
+            Assert.Fail($"5 秒内没有观察到预期的渲染帧：{condition}");
+        }
         finally { CompositionTarget.Rendering -= OnRendering; }
     }
 

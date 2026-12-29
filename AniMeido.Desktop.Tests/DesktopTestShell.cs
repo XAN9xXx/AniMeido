@@ -156,7 +156,7 @@ internal static class DesktopTestShell
 
         internal async Task UntilPaperRevealAsync()
         {
-            await UnoVisualEvidence.WaitForAsync(() => Frame.Clip is { } clip && Frame.ActualWidth > 0
+            await UnoVisualEvidence.WaitForFrameAsync(() => Frame.Clip is { } clip && Frame.ActualWidth > 0
                 && clip.Rect.Width / Frame.ActualWidth is > .2 and < .7);
             Assert.Equal(1, Frame.Opacity);
             Assert.Null(Frame.RenderTransform);
@@ -164,7 +164,7 @@ internal static class DesktopTestShell
 
         internal async Task UntilMovingAsync(Func<CompositeTransform, bool> direction)
         {
-            await UnoVisualEvidence.WaitForAsync(() => Frame.Opacity is > 0 and < 1
+            await UnoVisualEvidence.WaitForFrameAsync(() => Frame.Opacity is > 0 and < 1
                 && Frame.RenderTransform is CompositeTransform t && direction(t));
             Assert.Equal(1, ((Grid)Shell.FindName("NavigationPane")).Opacity);
             Assert.Null(((Grid)Shell.FindName("ShellBody")).RenderTransform);

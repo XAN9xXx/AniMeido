@@ -180,7 +180,7 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
             PaintWhite();
             scene.ClickSidebar(1);
             PaintWhite();
-            await UnoVisualEvidence.WaitForAsync(() => scene.Frame.Clip is { } edge && scene.Frame.ActualWidth > 0
+            await UnoVisualEvidence.WaitForFrameAsync(() => scene.Frame.Clip is { } edge && scene.Frame.ActualWidth > 0
                 && edge.Rect.Width / scene.Frame.ActualWidth is > .035 and < .18);
             var rising = shadow.Opacity;
             await scene.UntilPaperRevealAsync();
