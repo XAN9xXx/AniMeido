@@ -101,6 +101,9 @@ dotnet_diagnostic.CA1416.severity = warning
 [AniMeido.Mobile/PosterLayout.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
+[AniMeido.Mobile/PosterRows.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
 [AniMeido.Mobile/SheetDrag.cs]
 dotnet_diagnostic.CA1416.severity = warning
 

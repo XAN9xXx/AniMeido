@@ -10,14 +10,7 @@ public sealed class PersonalDatabaseSchemaTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        await PersonalDatabaseSchema.CreateInitialBusinessTablesBeforeConfigAsync(connection);
-        await using (var command = connection.CreateCommand())
-        {
-            command.CommandText = "CREATE TABLE config(Key TEXT PRIMARY KEY, Value TEXT NOT NULL)";
-            await command.ExecuteNonQueryAsync();
-        }
-        await PersonalDatabaseSchema.CreateInitialBusinessTablesAfterConfigAsync(connection);
-        await PersonalDatabaseSchema.RunMigrationsAsync(connection);
+        await PersonalDatabaseFixture.CreateOfflineSchemaAsync(connection);
         Assert.Equal(PersonalDatabaseSchema.OfflineVersion,
             await PersonalDatabaseSchema.GetSchemaVersionAsync(connection));
 

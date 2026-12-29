@@ -24,6 +24,12 @@ internal sealed class PersonalDatabaseFixture : IAsyncLifetime, IDisposable
             Assert.Equal("wal", await command.ExecuteScalarAsync());
         }
 
+        await CreateOfflineSchemaAsync(connection);
+        await PersonalDatabaseSchema.UpgradeEmptyDatabaseAsync(connection);
+    }
+
+    internal static async Task CreateOfflineSchemaAsync(SqliteConnection connection)
+    {
         await PersonalDatabaseSchema.CreateInitialBusinessTablesBeforeConfigAsync(connection);
         await using (var command = connection.CreateCommand())
         {
@@ -33,7 +39,6 @@ internal sealed class PersonalDatabaseFixture : IAsyncLifetime, IDisposable
         }
         await PersonalDatabaseSchema.CreateInitialBusinessTablesAfterConfigAsync(connection);
         await PersonalDatabaseSchema.RunMigrationsAsync(connection);
-        await PersonalDatabaseSchema.UpgradeEmptyDatabaseAsync(connection);
     }
 
     internal Task<SqliteConnection> LockExclusiveAsync() => TestDatabaseLock.AcquireAsync(Factory);

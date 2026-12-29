@@ -38,10 +38,9 @@ public sealed partial class MobileShell
         if (_work is {} work) await EditPlanAsync(work.ID, work.Title);
     }
 
-    private async Task EditPlanAsync(int id, string title)
+    private Task EditPlanAsync(int id, string title) => _dialogs.RunAsync(async () =>
     {
-        if (_library == null || _markOpen) return;
-        _markOpen = true;
+        if (_library == null) return;
         try
         {
             var plan = await _library.Plans.GetPlanAsync(id);
@@ -68,8 +67,7 @@ public sealed partial class MobileShell
         {
             await new ContentDialog { XamlRoot = XamlRoot, Title = "没能读取或保存计划", CloseButtonText = "关闭" }.ShowAsync();
         }
-        finally { _markOpen = false; }
-    }
+    });
     private async Task ManagePlanRemindersAsync(int id, DateTime suggestedDate)
     {
         var library = _library!;

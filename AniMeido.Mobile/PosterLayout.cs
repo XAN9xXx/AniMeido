@@ -1,6 +1,3 @@
-using System.Collections.ObjectModel;
-using AniMeido.Contracts.Models;
-
 namespace AniMeido.Mobile;
 
 internal static class PosterLayout
@@ -22,45 +19,22 @@ internal static class PosterLayout
         return (scale, (targetWidth - width * scale) / 2, (targetHeight - height * scale) / 2);
     }
 
-    internal static (double X, double Y, double Width, double Height) ReturnTarget(
-        (double X, double Y, double Width, double Height)? live,
-        (double X, double Y, double Width, double Height) opening)
-        => live is { Width: > 0, Height: > 0 } current ? current : opening;
-
     internal static int HeightForWidth(int width) => (width * 3 + 1) / 2;
 }
 
-internal sealed class PosterItems : ObservableCollection<Anime>
+internal readonly record struct PosterCard(double X, double Y, double Width, double Height)
 {
-    private readonly HashSet<int> _ids = [];
+    private bool HasArea => Width > 0 && Height > 0;
 
-    internal static PosterItems ForDiscovery(IEnumerable<Anime> source, IReadOnlyDictionary<int, AnimeTrackingStatus> marks)
-    {
-        var items = new PosterItems();
-        items.Append(source.Where(work => marks.GetValueOrDefault(work.ID) != AnimeTrackingStatus.Blocked));
-        return items;
-    }
+    internal static PosterCard Open(PosterCard? origin, double width, double height)
+        => origin is { HasArea: true } card
+            ? card
+            : new(width * .3, height * .3, Math.Max(1, width * .4), Math.Max(1, height * .4));
 
-    internal void Append(IEnumerable<Anime> page)
+    // 列表可能已重排或回收。按当前卡片宽度等比缩放，找不到时回到打开位置。
+    internal (double Scale, double X, double Y) ReturnTarget(PosterCard? live, double frameWidth)
     {
-        foreach (var work in page)
-            if (_ids.Add(work.ID)) Add(work);
-    }
-
-    internal PosterItems FilterByStatus(AnimeTrackingStatus? status, IReadOnlyDictionary<int, AnimeTrackingStatus> marks, string query = "")
-    {
-        var text = query.Trim();
-        if (status == null && text.Length == 0) return this;
-        var filtered = new PosterItems();
-        filtered.Append(this.Where(w => (status == null || marks.TryGetValue(w.ID, out var mark) && mark == status)
-            && (text.Length == 0 || w.Title.Contains(text, StringComparison.OrdinalIgnoreCase)
-                || w.AlternateTitles?.Any(t => t.Contains(text, StringComparison.OrdinalIgnoreCase)) == true)));
-        return filtered;
-    }
-
-    protected override void ClearItems()
-    {
-        _ids.Clear();
-        base.ClearItems();
+        var target = live is { HasArea: true } card ? card : this;
+        return (target.Width / frameWidth, target.X, target.Y);
     }
 }

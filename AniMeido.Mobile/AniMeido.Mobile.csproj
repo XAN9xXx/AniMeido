@@ -34,6 +34,7 @@
     <Compile Include="../AniMeido.Desktop/Services/DesktopAppearanceLoading.cs" Link="Loading/DesktopAppearanceLoading.cs" />
     <Compile Include="../Shared/PersonalSyncDialog.cs" Link="Sync/PersonalSyncDialog.cs" />
     <Compile Include="../Shared/PreferenceDialog.cs" Link="Views/PreferenceDialog.cs" />
+    <Compile Include="../Shared/PageActionGate.cs" Link="Services/PageActionGate.cs" />
     <Compile Include="../Shared/ArchiveScreenshotText.cs" Link="Models/ArchiveScreenshotText.cs" />
     <ApplicationDefinition Include="App.xaml" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3.android" />

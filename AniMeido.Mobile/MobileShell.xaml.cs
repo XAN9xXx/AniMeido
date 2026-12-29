@@ -27,7 +27,8 @@ public sealed partial class MobileShell : UserControl
     private Dictionary<int, AnimeTrackingStatus> _marks = [];
     private Anime? _work;
     private DateOnly? _todayShown;
-    private bool _expanded, _markOpen, _dirty;
+    private readonly PageActionGate _dialogs = new();
+    private bool _expanded, _dirty;
 
     public MobileShell()
     {
@@ -43,7 +44,7 @@ public sealed partial class MobileShell : UserControl
         CopyScroll.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(BodyPressed), true);
         SystemNavigationManager.GetForCurrentView().BackRequested += (_, e) =>
         {
-            if (_work == null || _markOpen) return;
+            if (_work == null || _dialogs.IsActive) return;
             e.Handled = true;
             CloseDetail();
         };
@@ -198,8 +199,7 @@ public sealed partial class MobileShell : UserControl
         var works = await _library!.LoadMissingAsync(missing, _catalog!, ct);
         ct.ThrowIfCancellationRequested();
         var byId = works.ToDictionary(w => w.ID);
-        for (int i = 0; i < _shelf.Count; i++)
-            if (byId.TryGetValue(_shelf[i].ID, out var work)) _shelf[i] = work;
+        _shelf.ReplaceKnown(byId);
         if (string.IsNullOrWhiteSpace(_shelfQuery)) _posters.UpdateShelfRows(byId);
         else if (byId.Count != 0) ApplyShelfFilter();
     }
@@ -242,25 +242,20 @@ public sealed partial class MobileShell : UserControl
         if (next != null) BroadcastStrip(next.Key, "下次放送", next.Select(x => x.Work).ToArray());
     }
 
-    private async void OpenDeviceSync(object sender, RoutedEventArgs e)
+    private async void OpenDeviceSync(object sender, RoutedEventArgs e) => await _dialogs.RunAsync(async () =>
     {
-        if (_library == null || _markOpen || XamlRoot is not {} xamlRoot) return;
-        _markOpen = true;
-        try
-        {
-            var root = Path.Combine(Activity.NoBackupFilesDir!.AbsolutePath, "device-sync");
+        if (_library == null || XamlRoot is not {} xamlRoot) return;
+        var root = Path.Combine(Activity.NoBackupFilesDir!.AbsolutePath, "device-sync");
 #if ANIMEIDO_SYNC_LOOPBACK
-            var destination = AniMeido.Shared.SyncDestination.Usb;
+        var destination = AniMeido.Shared.SyncDestination.Usb;
 #else
-            var destination = AniMeido.Shared.SyncDestination.Cloud;
+        var destination = AniMeido.Shared.SyncDestination.Cloud;
 #endif
-            using var dialog = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _library.Database, _catalog, root, "Android",
-                destination, AndroidSyncKey.Protect, AndroidSyncKey.Unprotect);
-            await dialog.ShowAsync();
-            if (dialog.Applied) await RenderAsync();
-        }
-        finally { _markOpen = false; }
-    }
+        using var dialog = new AniMeido.Shared.PersonalSyncDialog(xamlRoot, _library.Database, _catalog, root, "Android",
+            destination, AndroidSyncKey.Protect, AndroidSyncKey.Unprotect);
+        await dialog.ShowAsync();
+        if (dialog.Applied) await RenderAsync();
+    });
     private async void EmptySearchClick(object sender, RoutedEventArgs e) => await GoAsync(MobileTab.Search);
 
     private static bool CanRetry(Exception ex) => ex is IOException or SqliteException or UnauthorizedAccessException

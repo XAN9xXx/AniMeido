@@ -19,6 +19,7 @@
     <Compile Include="../AniMeido.Mobile/MobileSearchPages.cs" Link="Mobile/MobileSearchPages.cs" />
     <Compile Include="../AniMeido.Mobile/MobileTab.cs" Link="Mobile/MobileTab.cs" />
     <Compile Include="../AniMeido.Mobile/PosterLayout.cs" Link="Mobile/PosterLayout.cs" />
+    <Compile Include="../AniMeido.Mobile/PosterRows.cs" Link="Mobile/PosterRows.cs" />
     <Compile Include="../AniMeido.Mobile/ThumbnailCache.cs" Link="Mobile/ThumbnailCache.cs" />
     <Compile Include="../AniMeido.Mobile/MobileLibrary.Archive.cs" Link="Mobile/MobileLibrary.Archive.cs" />
     <Compile Include="../AniMeido.Mobile/MobileLibrary.cs" Link="Mobile/MobileLibrary.cs" />

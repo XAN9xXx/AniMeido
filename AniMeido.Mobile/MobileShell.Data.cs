@@ -8,10 +8,9 @@ public sealed partial class MobileShell
     private async Task DataMessageAsync(string title, string details) =>
         await new ContentDialog { XamlRoot = XamlRoot, Title = title, Content = details, CloseButtonText = "关闭" }.ShowAsync();
 
-    private async void OpenDataManagement(object sender, RoutedEventArgs e)
+    private async void OpenDataManagement(object sender, RoutedEventArgs e) => await _dialogs.RunAsync(async () =>
     {
-        if (_markOpen || _library == null || Activity is not MainActivity host) return;
-        _markOpen = true;
+        if (_library == null || Activity is not MainActivity host) return;
         var file = Path.Combine(host.CacheDir!.AbsolutePath, $"{Guid.NewGuid():N}.zip");
         bool restored = false;
         try
@@ -72,6 +71,6 @@ public sealed partial class MobileShell
             await DataMessageAsync(restored ? "数据已恢复" : "操作未完成",
                 restored ? "请重新打开应用以刷新书架和提醒。" : "请检查文件格式、大小、可用空间和文件访问权限，再重试。");
         }
-        finally { SetBusy(PageBusy, false); _markOpen = false; File.Delete(file); }
-    }
+        finally { SetBusy(PageBusy, false); File.Delete(file); }
+    });
 }

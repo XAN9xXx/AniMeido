@@ -3,6 +3,7 @@ using AniMeido.Mobile;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.IO.Compression;
 using System.Net;
 
 namespace AniMeido.Tests;
@@ -12,13 +13,41 @@ public sealed class MobileLibraryTests
     private static Anime Work(int id, int? day = null, DateOnly? start = null) =>
         new(id, $"作品 {id}", null, [], start, null, "", 2026, 10, day);
 
+    [Theory]
+    [InlineData(PersonalDatabaseSchema.OfflineVersion)]
+    [InlineData(PersonalDatabaseSchema.CurrentVersion + 1)]
+    public async Task OpeningAnUnmappedOrNewerLibraryPreservesItsVersionAndMarks(int version)
+    {
+        using var paths = new MockAppDataPaths();
+        var database = new SqliteConnectionFactory(paths);
+        using (var connection = await database.OpenAsync())
+        {
+            await PersonalDatabaseFixture.CreateOfflineSchemaAsync(connection);
+            using var seed = connection.CreateCommand();
+            seed.CommandText = $"""
+                INSERT INTO tracking VALUES(73, $status, '2026-12-10');
+                PRAGMA user_version = {version};
+                """;
+            seed.Parameters.AddWithValue("$status", (int)AnimeTrackingStatus.Completed);
+            await seed.ExecuteNonQueryAsync();
+        }
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => MobileLibrary.OpenAsync(paths));
+        Assert.Contains(version == PersonalDatabaseSchema.OfflineVersion ? "暂时无法打开" : "新版", failure.Message);
+        using var reopened = await database.OpenAsync();
+        Assert.Equal(version, await PersonalDatabaseSchema.GetSchemaVersionAsync(reopened));
+        using var read = reopened.CreateCommand();
+        read.CommandText = "SELECT Status FROM tracking WHERE AnimeID = 73";
+        Assert.Equal((long)AnimeTrackingStatus.Completed, await read.ExecuteScalarAsync());
+    }
+
     [Fact]
     public async Task PortableBackup_RejectsNullRowsAsInvalidInput()
     {
         using var paths = new MockAppDataPaths();
         _ = await MobileLibrary.OpenAsync(paths);
-        var path = Path.Combine(Path.GetDirectoryName(paths.DatabasePath)!, "invalid.zip");
-        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+        var path = Path.Combine(paths.RootDirectory, "invalid.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
         {
             zip.CreateEntry("screenshots.json");
             zip.CreateEntry("sha256.txt");
@@ -38,7 +67,7 @@ public sealed class MobileLibraryTests
         await from.Archive.SetSummaryNoteAsync(8, "作品 8", "备份笔记");
         await from.Archive.AddEntryForWorkAsync(8, "作品 8", 3, "第三集");
         await from.SaveSharedPngAsync(new MemoryStream([1, 2, 3]), 1, 1);
-        var archive = Path.Combine(Path.GetDirectoryName(source.DatabasePath)!, "portable.zip");
+        var archive = Path.Combine(source.RootDirectory, "portable.zip");
         await from.ExportPortableAsync(archive);
         var to = await MobileLibrary.OpenAsync(target);
         await to.MarkAsync(Work(9), AnimeTrackingStatus.Completed);
@@ -63,7 +92,7 @@ public sealed class MobileLibraryTests
         var preference = new WorkPreference(WorkAttitude.Neutral, true);
         await from.Archive.Preferences.SetHabitsAsync(habits);
         await from.Archive.Preferences.SetWorkAsync(8, preference);
-        var path = Path.Combine(Path.GetDirectoryName(source.DatabasePath)!, "preferences.zip");
+        var path = Path.Combine(source.RootDirectory, "preferences.zip");
         await from.ExportPortableAsync(path);
 
         var to = await MobileLibrary.OpenAsync(target);
@@ -87,10 +116,53 @@ public sealed class MobileLibraryTests
         using var paths = new MockAppDataPaths();
         var mobile = await MobileLibrary.OpenAsync(paths);
         await mobile.MarkAsync(Work(7), AnimeTrackingStatus.Watching);
-        var path = Path.Combine(Path.GetDirectoryName(paths.DatabasePath)!, "bad.zip");
+        var path = Path.Combine(paths.RootDirectory, "bad.zip");
         await File.WriteAllTextAsync(path, "not a backup");
         await Assert.ThrowsAsync<InvalidDataException>(() => mobile.RestorePortableAsync(path));
         Assert.Equal(7, Assert.Single(await mobile.ReadAsync(default)).Work.ID);
+    }
+
+    [Theory]
+    [InlineData("data.json")]
+    [InlineData("screenshots.json")]
+    [InlineData("sha256.txt")]
+    public async Task PortableBackup_MissingPartCannotOverwriteANewerLocalChoice(string missing)
+    {
+        using var paths = new MockAppDataPaths();
+        var library = await MobileLibrary.OpenAsync(paths);
+        await library.MarkAsync(Work(7), AnimeTrackingStatus.Watching);
+        var file = Path.Combine(paths.RootDirectory, "incomplete.zip");
+        await library.ExportPortableAsync(file);
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
+            zip.GetEntry(missing)!.Delete();
+        await library.MarkAsync(Work(7), AnimeTrackingStatus.Completed);
+
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() => library.RestorePortableAsync(file));
+        Assert.Contains("完整档案 ZIP", failure.Message);
+        Assert.Equal(AnimeTrackingStatus.Completed, await library.Tracking.GetStatusAsync(7));
+    }
+
+    [Fact]
+    public async Task InterruptedShareRemovesOnlyThePartialFileAndDoesNotCreateAnArchiveRow()
+    {
+        using var paths = new MockAppDataPaths();
+        var library = await MobileLibrary.OpenAsync(paths);
+        await library.SaveSharedPngAsync(new MemoryStream([1, 2, 3]), 1, 1);
+        var kept = Assert.Single(await library.ArchiveQueries.LoadPicturesAsync());
+
+        using var incoming = new InterruptedPicture();
+        await Assert.ThrowsAsync<IOException>(() => library.SaveSharedPngAsync(incoming, 1, 1));
+        Assert.Equal(kept.FilePath, Assert.Single(Directory.EnumerateFiles(library.PictureRoot)));
+        Assert.Equal(kept.ScreenshotId, Assert.Single(await library.ArchiveQueries.LoadPicturesAsync()).ScreenshotId);
+    }
+
+    private sealed class InterruptedPicture : MemoryStream
+    {
+        public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+        {
+            await destination.WriteAsync(new byte[] { 4, 5 }, cancellationToken);
+            throw new IOException("图片分享中断");
+        }
     }
 
     [Fact]
@@ -257,14 +329,30 @@ public sealed class MobileLibraryTests
         Assert.Equal(8, draft.Id);
         Assert.Null(draft.Date);
         var target = new DateOnly(2026, 12, 3);
-        await library.SavePlanAsync(draft.Id, draft.Title, AniMeido.Plugin.Base.Models.AnimePlanPriority.High, target);
+        await library.SavePlanAsync(draft.Id, draft.Title, AnimePlanPriority.High, target);
         var reopened = await MobileLibrary.OpenAsync(paths);
         var saved = Assert.Single(await reopened.ReadPlansAsync(default));
-        Assert.Equal((target, AniMeido.Plugin.Base.Models.AnimePlanPriority.High), (saved.Date, saved.Priority));
+        Assert.Equal((target, AnimePlanPriority.High), (saved.Date, saved.Priority));
         Assert.Equal(AnimeTrackingStatus.PlanToWatch, await reopened.Tracking.GetStatusAsync(8));
         await reopened.MarkAsync(Work(8), AnimeTrackingStatus.Completed);
         Assert.Empty(await reopened.ReadPlansAsync(default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.SavePlanAsync(8, saved.Title, saved.Priority, target));
+    }
+
+    [Fact]
+    public async Task ReminderForACompletedPlanDoesNotReachTheSystemScheduler()
+    {
+        using var paths = new MockAppDataPaths();
+        var library = await MobileLibrary.OpenAsync(paths);
+        await library.MarkAsync(Work(8), AnimeTrackingStatus.PlanToWatch);
+        await library.SavePlanAsync(8, "补番", AnimePlanPriority.Normal, null);
+        await library.MarkAsync(Work(8), AnimeTrackingStatus.Completed);
+
+        var scheduled = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            library.AddLocalReminderAsync(8, DateTimeOffset.UtcNow.AddHours(1), _ => scheduled = true));
+        Assert.False(scheduled);
+        Assert.Empty(await library.Plans.GetRemindersAsync(8, PlanReminderState.Pending));
     }
 
     [Fact]
@@ -273,12 +361,12 @@ public sealed class MobileLibraryTests
         using var paths = new MockAppDataPaths();
         var library = await MobileLibrary.OpenAsync(paths);
         await library.MarkAsync(Work(8), AnimeTrackingStatus.PlanToWatch);
-        await library.SavePlanAsync(8, "补番", AniMeido.Plugin.Base.Models.AnimePlanPriority.Normal, null);
+        await library.SavePlanAsync(8, "补番", AnimePlanPriority.Normal, null);
         var future = DateTimeOffset.UtcNow.AddHours(1);
         await Assert.ThrowsAsync<InvalidOperationException>(() => library.AddLocalReminderAsync(8, future, _ => throw new InvalidOperationException()));
-        Assert.Empty(await library.Plans.GetRemindersAsync(8, AniMeido.Plugin.Base.Models.PlanReminderState.Pending));
+        Assert.Empty(await library.Plans.GetRemindersAsync(8, PlanReminderState.Pending));
         await library.AddLocalReminderAsync(8, future, r => Assert.Equal(future, r.ScheduledFor));
-        var pending = Assert.Single(await library.Plans.GetRemindersAsync(8, AniMeido.Plugin.Base.Models.PlanReminderState.Pending));
+        var pending = Assert.Single(await library.Plans.GetRemindersAsync(8, PlanReminderState.Pending));
         await library.MarkAsync(Work(8), AnimeTrackingStatus.Completed);
         Assert.False(await library.Plans.TryMarkReminderHandledAsync(pending.ReminderId));
     }
@@ -381,26 +469,20 @@ public sealed class MobileLibraryTests
     }
 
     [Fact]
-    public void ReturnToCard_UsesItsLastKnownBoundsWhenTheLiveCardWasRecycled()
+    public void OpeningFromMissingArtworkUsesACenteredCardWithPositiveDimensions()
     {
-        var opening = (X: 196d, Y: 230d, Width: 168d, Height: 252d);
-        var reordered = (X: 16d, Y: 110d, Width: 150d, Height: 225d);
-        Assert.Equal(opening, PosterLayout.ReturnTarget(null, opening));
-        Assert.Equal(opening, PosterLayout.ReturnTarget((0, 0, 0, 0), opening));
-        Assert.Equal(reordered, PosterLayout.ReturnTarget(reordered, opening));
+        Assert.Equal(new PosterCard(120, 240, 160, 320), PosterCard.Open(null, 400, 800));
+        Assert.Equal(new PosterCard(0, 0, 1, 1), PosterCard.Open(new(12, 34, 0, 90), 0, 0));
     }
 
-    [Theory]
-    [InlineData(340, 0, -80, 420, 0)]
-    [InlineData(780, 0, -90, 820, 50)]
-    [InlineData(820, 90, 60, 820, 30)]
-    [InlineData(820, 30, 90, 760, 0)]
-    [InlineData(350, 0, 80, 340, 0)]
-    [InlineData(820, 190, -60, 820, 200)]
-    public void DetailsSwipe_SharesDistanceBetweenSheetAndBody(double height, double offset,
-        double fingerDelta, double expectedHeight, double expectedOffset)
+    [Fact]
+    public void ReturnToCardUsesUniformScaleAndFallsBackWhenTheLiveCardWasRecycled()
     {
-        Assert.Equal((expectedHeight, expectedOffset), SheetDrag.Step(height, offset, fingerDelta, 340, 820, 200));
+        var opening = new PosterCard(196, 230, 168, 252);
+        Assert.Equal(opening, PosterCard.Open(opening, 400, 800));
+        Assert.Equal((1d, 196d, 230d), opening.ReturnTarget(null, 168));
+        Assert.Equal((1d, 196d, 230d), opening.ReturnTarget(new(10, 20, 150, 0), 168));
+        Assert.Equal((.75, 16d, 110d), opening.ReturnTarget(new(16, 110, 126, 200), 168));
     }
 
     [Fact]
@@ -469,12 +551,13 @@ public sealed class MobileLibraryTests
         var posters = new PosterItems();
         var first = Work(1);
         posters.Append([first, Work(2)]);
-        var changes = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
-        posters.CollectionChanged += (_, e) => changes.Add(e.Action);
         posters.Append([Work(2), Work(3)]);
         Assert.Same(first, posters[0]);
         Assert.Equal([1, 2, 3], posters.Select(w => w.ID));
-        Assert.Equal([System.Collections.Specialized.NotifyCollectionChangedAction.Add], changes);
+        posters.ReplaceKnown(new Dictionary<int, Anime> { [2] = Work(2) with { Title = "资料已补全" }, [4] = Work(4) });
+        posters.Append([Work(2)]);
+        Assert.Equal("资料已补全", posters[1].Title);
+        Assert.Equal([1, 2, 3], posters.Select(w => w.ID));
         posters.Clear();
         posters.Append([first]);
         Assert.Same(first, Assert.Single(posters));

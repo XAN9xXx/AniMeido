@@ -12,10 +12,9 @@ public sealed partial class MobileShell
         if (_work is {} work) await BrowseArchiveAsync(work.ID, work.Title);
     }
 
-    private async Task BrowseArchiveAsync(int? start, string title)
+    private Task BrowseArchiveAsync(int? start, string title) => _dialogs.RunAsync(async () =>
     {
-        if (_markOpen || _library == null) return;
-        _markOpen = true;
+        if (_library == null) return;
         try
         {
             do
@@ -50,8 +49,7 @@ public sealed partial class MobileShell
         {
             await new ContentDialog { XamlRoot = XamlRoot, Title = "未能读取或保存作品档案", CloseButtonText = "关闭" }.ShowAsync();
         }
-        finally { _markOpen = false; }
-    }
+    });
 
     private async Task EditArchiveAsync(int id, string title)
     {

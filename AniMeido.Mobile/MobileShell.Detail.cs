@@ -27,7 +27,7 @@ public sealed partial class MobileShell
     private bool _closing;
 
     private Android.Views.View? _nativeArt;
-    private (double X, double Y, double Width, double Height) _openingCard;
+    private PosterCard _openingCard;
     private bool _openingThumb, _detailEntering;
     private Storyboard? _resolutionFade;
     private bool _fullReady;
@@ -58,6 +58,9 @@ public sealed partial class MobileShell
         await OpenDetailAsync(work, null, preview);
     }
 
+    private PosterCard? OriginCard()
+        => OriginBounds() is { } r ? new(r.X, r.Y, r.Width, r.Height) : null;
+
     private Rect? OriginBounds()
     {
         if (_origin is { IsLoaded: true } origin)
@@ -76,9 +79,7 @@ public sealed partial class MobileShell
         _origin = origin;
         _work = w;
         if (Activity is MainActivity host) host.DetailSheet = this;
-        var entry = OriginBounds();
-        _openingCard = entry is { Width: > 0, Height: > 0 } r ? (r.X, r.Y, r.Width, r.Height)
-            : (Home.ActualWidth * .3, Home.ActualHeight * .3, Math.Max(1, Home.ActualWidth * .4), Math.Max(1, Home.ActualHeight * .4));
+        _openingCard = PosterCard.Open(OriginCard(), Home.ActualWidth, Home.ActualHeight);
         Home.IsHitTestVisible = false;
         MovingCover.Source = preview ?? (origin as Image)?.Source ?? ImageSource(w);
         ResetResolution();
@@ -104,28 +105,59 @@ public sealed partial class MobileShell
     private void MoveCover(bool returning, Action finished)
     {
         double w = Home.ActualWidth, h = Home.ActualHeight;
-        var live = returning ? OriginBounds() : null;
-        var rect = PosterLayout.ReturnTarget(live is {} r ? (r.X, r.Y, r.Width, r.Height) : null, _openingCard);
+        var live = returning ? OriginCard() : null;
         if (!returning)
         {
-            HeroFrame.Width = rect.Width; HeroFrame.Height = rect.Height;
-            HeroTransform.ScaleX = HeroTransform.ScaleY = 1;
-            HeroTransform.TranslateX = rect.X; HeroTransform.TranslateY = rect.Y;
+            HeroFrame.Width = _openingCard.Width;
+            HeroFrame.Height = _openingCard.Height;
+            PlaceCover((1, _openingCard.X, _openingCard.Y));
             _panel.Y = SheetHeight(false) * .55;
             Sheet.Opacity = DetailBack.Opacity = DetailBackplate.Opacity = 0;
         }
         CoverWindow.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
-        var (scale, x, y) = PosterLayout.FitDetail(HeroFrame.Width, HeroFrame.Height, w, Math.Max(1, h - SheetHeight(false)));
+        var target = returning ? _openingCard.ReturnTarget(live, HeroFrame.Width) : PreviewTarget(w, h);
+        var board = BuildCoverMotion(returning, target);
+        var previous = _coverMotion;
+        _coverMotion = board;
+        previous?.Stop();
+
+        void Complete()
+        {
+            if (_coverMotion != board) return;
+            _coverMotion = null;
+            if (returning)
+            {
+                finished();
+                board.Stop();
+                return;
+            }
+
+            // 先写回静止位置，再释放动画，避免露出卡片起点的一帧。
+            PlaceCover(target);
+            _panel.Y = 0;
+            Sheet.Opacity = DetailBack.Opacity = DetailBackplate.Opacity = 1;
+            board.Stop();
+            FitPreview();
+            finished();
+        }
+        if (!MotionEnabled || w < 1 || h < 1) { Complete(); return; }
+        board.Completed += (_, _) => Complete();
+        board.Begin();
+    }
+
+    private Storyboard BuildCoverMotion(bool returning, (double Scale, double X, double Y) target)
+    {
         var board = new Storyboard();
         int time = returning ? 320 : 310;
-        Add(HeroTransform, "ScaleX", HeroTransform.ScaleX, returning ? rect.Width / HeroFrame.Width : scale);
-        Add(HeroTransform, "ScaleY", HeroTransform.ScaleY, returning ? rect.Width / HeroFrame.Width : scale);
-        Add(HeroTransform, "TranslateX", HeroTransform.TranslateX, returning ? rect.X : x);
-        Add(HeroTransform, "TranslateY", HeroTransform.TranslateY, returning ? rect.Y : y);
+        double opacity = returning ? 0 : 1;
+        Add(HeroTransform, "ScaleX", HeroTransform.ScaleX, target.Scale);
+        Add(HeroTransform, "ScaleY", HeroTransform.ScaleY, target.Scale);
+        Add(HeroTransform, "TranslateX", HeroTransform.TranslateX, target.X);
+        Add(HeroTransform, "TranslateY", HeroTransform.TranslateY, target.Y);
         Add(_panel, "Y", _panel.Y, returning ? SheetHeight(_expanded) * .55 : 0);
-        Add(Sheet, "Opacity", Sheet.Opacity, returning ? 0 : 1);
-        Add(DetailBack, "Opacity", DetailBack.Opacity, returning ? 0 : 1);
-        Add(DetailBackplate, "Opacity", DetailBackplate.Opacity, returning ? 0 : 1);
+        Add(Sheet, "Opacity", Sheet.Opacity, opacity);
+        Add(DetailBack, "Opacity", DetailBack.Opacity, opacity);
+        Add(DetailBackplate, "Opacity", DetailBackplate.Opacity, opacity);
         if (returning)
         {
             foreach (var host in new[] { PosterHost, NavigationBar, SearchBar, ShelfSearchBar })
@@ -135,33 +167,26 @@ public sealed partial class MobileShell
                 Storyboard.SetTarget(reveal, host); Storyboard.SetTargetProperty(reveal, "Opacity"); board.Children.Add(reveal);
             }
         }
-        var previous = _coverMotion;
-        _coverMotion = board;
-        previous?.Stop();
-        void Complete()
-        {
-            if (_coverMotion != board) return;
-            _coverMotion = null;
-            if (!returning)
-            {
-                HeroTransform.ScaleX = HeroTransform.ScaleY = scale; HeroTransform.TranslateX = x; HeroTransform.TranslateY = y;
-                _panel.Y = 0;
-                Sheet.Opacity = DetailBack.Opacity = DetailBackplate.Opacity = 1;
-            }
-            // 先写回静止位置，再释放动画，避免露出卡片起点的一帧。
-            if (!returning) { board.Stop(); FitPreview(); }
-            finished();
-            if (returning) board.Stop();
-        }
-        if (!MotionEnabled || w < 1 || h < 1) { Complete(); return; }
-        board.Completed += (_, _) => Complete();
-        board.Begin();
-        void Add(DependencyObject target, string prop, double from, double to)
+        return board;
+
+        void Add(DependencyObject element, string prop, double from, double to)
         {
             var a = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(time),
                 EasingFunction = new CubicEase { EasingMode = returning ? EasingMode.EaseInOut : EasingMode.EaseOut } };
-            Storyboard.SetTarget(a, target); Storyboard.SetTargetProperty(a, prop); board.Children.Add(a);
+            Storyboard.SetTarget(a, element);
+            Storyboard.SetTargetProperty(a, prop);
+            board.Children.Add(a);
         }
+    }
+
+    private (double Scale, double X, double Y) PreviewTarget(double width, double height)
+        => PosterLayout.FitDetail(HeroFrame.Width, HeroFrame.Height, width, Math.Max(1, height - SheetHeight(false)));
+
+    private void PlaceCover((double Scale, double X, double Y) target)
+    {
+        HeroTransform.ScaleX = HeroTransform.ScaleY = target.Scale;
+        HeroTransform.TranslateX = target.X;
+        HeroTransform.TranslateY = target.Y;
     }
 
     private void FitPreview()
@@ -169,8 +194,7 @@ public sealed partial class MobileShell
         double w = Home.ActualWidth, h = Home.ActualHeight;
         if (_coverMotion != null || _work == null || w <= 0 || h <= 0 || !(HeroFrame.Width > 0 && HeroFrame.Height > 0)) return;
         CoverWindow.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
-        var (scale, x, y) = PosterLayout.FitDetail(HeroFrame.Width, HeroFrame.Height, w, Math.Max(1, h - SheetHeight(false)));
-        HeroTransform.ScaleX = HeroTransform.ScaleY = scale; HeroTransform.TranslateX = x; HeroTransform.TranslateY = y;
+        PlaceCover(PreviewTarget(w, h));
     }
 
     private async Task LoadDetailAsync(Anime work)
@@ -337,10 +361,9 @@ public sealed partial class MobileShell
         if (_work is { } work) await EditPreferencesAsync(work);
     }
 
-    private async Task EditPreferencesAsync(Anime? work)
+    private Task EditPreferencesAsync(Anime? work) => _dialogs.RunAsync(async () =>
     {
-        if (_markOpen || _closing || _library is null || XamlRoot is not { } root) return;
-        _markOpen = true;
+        if (_closing || _library is null || XamlRoot is not { } root) return;
         var preferences = _library.Archive.Preferences;
         bool IsCurrent() => IsLoaded && !_closing && XamlRoot == root && _work?.ID == work?.ID
             && (work is not null || _page == MobileTab.Shelf);
@@ -368,13 +391,11 @@ public sealed partial class MobileShell
             Android.Util.Log.Warn("AniMeido", ex.GetType().Name);
             if (IsCurrent()) await DataMessageAsync("偏好设置未完成", "没能读取或保存偏好，请重试。");
         }
-        finally { _markOpen = false; }
-    }
+    });
 
-    private async void RatingClick(object sender, RoutedEventArgs e)
+    private async void RatingClick(object sender, RoutedEventArgs e) => await _dialogs.RunAsync(async () =>
     {
-        if (_work is not {} work || _markOpen) return;
-        _markOpen = true;
+        if (_work is not {} work) return;
         try
         {
             var archive = await _library!.Archive.GetArchiveAsync(work.ID);
@@ -402,14 +423,11 @@ public sealed partial class MobileShell
         {
             await new ContentDialog { Title = "没能读取或保存评分，请重试。", CloseButtonText = "关闭", XamlRoot = XamlRoot }.ShowAsync();
         }
-        finally { _markOpen = false; }
-    }
+    });
     private async void MarkClick(object sender, RoutedEventArgs e) { if (_work is { } w) await PickAsync(w); }
 
-    private async Task PickAsync(Anime work)
+    private Task PickAsync(Anime work) => _dialogs.RunAsync(async () =>
     {
-        if (_markOpen) return;
-        _markOpen = true;
         try
         {
             var current = _marks.GetValueOrDefault(work.ID);
@@ -434,6 +452,5 @@ public sealed partial class MobileShell
             Android.Util.Log.Warn("AniMeido", ex.GetType().Name);
             await new ContentDialog { Title = "没有保存标记，请重试。", CloseButtonText = "关闭", XamlRoot = XamlRoot }.ShowAsync();
         }
-        finally { _markOpen = false; }
-    }
+    });
 }

@@ -13,52 +13,39 @@ using View = Android.Views.View;
 namespace AniMeido.Mobile;
 
 internal sealed class NativePosters(Context context, HttpClient http, Func<int, string> markName,
-    Func<Anime, View, byte[]?, Task> open, Func<Anime, Task> pick, Func<Task> nextPage) : RecyclerView.Adapter
+    Func<Anime, View, byte[]?, Task> open, Func<Anime, Task> pick, Func<Task> nextPage) : RecyclerView.Adapter, IPosterUpdates
 {
-    private readonly List<Anime> _items = [];
+    private readonly PosterRows _rows = new();
     private sealed record Thumbnail(Bitmap Bitmap, byte[] Bytes);
     private readonly ThumbnailCache<Thumbnail> _cache = new(24 * 1024 * 1024);
     private readonly SemaphoreSlim _decoders = new(3);
     private MobileLoadingRun? _footerRun;
     internal int ThumbnailWidth { get; set; }
-    private bool _more, _busy, _retry;
-    public override int ItemCount => _items.Count + (_more ? 1 : 0);
-    public override int GetItemViewType(int position) => position == _items.Count ? 1 : 0;
+    private bool _busy, _retry;
+    public override int ItemCount => _rows.ItemCount;
+    public override int GetItemViewType(int position) => position == _rows.FooterIndex ? 1 : 0;
     private int Dp(int value) => (int)Math.Round(value * context.Resources!.DisplayMetrics!.Density);
 
     internal void Display(PosterItems items, bool more, bool append)
     {
-        int old = _items.Count;
-        if (append)
+        if (!append)
         {
-            if (_more) { _more = false; NotifyItemRemoved(old); }
-            for (int i = old; i < items.Count; i++) _items.Add(items[i]);
-            if (items.Count > old) NotifyItemRangeInserted(old, items.Count - old);
-            _more = more;
-            if (_more) NotifyItemInserted(items.Count);
+            _busy = _retry = false;
+            _footerRun = null;
         }
-        else
-        {
-            _items.Clear(); _items.AddRange(items); _more = more; _busy = _retry = false; _footerRun = null;
-            NotifyDataSetChanged();
-        }
+        _rows.Display(items, more, append, this);
     }
 
     internal void UpdateShelfRows(IReadOnlyDictionary<int, Anime> replacements)
-    {
-        for (int i = 0; i < _items.Count; i++)
-        {
-            if (!replacements.TryGetValue(_items[i].ID, out var work)) continue;
-            _items[i] = work;
-            NotifyItemChanged(i);
-        }
-    }
+        => _rows.UpdateShelfRows(replacements, this);
+
+    internal void RefreshMark(int id) => _rows.RefreshMark(id, this);
 
     internal void SetFooter(bool busy, bool retry = false)
     {
         _busy = busy; _retry = retry;
         _footerRun = busy ? _footerRun ?? new MobileLoadingRun() : null;
-        if (_more) NotifyItemChanged(_items.Count);
+        if (_rows.FooterIndex is { } footer) NotifyItemChanged(footer);
     }
 
     internal bool IsShowing(int id, View image)
@@ -70,12 +57,6 @@ internal sealed class NativePosters(Context context, HttpClient http, Func<int, 
             child = parent;
         }
         return false;
-    }
-
-    internal void RefreshMark(int id)
-    {
-        var index = _items.FindIndex(w => w.ID == id);
-        if (index >= 0) NotifyItemChanged(index);
     }
 
     internal sealed class Spans(NativePosters adapter, GridLayoutManager layout) : GridLayoutManager.SpanSizeLookup
@@ -154,7 +135,7 @@ internal sealed class NativePosters(Context context, HttpClient http, Func<int, 
             return;
         }
         var card = (Card)holder;
-        var work = card.Work = _items[position];
+        var work = card.Work = _rows[position];
         card.Title.Text = work.Title; card.Mark.Text = markName(work.ID);
         card.Mark.ContentDescription = $"{card.Mark.Text}，{work.Title}";
         var key = work.CoverURL?.Replace("?size=large", "?size=small", StringComparison.Ordinal);

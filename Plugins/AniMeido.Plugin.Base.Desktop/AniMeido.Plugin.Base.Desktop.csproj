@@ -11,6 +11,7 @@
     <Compile Include="../../Shared/WindowsUserProtection.cs" Link="Shared/WindowsUserProtection.cs" />
     <Compile Include="../../Shared/PersonalSyncDialog.cs" Link="Sync/PersonalSyncDialog.cs" />
     <Compile Include="../../Shared/PreferenceDialog.cs" Link="Views/PreferenceDialog.cs" />
+    <Compile Include="../../Shared/PageActionGate.cs" Link="Services/PageActionGate.cs" />
     <Compile Include="../../Shared/ArchiveScreenshotText.cs" Link="Models/ArchiveScreenshotText.cs" />
     <None Remove="**/*.xaml" />
   </ItemGroup>

@@ -31,6 +31,91 @@ public sealed class MobileSearchPagesTests
     }
 
     [Fact]
+    public async Task PageNotificationsRemoveTheOldFooterBeforeInsertingOnlyNewVisibleRows()
+    {
+        var source = new Source();
+        var first = Work(1);
+        source.Page([first, Work(2)], total: 9, nextOffset: 2);
+        source.Page([Work(3), Work(1)], total: 9, nextOffset: 4);
+        source.Page([Work(4), Work(5)], total: 9, nextOffset: 7);
+        source.Page([Work(5)], total: 9, nextOffset: 9);
+        var search = new MobileSearchPages("甲");
+        var marks = new Dictionary<int, AnimeTrackingStatus>
+        {
+            [2] = AnimeTrackingStatus.Blocked,
+            [3] = AnimeTrackingStatus.Blocked,
+        };
+        var rows = new PosterRows();
+        var updates = new Updates(rows);
+
+        async Task Next(bool append)
+        {
+            updates.Log.Clear();
+            await search.LoadAsync(source, append, default);
+            rows.Display(search.Visible(marks), search.HasMore, append, updates);
+            Assert.Same(first, rows[0]);
+        }
+
+        await Next(false);
+        Assert.Equal([("reset", 0, 0, 2)], updates.Log);
+        Assert.Equal(1, rows.FooterIndex);
+
+        await Next(true);
+        Assert.Equal([("remove", 1, 1, 1), ("insert", 1, 1, 2)], updates.Log);
+        Assert.Equal(1, rows.FooterIndex);
+
+        await Next(true);
+        Assert.Equal([("remove", 1, 1, 1), ("insert", 1, 2, 3), ("insert", 3, 1, 4)], updates.Log);
+        Assert.Equal([1, 4, 5], new[] { rows[0].ID, rows[1].ID, rows[2].ID });
+        Assert.Equal(3, rows.FooterIndex);
+
+        await Next(true);
+        Assert.Equal([("remove", 3, 1, 3)], updates.Log);
+        Assert.Null(rows.FooterIndex);
+    }
+
+    [Fact]
+    public void EmptyFirstPageCanLoadMoreAndReplacingTheListDropsAnyOldFooterAndRows()
+    {
+        var rows = new PosterRows();
+        var updates = new Updates(rows);
+        var page = new PosterItems();
+        rows.Display(page, true, false, updates);
+        Assert.Equal(0, rows.FooterIndex);
+        Assert.Equal(1, rows.ItemCount);
+
+        page.Append([Work(1)]);
+        updates.Log.Clear();
+        rows.Display(page, true, true, updates);
+        Assert.Equal([("remove", 0, 1, 0), ("insert", 0, 1, 1), ("insert", 1, 1, 2)], updates.Log);
+
+        page.Clear();
+        page.Append([Work(2), Work(3)]);
+        updates.Log.Clear();
+        rows.Display(page, false, false, updates);
+        Assert.Null(rows.FooterIndex);
+        Assert.Equal(2, rows[0].ID);
+        rows.RefreshMark(1, updates);
+        rows.RefreshMark(2, updates);
+        var refreshed = Work(3) with { Title = "补全标题" };
+        rows.UpdateShelfRows(new Dictionary<int, Anime> { [1] = Work(1), [3] = refreshed }, updates);
+        Assert.Equal([("reset", 0, 0, 2), ("change", 0, 1, 2), ("change", 1, 1, 2)], updates.Log);
+        Assert.Same(refreshed, rows[1]);
+        Assert.NotSame(refreshed, page[1]);
+    }
+
+    // RecyclerView 在接收每条通知时就能读取新的行数。
+    private sealed class Updates(PosterRows rows) : IPosterUpdates
+    {
+        internal List<(string Change, int Start, int Count, int Total)> Log { get; } = [];
+        public void NotifyDataSetChanged() => Log.Add(("reset", 0, 0, rows.ItemCount));
+        public void NotifyItemRemoved(int position) => Log.Add(("remove", position, 1, rows.ItemCount));
+        public void NotifyItemInserted(int position) => NotifyItemRangeInserted(position, 1);
+        public void NotifyItemRangeInserted(int start, int count) => Log.Add(("insert", start, count, rows.ItemCount));
+        public void NotifyItemChanged(int position) => Log.Add(("change", position, 1, rows.ItemCount));
+    }
+
+    [Fact]
     public async Task FailedAppendKeepsTheSuccessfulPageAndRetriesFromTheSameOffset()
     {
         var source = new Source();
