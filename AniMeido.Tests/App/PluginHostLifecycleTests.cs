@@ -25,59 +25,6 @@ public sealed class PluginHostLifecycleTests
             PluginHostExitClassifier.IsNormal(exitCode));
 
     [Fact]
-    public void ManifestSnapshot_ContainsOnlyRequestedPlugin()
-    {
-        var manifest = new PluginManifest
-        {
-            PluginId = "AniMeido.Plugin.Player",
-            DisplayName = "在线播放器",
-            Contributions = new PluginContributions
-            {
-                Commands =
-                [
-                    new PluginCommandContribution
-                    {
-                        Id = "open",
-                        Title = "打开播放器",
-                        Icon = "\uE768",
-                    },
-                ],
-                Navigation =
-                [
-                    new PluginNavigationContribution
-                    {
-                        Command = "open",
-                    },
-                ],
-                Settings =
-                [
-                    new PluginSettingsContribution
-                    {
-                        Id = "player.settings",
-                        Title = "播放源",
-                        Icon = "\uE713",
-                    },
-                ],
-                Capabilities =
-                [
-                    PluginHostProtocol.AnimePlaybackCapability,
-                ],
-            },
-        };
-
-        var snapshot = PluginHostSession.CreateManifestSnapshot(manifest);
-
-        var command = Assert.Single(snapshot.NavigationCommands);
-        Assert.Equal(manifest.PluginId, command.PluginId);
-        var settings = Assert.Single(snapshot.Settings);
-        Assert.Equal(manifest.PluginId, settings.PluginId);
-        Assert.Contains(
-            PluginHostProtocol.AnimePlaybackCapability,
-            snapshot.Capabilities);
-        Assert.Empty(snapshot.Failures);
-    }
-
-    [Fact]
     public async Task PersonalAnimeCallback_RequiresDeclaredCapability()
     {
         var gateway = new RecordingPersonalAnimeGateway();
@@ -154,16 +101,12 @@ public sealed class PluginHostLifecycleTests
     public async Task CallbackCancellation_DrainsReadsButNeverReplaysAnUnconfirmedWrite(string firstMethod)
     {
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var name = $"AniMeido.Callback.{Guid.NewGuid():N}";
-        using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
-            PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-        using var peer = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-        await Task.WhenAll(pipe.WaitForConnectionAsync(budget.Token), peer.ConnectAsync(budget.Token));
+        await using var pipes = await PipePair.OpenAsync(budget.Token);
 
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var methods = new List<string>();
-        var server = new JsonPipeRpcServer(pipe, async (request, token) =>
+        var server = new JsonPipeRpcServer(pipes.Server, async (request, token) =>
         {
             methods.Add(request.Method);
             if (methods.Count == 1)
@@ -177,10 +120,8 @@ public sealed class PluginHostLifecycleTests
             return new PersonalAnimeChangeApplyResult([]);
         }, shouldStopAfterResponse: () => methods.Count == 2).RunAsync(budget.Token);
 
-        using var rpc = new JsonPipeRpcClient(peer);
-        var assembly = TestBuild.LoadAssembly("AniMeido.PluginHost");
-        var type = assembly.GetType("AniMeido.PluginHost.HostedPersonalAnimeDataGateway", throwOnError: true)!;
-        var gateway = (IPersonalAnimeDataGateway)Activator.CreateInstance(type, rpc)!;
+        using var rpc = new JsonPipeRpcClient(pipes.Client);
+        var gateway = (IPersonalAnimeDataGateway)InProcessPluginHost.Create("HostedPersonalAnimeDataGateway", rpc);
         var changes = new PersonalAnimeChangeSet("fixture.plugin", []);
         try
         {

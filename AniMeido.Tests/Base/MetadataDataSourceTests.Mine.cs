@@ -73,15 +73,16 @@ public sealed partial class MetadataDataSourceTests
     public async Task Mine_ConcurrentColdBatchesRecheckTheReceivedVersionAndKeepTheirOwnOrder()
     {
         await CreateBaseTablesAsync();
-        using var handler = new StubHandler(async (request, token) =>
-        {
-            await Task.Delay(30, token);
-            return Cards(request);
-        });
+        var response = new PausedResponse(Cards);
+        using var handler = new StubHandler(response.SendAsync);
         using var client = Client(handler);
         var source = Source(client);
-        var results = await Task.WhenAll(source.GetTrackedCardsAsync([2, 1], default),
-            source.GetTrackedCardsAsync([1, 2], default));
+        var first = source.GetTrackedCardsAsync([2, 1], default);
+        await response.WaitForRequestAsync();
+        var second = source.GetTrackedCardsAsync([1, 2], default);
+        response.Release();
+
+        var results = await Task.WhenAll(first, second).WaitAsync(ResponseBudget);
         Assert.Equal([2, 1], results[0].Select(work => work.ID));
         Assert.Equal([1, 2], results[1].Select(work => work.ID));
         Assert.Equal(("GET", "/v1/works?ids=1,2"), Assert.Single(handler.Requests));
@@ -179,21 +180,14 @@ public sealed partial class MetadataDataSourceTests
         var cache = new CacheService(DbFactory);
         for (var id = 1; id < 30; id++)
             await cache.SetCacheAsync($"metadata:detail:{id}", JsonSerializer.Serialize(new { data = Work(id) }), TimeSpan.FromHours(1));
-        var request = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var handler = new StubHandler(async (r, ct) =>
-        {
-            request.TrySetResult();
-            await release.Task.WaitAsync(ct);
-            return Cards(r);
-        });
+        var response = new PausedResponse(Cards);
+        using var handler = new StubHandler(response.SendAsync);
         using var client = Client(handler);
         var vm = Mine(Source(client, cache));
         var loading = vm.LoadAsync();
-        var budget = TimeSpan.FromSeconds(5);
         try
         {
-            await request.Task.WaitAsync(budget);
+            await response.WaitForRequestAsync();
             using (var exclusive = DbFactory.Access.BeginExclusive())
                 Assert.True(exclusive.WaitForDrainAsync(default).IsCompletedSuccessfully);
             Assert.True(vm.IsLoading);
@@ -203,8 +197,8 @@ public sealed partial class MetadataDataSourceTests
             var ids = vm.Entries.Select(item => item.Anime.ID).ToArray();
             var before = vm.Entries.Single(e => e.Anime.ID == 1);
             Assert.Equal(30, ids.Length);
-            release.SetResult();
-            await loading.WaitAsync(budget);
+            response.Release();
+            await loading.WaitAsync(ResponseBudget);
             Assert.Equal(ids, vm.Entries.Select(item => item.Anime.ID));
             Assert.Same(before, vm.Entries.Single(e => e.Anime.ID == 1));
             Assert.Equal("作品30", vm.Entries.Single(e => e.Anime.ID == 30).Anime.Title);
@@ -213,8 +207,8 @@ public sealed partial class MetadataDataSourceTests
         }
         finally
         {
-            release.TrySetResult();
-            await loading.WaitAsync(budget);
+            response.Release();
+            await loading.WaitAsync(ResponseBudget);
         }
     }
 

@@ -1,3 +1,4 @@
+using AniMeido.Tests;
 using System.Xml.Linq;
 using AniMeido.App.Services;
 using AniMeido.Plugin.Base.Services;
@@ -382,10 +383,7 @@ public sealed class DesktopToastShellTests
 
     private static Grid LoadShellGrid()
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-            directory = directory.Parent ?? throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
-        var window = XDocument.Load(Path.Combine(directory.FullName, "AniMeido.Desktop", "MainWindow.xaml")).Root!;
+        var window = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "MainWindow.xaml")).Root!;
         var ns = window.Name.Namespace;
         var grid = new XElement(window.Element(ns + "Grid")!);
         // 使用实际外壳的布局和控件，只摘掉宿主事件与导航模板资源。

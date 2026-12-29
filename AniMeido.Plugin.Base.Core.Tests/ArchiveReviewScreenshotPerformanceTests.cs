@@ -1,6 +1,5 @@
 ﻿using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
-using System.Diagnostics;
 using Xunit.Abstractions;
 
 namespace AniMeido.Tests;
@@ -9,8 +8,6 @@ public sealed class ArchiveReviewScreenshotPerformanceTests(ITestOutputHelper ou
 {
     private const int ReviewYear = 2025;
     private const int ContextLength = 256;
-    private const int WarmupRounds = 3;
-    private const int MeasurementRounds = 5;
     private static readonly DateTimeOffset LatestCapture = new(2025, 7, 15, 12, 0, 0, TimeSpan.Zero);
     private readonly PersonalDatabaseFixture _database = new();
 
@@ -35,25 +32,19 @@ public sealed class ArchiveReviewScreenshotPerformanceTests(ITestOutputHelper ou
         var expected = ExpectedPreview(root, availability);
         var queries = new ArchiveQueryService(new ArchiveService(_database.Factory));
         await AssertStoredRowsAsync(count);
-        for (var round = 0; round < WarmupRounds; round++)
+        for (var round = 0; round < OperationSamples.Warmups; round++)
         {
             var result = await ReadPreviewAsync(queries);
             AssertPreview(count, expected, result.Review, result.Visible);
             await AssertStoredRowsAsync(count);
         }
 
-        var times = new double[MeasurementRounds];
-        var allocations = new long[MeasurementRounds];
-        var returnedCounts = new int[MeasurementRounds];
-        var visibleCounts = new int[MeasurementRounds];
-        for (var round = 0; round < MeasurementRounds; round++)
+        var cost = new OperationSamples();
+        var returnedCounts = new int[OperationSamples.Rounds];
+        var visibleCounts = new int[OperationSamples.Rounds];
+        for (var round = 0; round < OperationSamples.Rounds; round++)
         {
-            var beforeBytes = GC.GetTotalAllocatedBytes(precise: true);
-            var started = Stopwatch.GetTimestamp();
-            var result = await ReadPreviewAsync(queries);
-            times[round] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            allocations[round] = GC.GetTotalAllocatedBytes(precise: true) - beforeBytes;
-
+            var result = await cost.RecordAsync(() => ReadPreviewAsync(queries));
             returnedCounts[round] = result.Review.Screenshots.Count;
             visibleCounts[round] = result.Visible.Length;
             AssertPreview(count, expected, result.Review, result.Visible);
@@ -62,9 +53,9 @@ public sealed class ArchiveReviewScreenshotPerformanceTests(ITestOutputHelper ou
 
         output.WriteLine(
             "Screenshots={0}; Availability={1}; Year={2}; ContextChars={3}; Warmups={4}; Measurements={5}",
-            count, availability, ReviewYear, ContextLength, WarmupRounds, MeasurementRounds);
+            count, availability, ReviewYear, ContextLength, OperationSamples.Warmups, OperationSamples.Rounds);
         output.WriteLine("LoadReviewThenPagePreview: MedianTotalMs={0:F3}; MedianProcessAllocatedBytes={1}",
-            times.Order().ElementAt(MeasurementRounds / 2), allocations.Order().ElementAt(MeasurementRounds / 2));
+            cost.MedianMilliseconds, cost.MedianBytes);
         output.WriteLine("RawReturnedCounts={0}; VisibleCounts={1}",
             string.Join(",", returnedCounts), string.Join(",", visibleCounts));
         output.WriteLine("Warm synthetic database; setup and assertions excluded. Placeholder files measure File.Exists only, not image decoding. Run this class alone: allocations cover the whole process across async work.");

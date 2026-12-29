@@ -1,5 +1,4 @@
 ﻿using AniMeido.Plugin.Base.Services;
-using System.Diagnostics;
 using Xunit.Abstractions;
 
 namespace AniMeido.Tests;
@@ -8,8 +7,6 @@ public sealed class ArchiveRatingProjectionPerformanceTests(ITestOutputHelper ou
 {
     private const int SummaryLength = 8192;
     private const int EntryLength = 512;
-    private const int WarmupRounds = 3;
-    private const int MeasurementRounds = 5;
     private readonly PersonalDatabaseFixture _database = new();
 
     public Task InitializeAsync() => _database.InitializeAsync();
@@ -26,38 +23,36 @@ public sealed class ArchiveRatingProjectionPerformanceTests(ITestOutputHelper ou
         Func<Task<IReadOnlyDictionary<int, double>>> full = () => ReadFullProjectionAsync(archive);
         Func<Task<IReadOnlyDictionary<int, double>>> narrow = () => archive.GetPersonalRatingsAsync();
 
-        for (var round = 0; round < WarmupRounds; round++)
+        for (var round = 0; round < OperationSamples.Warmups; round++)
         {
             AssertRatings(expected, await full());
             AssertRatings(expected, await narrow());
         }
 
-        var fullTimes = new double[MeasurementRounds];
-        var fullBytes = new long[MeasurementRounds];
-        var narrowTimes = new double[MeasurementRounds];
-        var narrowBytes = new long[MeasurementRounds];
-        for (var round = 0; round < MeasurementRounds; round++)
+        var fullCost = new OperationSamples();
+        var narrowCost = new OperationSamples();
+        for (var round = 0; round < OperationSamples.Rounds; round++)
         {
-            // 交替先后次序；断言在计时和分配采样之后，不把测试比较成本计入查询。
+            // 交替测量次序，避免总是后一项受益于前一次读取。
             if (round % 2 == 0)
             {
-                (fullTimes[round], fullBytes[round]) = await MeasureAsync(full, expected);
-                (narrowTimes[round], narrowBytes[round]) = await MeasureAsync(narrow, expected);
+                AssertRatings(expected, await fullCost.RecordAsync(full));
+                AssertRatings(expected, await narrowCost.RecordAsync(narrow));
             }
             else
             {
-                (narrowTimes[round], narrowBytes[round]) = await MeasureAsync(narrow, expected);
-                (fullTimes[round], fullBytes[round]) = await MeasureAsync(full, expected);
+                AssertRatings(expected, await narrowCost.RecordAsync(narrow));
+                AssertRatings(expected, await fullCost.RecordAsync(full));
             }
         }
 
         output.WriteLine(
             "Archives={0}; Rated={1}; SummaryChars={2}; Entries={0}; EntryChars={3}; TagsPerArchive=3; Warmups={4}; Measurements={5}",
-            count, expected.Count, SummaryLength, EntryLength, WarmupRounds, MeasurementRounds);
+            count, expected.Count, SummaryLength, EntryLength, OperationSamples.Warmups, OperationSamples.Rounds);
         output.WriteLine("FullArchiveThenRatings: MedianTotalMs={0:F3}; MedianProcessAllocatedBytes={1}",
-            fullTimes.Order().ElementAt(MeasurementRounds / 2), fullBytes.Order().ElementAt(MeasurementRounds / 2));
+            fullCost.MedianMilliseconds, fullCost.MedianBytes);
         output.WriteLine("GetPersonalRatings: MedianTotalMs={0:F3}; MedianProcessAllocatedBytes={1}",
-            narrowTimes.Order().ElementAt(MeasurementRounds / 2), narrowBytes.Order().ElementAt(MeasurementRounds / 2));
+            narrowCost.MedianMilliseconds, narrowCost.MedianBytes);
         output.WriteLine("Warm synthetic database; setup and assertions excluded. Run this class alone: allocations cover the whole test process, not one thread.");
     }
 
@@ -112,19 +107,6 @@ public sealed class ArchiveRatingProjectionPerformanceTests(ITestOutputHelper ou
             (await archive.GetArchiveListAsync())
                 .Where(item => item.Archive.PersonalRating is not null)
                 .ToDictionary(item => item.Archive.AnimeId, item => item.Archive.PersonalRating!.Value));
-
-    private static async Task<(double Milliseconds, long Bytes)> MeasureAsync(
-        Func<Task<IReadOnlyDictionary<int, double>>> read,
-        IReadOnlyDictionary<int, double> expected)
-    {
-        var beforeBytes = GC.GetTotalAllocatedBytes(precise: true);
-        var started = Stopwatch.GetTimestamp();
-        var result = await read();
-        var milliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        var bytes = GC.GetTotalAllocatedBytes(precise: true) - beforeBytes;
-        AssertRatings(expected, result);
-        return (milliseconds, bytes);
-    }
 
     private static void AssertRatings(IReadOnlyDictionary<int, double> expected, IReadOnlyDictionary<int, double> actual)
     {

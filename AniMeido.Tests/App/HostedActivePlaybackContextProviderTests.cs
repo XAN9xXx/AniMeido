@@ -1,4 +1,5 @@
 ﻿using AniMeido.App.Services;
+using AniMeido.Contracts.Playback;
 using AniMeido.PluginProtocol;
 using Microsoft.Extensions.Logging;
 
@@ -28,6 +29,37 @@ public sealed partial class PluginHostSupervisorRestartTests
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Same(failure, entry.Exception);
         Assert.Empty(fixture.Logger.Entries);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PlaybackContextProvider_ContinuesPastAnEmptyOrClosedCommandSession(bool disconnected)
+    {
+        // v5 清单里的播放入口与运行中的上下文提供者是两件事。
+        var fixture = await CreateAsync(includeSecondSession: true);
+        await using var supervisor = fixture.Supervisor;
+        var observed = new DateTimeOffset(2026, 6, 1, 18, 0, 0, TimeSpan.FromHours(8));
+        var context = new HostedActivePlaybackContext(42, "合成作品", 3, 72.5, observed);
+        var requests = 0;
+        foreach (var session in fixture.Sessions)
+        {
+            session.ActiveContextRequest = _ =>
+            {
+                if (++requests == 1 && disconnected)
+                    throw new IOException("通道已断开");
+                return Task.FromResult<HostedActivePlaybackContext?>(requests == 1 ? null : context);
+            };
+        }
+
+        var logger = new RecordingLogger<HostedActivePlaybackContextProvider>();
+        var provider = new HostedActivePlaybackContextProvider(supervisor, logger);
+        var active = await provider.GetActiveContextAsync().WaitAsync(Budget);
+
+        Assert.Equal(new ActiveAnimePlaybackContext(42, "合成作品", 3, 72.5, observed), active);
+        Assert.Equal(2, requests);
+        Assert.Empty(logger.Entries);
+        Assert.All(fixture.Sessions, session => Assert.Equal(1, session.StartCount));
     }
 
     [Fact]

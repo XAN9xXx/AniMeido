@@ -1,4 +1,5 @@
-﻿using AniMeido.App.Services;
+﻿using AniMeido.Tests;
+using AniMeido.App.Services;
 using System.Xml.Linq;
 using Xunit;
 
@@ -68,19 +69,11 @@ public sealed class DesktopAppearanceFontTests
     [Trait("Category", "Mechanism")]
     public void FontChoiceShowsThreePublicNamesInTheMappedOrder()
     {
-        var document = XDocument.Load(Path.Combine(FindRepository(), "AniMeido.Desktop", "Views", "AppSettingsPage.xaml"));
+        var document = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Views", "AppSettingsPage.xaml"));
         XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
         var choice = Assert.Single(document.Descendants(), element =>
             (string?)element.Attribute(xaml + "Name") == "FontStyleChoice");
         Assert.Equal(new[] { "经典黑体", "现代黑体", "衬线体" },
             choice.Elements(xaml + "String").Select(element => element.Value));
-    }
-
-    private static string FindRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return directory.FullName;
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
 }

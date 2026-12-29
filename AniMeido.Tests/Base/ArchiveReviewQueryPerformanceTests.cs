@@ -1,5 +1,4 @@
 ﻿using AniMeido.Plugin.Base.Services;
-using System.Diagnostics;
 using Xunit.Abstractions;
 
 namespace AniMeido.Tests;
@@ -44,35 +43,16 @@ public sealed class ArchiveReviewQueryPerformanceTests(ITestOutputHelper output)
         }
 
         var query = new ArchiveQueryService(new ArchiveService(DbFactory));
-        async Task ReadAsync()
+        var cost = await OperationSamples.MeasureAsync(() => query.LoadReviewAsync(ReviewYear), review =>
         {
-            var review = await query.LoadReviewAsync(ReviewYear);
             Assert.Equal(3, review.Covers.Count);
             Assert.Equal(new[] { count, count - 2, count - 4 }, review.Covers.Select(item => item.AnimeId));
             Assert.Equal(count / 2, review.Statistics.ArchiveCount);
             Assert.Empty(review.Moments);
             Assert.Empty(review.Screenshots);
-        }
-
-        for (var warmup = 0; warmup < 3; warmup++)
-        {
-            await ReadAsync();
-        }
-
-        var samples = new List<(double Milliseconds, long Bytes)>();
-        for (var sample = 0; sample < 5; sample++)
-        {
-            var before = GC.GetTotalAllocatedBytes(precise: true);
-            var timer = Stopwatch.StartNew();
-            await ReadAsync();
-            timer.Stop();
-            samples.Add((timer.Elapsed.TotalMilliseconds, GC.GetTotalAllocatedBytes(precise: true) - before));
-        }
-
+        });
         output.WriteLine("{0} archives, half in review year, 8192-character notes: median {1:F3} ms, {2:N0} B",
-            count,
-            samples.Select(sample => sample.Milliseconds).Order().ElementAt(2),
-            samples.Select(sample => sample.Bytes).Order().ElementAt(2));
+            count, cost.MedianMilliseconds, cost.MedianBytes);
 
         using var checkConnection = await DbFactory.OpenAsync();
         using var check = checkConnection.CreateCommand();

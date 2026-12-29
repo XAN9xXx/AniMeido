@@ -1,4 +1,5 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.Tests;
+using System.Xml.Linq;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;
@@ -73,7 +74,7 @@ public sealed class DesktopVisualResourceWiringTests
     [Trait("Category", "Mechanism")]
     public void SavedDetailTagsUseTheDesktopAccentEdge()
     {
-        var source = File.ReadAllText(Path.Combine(FindRepository(), "Plugins", "AniMeido.Plugin.Base.Desktop",
+        var source = File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "Plugins", "AniMeido.Plugin.Base.Desktop",
             "Views", "AnimeDetailPage.xaml.cs"));
         Assert.Contains("saved ? \"DesktopAccentBrush\" : \"DesktopButtonEdgeBrush\"", source);
     }
@@ -88,13 +89,5 @@ public sealed class DesktopVisualResourceWiringTests
     }
 
     private static XDocument ReadDesktopPage(string file)
-        => XDocument.Load(Path.Combine(FindRepository(), "Plugins", "AniMeido.Plugin.Base.Desktop", "Views", file));
-
-    private static string FindRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return directory.FullName;
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
-    }
+        => XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "Plugins", "AniMeido.Plugin.Base.Desktop", "Views", file));
 }

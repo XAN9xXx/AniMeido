@@ -1,3 +1,4 @@
+using AniMeido.Tests;
 using System.Xml.Linq;
 using Xunit;
 
@@ -14,7 +15,7 @@ public sealed class DesktopInteractionWiringTests
     public void InteractiveSurfacesHaveSeparateStateResources(string key)
     {
         XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
-        var document = XDocument.Load(Path.Combine(Repository(), "AniMeido.Desktop/Themes/DesktopThemeResources.xaml"));
+        var document = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop/Themes/DesktopThemeResources.xaml"));
         Assert.Single(document.Root!.Elements(), element => (string?)element.Attribute(xaml + "Key") == key);
     }
 
@@ -22,8 +23,8 @@ public sealed class DesktopInteractionWiringTests
     public void ThemeChangesDoNotTraverseOrRewriteFrameworkTemplates()
     {
         var source = Read("ThemeService.cs")
-            + File.ReadAllText(Path.Combine(Repository(), "AniMeido.Desktop/Themes/DesktopThemeAliases.cs"))
-            + File.ReadAllText(Path.Combine(Repository(), "AniMeido.Desktop/Themes/DesktopThemeLayer.cs"));
+            + File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop/Themes/DesktopThemeAliases.cs"))
+            + File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop/Themes/DesktopThemeLayer.cs"));
         Assert.DoesNotContain("ApplyExpanderHeaderAppearance", source);
         Assert.DoesNotContain("VisualTreeHelper", source);
         Assert.DoesNotContain("Storyboard.SetTarget", source);
@@ -42,13 +43,5 @@ public sealed class DesktopInteractionWiringTests
         Assert.DoesNotContain("VisualTreeHelper", source);
     }
 
-    private static string Read(string file) => File.ReadAllText(Path.Combine(Repository(), "AniMeido.Desktop/Services", file));
-
-    private static string Repository()
-    {
-        for (var path = new DirectoryInfo(AppContext.BaseDirectory); path is not null; path = path.Parent)
-            if (File.Exists(Path.Combine(path.FullName, "AniMeido.slnx")))
-                return path.FullName;
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
-    }
+    private static string Read(string file) => File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop/Services", file));
 }

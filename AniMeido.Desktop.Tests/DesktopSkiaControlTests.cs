@@ -1,4 +1,5 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.Tests;
+using System.Xml.Linq;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;
@@ -41,10 +42,5 @@ public sealed class DesktopSkiaControlTests
     }
 
     private static string Find(string file)
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return Path.Combine(directory.FullName, "AniMeido.Desktop", file);
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
-    }
+        => Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", file);
 }

@@ -1,3 +1,4 @@
+using AniMeido.Tests;
 using System.Xml.Linq;
 using Xunit;
 
@@ -51,14 +52,5 @@ public sealed class DesktopDialogVisualRulesTests
             (string?)element.Attribute(Xaml + "Key") == key);
 
     private static XDocument LoadResources()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return XDocument.Load(Path.Combine(directory.FullName,
-                    "AniMeido.Desktop", "Themes", "DesktopThemeResources.xaml"));
-        }
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
-    }
+        => XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Themes", "DesktopThemeResources.xaml"));
 }

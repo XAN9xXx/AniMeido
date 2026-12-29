@@ -1,4 +1,5 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.Tests;
+using System.Xml.Linq;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;
@@ -43,7 +44,7 @@ public sealed class DesktopElementAppearanceWiringTests
     [InlineData("AniMeido.Desktop/Views/AppSettingsPage.xaml", "16")]
     public void FixedSizeTitlesInheritLoadedRefreshWithoutLosingTheirSize(string path, string size)
     {
-        var page = XDocument.Load(Path.Combine(FindRepository(), path));
+        var page = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, path));
         var derived = page.Descendants().Where(element =>
             element.Name.LocalName == "Style"
             && (string?)element.Attribute("BasedOn") == "{StaticResource DesktopEmphasisTextStyle}").ToArray();
@@ -79,16 +80,5 @@ public sealed class DesktopElementAppearanceWiringTests
             .ToDictionary(element => (string)element.Attribute(Xaml + "Key")!);
 
     private static XDocument LoadResources()
-        => XDocument.Load(Path.Combine(FindRepository(), "AniMeido.Desktop", "Themes", "DesktopThemeResources.xaml"));
-
-    private static string FindRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return directory.FullName;
-        }
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
-    }
+        => XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Themes", "DesktopThemeResources.xaml"));
 }

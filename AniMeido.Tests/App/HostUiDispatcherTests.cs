@@ -1,6 +1,4 @@
-﻿using System.Reflection;
-
-namespace AniMeido.Tests;
+﻿namespace AniMeido.Tests;
 
 [Trait("Category", "Mechanism")]
 public sealed class HostUiDispatcherTests
@@ -86,12 +84,7 @@ public sealed class HostUiDispatcherTests
 
     private static Func<Func<Task>, Task> CreateDispatcher(Func<bool> hasAccess, Func<Action, bool> enqueue)
     {
-        var assembly = TestBuild.LoadAssembly("AniMeido.PluginHost");
-        var type = assembly.GetType("AniMeido.PluginHost.HostUiDispatcher");
-        Assert.NotNull(type);
-        var instance = Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null, args: [hasAccess, enqueue], culture: null);
-        var method = type.GetMethod("RunAsync", BindingFlags.Instance | BindingFlags.Public)!;
-        return action => (Task)method.Invoke(instance, [action])!;
+        var dispatcher = InProcessPluginHost.Create("HostUiDispatcher", hasAccess, enqueue);
+        return InProcessPluginHost.Bind<Func<Func<Task>, Task>>(dispatcher, "RunAsync");
     }
 }

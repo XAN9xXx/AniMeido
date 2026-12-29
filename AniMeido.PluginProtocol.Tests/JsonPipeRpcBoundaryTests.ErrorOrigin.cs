@@ -1,4 +1,5 @@
 ﻿using AniMeido.PluginProtocol;
+using AniMeido.Tests;
 using System.Text.Json;
 
 namespace AniMeido.PluginProtocol.Tests;

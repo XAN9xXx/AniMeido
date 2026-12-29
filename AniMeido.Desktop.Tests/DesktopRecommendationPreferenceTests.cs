@@ -1,4 +1,5 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.Tests;
+using System.Xml.Linq;
 using AniMeido.Plugin.Base.ViewModels;
 using Xunit;
 
@@ -17,11 +18,7 @@ public sealed class DesktopRecommendationPreferenceTests
     [Trait("Category", "Mechanism")]
     public void RecommendationUsesTheSharedChoiceWithCommittedSelectionAndOriginalSaveEntry()
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-            directory = directory.Parent;
-        Assert.NotNull(directory);
-        var page = XDocument.Load(Path.Combine(directory.FullName, "Plugins",
+        var page = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "Plugins",
             "AniMeido.Plugin.Base.Desktop", "Views", "RecommendationPage.xaml"));
         var selector = Assert.Single(page.Descendants(), element => element.Name.LocalName == "DesktopChoice");
 

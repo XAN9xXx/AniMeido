@@ -1,5 +1,5 @@
 ﻿using AniMeido.PluginProtocol;
-using System.Reflection;
+using AniMeido.App.Services;
 using System.Text.Json;
 
 namespace AniMeido.Tests;
@@ -7,22 +7,19 @@ namespace AniMeido.Tests;
 [Trait("Category", "Mechanism")]
 public sealed class PluginHostHandshakeTests
 {
-    private const string CallbackPipeName = "AniMeido.Handshake.Callback";
-    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(5);
-
     [Fact]
     public async Task MatchingProtocolAndCallbackReturnTheActualHostVersion()
     {
-        var (hostAssembly, dispatch) = CreateTarget();
+        await using var host = new InProcessPluginHost();
         var request = CreateHandshakeRequest(
             PluginHostProtocol.Version,
-            CallbackPipeName);
+            InProcessPluginHost.Callback);
 
         var response = Assert.IsType<PluginHostHandshakeResponse>(
-            await dispatch(request).WaitAsync(Budget));
+            await host.CallAsync(PluginHostRpcTargetNames.HandshakeAsync, request));
 
         Assert.Equal(PluginHostProtocol.Version, response.ProtocolVersion);
-        var hostVersion = hostAssembly.GetName().Version;
+        var hostVersion = TestBuild.LoadAssembly("AniMeido.PluginHost").GetName().Version;
         Assert.NotNull(hostVersion);
         Assert.Equal(hostVersion.ToString(3), response.HostVersion);
     }
@@ -32,11 +29,11 @@ public sealed class PluginHostHandshakeTests
     [InlineData(PluginHostProtocol.Version + 1)]
     public async Task DifferentProtocolVersionIsRejected(int protocolVersion)
     {
-        var (_, dispatch) = CreateTarget();
-        var request = CreateHandshakeRequest(protocolVersion, CallbackPipeName);
+        await using var host = new InProcessPluginHost();
+        var request = CreateHandshakeRequest(protocolVersion, InProcessPluginHost.Callback);
 
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            dispatch(request).WaitAsync(Budget));
+            host.CallAsync(PluginHostRpcTargetNames.HandshakeAsync, request));
 
         Assert.Equal(
             $"IPC 协议版本不兼容：App={protocolVersion}, Host={PluginHostProtocol.Version}。",
@@ -48,55 +45,18 @@ public sealed class PluginHostHandshakeTests
     [InlineData("animeido.handshake.callback")]
     public async Task CallbackPipeRequiresAnExactOrdinalMatch(string callbackPipeName)
     {
-        var (_, dispatch) = CreateTarget();
+        await using var host = new InProcessPluginHost();
         var request = CreateHandshakeRequest(
             PluginHostProtocol.Version,
             callbackPipeName);
 
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            dispatch(request).WaitAsync(Budget));
+            host.CallAsync(PluginHostRpcTargetNames.HandshakeAsync, request));
 
         Assert.Equal("回调管道身份不匹配。", failure.Message);
     }
 
-    private static JsonPipeRpcRequest CreateHandshakeRequest(
-        int protocolVersion,
-        string callbackPipeName)
-        => new(
-            1,
-            "HandshakeAsync",
-            [
-                JsonSerializer.SerializeToElement(new PluginHostHandshakeRequest(
-                    protocolVersion,
-                    "1.0.0",
-                    "fixture-instance",
-                    callbackPipeName)),
-            ]);
-
-    private static (
-        Assembly HostAssembly,
-        Func<JsonPipeRpcRequest, Task<object?>> Dispatch) CreateTarget()
-    {
-        var assembly = TestBuild.LoadAssembly("AniMeido.PluginHost");
-        var type = assembly.GetType(
-            "AniMeido.PluginHost.PluginHostRpcTarget",
-            throwOnError: true)!;
-
-        // 握手不读取插件目录；不为这个入口构造 WinUI Catalog。
-        var target = Activator.CreateInstance(
-            type,
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null,
-            args: [null, CallbackPipeName],
-            culture: null);
-        Assert.NotNull(target);
-        var dispatch = type.GetMethod(
-            "DispatchAsync",
-            BindingFlags.Instance | BindingFlags.Public);
-        Assert.NotNull(dispatch);
-
-        return (
-            assembly,
-            dispatch.CreateDelegate<Func<JsonPipeRpcRequest, Task<object?>>>(target));
-    }
+    private static JsonElement CreateHandshakeRequest(int protocolVersion, string callbackPipeName)
+        => JsonSerializer.SerializeToElement(new PluginHostHandshakeRequest(
+            protocolVersion, "1.0.0", "fixture-instance", callbackPipeName));
 }

@@ -71,10 +71,16 @@ dotnet_diagnostic.CA1416.severity = warning
 [TestSupport/MockAppDataPaths.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
+[TestSupport/OperationSamples.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
 [TestSupport/ServiceTestTime.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
 [TestSupport/StrictAnimeDataSource.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[TestSupport/TestBuild.Repository.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
 [TestSupport/TestDatabaseLock.cs]

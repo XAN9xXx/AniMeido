@@ -1,6 +1,5 @@
 ﻿using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
-using System.Diagnostics;
 using System.Globalization;
 using Xunit.Abstractions;
 
@@ -54,26 +53,12 @@ public sealed partial class ArchiveStatisticsBaselineTests(ITestOutputHelper out
 
     private async Task MeasureScopeAsync(ArchiveService archive, int? year, ArchiveStatistics expected)
     {
-        for (var warmup = 0; warmup < 3; warmup++)
-        {
-            AssertStatistics(expected, await archive.GetStatisticsAsync(year));
-        }
-        var milliseconds = new double[5];
-        var allocated = new long[5];
-        for (var sample = 0; sample < milliseconds.Length; sample++)
-        {
-            var bytes = GC.GetTotalAllocatedBytes(precise: true);
-            var started = Stopwatch.GetTimestamp();
-            var result = await archive.GetStatisticsAsync(year);
-            milliseconds[sample] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            allocated[sample] = GC.GetTotalAllocatedBytes(precise: true) - bytes;
-            AssertStatistics(expected, result);
-        }
+        var cost = await OperationSamples.MeasureAsync(
+            () => archive.GetStatisticsAsync(year), result => AssertStatistics(expected, result));
         output.WriteLine("Scope={0}: median {1:F3} ms / {2} B; samples ms=[{3}]; B=[{4}]",
-            year?.ToString(CultureInfo.InvariantCulture) ?? "all time", milliseconds.Order().ElementAt(2),
-            allocated.Order().ElementAt(2),
-            string.Join(", ", milliseconds.Select(value => value.ToString("F3", CultureInfo.InvariantCulture))),
-            string.Join(", ", allocated));
+            year?.ToString(CultureInfo.InvariantCulture) ?? "all time", cost.MedianMilliseconds, cost.MedianBytes,
+            string.Join(", ", cost.Times.Select(value => value.ToString("F3", CultureInfo.InvariantCulture))),
+            string.Join(", ", cost.Allocations));
         await ReportRepresentativePlansAsync(year);
     }
 

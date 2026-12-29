@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using AniMeido.Tests;
+using System.Diagnostics;
 using System.Xml.Linq;
 using Xunit;
 
@@ -11,10 +12,6 @@ public sealed class FrontendSelectionTests
     [InlineData(true)]
     public async Task DevelopmentInstallUsesTheConfiguredPackageCache(bool environmentOverride)
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-            directory = directory.Parent;
-        Assert.NotNull(directory);
         var temporary = Path.Combine(Path.GetTempPath(), "AniMeido-NuGet-" + Guid.NewGuid().ToString("N"));
         var nugetDirectory = Directory.CreateDirectory(Path.Combine(temporary, "NuGet"));
         var configured = Path.Combine(temporary, "配置缓存 packages");
@@ -25,7 +22,7 @@ public sealed class FrontendSelectionTests
         var start = new ProcessStartInfo("pwsh")
         {
             // 与开发安装脚本使用同一个 global.json。临时目录只存配置，不作为子进程工作目录。
-            WorkingDirectory = directory!.FullName,
+            WorkingDirectory = TestBuild.RepositoryRoot,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -55,7 +52,7 @@ public sealed class FrontendSelectionTests
                 throw "Unexpected package cache: $cache"
             }
             """);
-        start.Environment["ANIMEIDO_FRONTEND_SCRIPT"] = Path.Combine(directory.FullName, "Tools", "New-DevInstall.ps1");
+        start.Environment["ANIMEIDO_FRONTEND_SCRIPT"] = Path.Combine(TestBuild.RepositoryRoot, "Tools", "New-DevInstall.ps1");
         start.Environment["APPDATA"] = temporary;
         start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         start.Environment["DOTNET_NOLOGO"] = "1";
@@ -93,10 +90,6 @@ public sealed class FrontendSelectionTests
     [InlineData("Publish-Release.ps1")]
     public async Task PackagingUsesUnoByDefaultAndAcceptsThePreviousUnoSwitch(string script)
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-            directory = directory.Parent;
-        Assert.NotNull(directory);
         var start = new ProcessStartInfo("pwsh")
         {
             UseShellExecute = false,
@@ -127,7 +120,7 @@ public sealed class FrontendSelectionTests
                 if ((Split-Path -Leaf $appProject) -ne 'AniMeido.Desktop') { throw "Unexpected project: $appProject" }
             }
             """);
-        start.Environment["ANIMEIDO_FRONTEND_SCRIPT"] = Path.Combine(directory!.FullName, "Tools", script);
+        start.Environment["ANIMEIDO_FRONTEND_SCRIPT"] = Path.Combine(TestBuild.RepositoryRoot, "Tools", script);
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();

@@ -1,3 +1,4 @@
+using AniMeido.Tests;
 using AniMeido.App.Services;
 using Windows.UI.Text;
 using Xunit;
@@ -54,10 +55,5 @@ public sealed class DesktopFontProviderTests
     }
 
     private static string Fonts()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return Path.Combine(directory.FullName, "AniMeido.Desktop", "Assets", "Fonts");
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
-    }
+        => Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Assets", "Fonts");
 }

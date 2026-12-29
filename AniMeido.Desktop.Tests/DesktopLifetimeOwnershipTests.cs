@@ -1,4 +1,5 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.Tests;
+using System.Xml.Linq;
 using AniMeido.App.Services;
 using AniMeido.Contracts;
 using AniMeido.Plugin.Base.Services;
@@ -21,16 +22,9 @@ public sealed class DesktopLifetimeOwnershipTests
     [InlineData("Plugins/AniMeido.Plugin.Base.Desktop/AniMeido.Plugin.Base.Desktop.csproj", "../AniMeido.Plugin.Base/**/*.cs")]
     public void DesktopCompileSetsSeparateOwnedUiFromReusableServices(string project, string legacyWildcard)
     {
-        var document = XDocument.Load(Path.Combine(Repository(), project));
+        var document = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, project));
         Assert.DoesNotContain(document.Descendants("Compile"), element => (string?)element.Attribute("Include") == legacyWildcard);
         Assert.DoesNotContain(document.Descendants("Page"), element => ((string?)element.Attribute("Include"))?.Contains("../", StringComparison.Ordinal) == true);
-    }
-
-    internal static string Repository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx"))) return directory.FullName;
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
 }
 

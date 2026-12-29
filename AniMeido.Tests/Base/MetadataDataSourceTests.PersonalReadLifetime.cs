@@ -10,20 +10,10 @@ public sealed partial class MetadataDataSourceTests
     public async Task PersonalDetail_ReleasesLocalReadBeforeWaitingForRemoteResponse(bool failRequest)
     {
         await RunProductionMigrationAsync();
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var budget = TimeSpan.FromSeconds(5);
-        using var handler = new StubHandler(async (_, cancellationToken) =>
-        {
-            started.TrySetResult();
-            await release.Task.WaitAsync(budget, cancellationToken);
-            if (failRequest)
-            {
-                throw new HttpRequestException("Synthetic remote failure.");
-            }
-
-            return Raw(DetailJson);
-        });
+        var response = new PausedResponse(_ => failRequest
+            ? throw new HttpRequestException("Synthetic remote failure.")
+            : Raw(DetailJson));
+        using var handler = new StubHandler(response.SendAsync);
         using var client = Client(handler);
         using var requestCancellation = new CancellationTokenSource();
         var personal = new PersonalAnimeDataSource(Source(client), DbFactory);
@@ -32,7 +22,7 @@ public sealed partial class MetadataDataSourceTests
 
         try
         {
-            await started.Task.WaitAsync(budget);
+            await response.WaitForRequestAsync();
             using (var import = DbFactory.Access.BeginExclusive())
             {
                 Assert.True(import.WaitForDrainAsync(default).IsCompletedSuccessfully,
@@ -40,14 +30,14 @@ public sealed partial class MetadataDataSourceTests
                 Assert.False(detail.IsCompleted);
             }
 
-            release.TrySetResult();
+            response.Release();
             if (failRequest)
             {
-                await Assert.ThrowsAsync<AniMeido.Plugin.Base.Exceptions.MetadataServiceException>(() => detail.WaitAsync(budget));
+                await Assert.ThrowsAsync<AniMeido.Plugin.Base.Exceptions.MetadataServiceException>(() => detail.WaitAsync(ResponseBudget));
             }
             else
             {
-                var anime = Assert.IsType<AniMeido.Contracts.Models.Anime>(await detail.WaitAsync(budget));
+                var anime = Assert.IsType<AniMeido.Contracts.Models.Anime>(await detail.WaitAsync(ResponseBudget));
                 Assert.Equal(42, anime.ID);
                 Assert.Equal("中文名", anime.Title);
             }
@@ -61,9 +51,9 @@ public sealed partial class MetadataDataSourceTests
 #pragma warning restore CA1031
         finally
         {
-            release.TrySetResult();
+            response.Release();
             requestCancellation.Cancel();
-            await WaitForObservedCompletionAsync(detail, budget, primaryFailure);
+            await WaitForObservedCompletionAsync(detail, ResponseBudget, primaryFailure);
         }
     }
 }

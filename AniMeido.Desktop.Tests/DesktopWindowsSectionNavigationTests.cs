@@ -1,4 +1,5 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.Tests;
+using System.Xml.Linq;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;
@@ -77,20 +78,12 @@ public sealed class DesktopWindowsSectionNavigationTests
 
     private static XElement ReadTemplate()
     {
-        var file = Path.Combine(FindRepository(), "AniMeido.Desktop", "Themes", "DesktopWindowsSectionNavigation.xaml");
+        var file = Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Themes", "DesktopWindowsSectionNavigation.xaml");
         Assert.True(File.Exists(file), "Windows 分区导航需要独立的下沿标记模板。");
         var dictionary = XDocument.Load(file).Root!;
         var template = Assert.Single(dictionary.Elements());
         Assert.Equal("ControlTemplate", template.Name.LocalName);
         Assert.Equal("DesktopWindowsSectionTabTemplate", (string?)template.Attribute(Xaml + "Key"));
         return template;
-    }
-
-    private static string FindRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return directory.FullName;
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
 }

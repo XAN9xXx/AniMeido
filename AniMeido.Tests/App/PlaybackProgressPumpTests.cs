@@ -2,7 +2,6 @@
 using AniMeido.Contracts.Playback;
 using AniMeido.PluginProtocol;
 using Microsoft.Extensions.Logging;
-using System.IO.Pipes;
 
 namespace AniMeido.Tests;
 
@@ -66,6 +65,17 @@ public sealed class PlaybackProgressPumpTests
         Assert.IsType<JsonPipeRpcException>(entry.Exception);
     }
 
+    [Fact]
+    public async Task CancellingTheIdleWaitDoesNotPollAgainOrLogAFailure()
+    {
+        var host = new Exchange([]);
+        await host.RunAsync(stopWhileIdle: true);
+
+        Assert.Equal(1, host.Fetches);
+        Assert.Empty(host.Acknowledgements);
+        Assert.Empty(host.Logger.Entries);
+    }
+
     private static HostedPlaybackProgressEvent Event(int sequence)
         => new(sequence, $"event-{sequence}", 101, sequence, 12.5, 1350.25, sequence == 4, ObservedAt);
 
@@ -85,21 +95,29 @@ public sealed class PlaybackProgressPumpTests
             return reject?.Invoke(progress) is { } failure ? Task.FromException(failure) : Task.CompletedTask;
         }
 
-        public async Task RunAsync()
+        public async Task RunAsync(bool stopWhileIdle = false)
         {
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var name = $"AniMeido.Progress.{Guid.NewGuid():N}";
-            using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-            using var peer = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-            await Task.WhenAll(pipe.WaitForConnectionAsync(budget.Token), peer.ConnectAsync(budget.Token));
+            await using var pipes = await PipePair.OpenAsync(budget.Token);
 
-            using var rpc = new JsonPipeRpcClient(peer);
+            using var rpc = new JsonPipeRpcClient(pipes.Client);
+            var clock = new ServiceTestTime();
+            var interval = TimeSpan.FromSeconds(2);
             var closed = false;
-            var server = new JsonPipeRpcServer(pipe, Dispatch,
-                shouldStopAfterResponse: () => closed || Acknowledgements.Count != 0).RunAsync(budget.Token);
+            var server = new JsonPipeRpcServer(pipes.Server, Dispatch,
+                shouldStopAfterResponse: () => closed || stopWhileIdle || Acknowledgements.Count != 0).RunAsync(budget.Token);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
-            var pump = new PlaybackProgressPump("fixture.plugin", this, Logger).RunAsync(rpc, stop.Token);
+            var pump = new PlaybackProgressPump("fixture.plugin", this, Logger, clock).RunAsync(rpc, stop.Token);
+
+            // 让真实管道跑完这一轮，再推进虚拟时钟。墙上时间只用于限制整个测试的等待。
+            for (var round = 1; round <= successfulFetches; round++)
+            {
+                await clock.WaitForDelayAsync(interval).WaitAsync(budget.Token);
+                Assert.Equal(round, Fetches);
+                if (stopWhileIdle || Acknowledgements.Count != 0) break;
+                clock.Advance(interval);
+            }
+
             await server.WaitAsync(budget.Token);
             if (!closed) stop.Cancel();
             await pump.WaitAsync(budget.Token);

@@ -39,15 +39,17 @@ public sealed class BrowseHistoryIndexEvaluationTests(ITestOutputHelper output) 
 
         var history = new BrowseHistoryService(DbFactory);
         var expectedIds = Enumerable.Range(count - 49, 50).Reverse().ToArray();
-        async Task ReadAsync()
+        void AssertHistory(IReadOnlyList<(int AnimeId, string? Title, DateTime LastViewed, int ViewCount)> rows)
         {
-            var rows = await history.GetHistoryAsync();
             Assert.Equal(expectedIds, rows.Select(row => row.AnimeId));
             Assert.All(rows, row => Assert.Equal(1, row.ViewCount));
         }
 
-        var beforeRead = await MeasureAsync(ReadAsync);
-        var beforeWrite = await MeasureAsync(() => WriteAndRollbackAsync(count));
+        Task<OperationSamples> MeasureReadsAsync() => OperationSamples.MeasureAsync(() => history.GetHistoryAsync(), AssertHistory);
+        Task<OperationSamples> MeasureWritesAsync() => OperationSamples.MeasureAsync(() => WriteAndRollbackAsync(count));
+
+        var beforeRead = await MeasureReadsAsync();
+        var beforeWrite = await MeasureWritesAsync();
         var beforePlan = await ReadPlanAsync();
         var beforeBytes = await DatabaseBytesAsync();
         var build = Stopwatch.StartNew();
@@ -60,22 +62,23 @@ public sealed class BrowseHistoryIndexEvaluationTests(ITestOutputHelper output) 
         }
         build.Stop();
 
-        var afterRead = await MeasureAsync(ReadAsync);
-        var afterWrite = await MeasureAsync(() => WriteAndRollbackAsync(count));
+        var afterRead = await MeasureReadsAsync();
+        var afterWrite = await MeasureWritesAsync();
         var afterPlan = await ReadPlanAsync();
         var addedBytes = await DatabaseBytesAsync() - beforeBytes;
-        output.WriteLine("{0} history rows, warm medians (3 warmups / 5 samples):", count);
+        output.WriteLine("{0} history rows, warm medians ({1} warmups / {2} samples):",
+            count, OperationSamples.Warmups, OperationSamples.Rounds);
         output.WriteLine("Read: {0:F3} -> {1:F3} ms; {2:N0} -> {3:N0} B",
-            beforeRead.Milliseconds, afterRead.Milliseconds, beforeRead.Bytes, afterRead.Bytes);
+            beforeRead.MedianMilliseconds, afterRead.MedianMilliseconds, beforeRead.MedianBytes, afterRead.MedianBytes);
         output.WriteLine("1000 updates in rolled-back transaction: {0:F3} -> {1:F3} ms",
-            beforeWrite.Milliseconds, afterWrite.Milliseconds);
+            beforeWrite.MedianMilliseconds, afterWrite.MedianMilliseconds);
         output.WriteLine("Index build (one sample): {0:F3} ms; added database pages: {1:N0} B",
             build.Elapsed.TotalMilliseconds, addedBytes);
         output.WriteLine("Before plan: {0}", beforePlan);
         output.WriteLine("After plan: {0}", afterPlan);
         Assert.Contains("candidate_browse_time", afterPlan);
         Assert.DoesNotContain("TEMP B-TREE", afterPlan);
-        await ReadAsync();
+        AssertHistory(await history.GetHistoryAsync());
     }
 
     private async Task WriteAndRollbackAsync(int count)
@@ -126,26 +129,5 @@ public sealed class BrowseHistoryIndexEvaluationTests(ITestOutputHelper output) 
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()";
         return (long)(await command.ExecuteScalarAsync())!;
-    }
-
-    private static async Task<(double Milliseconds, long Bytes)> MeasureAsync(Func<Task> action)
-    {
-        for (var warmup = 0; warmup < 3; warmup++)
-        {
-            await action();
-        }
-
-        var samples = new List<(double Milliseconds, long Bytes)>();
-        for (var sample = 0; sample < 5; sample++)
-        {
-            var before = GC.GetTotalAllocatedBytes(precise: true);
-            var timer = Stopwatch.StartNew();
-            await action();
-            timer.Stop();
-            samples.Add((timer.Elapsed.TotalMilliseconds, GC.GetTotalAllocatedBytes(precise: true) - before));
-        }
-
-        return (samples.Select(sample => sample.Milliseconds).Order().ElementAt(2),
-            samples.Select(sample => sample.Bytes).Order().ElementAt(2));
     }
 }

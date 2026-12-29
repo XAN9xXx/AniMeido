@@ -366,10 +366,7 @@ public sealed class MobileLibraryTests
     [Trait("Category", "Mechanism")]
     public void CoverHandoff_KeepsTheSameCropBoxAndTransformForBothResolutions()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root != null && !File.Exists(Path.Combine(root.FullName, "AniMeido.slnx"))) root = root.Parent;
-        Assert.NotNull(root);
-        var page = System.Xml.Linq.XDocument.Load(Path.Combine(root.FullName, "AniMeido.Mobile", "MobileShell.xaml"));
+        var page = System.Xml.Linq.XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Mobile", "MobileShell.xaml"));
         var name = System.Xml.Linq.XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml");
         var preview = page.Descendants().Single(e => (string?)e.Attribute(name) == "MovingCover");
         var full = page.Descendants().Single(e => (string?)e.Attribute(name) == "Artwork");

@@ -1,3 +1,4 @@
+using AniMeido.Tests;
 using AniMeido.App.Services;
 using System.Xml.Linq;
 using Xunit;
@@ -40,10 +41,7 @@ public sealed class DesktopLoadingSelectionTests
     [Trait("Category", "Mechanism")]
     public void AndroidBuildUsesTheApprovedDesktopTracksAndRandomSelection()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root != null && !File.Exists(Path.Combine(root.FullName, "AniMeido.slnx"))) root = root.Parent;
-        Assert.NotNull(root);
-        var project = XDocument.Load(Path.Combine(root.FullName, "AniMeido.Mobile", "AniMeido.Mobile.csproj"));
+        var project = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Mobile", "AniMeido.Mobile.csproj"));
         var paths = project.Descendants("Compile").Select(item => (string?)item.Attribute("Include"));
         foreach (var source in new[] { "DesktopLoadingMotion", "DesktopLoadingMotionData", "DesktopAppearanceLoading" })
             Assert.Contains($"../AniMeido.Desktop/Services/{source}.cs", paths);
@@ -53,11 +51,7 @@ public sealed class DesktopLoadingSelectionTests
     [Trait("Category", "Mechanism")]
     public void ProgressRingUsesTheOwnedIndicatorWithTheThemeAccent()
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-            directory = directory.Parent;
-        Assert.NotNull(directory);
-        var document = XDocument.Load(Path.Combine(directory.FullName, "AniMeido.Desktop", "Themes", "DesktopThemeResources.xaml"));
+        var document = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Themes", "DesktopThemeResources.xaml"));
         var indicator = Assert.Single(document.Descendants(), element => element.Name.LocalName == "DesktopLoadingIndicator");
         Assert.Equal("{TemplateBinding IsActive}", (string?)indicator.Attribute("IsActive"));
         Assert.Equal("{ThemeResource DesktopAccentBrush}", (string?)indicator.Attribute("Foreground"));

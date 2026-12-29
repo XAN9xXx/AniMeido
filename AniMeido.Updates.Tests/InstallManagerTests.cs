@@ -218,24 +218,42 @@ public sealed class InstallManagerTests
     }
 
     [Fact]
-    public async Task ConcurrentLaunchersRecheckProcessInsideLockAndDoNotDoubleCount()
+    public void ConcurrentLaunchersRecheckProcessInsideLockAndDoNotDoubleCount()
     {
         using var temp = new InstallTestRoot();
         temp.AddVersion("2.3.0");
         temp.Save(pending: "2.3.0");
-        var running = 0;
+        var running = false;
         var starts = 0;
-        var second = new InstallManager(new InstallStateStore(temp.Root));
+        var checks = 0;
+        var second = new InstallManager(new InstallStateStore(temp.Root, TimeSpan.Zero));
+        var data = temp.PathFor("data");
+
         void Start(string executable)
         {
             Assert.Equal(InstallLayout.ExecutablePath(temp.Root, "2.3.0"), executable);
-            Thread.Sleep(40); // 模拟创建进程的间隙；锁必须一直保持到可枚举进程。
-            Volatile.Write(ref running, 1);
-            Interlocked.Increment(ref starts);
+            starts++;
+            running = true;
         }
-        await Task.WhenAll(
-            Task.Run(() => temp.Manager.Launch(() => Volatile.Read(ref running) != 0, Start, _ => RollbackChoice.Keep, temp.PathFor("data"))),
-            Task.Run(() => second.Launch(() => Volatile.Read(ref running) != 0, Start, _ => RollbackChoice.Keep, temp.PathFor("data"))));
+
+        void LaunchSecond() => second.Launch(() =>
+        {
+            checks++;
+            return running;
+        }, Start, _ => RollbackChoice.Keep, data);
+
+        temp.Manager.Launch(() => running, executable =>
+        {
+            // 第一个进程还不可见。第二个启动器必须先等状态锁，连进程检查也不能提前执行。
+            var blocked = Assert.Throws<InstallException>(LaunchSecond);
+            Assert.IsType<IOException>(blocked.InnerException);
+            Assert.Equal(0, checks);
+            Assert.Equal(0, starts);
+            Start(executable);
+        }, _ => RollbackChoice.Keep, data);
+
+        LaunchSecond();
+        Assert.Equal(1, checks);
         Assert.Equal(2, starts); // 允许多开，但只计第一次启动。
         Assert.Equal(1, temp.Store.Read().FailedStarts);
     }

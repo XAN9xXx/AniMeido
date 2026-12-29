@@ -1,4 +1,5 @@
-﻿using AniMeido.App.Services;
+﻿using AniMeido.Tests;
+using AniMeido.App.Services;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
@@ -234,7 +235,7 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
     [Trait("Category", "Mechanism")]
     public void SmallActionsAndDailyPickScoreUseTheSharedDesktopResources()
     {
-        var directory = Path.Combine(Repository(), "Plugins", "AniMeido.Plugin.Base.Desktop", "Views");
+        var directory = Path.Combine(TestBuild.RepositoryRoot, "Plugins", "AniMeido.Plugin.Base.Desktop", "Views");
         var today = XDocument.Load(Path.Combine(directory, "TodayPage.xaml"));
         foreach (var label in new[] { "换一批", "清空" })
         {
@@ -315,11 +316,5 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
         var scale = tree.GetType().GetProperty("RootScale", flags)!.GetValue(tree)!;
         scale.GetType().GetMethod("SetTestOverride", flags)!.Invoke(scale, [(float)value]);
         typeof(XamlRoot).GetMethod("RaiseChangedEvent", flags)!.Invoke(root, null);
-    }
-    private static string Repository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx"))) return directory.FullName;
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
 }

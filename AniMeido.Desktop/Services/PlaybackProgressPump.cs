@@ -5,7 +5,8 @@ using Microsoft.Extensions.Logging;
 
 namespace AniMeido.App.Services;
 
-internal sealed class PlaybackProgressPump(string pluginId, IAnimePlaybackProgressSink sink, ILogger logger)
+internal sealed class PlaybackProgressPump(
+    string pluginId, IAnimePlaybackProgressSink sink, ILogger logger, TimeProvider clock)
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
 
@@ -16,7 +17,7 @@ internal sealed class PlaybackProgressPump(string pluginId, IAnimePlaybackProgre
             try
             {
                 await ReceiveBatchAsync(rpc, cancellationToken);
-                await Task.Delay(PollInterval, cancellationToken);
+                await Task.Delay(PollInterval, clock, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -31,7 +32,7 @@ internal sealed class PlaybackProgressPump(string pluginId, IAnimePlaybackProgre
             {
                 logger.LogWarning(ex, "Playback progress persistence failed for {PluginId}; "
                     + "the unacknowledged batch will be retried.", pluginId);
-                await Task.Delay(PollInterval, cancellationToken);
+                await Task.Delay(PollInterval, clock, cancellationToken);
             }
         }
     }

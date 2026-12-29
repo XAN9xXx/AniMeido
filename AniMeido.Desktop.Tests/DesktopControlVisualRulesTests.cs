@@ -1,4 +1,5 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.Tests;
+using System.Xml.Linq;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;
@@ -85,17 +86,7 @@ public sealed class DesktopControlVisualRulesTests
 
     private static XElement Resource(string key)
     {
-        var document = XDocument.Load(Path.Combine(FindRepository(), "AniMeido.Desktop", "Themes", "DesktopThemeResources.xaml"));
+        var document = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Themes", "DesktopThemeResources.xaml"));
         return Assert.Single(document.Root!.Elements(), element => (string?)element.Attribute(Xaml + "Key") == key);
-    }
-
-    private static string FindRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return directory.FullName;
-        }
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
 }

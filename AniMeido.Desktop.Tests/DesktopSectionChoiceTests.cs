@@ -1,4 +1,5 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.Tests;
+using System.Xml.Linq;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;
@@ -79,19 +80,11 @@ public sealed class DesktopSectionChoiceTests
 
     private static XElement ReadTemplate()
     {
-        var path = Path.Combine(FindRepository(), "AniMeido.Desktop", "Themes", "DesktopSectionChoices.xaml");
+        var path = Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Themes", "DesktopSectionChoices.xaml");
         Assert.True(File.Exists(path), "填色分区导航需要独立的浅色选中模板。");
         var template = Assert.Single(XDocument.Load(path).Root!.Elements());
         Assert.Equal("ControlTemplate", template.Name.LocalName);
         Assert.Equal("DesktopFilledSectionTabTemplate", (string?)template.Attribute(Xaml + "Key"));
         return template;
-    }
-
-    private static string FindRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return directory.FullName;
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
 }

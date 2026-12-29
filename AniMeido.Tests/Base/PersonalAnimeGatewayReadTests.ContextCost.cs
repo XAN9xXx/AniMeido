@@ -1,5 +1,4 @@
 ﻿using AniMeido.Contracts.PersonalAnime;
-using System.Diagnostics;
 
 namespace AniMeido.Tests;
 
@@ -39,33 +38,18 @@ public sealed partial class PersonalAnimeGatewayReadTests
         await GuardAgainstWritesAsync();
         var before = await SnapshotAsync();
         var request = new PersonalAnimeContextRequest("scope cost", [17], PersonalAnimeDataCategory.None);
-        for (var warmup = 0; warmup < 3; warmup++)
+        var cost = await OperationSamples.MeasureAsync(() => fixture.Gateway.BuildContextAsync(request), result =>
         {
-            await fixture.Gateway.BuildContextAsync(request);
-        }
-
-        var samples = new List<(double Milliseconds, long Bytes)>();
-        for (var sample = 0; sample < 5; sample++)
-        {
-            var allocated = GC.GetTotalAllocatedBytes(precise: true);
-            var timer = Stopwatch.StartNew();
-            var result = await fixture.Gateway.BuildContextAsync(request);
-            timer.Stop();
-            samples.Add((timer.Elapsed.TotalMilliseconds,
-                GC.GetTotalAllocatedBytes(precise: true) - allocated));
-
             var item = Assert.Single(result.Items);
             Assert.Equal(17, item.AnimeId);
             Assert.Equal("未命名作品", item.Title);
             Assert.Null(item.TrackingStatus);
             Assert.Null(item.Progress);
             Assert.Null(item.Plan);
-        }
+        });
 
         output.WriteLine("{0} tracking and progress rows: median {1:F3} ms, {2:N0} B",
-            count,
-            samples.Select(sample => sample.Milliseconds).Order().ElementAt(2),
-            samples.Select(sample => sample.Bytes).Order().ElementAt(2));
+            count, cost.MedianMilliseconds, cost.MedianBytes);
         Assert.Equal(0, fixture.MetadataCalls);
         Assert.Equal(before, await SnapshotAsync());
     }

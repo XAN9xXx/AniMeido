@@ -3,7 +3,6 @@ using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Extensions.Logging.Abstractions;
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Xunit.Abstractions;
@@ -13,8 +12,6 @@ namespace AniMeido.Tests;
 public sealed class TodayThemeSameStudioBaselineTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private const int SummaryLength = 8192;
-    private const int WarmupRounds = 3;
-    private const int MeasurementRounds = 5;
     private static readonly DateOnly Date = new(2026, 10, 29);
     private static readonly DateTimeOffset UpdatedAt = new(2026, 10, 28, 12, 0, 0, TimeSpan.Zero);
     private readonly PersonalDatabaseFixture _database = new();
@@ -46,30 +43,25 @@ public sealed class TodayThemeSameStudioBaselineTests(ITestOutputHelper output) 
             ],
             TodayThemeRowKind.Mark, ShuffleByDate: false));
 
-        for (var warmup = 0; warmup < WarmupRounds; warmup++)
+        for (var warmup = 0; warmup < OperationSamples.Warmups; warmup++)
             Assert.Equal(expected, JsonSerializer.Serialize(await service.BuildAsync(TodayThemeKind.SameStudio, context, default)));
 
-        var milliseconds = new double[MeasurementRounds];
-        var allocated = new long[MeasurementRounds];
+        var cost = new OperationSamples();
         string? actual = null;
-        for (var sample = 0; sample < MeasurementRounds; sample++)
+        for (var sample = 0; sample < OperationSamples.Rounds; sample++)
         {
-            var bytes = GC.GetTotalAllocatedBytes(precise: true);
-            var started = Stopwatch.GetTimestamp();
-            var result = await service.BuildAsync(TodayThemeKind.SameStudio, context, default);
-            milliseconds[sample] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            allocated[sample] = GC.GetTotalAllocatedBytes(precise: true) - bytes;
+            var result = await cost.RecordAsync(() => service.BuildAsync(TodayThemeKind.SameStudio, context, default));
             actual = JsonSerializer.Serialize(result);
             Assert.Equal(expected, actual);
         }
 
         output.WriteLine("Archives={0}; Rated={0}; SummaryChars={1}; TagsPerArchive=3; Date={2}; Warmups={3}; Measurements={4}",
-            archiveCount, SummaryLength, Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), WarmupRounds, MeasurementRounds);
+            archiveCount, SummaryLength, Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), OperationSamples.Warmups, OperationSamples.Rounds);
         output.WriteLine("Top six archives tie at rating 9; UpdatedAt decreases by one day from {0:O}; only the newest seed has matching studio works.", UpdatedAt);
         output.WriteLine("SameStudio: MedianTotalMs={0:F3}; MedianProcessAllocatedBytes={1}; SamplesMs=[{2}]; SamplesBytes=[{3}]",
-            milliseconds.Order().ElementAt(MeasurementRounds / 2), allocated.Order().ElementAt(MeasurementRounds / 2),
-            string.Join(", ", milliseconds.Select(value => value.ToString("F3", CultureInfo.InvariantCulture))),
-            string.Join(", ", allocated));
+            cost.MedianMilliseconds, cost.MedianBytes,
+            string.Join(", ", cost.Times.Select(value => value.ToString("F3", CultureInfo.InvariantCulture))),
+            string.Join(", ", cost.Allocations));
         output.WriteLine("CompleteThemeJson={0}", actual);
         output.WriteLine("Warm synthetic database; setup, JSON signatures and assertions excluded. Run this class alone: allocations cover the test process. No network or UI measurement.");
     }

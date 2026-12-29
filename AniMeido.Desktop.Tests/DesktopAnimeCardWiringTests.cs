@@ -1,4 +1,5 @@
-﻿using Xunit;
+﻿using AniMeido.Tests;
+using Xunit;
 
 using System.Xml.Linq;
 
@@ -33,7 +34,7 @@ public sealed class DesktopAnimeCardWiringTests
     }
 
     private static string ReadCard()
-        => Read("Plugins/AniMeido.Plugin.Base.Desktop/Views/Controls/AnimeCard.xaml.cs");
+        => TestBuild.ReadSource("Plugins/AniMeido.Plugin.Base.Desktop/Views/Controls/AnimeCard.xaml.cs");
 
     [Fact]
     public void PosterAndDetailedCardsKeepAContinuousSurfaceIncludingCaptionSpacing()
@@ -51,7 +52,7 @@ public sealed class DesktopAnimeCardWiringTests
     [Fact]
     public void CatalogUsesTheWholeSharedCardForBothPresentationsWithoutQuickActions()
     {
-        var document = XDocument.Parse(Read("Plugins/AniMeido.Plugin.Base.Desktop/Views/PastSeasonPage.xaml"));
+        var document = XDocument.Parse(TestBuild.ReadSource("Plugins/AniMeido.Plugin.Base.Desktop/Views/PastSeasonPage.xaml"));
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         foreach (var (key, presentation) in new[] { ("DesktopPosterTemplate", "Poster"), ("DesktopDetailedTemplate", "Detailed") })
         {
@@ -81,13 +82,13 @@ public sealed class DesktopAnimeCardWiringTests
     {
         Assert.Contains("AnimeProperty = DependencyProperty.Register", ReadCard());
         Assert.DoesNotContain("DataContext", ReadCard());
-        var document = XDocument.Parse(Read("Plugins/AniMeido.Plugin.Base.Desktop/Views/Controls/AnimeCard.xaml"));
+        var document = XDocument.Parse(TestBuild.ReadSource("Plugins/AniMeido.Plugin.Base.Desktop/Views/Controls/AnimeCard.xaml"));
         Assert.DoesNotContain(document.Descendants().Attributes(), attribute => attribute.Value.Contains("{Binding", StringComparison.Ordinal));
     }
 
     private static XElement FindPart(string name)
     {
-        var document = XDocument.Parse(Read("Plugins/AniMeido.Plugin.Base.Desktop/Views/Controls/AnimeCard.xaml"));
+        var document = XDocument.Parse(TestBuild.ReadSource("Plugins/AniMeido.Plugin.Base.Desktop/Views/Controls/AnimeCard.xaml"));
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         return Assert.Single(document.Descendants(), element => (string?)element.Attribute(x + "Name") == name);
     }
@@ -95,20 +96,12 @@ public sealed class DesktopAnimeCardWiringTests
     [Fact]
     public void CalendarKeepsHorizontalScrollingWithoutTheRemovedPager()
     {
-        var document = XDocument.Parse(Read("Plugins/AniMeido.Plugin.Base.Desktop/Views/CurrentSeasonPage.xaml"));
+        var document = XDocument.Parse(TestBuild.ReadSource("Plugins/AniMeido.Plugin.Base.Desktop/Views/CurrentSeasonPage.xaml"));
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         Assert.DoesNotContain(document.Descendants(), element => ((string?)element.Attribute(x + "Name"))?.StartsWith("DesktopShelf", StringComparison.Ordinal) == true);
         var scroller = Assert.Single(document.Descendants(), element => (string?)element.Attribute(x + "Name") == "ShelfScroller");
         Assert.Equal("Enabled", (string?)scroller.Attribute("HorizontalScrollMode"));
         Assert.Equal("DesktopWheelShelf", scroller.Name.LocalName);
         Assert.Null(scroller.Attribute("PointerWheelChanged"));
-    }
-
-    private static string Read(string path)
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return File.ReadAllText(Path.Combine(directory.FullName, path));
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
 }

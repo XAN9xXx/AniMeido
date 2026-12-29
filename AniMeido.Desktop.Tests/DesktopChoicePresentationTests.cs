@@ -1,4 +1,5 @@
-﻿using AniMeido.Plugin.Base.ViewModels;
+﻿using AniMeido.Tests;
+using AniMeido.Plugin.Base.ViewModels;
 using System.Xml.Linq;
 using Xunit;
 
@@ -27,7 +28,7 @@ public sealed class DesktopChoicePresentationTests
     [InlineData("UpdateChannelCombo", 2)]
     public void SettingsUseTheSameThemeAwareChoice(string name, int count)
     {
-        var document = XDocument.Load(Path.Combine(FindRepository(), "AniMeido.Desktop",
+        var document = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop",
             "Views", "AppSettingsPage.xaml"));
         XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
         var choice = document.Descendants().Single(element =>
@@ -36,16 +37,5 @@ public sealed class DesktopChoicePresentationTests
         Assert.Equal("DesktopChoice", choice.Name.LocalName);
         Assert.Equal(count, choice.Elements(xaml + "String").Count());
         Assert.False(string.IsNullOrWhiteSpace((string?)choice.Attribute("SelectionChanged")));
-    }
-
-    private static string FindRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return directory.FullName;
-        }
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
 }

@@ -1,5 +1,4 @@
 ﻿using AniMeido.Plugin.Base.Services;
-using System.Diagnostics;
 using Xunit.Abstractions;
 
 namespace AniMeido.Tests;
@@ -63,25 +62,18 @@ public sealed class ArchiveLookupQueryPerformanceTests(ITestOutputHelper output)
         }
 
         var archive = new ArchiveService(DbFactory);
-        async Task ReadHistoryAsync()
-        {
-            var rows = await archive.GetWatchHistoryAsync(42);
+        var history = await OperationSamples.MeasureAsync(() => archive.GetWatchHistoryAsync(42), rows =>
             Assert.Equal(new[] { "selected-manual-new", "selected-player-new", "selected-manual-old", "selected-player-old" },
-                rows.Select(row => row.EventId));
-        }
-        async Task ReadScreenshotsAsync()
+                rows.Select(row => row.EventId)));
+        var screenshots = await OperationSamples.MeasureAsync(() => archive.GetScreenshotsAsync(42), rows =>
         {
-            var rows = await archive.GetScreenshotsAsync(42);
             Assert.Equal(new[] { "selected-shot-2", "selected-shot-1", "selected-shot-0" },
                 rows.Select(row => row.ScreenshotId));
             Assert.All(rows, row => Assert.False(row.FileExists));
-        }
-
-        var history = await MeasureAsync(ReadHistoryAsync);
-        var screenshots = await MeasureAsync(ReadScreenshotsAsync);
+        });
         output.WriteLine("{0} unrelated rows per table; selected work keeps 4 history rows and 3 screenshots:", unrelatedCount);
-        output.WriteLine("Watch history: median {0:F3} ms, {1:N0} B", history.Milliseconds, history.Bytes);
-        output.WriteLine("Screenshots: median {0:F3} ms, {1:N0} B", screenshots.Milliseconds, screenshots.Bytes);
+        output.WriteLine("Watch history: median {0:F3} ms, {1:N0} B", history.MedianMilliseconds, history.MedianBytes);
+        output.WriteLine("Screenshots: median {0:F3} ms, {1:N0} B", screenshots.MedianMilliseconds, screenshots.MedianBytes);
         using var checkConnection = await DbFactory.OpenAsync();
         using var check = checkConnection.CreateCommand();
         check.CommandText = "SELECT (SELECT COUNT(*) FROM watch_sessions), (SELECT COUNT(*) FROM manual_watch_events), (SELECT COUNT(*) FROM screenshots)";
@@ -90,26 +82,5 @@ public sealed class ArchiveLookupQueryPerformanceTests(ITestOutputHelper output)
         Assert.Equal(unrelatedCount + 2, reader.GetInt32(0));
         Assert.Equal(unrelatedCount + 2, reader.GetInt32(1));
         Assert.Equal(unrelatedCount + 3, reader.GetInt32(2));
-    }
-
-    private static async Task<(double Milliseconds, long Bytes)> MeasureAsync(Func<Task> action)
-    {
-        for (var warmup = 0; warmup < 3; warmup++)
-        {
-            await action();
-        }
-
-        var samples = new List<(double Milliseconds, long Bytes)>();
-        for (var sample = 0; sample < 5; sample++)
-        {
-            var before = GC.GetTotalAllocatedBytes(precise: true);
-            var timer = Stopwatch.StartNew();
-            await action();
-            timer.Stop();
-            samples.Add((timer.Elapsed.TotalMilliseconds, GC.GetTotalAllocatedBytes(precise: true) - before));
-        }
-
-        return (samples.Select(sample => sample.Milliseconds).Order().ElementAt(2),
-            samples.Select(sample => sample.Bytes).Order().ElementAt(2));
     }
 }

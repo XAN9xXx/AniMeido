@@ -23,8 +23,11 @@
     <Compile Include="../AniMeido.Mobile/MobileLibrary.Archive.cs" Link="Mobile/MobileLibrary.Archive.cs" />
     <Compile Include="../AniMeido.Mobile/MobileLibrary.cs" Link="Mobile/MobileLibrary.cs" />
     <Compile Include="../TestSupport/MockAppDataPaths.cs" Link="TestSupport/MockAppDataPaths.cs" />
+    <Compile Include="../TestSupport/OperationSamples.cs" Link="TestSupport/OperationSamples.cs" />
     <Compile Include="../TestSupport/PausedUiContext.cs" Link="TestSupport/PausedUiContext.cs" />
+    <Compile Include="../TestSupport/ServiceTestTime.cs" Link="TestSupport/ServiceTestTime.cs" />
     <Compile Include="../TestSupport/StrictAnimeDataSource.cs" Link="TestSupport/StrictAnimeDataSource.cs" />
+    <Compile Include="../TestSupport/TestBuild.Repository.cs" Link="TestSupport/TestBuild.Repository.cs" />
     <Compile Include="../TestSupport/TestDatabaseLock.cs" Link="TestSupport/TestDatabaseLock.cs" />
   </ItemGroup>
 </Project>

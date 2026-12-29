@@ -1,6 +1,6 @@
 ﻿using AniMeido.PluginProtocol;
+using AniMeido.Tests;
 using System.Buffers.Binary;
-using System.IO.Pipes;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
@@ -299,34 +299,6 @@ public sealed partial class JsonPipeRpcBoundaryTests
         {
             if (disposing) { _input.Dispose(); /* 保留捕获输出供断连后的断言读取。 */ }
             base.Dispose(disposing);
-        }
-    }
-
-    private sealed class PipePair : IAsyncDisposable
-    {
-        public NamedPipeServerStream Server { get; }
-        public NamedPipeClientStream Client { get; }
-        private PipePair(string name)
-        {
-            Server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-            Client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-        }
-        public static async Task<PipePair> OpenAsync()
-        {
-            var pair = new PipePair($"AniMeido-Rpc-{Guid.NewGuid():N}");
-            try
-            {
-                var accepting = pair.Server.WaitForConnectionAsync();
-                await pair.Client.ConnectAsync(5000);
-                await accepting.WaitAsync(Budget);
-                return pair;
-            }
-            catch { await pair.DisposeAsync(); throw; }
-        }
-        public async ValueTask DisposeAsync()
-        {
-            await Client.DisposeAsync();
-            await Server.DisposeAsync();
         }
     }
 }

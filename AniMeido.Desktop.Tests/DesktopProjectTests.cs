@@ -1,4 +1,5 @@
-﻿using System.Xml.Linq;
+﻿using AniMeido.Tests;
+using System.Xml.Linq;
 using Xunit;
 
 namespace AniMeido.Desktop.Tests;
@@ -8,7 +9,7 @@ public sealed class DesktopProjectTests
     [Fact]
     public void BaseSolutionDoesNotBuildPlayerOrItsDedicatedTests()
     {
-        var root = FindRepository();
+        var root = TestBuild.RepositoryRoot;
         var projects = XDocument.Load(Path.Combine(root, "AniMeido.slnx")).Descendants("Project")
             .Select(node => (string)node.Attribute("Path")!).ToArray();
         Assert.Contains("AniMeido.PluginHost/AniMeido.PluginHost.csproj", projects);
@@ -26,7 +27,7 @@ public sealed class DesktopProjectTests
     [Trait("Category", "Mechanism")]
     public void DesktopSourcesKeepInstructionalHoverTooltipsRemoved(string project)
     {
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(FindRepository(), project), "*", SearchOption.AllDirectories)
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(TestBuild.RepositoryRoot, project), "*", SearchOption.AllDirectories)
             .Where(file => file.EndsWith(".cs", StringComparison.Ordinal) || file.EndsWith(".xaml", StringComparison.Ordinal))
             .Where(file => !file.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj")))
             Assert.DoesNotContain("ToolTipService", File.ReadAllText(file), StringComparison.Ordinal);
@@ -35,7 +36,7 @@ public sealed class DesktopProjectTests
     [Fact]
     public void SkiaHeadUsesUnoResourceGenerationWithoutTheNativePriPipeline()
     {
-        var project = XDocument.Load(Path.Combine(FindRepository(),
+        var project = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot,
             "AniMeido.Desktop", "AniMeido.Desktop.csproj"));
         Assert.Empty(project.Descendants("EnableCoreMrtTooling"));
         Assert.Empty(project.Descendants("WindowsAppSDKSelfContained"));
@@ -46,7 +47,7 @@ public sealed class DesktopProjectTests
     [Fact]
     public void WindowsHeadUsesUnoWithoutTheLegacyHead()
     {
-        var root = FindRepository();
+        var root = TestBuild.RepositoryRoot;
         var desktop = XDocument.Load(Path.Combine(root, "AniMeido.Desktop", "AniMeido.Desktop.csproj"));
         Assert.StartsWith("Uno.Sdk", (string?)desktop.Root!.Attribute("Sdk"));
         Assert.Equal("net10.0-desktop",
@@ -61,7 +62,7 @@ public sealed class DesktopProjectTests
     [Fact]
     public void DesktopPresentationKeepsTheBaseIdentityAndTheSharedBusinessCore()
     {
-        var root = FindRepository();
+        var root = TestBuild.RepositoryRoot;
         var project = XDocument.Load(Path.Combine(root, "Plugins",
             "AniMeido.Plugin.Base.Desktop", "AniMeido.Plugin.Base.Desktop.csproj"));
         Assert.Equal("AniMeido.Plugin.Base", project.Descendants("AssemblyName").Single().Value);
@@ -75,7 +76,7 @@ public sealed class DesktopProjectTests
     [Trait("Category", "Mechanism")]
     public void SearchResultsDisappearWhenTheExistingSearchStateReturnsToLanding()
     {
-        var page = XDocument.Load(Path.Combine(FindRepository(), "Plugins",
+        var page = XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "Plugins",
             "AniMeido.Plugin.Base.Desktop", "Views", "GlobalSearchPage.xaml"));
         XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
         var results = page.Descendants().Single(element =>
@@ -84,16 +85,5 @@ public sealed class DesktopProjectTests
         var visibility = (string?)results.Attribute("Visibility") ?? string.Empty;
         Assert.Contains("ViewModel.HasSearched", visibility);
         Assert.Contains("OneWay", visibility);
-    }
-
-    private static string FindRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                return directory.FullName;
-        }
-        throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
     }
 }

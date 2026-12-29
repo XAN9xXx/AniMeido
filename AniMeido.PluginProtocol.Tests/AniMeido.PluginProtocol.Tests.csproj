@@ -18,6 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../TestSupport/PipePair.cs" Link="TestSupport/PipePair.cs" />
     <ProjectReference Include="..\AniMeido.Contracts\AniMeido.Contracts.csproj" />
     <ProjectReference Include="..\AniMeido.PluginProtocol\AniMeido.PluginProtocol.csproj" />
   </ItemGroup>

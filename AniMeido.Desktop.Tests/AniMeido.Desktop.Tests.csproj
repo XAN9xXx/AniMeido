@@ -21,6 +21,7 @@
   <ItemGroup>
     <Compile Include="../TestSupport/CapturedLog.cs" Link="TestSupport/CapturedLog.cs" />
     <Compile Include="../TestSupport/StrictAnimeDataSource.cs" Link="TestSupport/StrictAnimeDataSource.cs" />
+    <Compile Include="../TestSupport/TestBuild.Repository.cs" Link="TestSupport/TestBuild.Repository.cs" />
     <Compile Include="../TestSupport/TestDatabaseLock.cs" Link="TestSupport/TestDatabaseLock.cs" />
     <Compile Include="../TestSupport/UnoHeadlessTestHost.cs" Link="TestSupport/UnoHeadlessTestHost.cs" />
   </ItemGroup>

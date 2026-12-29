@@ -1,3 +1,4 @@
+using AniMeido.Tests;
 using System.Xml.Linq;
 using Xunit;
 
@@ -7,9 +8,7 @@ public class WorkspaceTests
 {
     private static XElement Element(string name)
     {
-        var dir=new DirectoryInfo(AppContext.BaseDirectory);
-        while(dir!=null && !File.Exists(Path.Combine(dir.FullName,"AniMeido.slnx")))dir=dir.Parent;
-        var tree=XDocument.Load(Path.Combine(dir!.FullName,"Plugins","AniMeido.Plugin.Bangumi","AccountPane.xaml"));
+        var tree=XDocument.Load(Path.Combine(TestBuild.RepositoryRoot,"Plugins","AniMeido.Plugin.Bangumi","AccountPane.xaml"));
         return Assert.Single(tree.Descendants(),e=>(string?)e.Attribute(XName.Get("Name","http://schemas.microsoft.com/winfx/2006/xaml"))==name);
     }
 

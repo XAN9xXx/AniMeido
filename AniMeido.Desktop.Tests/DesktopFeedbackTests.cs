@@ -1,4 +1,5 @@
-﻿using AniMeido.Plugin.Base.Services;
+﻿using AniMeido.Tests;
+using AniMeido.Plugin.Base.Services;
 using System.Text.RegularExpressions;
 using Xunit;
 
@@ -12,11 +13,7 @@ public sealed class DesktopFeedbackTests
     [InlineData("AnimeDetailPage.xaml.cs", "Notify")]
     public void OperationFailuresOfferDesktopFeedbackAndKeepTheExistingFallback(string file, string method)
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-            directory = directory.Parent;
-        Assert.NotNull(directory);
-        var source = File.ReadAllText(Path.Combine(directory.FullName, "Plugins",
+        var source = File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "Plugins",
             "AniMeido.Plugin.Base.Desktop", "Views", file));
         var declaration = Regex.Match(source, $@"(?m)^\s*private [^\r\n]+\b{method}\s*\(");
         Assert.True(declaration.Success);

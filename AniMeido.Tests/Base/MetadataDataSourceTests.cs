@@ -18,6 +18,7 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
     private PersonalFeatureStateStore? _featureState;
     private PersonalFeatureStateStore FeatureState => _featureState ??= new(DbFactory);
 
+    private static readonly TimeSpan ResponseBudget = TimeSpan.FromSeconds(5);
     private const string Version1 = "20261019.2";
     private const string Version2 = "20261020.1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -437,12 +438,24 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
     public async Task CacheMiss_ConcurrentRelatedReadsShareOneDetailRequest()
     {
         await CreateBaseTablesAsync();
-        using var handler = new StubHandler(async (_, ct) => { await Task.Delay(30, ct); return Raw(DetailJson); });
+        var response = new PausedResponse(_ => Raw(DetailJson));
+        using var handler = new StubHandler(response.SendAsync);
         using var client = Client(handler);
         var source = Source(client);
-        await Task.WhenAll(source.GetAnimeDetailAsync(42, default), source.GetStudioAsync(42, default),
-            source.GetCVsAsync(42, default), source.GetCharacterRolesAsync(42, default));
-        Assert.Single(handler.GetPaths);
+        var detail = source.GetAnimeDetailAsync(42, default);
+        await response.WaitForRequestAsync();
+
+        var studios = source.GetStudioAsync(42, default);
+        var cast = source.GetCVsAsync(42, default);
+        var roles = source.GetCharacterRolesAsync(42, default);
+        response.Release();
+        await Task.WhenAll(detail, studios, cast, roles).WaitAsync(ResponseBudget);
+
+        Assert.Equal(42, (await detail)!.ID);
+        Assert.Equal([11, 12, 13, 14, 15], (await studios).Select(s => s.ID));
+        Assert.Equal([201, 202], (await cast).Select(v => v.VoiceActorId));
+        Assert.Equal([101, 102], (await roles).Select(c => c.CharacterId));
+        Assert.Equal(("GET", "/v1/works/42"), Assert.Single(handler.Requests));
     }
 
     [Fact]
@@ -507,13 +520,8 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
     public async Task CancelledWaiter_DoesNotCancelSharedDetailOrSendAnotherRequest()
     {
         await CreateBaseTablesAsync();
-        var budget = TimeSpan.FromSeconds(5);
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var handler = new StubHandler(async (_, ct) =>
-        {
-            started.TrySetResult(); await release.Task.WaitAsync(ct); return Raw(DetailJson);
-        });
+        var response = new PausedResponse(_ => Raw(DetailJson));
+        using var handler = new StubHandler(response.SendAsync);
         using var client = Client(handler);
         var source = Source(client);
         using var requestCancellation = new CancellationTokenSource();
@@ -523,13 +531,13 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
         Exception? primaryFailure = null;
         try
         {
-            await started.Task.WaitAsync(budget);
+            await response.WaitForRequestAsync();
             waiter = source.GetStudioAsync(42, waiterCancellation.Token);
             waiterCancellation.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter.WaitAsync(budget));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter.WaitAsync(ResponseBudget));
 
-            release.TrySetResult();
-            Assert.Equal(42, (await first.WaitAsync(budget))!.ID);
+            response.Release();
+            Assert.Equal(42, (await first.WaitAsync(ResponseBudget))!.ID);
             Assert.Single(handler.GetPaths);
         }
 #pragma warning disable CA1031 // 保留主失败；清理也超时时将两者一起报告。
@@ -541,11 +549,11 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
 #pragma warning restore CA1031
         finally
         {
-            release.TrySetResult();
+            response.Release();
             requestCancellation.Cancel();
             waiterCancellation.Cancel();
             var pending = waiter is null ? first : Task.WhenAll(first, waiter);
-            await WaitForObservedCompletionAsync(pending, budget, primaryFailure);
+            await WaitForObservedCompletionAsync(pending, ResponseBudget, primaryFailure);
         }
     }
 
@@ -854,6 +862,23 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
         response.Headers.Add("X-Data-Version", version);
         return response;
     }
+
+    private sealed class PausedResponse(Func<HttpRequestMessage, HttpResponseMessage> respond)
+    {
+        private readonly TaskCompletionSource _requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal Task WaitForRequestAsync() => _requested.Task.WaitAsync(ResponseBudget);
+        internal void Release() => _release.TrySetResult();
+
+        internal async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            _requested.TrySetResult();
+            await _release.Task.WaitAsync(ResponseBudget, ct);
+            return respond(request);
+        }
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _respond;

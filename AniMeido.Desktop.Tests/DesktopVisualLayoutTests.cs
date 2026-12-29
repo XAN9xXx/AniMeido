@@ -1,4 +1,5 @@
-﻿using AniMeido.App.Services;
+﻿using AniMeido.Tests;
+using AniMeido.App.Services;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
@@ -364,9 +365,6 @@ public sealed class DesktopVisualLayoutTests
 
     private static XDocument Page(string name)
     {
-        var ancestor = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(ancestor.FullName, "AniMeido.slnx")))
-            ancestor = ancestor.Parent ?? throw new DirectoryNotFoundException("找不到 AniMeido.slnx。");
-        return XDocument.Load(Path.Combine(ancestor.FullName, "Plugins", "AniMeido.Plugin.Base.Desktop", "Views", name + ".xaml"));
+        return XDocument.Load(Path.Combine(TestBuild.RepositoryRoot, "Plugins", "AniMeido.Plugin.Base.Desktop", "Views", name + ".xaml"));
     }
 }

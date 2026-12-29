@@ -13,8 +13,6 @@ namespace AniMeido.Tests;
 public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private const int SummaryLength = 8192;
-    private const int WarmupRounds = 3;
-    private const int MeasurementRounds = 5;
     private readonly PersonalDatabaseFixture _database = new();
 
     public Task InitializeAsync() => _database.InitializeAsync();
@@ -36,7 +34,7 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
         await using var provider = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         int[]? expected = null;
         var times = new List<double>();
-        for (int i = 0; i < WarmupRounds + MeasurementRounds; i++)
+        for (int i = 0; i < OperationSamples.Warmups + OperationSamples.Rounds; i++)
         {
             source.ResetReads();
             var started = Stopwatch.GetTimestamp();
@@ -47,7 +45,7 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
                 round.Add(summary, sources[summary.ID % sources.Length]);
             var window = await provider.GetNextWindowAsync(round, 30, default);
             var elapsed = Stopwatch.GetElapsedTime(started);
-            if (i >= WarmupRounds) times.Add(elapsed.TotalMilliseconds);
+            if (i >= OperationSamples.Warmups) times.Add(elapsed.TotalMilliseconds);
             Assert.Equal(58, model.Ranking.Basis.PremiereEffects!.Count);
             Assert.Equal(30, source.DetailReads.Count);
             var result = window.Select(c => c.Anime.ID).ToArray();
@@ -56,7 +54,7 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
             Assert.Equal(expected, result);
         }
         output.WriteLine("1280 部评分历史、4000 部内存摘要，建模到补全 30 部中位 {0:F2} ms（无网络）。",
-            times.Order().ElementAt(MeasurementRounds / 2));
+            times.Order().ElementAt(OperationSamples.Rounds / 2));
     }
 
     [Theory]
@@ -75,7 +73,7 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
                 RecommendationEvidenceSource.PersonalRating))
             .ToArray();
 
-        for (var round = 0; round < WarmupRounds; round++)
+        for (var round = 0; round < OperationSamples.Warmups; round++)
         {
             source.ResetReads();
             var generation = await recommendations.RefreshAsync(preferNewBatch: true);
@@ -83,30 +81,23 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
             Assert.Empty(source.DetailReads);
         }
 
-        var times = new double[MeasurementRounds];
-        var allocations = new long[MeasurementRounds];
-        for (var round = 0; round < MeasurementRounds; round++)
+        var cost = new OperationSamples();
+        for (var round = 0; round < OperationSamples.Rounds; round++)
         {
             source.ResetReads();
-            var beforeBytes = GC.GetTotalAllocatedBytes(precise: true);
-            var started = Stopwatch.GetTimestamp();
-            var generation = await recommendations.RefreshAsync(preferNewBatch: true);
-            times[round] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            allocations[round] = GC.GetTotalAllocatedBytes(precise: true) - beforeBytes;
-
+            var generation = await cost.RecordAsync(() => recommendations.RefreshAsync(preferNewBatch: true));
             AssertSeeds(expected, source, generation);
             Assert.Empty(source.DetailReads);
         }
 
         output.WriteLine(
             "Archives={0}; SummaryChars={1}; RatedArchives={0}; ExpectedSeeds=30; Warmups={2}; Measurements={3}",
-            count, SummaryLength, WarmupRounds, MeasurementRounds);
+            count, SummaryLength, OperationSamples.Warmups, OperationSamples.Rounds);
         output.WriteLine("RefreshSamplesMs={0}",
-            string.Join(",", times.Select(value => value.ToString("F3", CultureInfo.InvariantCulture))));
-        output.WriteLine("ProcessAllocatedByteSamples={0}", string.Join(",", allocations));
+            string.Join(",", cost.Times.Select(value => value.ToString("F3", CultureInfo.InvariantCulture))));
+        output.WriteLine("ProcessAllocatedByteSamples={0}", string.Join(",", cost.Allocations));
         output.WriteLine("Refresh: MedianTotalMs={0:F3}; MedianProcessAllocatedBytes={1}",
-            times.Order().ElementAt(MeasurementRounds / 2),
-            allocations.Order().ElementAt(MeasurementRounds / 2));
+            cost.MedianMilliseconds, cost.MedianBytes);
         output.WriteLine(
             "Real public RefreshAsync(preferNewBatch: true), production schema, synthetic warm database, no network. "
             + "Each refresh checks all 30 unique-tag profile entries and seed reads. Setup and assertions excluded. "
