@@ -73,6 +73,48 @@ public sealed class PersonalFeatureStateStoreTests : IAsyncLifetime
         Assert.Equal((.08, .60, .92, .40), (zones[0].WidthPercent, zones[0].HeightPercent, zones[0].XPercent, zones[0].YPercent));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DuplicateBlankAndMissingZoneIdsAreRepairedWithoutLosingOrRenamingOtherZones(bool import)
+    {
+        const string layout = """
+            [{"id":"same"},{"id":"same","xPercent":0.5},{"id":null},{"id":"  "},{"id":"zone-1"},{}]
+            """;
+        using var connection = await _database.Factory.OpenAsync();
+        using var command = connection.CreateCommand();
+        if (import)
+        {
+            var result = await new ExportService(_database.Factory).ImportAsync($$"""
+                {"schemaVersion":6,"idSpace":"animeido-public","tracking":[],"dragZones":{{layout}}}
+                """);
+            Assert.Equal(6, result.configCount);
+        }
+        else
+        {
+            command.CommandText = "INSERT INTO config(Key, Value) VALUES('drag_zones', @layout)";
+            command.Parameters.AddWithValue("@layout", layout);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var store = new PersonalFeatureStateStore(_database.Factory);
+        var zones = await store.LoadDragZoneConfigAsync();
+        Assert.Equal(6, zones.Count);
+        Assert.Equal("same", zones[0].Id);
+        Assert.Equal(.5, zones[1].XPercent);
+        Assert.Equal("zone-1", zones[4].Id);
+        Assert.All(zones, zone => Assert.False(string.IsNullOrWhiteSpace(zone.Id)));
+        Assert.Distinct(zones.Select(zone => zone.Id));
+        Assert.Equal(zones.Select(zone => zone.Id), (await store.LoadDragZoneConfigAsync()).Select(zone => zone.Id));
+
+        command.CommandText = "SELECT Value FROM config WHERE Key = 'drag_zones'";
+        var persisted = Assert.IsType<string>(await command.ExecuteScalarAsync());
+        if (import)
+            Assert.Contains(zones[1].Id, persisted);
+        else
+            Assert.Equal(layout, persisted);
+    }
+
     [Fact]
     public async Task SnapshotDragZoneReaderUsesTheCallersTransactionWithoutCommittingIt()
     {

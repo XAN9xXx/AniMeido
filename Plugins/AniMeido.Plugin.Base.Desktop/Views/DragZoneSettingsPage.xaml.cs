@@ -23,6 +23,7 @@ public sealed partial class DragZoneSettingsPage : Page
     private bool _hasUnsavedChanges;
     private int _visit;
     private int _revision;
+    private InputActivationListener? _activation;
     private Gesture? _gesture;
     private bool _suppressTap;
     private Task _save = Task.CompletedTask;
@@ -34,14 +35,24 @@ public sealed partial class DragZoneSettingsPage : Page
         _store = featureState; _logger = logger;
         InitializeComponent();
         PreviewFrame.Content = new DragZonePreviewPage();
+        // 显式释放捕获不一定触发 PointerCaptureLost，松手也可能只送到预览外的元素。
+        AddHandler(PointerReleasedEvent, new PointerEventHandler(OnPointerReleased), true);
         Loaded += (_, _) =>
         {
             DesktopPresentationPreferences.AppearanceChanged += RefreshZoneAppearance;
+            // 切换窗口时焦点可能仍在预览控件上，不能只依赖 LostFocus 和 PointerCaptureLost。
+            if (XamlRoot?.ContentIslandEnvironment is { } environment)
+            {
+                _activation = InputActivationListener.GetForWindowId(environment.AppWindowId);
+                if (_activation is not null) _activation.InputActivationChanged += OnWindowActivationChanged;
+            }
             PendingActivation = LoadAsync();
         };
         Unloaded += (_, _) =>
         {
             DesktopPresentationPreferences.AppearanceChanged -= RefreshZoneAppearance;
+            if (_activation is not null) _activation.InputActivationChanged -= OnWindowActivationChanged;
+            _activation = null;
             ++_visit;
             CancelGesture();
         };
@@ -85,8 +96,9 @@ public sealed partial class DragZoneSettingsPage : Page
                 ApplyZonePalette(visual, zone.Action);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(visual, $"{zone.Label}，用方向键移动，Shift 加方向键调整大小，回车切换动作");
                 visual.PointerPressed += OnZonePressed; visual.PointerMoved += OnZoneMoved;
-                visual.PointerReleased += OnZoneReleased; visual.PointerCanceled += (_, _) => CancelGesture();
-                visual.PointerCaptureLost += (_, _) => CancelGesture();
+                visual.PointerCanceled += OnCaptureEnded;
+                visual.PointerCaptureLost += OnCaptureEnded;
+                visual.LostFocus += (_, _) => { if (_gesture?.Visual == visual) CancelGesture(); };
                 visual.Tapped += (_, _) => { if (_suppressTap) { _suppressTap = false; return; } Cycle(zone.Id); };
                 visual.KeyDown += OnZoneKeyDown;
                 _visuals.Add(zone.Id, visual); PreviewCanvas.Children.Add(visual);
@@ -105,9 +117,10 @@ public sealed partial class DragZoneSettingsPage : Page
     }
     private void PositionZones()
     {
-        foreach (var zone in _dragZones)
+        foreach (var saved in _dragZones)
         {
-            if (!_visuals.TryGetValue(zone.Id, out var visual)) continue;
+            if (!_visuals.TryGetValue(saved.Id, out var visual)) continue;
+            var zone = _gesture is { } gesture && gesture.Zone == saved ? gesture.Preview : saved;
             visual.Width = PreviewCanvas.ActualWidth * zone.WidthPercent;
             visual.Height = PreviewCanvas.ActualHeight * zone.HeightPercent;
             Canvas.SetLeft(visual, PreviewCanvas.ActualWidth * zone.XPercent);
@@ -148,49 +161,72 @@ public sealed partial class DragZoneSettingsPage : Page
     {
         if (sender is not Border { Tag: string id } visual || !args.GetCurrentPoint(visual).Properties.IsLeftButtonPressed) return;
         if (_dragZones.FirstOrDefault(z => z.Id == id) is not { } zone) return;
+        if (_gesture is { HasCapture: true }) return;
+        CancelGesture();
         visual.Focus(FocusState.Pointer);
         _suppressTap = false;
         var grip = DragZoneGrip.HitTest(args.GetCurrentPoint(visual).Position, visual.ActualWidth, visual.ActualHeight);
-        _gesture = new(Clone(zone), args.GetCurrentPoint(PreviewCanvas).Position, grip);
-        visual.CapturePointer(args.Pointer);
+        if (!visual.CapturePointer(args.Pointer)) return;
+        _gesture = new(zone, visual, args.Pointer.PointerId, args.GetCurrentPoint(PreviewCanvas).Position, grip);
         args.Handled = true;
     }
     private void OnZoneMoved(object sender, PointerRoutedEventArgs args)
     {
-        if (_gesture is not { } gesture || PreviewCanvas.ActualWidth <= 0 || PreviewCanvas.ActualHeight <= 0) return;
+        if (_gesture is not { } gesture || gesture.PointerId != args.Pointer.PointerId || gesture.Visual != sender) return;
+        if (!gesture.HasCapture) { CancelGesture(); return; }
+        if (PreviewCanvas.ActualWidth <= 0 || PreviewCanvas.ActualHeight <= 0) return;
         var point = args.GetCurrentPoint(PreviewCanvas).Position;
         var dx = point.X - gesture.Start.X;
         var dy = point.Y - gesture.Start.Y;
         if (Math.Abs(dx) + Math.Abs(dy) < 3) return;
 
         _suppressTap = true;
-        if (_dragZones.FirstOrDefault(zone => zone.Id == gesture.Original.Id) is { } target)
+        gesture.Grip.Apply(gesture.Zone, gesture.Preview, dx / PreviewCanvas.ActualWidth, dy / PreviewCanvas.ActualHeight);
+        PositionZones();
+        args.Handled = true;
+    }
+
+    private void OnPointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (_gesture is not { } gesture || gesture.PointerId != args.Pointer.PointerId) return;
+        if (!gesture.HasCapture) { CancelGesture(); return; }
+        _gesture = null;
+        gesture.Visual.ReleasePointerCapture(args.Pointer);
+        if (_suppressTap)
         {
-            gesture.Grip.Apply(gesture.Original, target, dx / PreviewCanvas.ActualWidth, dy / PreviewCanvas.ActualHeight);
-            PositionZones();
+            var zone = gesture.Zone;
+            var preview = gesture.Preview;
+            (zone.XPercent, zone.YPercent) = (preview.XPercent, preview.YPercent);
+            (zone.WidthPercent, zone.HeightPercent) = (preview.WidthPercent, preview.HeightPercent);
+            _ = QueueSaveAsync();
         }
         args.Handled = true;
     }
 
-    private void OnZoneReleased(object sender, PointerRoutedEventArgs args)
+    private void OnCaptureEnded(object sender, PointerRoutedEventArgs args)
     {
-        if (_gesture is null) return;
-        _gesture = null;
-        if (sender is Border visual) visual.ReleasePointerCapture(args.Pointer);
-        if (_suppressTap) _ = QueueSaveAsync();
-        args.Handled = true;
+        if (_gesture is { } gesture && gesture.Visual == sender && gesture.PointerId == args.Pointer.PointerId)
+            CancelGesture();
     }
+
+    private void OnWindowActivationChanged(InputActivationListener sender, InputActivationListenerActivationChangedEventArgs args)
+    {
+        if (sender.State == InputActivationState.Deactivated) CancelGesture();
+    }
+
     private void CancelGesture()
     {
         if (_gesture is not { } gesture) return;
         _gesture = null;
-        var index = _dragZones.FindIndex(zone => zone.Id == gesture.Original.Id);
-        if (index >= 0) _dragZones[index] = gesture.Original;
+        _suppressTap = true;
+        if (gesture.HasCapture) gesture.Visual.ReleasePointerCaptures();
         PositionZones();
     }
+
     private void OnZoneKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (sender is not Border { Tag: string id } || _dragZones.FirstOrDefault(z => z.Id == id) is not { } zone) return;
+        if (_gesture is { HasCapture: false }) CancelGesture();
         if (args.Key is VirtualKey.Enter or VirtualKey.Space) { Cycle(id); args.Handled = true; return; }
         if (args.Key == VirtualKey.Delete) { DeleteZone(id); args.Handled = true; return; }
         var dx = args.Key == VirtualKey.Left ? -0.01 : args.Key == VirtualKey.Right ? 0.01 : 0;
@@ -229,6 +265,7 @@ public sealed partial class DragZoneSettingsPage : Page
     {
         if (_dragZones.Count >= DragZoneConfig.MaxCount) return;
         _dragZones.Add(new() { Label = $"区域 {_dragZones.Count + 1}", XPercent = 0.3, YPercent = 0.3 });
+        DragZoneConfig.EnsureUniqueIds(_dragZones);
         Rebuild();
         _ = QueueSaveAsync();
     }
@@ -265,7 +302,13 @@ public sealed partial class DragZoneSettingsPage : Page
     }
     private static DragZoneConfig Clone(DragZoneConfig zone) => new() { Id = zone.Id, Label = zone.Label, Action = zone.Action,
         XPercent = zone.XPercent, YPercent = zone.YPercent, WidthPercent = zone.WidthPercent, HeightPercent = zone.HeightPercent };
-    private sealed record Gesture(DragZoneConfig Original, Point Start, DragZoneGrip Grip);
+
+    private sealed record Gesture(DragZoneConfig Zone, Border Visual, uint PointerId, Point Start, DragZoneGrip Grip)
+    {
+        // 保存键盘编辑或其他区域时不能顺带持久化尚未松手的预览。
+        internal DragZoneConfig Preview { get; } = Clone(Zone);
+        internal bool HasCapture => Visual.PointerCaptures?.Any(pointer => pointer.PointerId == PointerId) == true;
+    }
 }
 
 internal sealed class ZoneRow(string id, string label, DragAction action) : ObservableObject

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AniMeido.Plugin.Base.Models
 {
     public enum DragAction
@@ -18,7 +20,13 @@ namespace AniMeido.Plugin.Base.Models
         internal const double MinExtent = 0.08;
         internal const double MaxExtent = 0.60;
 
-        public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+        public DragZoneConfig() : this(Guid.NewGuid().ToString("N")[..8]) { }
+
+        // 缺少 ID 的旧记录由整组统一补号，不能每次读取都视为新建。
+        [JsonConstructor]
+        internal DragZoneConfig(string? id) => Id = id ?? string.Empty;
+
+        public string Id { get; set; }
 
         public string Label { get; set; } = "新区域";
 
@@ -35,6 +43,19 @@ namespace AniMeido.Plugin.Base.Models
         public double HeightPercent { get; set; } = 0.25;
 
         public DragAction Action { get; set; } = DragAction.None;
+
+        internal static void EnsureUniqueIds(List<DragZoneConfig> zones)
+        {
+            // 预留后面仍有效的 ID。旧配置只读不回写，多次读取也要得到相同的修复结果。
+            var reserved = zones.Select(zone => zone.Id).ToHashSet(StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var next = 1;
+            foreach (var zone in zones)
+            {
+                if (!string.IsNullOrWhiteSpace(zone.Id) && seen.Add(zone.Id)) continue;
+                do { zone.Id = $"zone-{next++}"; } while (!reserved.Add(zone.Id));
+            }
+        }
 
         public static List<DragZoneConfig> GetDefaults() => new()
         {

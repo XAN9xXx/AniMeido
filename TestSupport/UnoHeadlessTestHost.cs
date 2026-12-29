@@ -72,7 +72,7 @@ internal static class UnoHeadlessTestHost
         return ready.Task;
     }
 
-    private static ResourceDictionary CreateResources()
+    internal static ResourceDictionary CreateResources()
     {
         var resources = new ResourceDictionary();
         resources.MergedDictionaries.Add(new XamlControlsResources());

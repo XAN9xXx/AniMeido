@@ -34,6 +34,30 @@ public sealed class DesktopDragZoneSettingsTests
             finally { await DetachAsync(root, page); }
         });
 
+    [Fact]
+    public Task ImportedZonesWithTheSameIdCanBeEditedIndependently()
+        => WithZonesAsync(null, async editor =>
+        {
+            await DetachAsync(editor.Root, editor.Page);
+            await new ExportService(editor.Fixture.Factory).ImportAsync("""
+                {"schemaVersion":6,"idSpace":"animeido-public","tracking":[],"dragZones":[
+                 {"id":"corner","label":"左","action":3},{"id":"corner","label":"右","xPercent":0.75}]}
+                """);
+            await AttachAsync(editor.Root, editor.Page);
+            await editor.Page.PendingActivation;
+            editor.Root.UpdateLayout();
+            Assert.Equal(2, editor.Preview.Children.Count);
+            var right = editor.Preview.Children.OfType<Border>().Single(zone => Canvas.GetLeft(zone) > 0);
+            Assert.True(right.Focus(FocusState.Keyboard));
+            editor.Input.Key(VirtualKey.Enter);
+            await editor.Page.PendingOperation;
+
+            var saved = await editor.ReadAsync();
+            Assert.Equal(("corner", "左", DragAction.NotInterested), (saved[0].Id, saved[0].Label, saved[0].Action));
+            Assert.Equal((right.Tag, "右", .75), (saved[1].Id, saved[1].Label, saved[1].XPercent));
+            Assert.NotEqual(DragAction.None, saved[1].Action);
+        });
+
     [Theory]
     [InlineData(.5, .5, .10, .10, .40, .40, .25, .25)]
     [InlineData(0, 0, .10, .10, .40, .40, .15, .15)]
@@ -80,6 +104,94 @@ public sealed class DesktopDragZoneSettingsTests
 
             static void AssertNear(double fraction, double pixels, double extent)
                 => Assert.InRange(Math.Abs(pixels - fraction * extent), 0, 1.1);
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task LosingCaptureBeforeReleaseDiscardsThePreviewEvenWhenThePointerLeavesTheZone(bool outside)
+        => WithZonesAsync(null, async editor =>
+        {
+            var zone = editor.Zone("tl");
+            var canvas = editor.Preview;
+            var mouse = editor.Input;
+            var previous = editor.Page.PendingOperation;
+
+            mouse.MoveTo(zone);
+            mouse.Press();
+            try
+            {
+                mouse.MoveTo(canvas, canvas.ActualWidth / 2, canvas.ActualHeight / 2);
+                Assert.True(Canvas.GetLeft(zone) > 0);
+                editor.Root.UpdateLayout();
+                await UnoVisualEvidence.NextFrameAsync();
+                Assert.Single(zone.PointerCaptures);
+                zone.ReleasePointerCaptures();
+                Assert.Empty(zone.PointerCaptures);
+                if (outside) mouse.MoveTo(canvas, canvas.ActualWidth * .65, canvas.ActualHeight * .12);
+            }
+            finally { mouse.Release(); }
+            await UnoVisualEvidence.NextFrameAsync();
+
+            Assert.Equal(0, Canvas.GetLeft(zone));
+            Assert.Equal(0, Canvas.GetTop(zone));
+            Assert.Same(previous, editor.Page.PendingOperation);
+            Assert.True(zone.Focus(FocusState.Keyboard));
+            mouse.Key(VirtualKey.Right);
+            await editor.Page.PendingOperation;
+            var saved = (await editor.ReadAsync()).Single(z => z.Id == "tl");
+            Assert.Equal(DragAction.NotInterested, saved.Action);
+            Assert.Equal((.01, 0d), (saved.XPercent, saved.YPercent));
+        });
+
+    [Fact]
+    public Task MovingFocusAwayCancelsAnUnreleasedPreviewAndTheNextClickStillCyclesOnce()
+        => WithZonesAsync([new() { Id = "test" }], async editor =>
+        {
+            var zone = editor.Zone("test");
+            var mouse = editor.Input;
+            var previous = editor.Page.PendingOperation;
+            mouse.MoveTo(zone);
+            mouse.Press();
+            try
+            {
+                mouse.MoveTo(editor.Preview, editor.Preview.ActualWidth / 2, editor.Preview.ActualHeight / 2);
+                Assert.True(Canvas.GetLeft(zone) > 0);
+                zone.ReleasePointerCaptures();
+                Assert.True(((Button)editor.Page.FindName("AddZoneButton")).Focus(FocusState.Keyboard));
+                await UnoVisualEvidence.NextFrameAsync();
+                Assert.Equal(0, Canvas.GetLeft(zone));
+            }
+            finally { mouse.Release(); }
+            Assert.Same(previous, editor.Page.PendingOperation);
+
+            editor.Root.UpdateLayout();
+            mouse.Click(zone);
+            await editor.Page.PendingOperation;
+            var saved = Assert.Single(await editor.ReadAsync());
+            Assert.Equal((0d, 0d), (saved.XPercent, saved.YPercent));
+            Assert.Equal(DragAction.Watching, saved.Action);
+        });
+
+    [Fact]
+    public Task AKeyboardEditAfterLostCaptureCannotPersistAnUnreleasedDrag()
+        => WithZonesAsync(null, async editor =>
+        {
+            var zone = editor.Zone("tl");
+            var mouse = editor.Input;
+            mouse.MoveTo(zone);
+            mouse.Press();
+            try
+            {
+                mouse.MoveTo(editor.Preview, editor.Preview.ActualWidth / 2, editor.Preview.ActualHeight / 2);
+                Assert.True(Canvas.GetLeft(zone) > 0);
+                zone.ReleasePointerCaptures();
+                mouse.Key(VirtualKey.Right);
+                await editor.Page.PendingOperation;
+                var saved = (await editor.ReadAsync()).Single(z => z.Id == "tl");
+                Assert.Equal((.01, 0d), (saved.XPercent, saved.YPercent));
+            }
+            finally { mouse.Release(); }
         });
 
     [Fact]

@@ -46,6 +46,8 @@ public sealed class PersonalFeatureStateStore
         {
             var zones = JsonSerializer.Deserialize<List<DragZoneConfig>>(json, ConfigJsonOptions)
                 ?? DragZoneConfig.GetDefaults();
+            zones.RemoveAll(zone => zone is null);
+            DragZoneConfig.EnsureUniqueIds(zones);
             return zones;
         }
 

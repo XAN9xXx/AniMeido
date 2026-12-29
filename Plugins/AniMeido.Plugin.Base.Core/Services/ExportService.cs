@@ -268,6 +268,7 @@ namespace AniMeido.Plugin.Base.Services
         {
             var valid = zones?.Where(IsValidDragZone).Take(DragZoneConfig.MaxCount).ToList();
             if (valid is not { Count: > 0 }) return 0;
+            DragZoneConfig.EnsureUniqueIds(valid);
 
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
