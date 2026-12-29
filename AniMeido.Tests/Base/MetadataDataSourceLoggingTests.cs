@@ -1,7 +1,6 @@
 ﻿using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 
 namespace AniMeido.Tests;
 
@@ -20,7 +19,7 @@ public sealed partial class MetadataDataSourceTests
             return Vocab(request, $"changing-{++vocabRequests}");
         });
         using var client = Client(handler);
-        var log = new MetadataLogCapture();
+        var log = new RecordingLogger<MetadataDataSource>();
         var source = new MetadataDataSource(log, client, new CacheService(DbFactory), new TestTime());
 
         var error = await Assert.ThrowsAsync<MetadataServiceException>(
@@ -31,7 +30,7 @@ public sealed partial class MetadataDataSourceTests
         var entry = Assert.Single(log.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains("retrying", entry.Message);
-        Assert.Null(entry.Error);
+        Assert.Null(entry.Exception);
     }
 
     [Fact]
@@ -52,7 +51,7 @@ public sealed partial class MetadataDataSourceTests
             return Vocab(request, version);
         });
         using var client = Client(handler);
-        var log = new MetadataLogCapture();
+        var log = new RecordingLogger<MetadataDataSource>();
         var source = new MetadataDataSource(log, client, new CacheService(DbFactory), new TestTime());
 
         var tags = await source.GetTagsAsync(42, default);
@@ -71,7 +70,7 @@ public sealed partial class MetadataDataSourceTests
             ? Raw(DetailJson)
             : Vocab(request));
         using var client = Client(handler);
-        var log = new MetadataLogCapture();
+        var log = new RecordingLogger<MetadataDataSource>();
         var source = new MetadataDataSource(log, client, new CacheService(DbFactory), new TestTime());
 
         var tags = await source.GetTagsAsync(42, default);
@@ -79,16 +78,5 @@ public sealed partial class MetadataDataSourceTests
         Assert.Contains(tags, tag => tag.Name == "科幻");
         Assert.Equal(4, handler.GetPaths.Count(path => path.StartsWith("/v1/vocab?", StringComparison.Ordinal)));
         Assert.Empty(log.Entries);
-    }
-
-    private sealed class MetadataLogCapture : ILogger<MetadataDataSource>
-    {
-        public ConcurrentQueue<(LogLevel Level, string Message, Exception? Error)> Entries { get; } = new();
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue((logLevel, formatter(state, exception), exception));
     }
 }

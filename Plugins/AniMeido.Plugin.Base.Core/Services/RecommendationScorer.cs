@@ -56,24 +56,16 @@ internal static class RecommendationScorer
             }
         }
 
-        foreach (var savedTag in (savedTags ?? []).Where(tag => !string.IsNullOrWhiteSpace(tag))
-            .DistinctBy(RecommendationCandidateProvider.NormalizeTag))
+        var savedFeatures = (savedTags ?? [])
+            .Where(tag => !string.IsNullOrWhiteSpace(tag))
+            .Select(RecommendationFeature.FromTag)
+            .DistinctBy(tag => tag.Key);
+        foreach (var feature in savedFeatures)
         {
-            if (string.IsNullOrWhiteSpace(savedTag))
-            {
-                continue;
-            }
-
-            var normalized = RecommendationCandidateProvider.NormalizeTag(
-                savedTag);
-            var key = (RecommendationFeatureKind.Tag, normalized);
+            var key = (feature.Kind, feature.Key);
             if (!scores.TryGetValue(key, out var accumulator))
             {
-                accumulator = new FeatureAccumulator(
-                    new RecommendationFeature(
-                        RecommendationFeatureKind.Tag,
-                        normalized,
-                        savedTag.Trim()));
+                accumulator = new FeatureAccumulator(feature);
                 scores.Add(key, accumulator);
             }
 
@@ -224,7 +216,7 @@ internal static class RecommendationScorer
             int control = reduced ? -1 : liked ? 2 :
                 taste is not null && positives.Any(item => item.Profile.IsSavedTag) ? 1 : 0;
             var reasons = (taste is null && !liked ? selectedPositives : positives)
-                .OrderByDescending(item => GetExplicitPreferencePriority(item.Profile))
+                .OrderByDescending(item => item.Profile.ExplicitPriority)
                 .Take(2)
                 .Select(item => CreateReason(item, isReduction: false))
                 .ToList();
@@ -498,12 +490,6 @@ internal static class RecommendationScorer
             isReduction,
             text);
     }
-
-    private static int GetExplicitPreferencePriority(
-        RecommendationFeatureProfile profile)
-        => profile.Adjustment == RecommendationAdjustment.Like
-            ? 2
-            : profile.IsSavedTag ? 1 : 0;
 
     private sealed class FeatureAccumulator(RecommendationFeature feature)
     {

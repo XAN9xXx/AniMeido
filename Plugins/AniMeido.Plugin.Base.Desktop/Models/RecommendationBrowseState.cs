@@ -1,4 +1,6 @@
-﻿namespace AniMeido.Plugin.Base.Models;
+﻿using AniMeido.Contracts.Models;
+
+namespace AniMeido.Plugin.Base.Models;
 
 /// <summary>Process-local browsing data. Never retains a view or its cancellation lifetime.</summary>
 public sealed class RecommendationBrowseState
@@ -12,6 +14,24 @@ public sealed class RecommendationBrowseState
     public HashSet<int> SkippedIds { get; } = [];
     public HashSet<int> RemovedIds { get; } = [];
     public Dictionary<int, string> TrackingLabels { get; } = [];
+
+    internal const string FollowPrompt = "+ 关注";
+
+    internal string TrackingLabelFor(int? animeId) =>
+        animeId is { } id && TrackingLabels.TryGetValue(id, out var label) ? label : FollowPrompt;
+
+    internal string RememberTrackingStatus(int animeId, AnimeTrackingStatus? status)
+    {
+        if (status is null)
+        {
+            TrackingLabels.Remove(animeId);
+            return FollowPrompt;
+        }
+
+        var label = status == AnimeTrackingStatus.Following ? "已关注" : "已有标记";
+        TrackingLabels[animeId] = label;
+        return label;
+    }
 
     public IReadOnlyList<RecommendationItem> VisibleItems => Snapshot?.Items
         .Where(item => !SkippedIds.Contains(item.Anime.ID) && !RemovedIds.Contains(item.Anime.ID))

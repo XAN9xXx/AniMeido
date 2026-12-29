@@ -16,21 +16,15 @@ namespace AniMeido.Plugin.Base.ViewModels
     /// </summary>
     public partial class GlobalSearchViewModel : ObservableObject
     {
-        private readonly IAnimeDataSource _dataSource;
+        private readonly KeywordSearchPages _pages;
         private readonly TrackingService _tracking;
         private readonly PersonalFeatureStateStore _featureState;
         private readonly LocalSearchService _localSearch;
         private readonly SavedTagService _savedTags;
         private readonly ILogger _logger;
         private readonly ExplicitSortCollection<PastSeasonEntry> _results = [];
-        private IReadOnlyList<Anime> _loaded = [];
         private IReadOnlyDictionary<int, AnimeTrackingStatus> _statuses = new Dictionary<int, AnimeTrackingStatus>();
-        private MetadataSearchPage? _searchPage;
-        private int _visibleLimit = 20;
-        private readonly Dictionary<int, string> _matchedNames = [];
         public bool IncludeLowVotes { get; private set; }
-        private int _total;
-        private int _nextOffset;
         private CancellationTokenSource? _searchCancellation;
         private int _searchVersion;
         private int _landingVersion;
@@ -108,7 +102,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             SavedTagService savedTags,
             ILogger logger)
         {
-            _dataSource = dataSource;
+            _pages = new(dataSource);
             _tracking = tracking;
             _featureState = featureState;
             _localSearch = localSearch;
@@ -180,14 +174,9 @@ namespace AniMeido.Plugin.Base.ViewModels
             _localSearchPending = true;
             _remoteSearchPending = true;
             ClearError();
-            _loaded = [];
-            _searchPage = null;
-            _matchedNames.Clear();
-            _visibleLimit = 20;
+            _pages.Reset();
             IncludeLowVotes = false;
             SortKey = SearchSortKey.Match;
-            _total = 0;
-            _nextOffset = 0;
             SelectedFormat = null;
             LocalMatches.Clear();
             UpdateLocalSummary();
@@ -206,9 +195,9 @@ namespace AniMeido.Plugin.Base.ViewModels
             var version = BeginSearch(out var token);
             if (!_localSearchPending && !_remoteSearchPending)
             {
-                if (_searchPage?.Complete == true && _dataSource is MetadataDataSource)
+                if (_pages.IsComplete)
                     return ReloadPresentationAsync(SortKey, SelectedFormat, preservePosition: true);
-                UpdateCanLoadMore();
+                UpdateCanLoadMore(_pages.HasNextPage);
                 return Task.CompletedTask;
             }
 
@@ -259,32 +248,14 @@ namespace AniMeido.Plugin.Base.ViewModels
             ClearError();
             try
             {
-                if (_searchPage?.Complete == true)
+                if (_pages.IsComplete)
                 {
-                    _visibleLimit += 20;
+                    _pages.ShowMore();
                     return;
                 }
-                if (_dataSource is MetadataDataSource metadata)
-                {
-                    KeywordSearchPage page;
-                    var restarted = false;
-                    try { page = await metadata.SearchPageAsync(Query, _nextOffset, FormatCode(SelectedFormat), false, IncludeLowVotes, _searchPage?.Context, token); }
-                    catch (MetadataServiceException error) when (error.Code == "search_context_changed" && IsCurrent(version, token))
-                    {
-                        page = await metadata.SearchPageAsync(Query, 0, FormatCode(SelectedFormat), false, IncludeLowVotes, null, token, forceRefresh: true);
-                        restarted = true;
-                    }
-                    if (!IsCurrent(version, token)) return;
-                    AcceptPage(page, append: !restarted);
-                }
-                else
-                {
-                    var (results, total, nextOffset) = await _dataSource.SearchByKeywordAsync(Query, _nextOffset, token);
-                    if (!IsCurrent(version, token)) return;
-                    _nextOffset = nextOffset;
-                    _loaded = SearchBrowse.AppendPage(_loaded, results);
-                    _total = total;
-                }
+
+                var page = await _pages.ReadAsync(Query, SelectedFormat, IncludeLowVotes, token, append: true);
+                if (IsCurrent(version, token)) _pages.Accept(page);
             }
             catch (Exception ex) when (HandleException(ex, version, token))
             {
@@ -351,14 +322,14 @@ namespace AniMeido.Plugin.Base.ViewModels
 
         private void ApplyResults(bool explicitSort = false)
         {
-            var visible = PastSeasonBrowse.Visible(_loaded, _statuses, null, hideCompleted: false);
+            var visible = PastSeasonBrowse.Visible(_pages.Items, _statuses, null, hideCompleted: false);
             FormatChips = PastSeasonBrowse.FormatChips(visible, SelectedFormat);
             var candidates = PastSeasonBrowse.ByFormat(visible, SelectedFormat);
-            if (SortKey == SearchSortKey.Score && _searchPage?.Complete == true)
+            if (SortKey == SearchSortKey.Score && _pages.IsComplete)
                 candidates = candidates.Where(e => e.Anime.Score.HasValue);
             var ordered = SearchBrowse.Sort(candidates, SortKey);
-            var shown = (_searchPage?.Complete == true ? ordered.Take(_visibleLimit) : ordered)
-                .Select(e => new PastSeasonEntry(e.Anime, e.Status, _matchedNames.GetValueOrDefault(e.Anime.ID))).ToList();
+            var shown = (_pages.IsComplete ? ordered.Take(_pages.VisibleLimit) : ordered)
+                .Select(e => new PastSeasonEntry(e.Anime, e.Status, _pages.MatchedName(e.Anime.ID))).ToList();
             // 只在用户切换排序时整批发布最终顺序；追加、筛选和返回仍按 ID 增量同步。
             if (explicitSort)
                 _results.ApplyOrder(shown);
@@ -366,20 +337,18 @@ namespace AniMeido.Plugin.Base.ViewModels
                 Replace(Results, shown);
 
             SummaryText = HasSearched && !_remoteSearchPending && !IsSearching
-                ? SearchBrowse.Summary(_searchPage?.Complete == true ? ordered.Count : _total, shown.Count) : "";
-            if (_searchPage?.IsOffline == true)
-                SummaryText += $"，离线结果（{_searchPage.FetchedAt:yyyy-MM-dd HH:mm}）";
-            UpdateCanLoadMore();
+                ? SearchBrowse.Summary(_pages.IsComplete ? ordered.Count : _pages.Total, shown.Count) : "";
+            if (_pages.OfflineAt is { } fetched)
+                SummaryText += $"，离线结果（{fetched:yyyy-MM-dd HH:mm}）";
+
+            UpdateCanLoadMore(_pages.IsComplete ? _pages.VisibleLimit < ordered.Count : _pages.HasNextPage);
             HasNoResults = HasSearched && !_remoteSearchPending && !IsSearching && !IsError && Results.Count == 0;
-            EmptyText = _loaded.Count == 0 ? $"没有找到与“{Query}”相关的番剧" : "当前筛选下没有作品";
+            EmptyText = _pages.Items.Count == 0 ? $"没有找到与“{Query}”相关的番剧" : "当前筛选下没有作品";
         }
 
-        private void UpdateCanLoadMore()
+        private void UpdateCanLoadMore(bool hasMore)
             => CanLoadMore = HasSearched && _searchCancellation is not null
-                && !IsSearching && !_remoteSearchPending && (_searchPage?.Complete == true
-                    ? _visibleLimit < PastSeasonBrowse.ByFormat(PastSeasonBrowse.Visible(_loaded, _statuses, null, false), SelectedFormat)
-                        .Count(e => SortKey != SearchSortKey.Score || e.Anime.Score.HasValue)
-                    : _nextOffset < _total);
+                && !IsSearching && !_remoteSearchPending && hasMore;
 
         private async Task PublishLocalMatchesAsync(string query, int version, CancellationToken token)
         {
@@ -396,20 +365,8 @@ namespace AniMeido.Plugin.Base.ViewModels
         {
             try
             {
-                if (_dataSource is MetadataDataSource metadata)
-                {
-                    var page = await ReadFirstPageAsync(metadata, query, null, false, IncludeLowVotes, version, token);
-                    if (!IsCurrent(version, token)) return;
-                    AcceptPage(page, append: false);
-                }
-                else
-                {
-                    var (results, total, nextOffset) = await _dataSource.SearchByKeywordAsync(query, 0, token);
-                    if (!IsCurrent(version, token)) return;
-                    _loaded = SearchBrowse.AppendPage([], results);
-                    _total = total;
-                    _nextOffset = nextOffset;
-                }
+                var page = await _pages.ReadAsync(query, null, IncludeLowVotes, token);
+                if (IsCurrent(version, token)) _pages.Accept(page);
             }
             catch (Exception ex) when (HandleException(ex, version, token))
             {
@@ -425,28 +382,25 @@ namespace AniMeido.Plugin.Base.ViewModels
             }
         }
 
-        private void AcceptPage(KeywordSearchPage page, bool append)
+        public Task SetSortAsync(SearchSortKey key)
         {
-            if (!append) { _loaded = []; _matchedNames.Clear(); _nextOffset = 0; _visibleLimit = 20; }
-            _loaded = SearchBrowse.AppendPage(_loaded, page.Items);
-            _searchPage = page.Raw;
-            _total = page.Raw.Total;
-            _nextOffset += page.Raw.Items.Count;
-            foreach (var entry in page.Raw.Items)
-                _matchedNames[entry.Id] = entry.MatchedName;
+            if (HasSearched && _pages.SupportsPresentationRequests)
+                return ReloadPresentationAsync(key, SelectedFormat);
+            SetSortKey(key);
+            return Task.CompletedTask;
         }
 
-        public Task SetSortAsync(SearchSortKey key) => _dataSource is MetadataDataSource && HasSearched
-            ? ReloadPresentationAsync(key, SelectedFormat) : SetLegacySort(key);
-        private Task SetLegacySort(SearchSortKey key) { SetSortKey(key); return Task.CompletedTask; }
-
-        public Task SelectFormatAsync(AnimeMediaFormat? format) => _dataSource is MetadataDataSource && HasSearched
-            ? ReloadPresentationAsync(SortKey, format) : SelectLegacyFormat(format);
-        private Task SelectLegacyFormat(AnimeMediaFormat? format) { SelectFormat(format); return Task.CompletedTask; }
+        public Task SelectFormatAsync(AnimeMediaFormat? format)
+        {
+            if (HasSearched && _pages.SupportsPresentationRequests)
+                return ReloadPresentationAsync(SortKey, format);
+            SelectFormat(format);
+            return Task.CompletedTask;
+        }
 
         public Task SetIncludeLowVotesAsync(bool include)
         {
-            if (HasSearched && _dataSource is MetadataDataSource)
+            if (HasSearched && _pages.SupportsPresentationRequests)
                 return ReloadPresentationAsync(SortKey, SelectedFormat, includeLowVotes: include);
             IncludeLowVotes = include;
             return Task.CompletedTask;
@@ -455,10 +409,8 @@ namespace AniMeido.Plugin.Base.ViewModels
         private async Task ReloadPresentationAsync(SearchSortKey sort, AnimeMediaFormat? format,
             bool preservePosition = false, bool? includeLowVotes = null)
         {
-            if (_dataSource is not MetadataDataSource metadata) return;
             var previousSort = SortKey;
             var requestedLowVotes = includeLowVotes ?? IncludeLowVotes;
-            var visibleLimit = _visibleLimit;
             var version = BeginSearch(out var token);
             IsSearching = true;
             IsLoadingMore = false;
@@ -468,13 +420,12 @@ namespace AniMeido.Plugin.Base.ViewModels
             {
                 var complete = sort != SearchSortKey.Match || format == AnimeMediaFormat.Unknown;
                 // 缓存保存原始评分；服务按当天重算，并在跨日或版本变化后重新读取。
-                var page = await ReadFirstPageAsync(metadata, Query, FormatCode(format), complete, requestedLowVotes, version, token);
+                var page = await _pages.ReadAsync(Query, format, requestedLowVotes, token, complete: complete);
                 if (!IsCurrent(version, token)) return;
                 SortKey = sort;
                 SelectedFormat = format;
                 IncludeLowVotes = requestedLowVotes;
-                AcceptPage(page, append: false);
-                if (preservePosition) _visibleLimit = visibleLimit;
+                _pages.Accept(page, preservePosition);
             }
             catch (Exception error) when (HandleException(error, version, token)) { }
             finally
@@ -488,22 +439,6 @@ namespace AniMeido.Plugin.Base.ViewModels
                 }
             }
         }
-
-        private async Task<KeywordSearchPage> ReadFirstPageAsync(MetadataDataSource metadata, string query,
-            string? format, bool complete, bool includeLowVotes, int version, CancellationToken token)
-        {
-            try { return await metadata.SearchPageAsync(query, 0, format, complete, includeLowVotes, null, token); }
-            catch (MetadataServiceException error) when (error.Code == "search_context_changed" && IsCurrent(version, token))
-            {
-                return await metadata.SearchPageAsync(query, 0, format, complete, includeLowVotes, null, token, forceRefresh: true);
-            }
-        }
-
-        private static string? FormatCode(AnimeMediaFormat? format) => format switch
-        {
-            AnimeMediaFormat.Television => "tv", AnimeMediaFormat.Ova => "ova",
-            AnimeMediaFormat.Movie => "movie", AnimeMediaFormat.Ona => "web", _ => null,
-        };
 
         private void UpdateLocalSummary()
         {

@@ -461,6 +461,49 @@ public class RecommendationScorerTests
         Assert.Equal(13.25, item.Score, 6);
     }
 
+    [Theory]
+    [InlineData(" 科 幻 ", "科 幻", "科 幻")]
+    [InlineData(" Sci-Fi ", "SCI-FI", "Sci-Fi")]
+    [InlineData("Cafe\u0301", "CAFÉ", "Cafe\u0301")]
+    public void SavedTags_ShareCanonicalIdentityButKeepFirstDisplayName(string input, string key, string display)
+    {
+        var profile = RecommendationScorer.BuildProfile([], new Dictionary<int, IReadOnlyList<RecommendationFeature>>(),
+            [], [" ", input, key]);
+
+        var tag = Assert.Single(profile);
+        Assert.Equal(new RecommendationFeature(RecommendationFeatureKind.Tag, key, display), tag.Feature);
+        Assert.Equal(2.5, tag.EffectiveScore);
+    }
+
+    [Fact]
+    public void SavedTags_KeepWidthVariantsDistinctEvenWhenTasteIgnoresThem()
+    {
+        var profile = RecommendationScorer.BuildProfile([], new Dictionary<int, IReadOnlyList<RecommendationFeature>>(),
+            [], ["tv", "ＴＶ"]);
+
+        Assert.Equal(["TV", "ＴＶ"], profile.Select(p => p.Feature.Key).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Reasons_PreferManualThenSavedEvenWhenInferredMatchIsStronger()
+    {
+        DateOnly today = new(2026, 12, 1);
+        var inferred = Feature(RecommendationFeatureKind.Tag, "A", "日常");
+        var saved = Feature(RecommendationFeatureKind.Tag, "B", "音乐");
+        var liked = Feature(RecommendationFeatureKind.Tag, "C", "奇幻");
+        RecommendationFeatureProfile[] profile =
+        [
+            new(inferred, 12, null, []),
+            new(saved, 8, null, [], IsSavedTag: true),
+            new(liked, 0, RecommendationAdjustment.Like, []),
+        ];
+
+        var result = RecommendationScorer.Rank(profile,
+            [new(Anime(1, today, 8), [inferred, saved, liked])], today);
+
+        Assert.Equal([liked, saved], Assert.Single(result).Reasons.Select(reason => reason.Feature));
+    }
+
     [Fact]
     public void ClassicSelectionSharesRecentFeatureAndStudioCounts()
     {

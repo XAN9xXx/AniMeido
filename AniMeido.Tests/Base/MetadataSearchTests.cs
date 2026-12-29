@@ -65,6 +65,7 @@ public sealed partial class MetadataDataSourceTests
         using var handler = new StubHandler(r =>
         {
             if (r.RequestUri!.AbsolutePath == "/v1/version") return Reply(new { data = new { search = new { searchVersion = "lucene-1", completeWorkSort = true } } });
+            if (r.RequestUri.AbsolutePath == "/v1/works/33") return Reply(new { data = Work(33) });
             if (r.RequestUri.AbsolutePath == "/v1/search")
                 return Reply(new { searchVersion = "lucene-1", asOf = "2026-10-19", total = 25, items = Enumerable.Range(1, 20).Select(id => new { id, matchedName = "命中" + id }) });
             if (r.RequestUri.AbsolutePath == "/v1/search/brief")
@@ -76,10 +77,13 @@ public sealed partial class MetadataDataSourceTests
         using var client = Client(handler);
         var source = Source(client);
         var tracking = new TrackingService(DbFactory);
+        await tracking.SetStatusAsync(33, AnimeTrackingStatus.Watching);
         var model = new GlobalSearchViewModel(source, tracking, FeatureState,
             new LocalSearchService(tracking, source, NullLogger<LocalSearchService>.Instance),
             new SavedTagService(DbFactory), NullLogger.Instance);
-        await model.SearchAsync("query");
+        await model.SearchAsync("作品");
+        var local = Assert.Single(model.LocalMatches);
+        Assert.Equal(33, local.Anime.ID);
         Assert.Equal(1, model.Results[0].Anime.ID);
         await model.SetSortAsync(SearchSortKey.Score);
         Assert.Equal(25, model.Results[0].Anime.ID);
@@ -96,6 +100,8 @@ public sealed partial class MetadataDataSourceTests
         Assert.Equal(25, model.Results.Count);
         Assert.Equal(SearchSortKey.Score, model.SortKey);
         Assert.True(model.IncludeLowVotes);
+        Assert.Same(local, Assert.Single(model.LocalMatches));
+        Assert.Single(handler.GetPaths, path => path == "/v1/works/33");
     }
 
     [Fact]
@@ -149,7 +155,7 @@ public sealed partial class MetadataDataSourceTests
             return Reply(new { total = 2, items = new[] { Work(1), Work(2) } });
         });
         using var client = Client(handler);
-        var vm = CreateFinalBoundarySearch(Source(client), new MetadataLogCapture());
+        var vm = CreateFinalBoundarySearch(Source(client), new RecordingLogger());
         await vm.SearchAsync("old");
         var pending = vm.SetSortAsync(SearchSortKey.Score);
         try
@@ -186,13 +192,47 @@ public sealed partial class MetadataDataSourceTests
             return Reply(new { total = 2, items = new[] { Work(1), Work(2) } });
         });
         using var client = Client(handler);
-        var vm = CreateFinalBoundarySearch(Source(client), new MetadataLogCapture());
+        var vm = CreateFinalBoundarySearch(Source(client), new RecordingLogger());
         await vm.SearchAsync("query");
         await vm.LoadMoreAsync();
         Assert.Equal(2, firstPageCalls);
         Assert.Equal(changesAgain ? 1 : 2, Assert.Single(vm.Results).Anime.ID);
         Assert.Equal(changesAgain, vm.CanLoadMore);
         Assert.Equal(changesAgain, vm.IsError);
+    }
+
+    [Fact]
+    public async Task KeywordPagingUsesRawHitsAndKeepsNamesWhenSomeWorksAreUnavailable()
+    {
+        await RunProductionMigrationAsync();
+        var offsets = new List<int>();
+        using var handler = new StubHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v1/version")
+                return Reply(new { data = new { search = new { searchVersion = "one", completeWorkSort = true } } });
+            if (request.RequestUri.AbsolutePath == "/v1/search")
+            {
+                var offset = int.Parse(Query(request, "offset"));
+                offsets.Add(offset);
+                var ids = offset == 0 ? new[] { 1, 2 } : [3];
+                return Reply(new { searchVersion = "one", asOf = "2026-10-19", total = 3,
+                    items = ids.Select(id => new { id, matchedName = $"别名{id}" }) });
+            }
+            Assert.Equal("/v1/works", request.RequestUri.AbsolutePath);
+            return Reply(new { items = new object[] { Work(1), new { id = 2, status = "deactivated" }, Work(3) } });
+        });
+        using var client = Client(handler);
+        var vm = CreateFinalBoundarySearch(Source(client), new RecordingLogger());
+
+        await vm.SearchAsync("别名");
+        Assert.Equal(1, Assert.Single(vm.Results).Anime.ID);
+        Assert.True(vm.CanLoadMore);
+        await vm.LoadMoreAsync();
+
+        Assert.False(vm.IsError, vm.ErrorMessage);
+        Assert.Equal([0, 2], offsets);
+        Assert.Equal(["别名1", "别名3"], vm.Results.Select(item => item.MatchedName));
+        Assert.False(vm.CanLoadMore);
     }
 
     [Theory]
@@ -219,7 +259,7 @@ public sealed partial class MetadataDataSourceTests
             return Reply(new { total = 3, items = new[] { Work(1), Work(2), Work(3) } }, headerVersion);
         });
         using var client = Client(handler);
-        var vm = CreateFinalBoundarySearch(Source(client), new MetadataLogCapture());
+        var vm = CreateFinalBoundarySearch(Source(client), new RecordingLogger());
         await vm.SearchAsync("query");
         if (changeFormat)
         {
@@ -249,7 +289,7 @@ public sealed partial class MetadataDataSourceTests
             return Reply(new { total = 1, items = new[] { Work(1) } });
         });
         using var client = Client(handler);
-        var vm = CreateFinalBoundarySearch(Source(client, time: clock), new MetadataLogCapture());
+        var vm = CreateFinalBoundarySearch(Source(client, time: clock), new RecordingLogger());
         await vm.SearchAsync("query");
         await vm.SetSortAsync(SearchSortKey.Score);
         await vm.SetIncludeLowVotesAsync(true);

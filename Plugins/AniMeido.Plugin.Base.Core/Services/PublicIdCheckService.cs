@@ -3,7 +3,6 @@ using AniMeido.Plugin.Base.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
-using System.Text.Json;
 using System.Threading.Channels;
 
 namespace AniMeido.Plugin.Base.Services;
@@ -156,21 +155,9 @@ public sealed class PublicIdCheckService : IAsyncDisposable
                 }
             }
 
-            var mappings = await FetchAsync<MappingStatus>(
-                "/v1/mapping/work?source=bangumi&ids=",
-                legacy.Select(r => r.OldId),
-                m => MigrationInput.Id(m.SourceId.ValueKind == JsonValueKind.String
-                    ? m.SourceId.GetString()
-                    : m.SourceId.GetRawText()),
-                ct).ConfigureAwait(false);
-            var positive = candidateIds.Where(id => id > 0);
-            var works = await FetchAsync<WorkStatus>("/v1/works?ids=", positive, w => w.Id, ct).ConfigureAwait(false);
-            if (mappings.Any(m => m.Status is not ("active" or "merged" or "not_found" or "deactivated")
-                || (m.Status is "active" or "merged" && m.PublicId is not > 0))
-                || works.Any(w => w.Status == "merged" && (w.MergedInto is not > 0 || w.MergedInto == w.Id)))
-            {
-                throw new InvalidDataException("资料检查响应中的状态或目标无效。");
-            }
+            var statusReader = new PublicIdStatusReader(_requests, version, budget);
+            var (mappings, works) = await statusReader.ReadAsync(legacy.Select(item => item.OldId), candidateIds, ct)
+                .ConfigureAwait(false);
 
             var results = new List<PersonalIdRemapResult>();
             var issuesChanged = false;
@@ -180,9 +167,7 @@ public sealed class PublicIdCheckService : IAsyncDisposable
                 var currentIds = new HashSet<int>();
                 foreach (var mapping in mappings)
                 {
-                    var old = MigrationInput.Id(mapping.SourceId.ValueKind == JsonValueKind.String
-                        ? mapping.SourceId.GetString()
-                        : mapping.SourceId.GetRawText());
+                    var old = mapping.OriginalId;
                     var from = legacy.Single(r => r.OldId == old).LocalId;
                     using var verify = connection.CreateCommand();
                     verify.Transaction = tx;
@@ -310,39 +295,6 @@ public sealed class PublicIdCheckService : IAsyncDisposable
             {
                 _remap.Log(result);
             }
-
-            async Task<List<T>> FetchAsync<T>(
-                string prefix,
-                IEnumerable<int> ids,
-                Func<T, int> identity,
-                CancellationToken token)
-            {
-                var result = new List<T>();
-                foreach (var batch in ids.Distinct().Order().Chunk(100))
-                {
-                    var page = await _requests.ReadAsync(prefix + string.Join(',', batch), async (response, attemptToken) =>
-                    {
-                        response.EnsureSuccessStatusCode();
-                        if (!response.Headers.TryGetValues("X-Data-Version", out var values)
-                            || values.SingleOrDefault() != version)
-                        {
-                            throw new InvalidDataException("资料版本在检查期间变化，请在下个版本或启动时重试。");
-                        }
-                        return JsonSerializer.Deserialize<StatusPage<T>>(
-                            await response.Content.ReadAsStringAsync(attemptToken).ConfigureAwait(false),
-                            PublicIdMigrationService.JsonOptions);
-                    }, token, budget).ConfigureAwait(false);
-                    if (page is null
-                        || page.Items.Count != batch.Length
-                        || page.Items.Select(identity).Distinct().Count() != batch.Length
-                        || page.Items.Any(item => !batch.Contains(identity(item))))
-                    {
-                        throw new InvalidDataException("资料检查响应未覆盖全部请求 ID。");
-                    }
-                    result.AddRange(page.Items);
-                }
-                return result;
-            }
         }
         finally
         {
@@ -370,13 +322,5 @@ public sealed class PublicIdCheckService : IAsyncDisposable
         }
         _lifetime.Dispose();
         _checkGate.Dispose();
-    }
-
-    private sealed record MappingStatus(JsonElement SourceId, string Status, int? PublicId);
-    private sealed record WorkStatus(int Id, string? Status, int? MergedInto);
-
-    private sealed class StatusPage<T>
-    {
-        public List<T> Items { get; set; } = [];
     }
 }

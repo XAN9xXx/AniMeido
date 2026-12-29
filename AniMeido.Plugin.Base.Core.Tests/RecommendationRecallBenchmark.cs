@@ -34,7 +34,7 @@ public static class RecommendationRecallBenchmark
         internal RecommendationFeature[] Features(bool people)
         {
             var features = Tags.Select(t => new RecommendationFeature(RecommendationFeatureKind.Tag,
-                RecommendationCandidateProvider.NormalizeTag(t), t)).ToList();
+                RecommendationFeature.TagKey(t), t)).ToList();
             if (people)
             {
                 features.AddRange(Studios.Select(id => new RecommendationFeature(RecommendationFeatureKind.Studio,
@@ -218,7 +218,7 @@ public static class RecommendationRecallBenchmark
         }, Options);
     }
 
-    private sealed class Catalog(Dictionary<int, Work> works, bool skipSeen) : IAnimeDataSource, IRecommendationTagSource
+    private sealed class Catalog(Dictionary<int, Work> works, bool skipSeen) : StrictAnimeDataSource, IRecommendationTagSource
     {
         internal int DetailCount;
         internal int Queries;
@@ -246,10 +246,7 @@ public static class RecommendationRecallBenchmark
                         works[id].Wishes, works[id].WishPlatform)));
         }
 
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null) => throw new NotSupportedException();
-
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct)
+        public override Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct)
         {
             Interlocked.Increment(ref Queries);
             // 输入目录给制作方、声优分配互不重叠的编号。
@@ -257,22 +254,17 @@ public static class RecommendationRecallBenchmark
                 .Select(w => new PersonWork(w.Id, "", null, Score: w.Quality, AirDate: w.Anime.AirDate)).ToList());
         }
 
-        public Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
         {
             Interlocked.Increment(ref DetailCount);
             return Task.FromResult<Anime?>(works[id].Anime);
         }
 
-        public Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct)
+        public override Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct)
             => Task.FromResult(works[id].Studios.Select(s => new Studio(s, "", null)).ToList());
-        public Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct)
+        public override Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct)
             => Task.FromResult(works[id].Tags.Select(t => new Tag(t)).ToList());
-        public Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct)
+        public override Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct)
             => Task.FromResult(works[id].Actors?.Select(a => new VoiceActor(a, "", null)).ToList() ?? []);
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword, int offset, CancellationToken ct) => throw new NotSupportedException();
     }
 }

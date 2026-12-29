@@ -17,7 +17,7 @@ public sealed partial class MetadataDataSourceTests
         var failure = new HttpRequestException("synthetic search failure");
         using var handler = new StubHandler(_ => throw failure);
         using var client = Client(handler);
-        var log = new MetadataLogCapture();
+        var log = new RecordingLogger<MetadataDataSource>();
         var source = new MetadataDataSource(log, client, new CacheService(DbFactory), new TestTime());
         var vm = CreateFinalBoundarySearch(source, log);
         var searching = vm.SearchAsync("合成搜索");
@@ -30,7 +30,7 @@ public sealed partial class MetadataDataSourceTests
             Assert.Equal("/v1/version", Assert.Single(handler.GetPaths));
             var entry = Assert.Single(log.Entries);
             Assert.Equal(LogLevel.Error, entry.Level);
-            var error = Assert.IsType<MetadataServiceException>(entry.Error);
+            var error = Assert.IsType<MetadataServiceException>(entry.Exception);
             Assert.Same(failure, error.InnerException);
         }
         finally
@@ -49,7 +49,7 @@ public sealed partial class MetadataDataSourceTests
         var failure = new HttpRequestException("synthetic expired-detail failure");
         using var handler = new StubHandler(_ => throw failure);
         using var client = Client(handler);
-        var log = new MetadataLogCapture();
+        var log = new RecordingLogger<MetadataDataSource>();
         var source = new MetadataDataSource(log, client, cache, new TestTime());
 
         var anime = await source.GetAnimeDetailAsync(42, CancellationToken.None).WaitAsync(FinalBoundaryBudget);
@@ -61,7 +61,7 @@ public sealed partial class MetadataDataSourceTests
         var entry = Assert.Single(log.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains("stale metadata cache", entry.Message);
-        var error = Assert.IsType<MetadataServiceException>(entry.Error);
+        var error = Assert.IsType<MetadataServiceException>(entry.Exception);
         Assert.Same(failure, error.InnerException);
     }
 
@@ -72,7 +72,7 @@ public sealed partial class MetadataDataSourceTests
         var failure = new HttpRequestException("synthetic rating failure");
         using var handler = new StubHandler(_ => throw failure);
         using var client = Client(handler);
-        var log = new MetadataLogCapture();
+        var log = new RecordingLogger<MetadataDataSource>();
         var source = new MetadataDataSource(log, client, new CacheService(DbFactory), new TestTime());
 
         var text = await source.GetRatingTextAsync(42, CancellationToken.None).WaitAsync(FinalBoundaryBudget);
@@ -82,7 +82,7 @@ public sealed partial class MetadataDataSourceTests
         var entry = Assert.Single(log.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains("Supplementary work details unavailable for 42", entry.Message);
-        var error = Assert.IsType<MetadataServiceException>(entry.Error);
+        var error = Assert.IsType<MetadataServiceException>(entry.Exception);
         Assert.Same(failure, error.InnerException);
     }
 
@@ -102,7 +102,7 @@ public sealed partial class MetadataDataSourceTests
             return Reply(new { total = 0, items = Array.Empty<object>() });
         });
         using var client = Client(handler);
-        var log = new MetadataLogCapture();
+        var log = new RecordingLogger<MetadataDataSource>();
         var source = new MetadataDataSource(log, client, new CacheService(DbFactory), new TestTime());
         var vm = CreateFinalBoundarySearch(source, log);
         var searching = vm.SearchAsync("合成取消");
@@ -133,7 +133,7 @@ public sealed partial class MetadataDataSourceTests
         var failure = new HttpRequestException("synthetic direct failure");
         using var handler = new StubHandler(_ => throw failure);
         using var client = Client(handler);
-        var log = new MetadataLogCapture();
+        var log = new RecordingLogger<MetadataDataSource>();
         var source = new MetadataDataSource(log, client, new CacheService(DbFactory), new TestTime());
 
         var error = await Assert.ThrowsAsync<MetadataServiceException>(() =>
@@ -144,7 +144,7 @@ public sealed partial class MetadataDataSourceTests
         Assert.Empty(log.Entries);
     }
 
-    private GlobalSearchViewModel CreateFinalBoundarySearch(MetadataDataSource source, MetadataLogCapture log)
+    private GlobalSearchViewModel CreateFinalBoundarySearch(MetadataDataSource source, ILogger log)
     {
         var tracking = new TrackingService(DbFactory);
         return new GlobalSearchViewModel(source, tracking,

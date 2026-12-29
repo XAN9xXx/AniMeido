@@ -1,7 +1,4 @@
 ﻿using AniMeido.Plugin.Base.Models;
-using AniMeido.Plugin.Base.Services;
-using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AniMeido.Tests;
 
@@ -12,13 +9,12 @@ public partial class RecommendationPreferenceViewModelTests
     {
         await RunProductionMigrationAsync();
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var feature = new RecommendationFeature(RecommendationFeatureKind.Tag, "旅行", "旅行");
-        await service.SetFeaturePreferenceAsync(feature, RecommendationAdjustment.Like);
-        var original = Assert.Single(await service.GetFeaturePreferencesAsync());
+        await fixture.Service.SetFeaturePreferenceAsync(feature, RecommendationAdjustment.Like);
+        var original = Assert.Single(await fixture.Service.GetFeaturePreferencesAsync());
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         using var previousVisit = new CancellationTokenSource();
         using var currentVisit = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -32,7 +28,7 @@ public partial class RecommendationPreferenceViewModelTests
             entered.TrySetResult();
             await release.Task;
             attemptedSave = true;
-            await service.SetFeaturePreferenceAsync(feature, RecommendationAdjustment.Reduce, token);
+            await fixture.Service.SetFeaturePreferenceAsync(feature, RecommendationAdjustment.Reduce, token);
             saved = true;
         }, previousVisit.Token);
         try
@@ -58,7 +54,7 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.False(saved);
             Assert.Equal(previousVisit.Token, originalToken);
             Assert.True(originalToken.IsCancellationRequested);
-            Assert.Equal(original, Assert.Single(await service.GetFeaturePreferencesAsync()));
+            Assert.Equal(original, Assert.Single(await fixture.Service.GetFeaturePreferencesAsync()));
             Assert.Null(vm.Message);
             Assert.False(vm.HasError);
             Assert.Empty(logger.Entries);
@@ -76,10 +72,9 @@ public partial class RecommendationPreferenceViewModelTests
     {
         await RunProductionMigrationAsync();
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         using var previousVisit = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

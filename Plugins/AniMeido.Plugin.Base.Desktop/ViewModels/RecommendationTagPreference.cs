@@ -25,6 +25,30 @@ public partial class RecommendationTagPreference(RecommendationFeature feature,
     public bool IsUnset => Adjustment is null;
     public bool IsReduced => Adjustment == RecommendationAdjustment.Reduce;
 
+    internal static IEnumerable<RecommendationTagPreference> FromReasons(
+        RecommendationItem? item, IReadOnlyList<RecommendationFeatureProfile> profile)
+    {
+        if (item is null) return [];
+        // 本季补位的正向理由是栏目名，不是可以配置的题材。
+        return item.Reasons.Where(reason => reason.Feature.Kind == RecommendationFeatureKind.Tag
+                && (item.IsPersonalized || reason.IsReduction))
+            .Select(reason => reason.Feature)
+            .DistinctBy(tag => tag.Key)
+            .Select(tag => new RecommendationTagPreference(tag, profile.FirstOrDefault(entry =>
+                entry.Feature.Kind == tag.Kind && entry.Feature.Key == tag.Key)?.Adjustment));
+    }
+
+    internal static IEnumerable<RecommendationTagPreference> FromPreview(
+        RecommendationItem item, IReadOnlyList<RecommendationFeature> tags,
+        IReadOnlyList<RecommendationFeaturePreference> preferences)
+    {
+        var reasonKeys = item.Reasons.Select(reason => reason.Feature.Key).ToHashSet();
+        return tags.OrderByDescending(tag => reasonKeys.Contains(tag.Key))
+            .ThenBy(tag => tag.DisplayName, StringComparer.Ordinal)
+            .Select(tag => new RecommendationTagPreference(tag, preferences.FirstOrDefault(entry =>
+                entry.Kind == tag.Kind && entry.Key == tag.Key)?.Adjustment));
+    }
+
     internal void RefreshSelection()
     {
         OnPropertyChanged(nameof(IsLiked));

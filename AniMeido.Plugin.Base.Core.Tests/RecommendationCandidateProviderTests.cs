@@ -19,20 +19,51 @@ public class RecommendationCandidateProviderTests
             .Select(id => new RecommendationSeed(id, $"番剧 {id}", 1))
             .ToArray();
 
-        var result = await provider.GetFeaturesAsync(
-            seeds,
-            CancellationToken.None);
+        var reading = provider.GetFeaturesAsync(seeds, CancellationToken.None);
+        try
+        {
+            await dataSource.FourInFlight.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(reading.IsCompleted);
+        }
+        finally
+        {
+            dataSource.Release();
+        }
 
+        var result = await reading.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(12, result.Count);
-        Assert.InRange(dataSource.MaximumConcurrency, 2, 4);
+        Assert.Equal(4, dataSource.MaximumConcurrency);
         Assert.All(result.Values, features => Assert.Equal(3, features.Count));
     }
 
-    [Theory]
-    [InlineData(" 科 幻 ", "科 幻")]
-    [InlineData("Sci-Fi", "SCI-FI")]
-    public void NormalizeTag_IsStable(string input, string expected)
-        => Assert.Equal(expected, RecommendationCandidateProvider.NormalizeTag(input));
+    [Fact]
+    public async Task References_KeepUsableCategoriesAndSeparateStudioAndVoiceActorWithTheSameId()
+    {
+        var source = new PartialFeatureSource();
+        await using var provider = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
+        var references = await provider.ReadReferencesAsync([new(1, "", 1), new(2, "已有标题", 1)], [], default);
+
+        var studio = new RecommendationFeature(RecommendationFeatureKind.Studio, "7", "制作方");
+        var actor = new RecommendationFeature(RecommendationFeatureKind.VoiceActor, "7", "配音");
+        Assert.Equal(AnimeTitleFallback.Untitled, references[1].Title);
+        Assert.Equal([new RecommendationFeature(RecommendationFeatureKind.Tag, "SCI-FI", "Sci-Fi"), studio, actor],
+            references[1].Features);
+        Assert.Equal("已有标题", references[2].Title);
+        Assert.Equal([studio, actor], references[2].Features);
+        Assert.Equal(0, source.UnexpectedCalls);
+    }
+
+    [Fact]
+    public async Task Preview_DistinguishesMissingTagsFromFailure_AndUsesTheSameNormalizedTag()
+    {
+        var source = new PartialFeatureSource();
+        await using var provider = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
+        var tag = Assert.Single((await provider.GetPreviewAsync(1, default)).Tags);
+        Assert.Equal(new RecommendationFeature(RecommendationFeatureKind.Tag, "SCI-FI", "Sci-Fi"), tag);
+        await Assert.ThrowsAsync<HttpRequestException>(() => provider.GetPreviewAsync(2, default));
+        Assert.Empty((await provider.GetPreviewAsync(3, default)).Tags);
+        Assert.Equal(0, source.UnexpectedCalls);
+    }
 
     [Fact]
     public async Task TagCandidate_PreservesSourceFeatureForFinalScoring()
@@ -199,13 +230,13 @@ public class RecommendationCandidateProviderTests
         Assert.True(source.RequestedOffsets.Count(offset => offset == 20) >= 2);
     }
 
-    private sealed class PagedTagDataSource : IAnimeDataSource
+    private sealed class PagedTagDataSource : StrictAnimeDataSource
     {
         private int _failed;
         public bool FailSecondPageOnce { get; init; }
         public System.Collections.Concurrent.ConcurrentBag<int> RequestedOffsets { get; } = [];
 
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag,
+        public override Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag,
             int offset, string sort, CancellationToken ct,
             string? airDateFrom = null, string? airDateTo = null)
         {
@@ -221,35 +252,48 @@ public class RecommendationCandidateProviderTests
             return Task.FromResult((items, 45));
         }
 
-        public Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
             => Task.FromResult<Anime?>(new Anime(id, $"作品{id}", null, [], new DateOnly(2026, 1, 1), null, "", 2026, 1, Score: 8));
-        public Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct)
+        public override Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct)
             => Task.FromResult(new List<Tag>());
-        public Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct)
+        public override Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct)
             => Task.FromResult(new List<Studio>());
-        public Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct)
+        public override Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct)
             => Task.FromResult(new List<VoiceActor>());
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season,
-            CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(
-            CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int id,
-            CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int id,
-            CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword, int offset, CancellationToken ct)
-            => throw new NotSupportedException();
     }
 
-    private sealed class ConcurrentFeatureDataSource : IAnimeDataSource
+    private sealed class PartialFeatureSource : StrictAnimeDataSource
     {
+        public override Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
+            => id == 1 ? throw new HttpRequestException("补查标题失败") : base.GetAnimeDetailAsync(id, ct);
+
+        public override Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct) => id switch
+        {
+            1 => Task.FromResult<List<Tag>>([new(" Sci-Fi "), new("SCI-FI")]),
+            2 => throw new HttpRequestException("标签暂不可用"),
+            3 => Task.FromResult<List<Tag>>([new("  ")]),
+            _ => base.GetTagsAsync(id, ct),
+        };
+
+        public override Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct)
+            => Task.FromResult<List<Studio>>([new(7, "制作方", null), new(7, "别名", null)]);
+
+        public override Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct)
+            => Task.FromResult<List<VoiceActor>>([new(7, "配音", null)]);
+    }
+
+    private sealed class ConcurrentFeatureDataSource : StrictAnimeDataSource
+    {
+        private readonly object _gate = new();
+        private readonly TaskCompletionSource _fourInFlight = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _activeRequests;
-        private int _maximumConcurrency;
 
-        public int MaximumConcurrency => Volatile.Read(ref _maximumConcurrency);
+        internal int MaximumConcurrency { get; private set; }
+        internal Task FourInFlight => _fourInFlight.Task;
+        internal void Release() => _release.TrySetResult();
 
-        public async Task<List<Tag>> GetTagsAsync(
+        public override async Task<List<Tag>> GetTagsAsync(
             int animeID,
             CancellationToken ct)
         {
@@ -257,7 +301,7 @@ public class RecommendationCandidateProviderTests
             return [new Tag("科幻")];
         }
 
-        public async Task<List<Studio>> GetStudioAsync(
+        public override async Task<List<Studio>> GetStudioAsync(
             int animeID,
             CancellationToken ct)
         {
@@ -265,7 +309,7 @@ public class RecommendationCandidateProviderTests
             return [new Studio(1, "测试制作方", null)];
         }
 
-        public async Task<List<VoiceActor>> GetCVsAsync(
+        public override async Task<List<VoiceActor>> GetCVsAsync(
             int animeID,
             CancellationToken ct)
         {
@@ -275,72 +319,23 @@ public class RecommendationCandidateProviderTests
 
         private async Task SimulateRequestAsync(CancellationToken token)
         {
-            var current = Interlocked.Increment(ref _activeRequests);
-            while (true)
+            lock (_gate)
             {
-                var observed = Volatile.Read(ref _maximumConcurrency);
-                if (current <= observed
-                    || Interlocked.CompareExchange(
-                        ref _maximumConcurrency,
-                        current,
-                        observed) == observed)
-                {
-                    break;
-                }
+                MaximumConcurrency = Math.Max(MaximumConcurrency, ++_activeRequests);
+                if (_activeRequests == 4) _fourInFlight.TrySetResult();
             }
-
             try
             {
-                await Task.Delay(10, token);
+                await _release.Task.WaitAsync(token);
             }
             finally
             {
-                Interlocked.Decrement(ref _activeRequests);
+                lock (_gate) --_activeRequests;
             }
         }
-
-        public Task<List<Anime>> GetAnimeBySeasonAsync(
-            int year,
-            Season season,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<Anime?> GetAnimeDetailAsync(
-            int animeID,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(
-            int animeID,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(
-            string tag,
-            int offset,
-            string sort,
-            CancellationToken ct,
-            string? airDateFrom = null,
-            string? airDateTo = null)
-            => throw new NotSupportedException();
-
-        public Task<List<PersonWork>> GetPersonWorksAsync(
-            int personId,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword,
-            int offset,
-            CancellationToken ct)
-            => throw new NotSupportedException();
     }
 
-    private sealed class TagCandidateDataSource : IAnimeDataSource
+    private sealed class TagCandidateDataSource : StrictAnimeDataSource
     {
         public System.Collections.Concurrent.ConcurrentBag<string>
             SearchedTags { get; } = [];
@@ -357,7 +352,7 @@ public class RecommendationCandidateProviderTests
             1,
             Score: 8);
 
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(
+        public override Task<(List<Anime> Results, int Total)> SearchByTagAsync(
             string tag,
             int offset,
             string sort,
@@ -369,61 +364,35 @@ public class RecommendationCandidateProviderTests
             return Task.FromResult((new List<Anime> { Candidate }, 1));
         }
 
-        public Task<Anime?> GetAnimeDetailAsync(
+        public override Task<Anime?> GetAnimeDetailAsync(
             int animeID,
             CancellationToken ct)
             => Task.FromResult<Anime?>(Candidate);
 
-        public Task<List<Tag>> GetTagsAsync(
+        public override Task<List<Tag>> GetTagsAsync(
             int animeID,
             CancellationToken ct)
             => Task.FromResult(new List<Tag>());
 
-        public Task<List<Studio>> GetStudioAsync(
+        public override Task<List<Studio>> GetStudioAsync(
             int animeID,
             CancellationToken ct)
             => Task.FromResult(new List<Studio>());
 
-        public Task<List<VoiceActor>> GetCVsAsync(
+        public override Task<List<VoiceActor>> GetCVsAsync(
             int animeID,
             CancellationToken ct)
             => Task.FromResult(new List<VoiceActor>());
-
-        public Task<List<Anime>> GetAnimeBySeasonAsync(
-            int year,
-            Season season,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(
-            int animeID,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<List<PersonWork>> GetPersonWorksAsync(
-            int personId,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword,
-            int offset,
-            CancellationToken ct)
-            => throw new NotSupportedException();
     }
 
-    private sealed class DistinctTagCandidateDataSource : IAnimeDataSource
+    private sealed class DistinctTagCandidateDataSource : StrictAnimeDataSource
     {
         private readonly System.Collections.Concurrent.ConcurrentDictionary<
             string,
             int> _tagIds = new(StringComparer.OrdinalIgnoreCase);
         private int _nextTagId;
 
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(
+        public override Task<(List<Anime> Results, int Total)> SearchByTagAsync(
             string tag,
             int offset,
             string sort,
@@ -450,7 +419,7 @@ public class RecommendationCandidateProviderTests
             return Task.FromResult((anime, anime.Count));
         }
 
-        public Task<Anime?> GetAnimeDetailAsync(
+        public override Task<Anime?> GetAnimeDetailAsync(
             int animeID,
             CancellationToken ct)
             => Task.FromResult<Anime?>(new Anime(
@@ -465,43 +434,17 @@ public class RecommendationCandidateProviderTests
                 1,
                 Score: 8));
 
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
+        public override Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
             => Task.FromResult(new List<Tag>());
 
-        public Task<List<Studio>> GetStudioAsync(
+        public override Task<List<Studio>> GetStudioAsync(
             int animeID,
             CancellationToken ct)
             => Task.FromResult(new List<Studio>());
 
-        public Task<List<VoiceActor>> GetCVsAsync(
+        public override Task<List<VoiceActor>> GetCVsAsync(
             int animeID,
             CancellationToken ct)
             => Task.FromResult(new List<VoiceActor>());
-
-        public Task<List<Anime>> GetAnimeBySeasonAsync(
-            int year,
-            Season season,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(
-            int animeID,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<List<PersonWork>> GetPersonWorksAsync(
-            int personId,
-            CancellationToken ct)
-            => throw new NotSupportedException();
-
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword,
-            int offset,
-            CancellationToken ct)
-            => throw new NotSupportedException();
     }
 }

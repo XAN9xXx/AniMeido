@@ -2,7 +2,6 @@
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
-using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Reflection;
 using System.Text.Json;
@@ -21,18 +20,17 @@ public class RecommendationLoadMoreTests : DbTestBase
     {
         await RunProductionMigrationAsync();
         await new SavedTagService(DbFactory).SaveTagAsync("科幻");
-        await using var candidates = CreateCandidates(new PagedSource());
-        await using var service = CreateService(candidates, new CacheService(DbFactory));
+        await using var fixture = new RecommendationFixture(DbFactory, new PagedSource());
         var gate = (SemaphoreSlim)typeof(RecommendationService)
-            .GetField("_refreshGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
+            .GetField("_refreshGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Service)!;
         var ui = new PausedUiContext();
         Task operation;
         await gate.WaitAsync();
         try
         {
             operation = ui.Start<Task>(() => loadMore
-                ? service.LoadMoreAsync(InitialSnapshot(), new HashSet<int>())
-                : service.RefreshAsync());
+                ? fixture.Service.LoadMoreAsync(InitialSnapshot(), new HashSet<int>())
+                : fixture.Service.RefreshAsync());
         }
         finally
         {
@@ -57,14 +55,12 @@ public class RecommendationLoadMoreTests : DbTestBase
     public async Task LegacyBangumiSnapshot_IsNotReadAsPublicIds()
     {
         await RunProductionMigrationAsync();
-        var cache = new CacheService(DbFactory);
-        await using var candidates = CreateCandidates(new PagedSource());
-        await using var service = CreateService(candidates, cache);
-        await cache.SetCacheAsync("recommendations:snapshot:v1",
+        await using var fixture = new RecommendationFixture(DbFactory, new PagedSource());
+        await fixture.Cache.SetCacheAsync("recommendations:snapshot:v1",
             JsonSerializer.Serialize(InitialSnapshot(), JsonOptions), TimeSpan.FromDays(90));
 
-        Assert.Null(await service.GetCachedSnapshotAsync(allowExpired: true));
-        Assert.NotNull(await cache.GetCacheAsync("recommendations:snapshot:v1"));
+        Assert.Null(await fixture.Service.GetCachedSnapshotAsync(allowExpired: true));
+        Assert.NotNull(await fixture.Cache.GetCacheAsync("recommendations:snapshot:v1"));
     }
 
     [Fact]
@@ -72,26 +68,23 @@ public class RecommendationLoadMoreTests : DbTestBase
     {
         await RunProductionMigrationAsync();
         var source = new PagedSource();
-        var cache = new CacheService(DbFactory);
-        await using var candidates = CreateCandidates(source);
-        await using var service = CreateService(candidates, cache);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var first = InitialSnapshot();
-        await cache.SetCacheAsync(SnapshotKey,
+        await fixture.Cache.SetCacheAsync(SnapshotKey,
             JsonSerializer.Serialize(first, JsonOptions), TimeSpan.FromDays(90));
 
-        var next = await service.LoadMoreAsync(first, new HashSet<int>());
+        var next = await fixture.Service.LoadMoreAsync(first, new HashSet<int>());
 
         Assert.Equal(20, next.Items.Count);
         Assert.Equal(21, next.Snapshot.Items.Count);
         Assert.Equal(first.GeneratedAt, next.Snapshot.GeneratedAt);
-        await using var resumedCandidates = CreateCandidates(new PagedSource());
-        await using var resumed = CreateService(resumedCandidates, new CacheService(DbFactory));
-        var restored = await resumed.GetCachedSnapshotAsync(allowExpired: false);
+        await using var resumed = new RecommendationFixture(DbFactory, new PagedSource());
+        var restored = await resumed.Service.GetCachedSnapshotAsync(allowExpired: false);
         Assert.NotNull(restored);
         Assert.Equal(next.Snapshot.Items.Select(item => item.Anime.ID),
             restored.Items.Select(item => item.Anime.ID));
 
-        var later = await resumed.LoadMoreAsync(restored, new HashSet<int>());
+        var later = await resumed.Service.LoadMoreAsync(restored, new HashSet<int>());
         Assert.DoesNotContain(later.Items,
             item => restored.Items.Any(shown => shown.Anime.ID == item.Anime.ID));
     }
@@ -100,18 +93,16 @@ public class RecommendationLoadMoreTests : DbTestBase
     public async Task OldPageCanKeepBrowsingWithoutOverwritingANewerCachedRound()
     {
         await RunProductionMigrationAsync();
-        var cache = new CacheService(DbFactory);
-        await using var candidates = CreateCandidates(new PagedSource());
-        await using var service = CreateService(candidates, cache);
+        await using var fixture = new RecommendationFixture(DbFactory, new PagedSource());
         var oldPage = InitialSnapshot();
         var newer = oldPage with { GeneratedAt = oldPage.GeneratedAt.AddSeconds(1), HasMore = false };
-        await cache.SetCacheAsync(SnapshotKey,
+        await fixture.Cache.SetCacheAsync(SnapshotKey,
             JsonSerializer.Serialize(newer, JsonOptions), TimeSpan.FromDays(90));
 
-        var page = await service.LoadMoreAsync(oldPage, new HashSet<int>());
+        var page = await fixture.Service.LoadMoreAsync(oldPage, new HashSet<int>());
 
         Assert.NotEmpty(page.Items);
-        var cached = await service.GetCachedSnapshotAsync(allowExpired: true);
+        var cached = await fixture.Service.GetCachedSnapshotAsync(allowExpired: true);
         Assert.NotNull(cached);
         Assert.Equal(newer.GeneratedAt, cached.GeneratedAt);
         Assert.False(cached.HasMore);
@@ -123,12 +114,11 @@ public class RecommendationLoadMoreTests : DbTestBase
     {
         await RunProductionMigrationAsync();
         var source = new PagedSource(blockDetails: true);
-        await using var candidates = CreateCandidates(source);
-        await using var service = CreateService(candidates, new CacheService(DbFactory));
-        var vm = new RecommendationViewModel(service, new RecommendationBrowseState
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var vm = fixture.Open(new RecommendationBrowseState
         {
             Snapshot = InitialSnapshot(),
-        }, NullLogger.Instance);
+        });
         await vm.LoadAsync();
 
         var loading = vm.LoadMoreAsync();
@@ -146,19 +136,17 @@ public class RecommendationLoadMoreTests : DbTestBase
     public async Task InvalidatedRound_LoadMoreDoesNotRestoreRemovedCache()
     {
         await RunProductionMigrationAsync();
-        var cache = new CacheService(DbFactory);
-        await using var candidates = CreateCandidates(new PagedSource());
-        await using var service = CreateService(candidates, cache);
+        await using var fixture = new RecommendationFixture(DbFactory, new PagedSource());
         var snapshot = InitialSnapshot();
-        await cache.SetCacheAsync(SnapshotKey,
+        await fixture.Cache.SetCacheAsync(SnapshotKey,
             JsonSerializer.Serialize(snapshot, JsonOptions), TimeSpan.FromDays(90));
-        await service.SetFeaturePreferenceAsync(snapshot.RoundProfile![0].Feature,
+        await fixture.Service.SetFeaturePreferenceAsync(snapshot.RoundProfile![0].Feature,
             RecommendationAdjustment.Like);
 
-        var page = await service.LoadMoreAsync(snapshot, new HashSet<int>());
+        var page = await fixture.Service.LoadMoreAsync(snapshot, new HashSet<int>());
 
         Assert.NotEmpty(page.Items);
-        Assert.Null(await service.GetCachedSnapshotAsync(allowExpired: true));
+        Assert.Null(await fixture.Service.GetCachedSnapshotAsync(allowExpired: true));
     }
 
     [Fact]
@@ -166,18 +154,16 @@ public class RecommendationLoadMoreTests : DbTestBase
     {
         await RunProductionMigrationAsync();
         var source = new PagedSource(blockDetails: true);
-        var cache = new CacheService(DbFactory);
-        await using var candidates = CreateCandidates(source);
-        await using var service = CreateService(candidates, cache);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var snapshot = InitialSnapshot();
-        await cache.SetCacheAsync(SnapshotKey,
+        await fixture.Cache.SetCacheAsync(SnapshotKey,
             JsonSerializer.Serialize(snapshot, JsonOptions), TimeSpan.FromDays(90));
-        var loading = service.LoadMoreAsync(snapshot, new HashSet<int>());
+        var loading = fixture.Service.LoadMoreAsync(snapshot, new HashSet<int>());
         await source.DetailStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         try
         {
-            await service.HideAnimeAsync(2, "作品2").WaitAsync(TimeSpan.FromSeconds(5));
+            await fixture.Service.HideAnimeAsync(2, "作品2").WaitAsync(TimeSpan.FromSeconds(5));
         }
         finally
         {
@@ -187,9 +173,9 @@ public class RecommendationLoadMoreTests : DbTestBase
         var result = await loading.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.NotEmpty(result.Items);
         Assert.DoesNotContain(result.Items, item => item.Anime.ID == 2);
-        Assert.Null(await service.GetCachedSnapshotAsync(allowExpired: true));
+        Assert.Null(await fixture.Service.GetCachedSnapshotAsync(allowExpired: true));
 
-        var later = await service.LoadMoreAsync(result.Snapshot, new HashSet<int>());
+        var later = await fixture.Service.LoadMoreAsync(result.Snapshot, new HashSet<int>());
         Assert.NotEmpty(later.Items);
         Assert.DoesNotContain(later.Items, item => result.Snapshot.Items.Any(
             shown => shown.Anime.ID == item.Anime.ID));
@@ -201,8 +187,7 @@ public class RecommendationLoadMoreTests : DbTestBase
         await RunProductionMigrationAsync();
         await new SavedTagService(DbFactory).SaveTagAsync("科幻");
         var source = new PagedSource(blockDetails: true);
-        await using var candidates = CreateCandidates(source);
-        await using var service = CreateService(candidates, new CacheService(DbFactory));
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var browse = new RecommendationBrowseState
         {
             Snapshot = InitialSnapshot() with
@@ -210,7 +195,7 @@ public class RecommendationLoadMoreTests : DbTestBase
                 GeneratedAt = DateTimeOffset.UtcNow.AddDays(-2),
             },
         };
-        var vm = new RecommendationViewModel(service, browse, NullLogger.Instance);
+        var vm = fixture.Open(browse);
         var loading = vm.LoadAsync();
         await source.DetailStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -236,13 +221,12 @@ public class RecommendationLoadMoreTests : DbTestBase
         await RunProductionMigrationAsync();
         await new SavedTagService(DbFactory).SaveTagAsync("科幻");
         var source = new PagedSource(blockDetails: true);
-        await using var candidates = CreateCandidates(source);
-        await using var service = CreateService(candidates, new CacheService(DbFactory));
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var snapshot = InitialSnapshot();
-        var vm = new RecommendationViewModel(service, new RecommendationBrowseState
+        var vm = fixture.Open(new RecommendationBrowseState
         {
             Snapshot = snapshot,
-        }, NullLogger.Instance);
+        });
         await vm.LoadAsync();
         var refreshing = vm.RefreshAsync(preferNewBatch: true);
         await source.DetailStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -275,21 +259,20 @@ public class RecommendationLoadMoreTests : DbTestBase
     {
         await RunProductionMigrationAsync();
         var source = new PagedSource(blockDetails: true, delayCancellation: true);
-        await using var candidates = CreateCandidates(source);
-        await using var service = CreateService(candidates, new CacheService(DbFactory));
-        var loading = service.LoadMoreAsync(InitialSnapshot(), new HashSet<int>());
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var loading = fixture.Service.LoadMoreAsync(InitialSnapshot(), new HashSet<int>());
         Task? queued = null;
 
         try
         {
             await source.DetailStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            queued = service.RefreshAsync();
-            var stopping = service.DisposeAsync().AsTask();
+            queued = fixture.Service.RefreshAsync();
+            var stopping = fixture.Service.DisposeAsync().AsTask();
             await source.RequestCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
             Assert.False(stopping.IsCompleted);
-            Assert.Same(stopping, service.DisposeAsync().AsTask());
-            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.RefreshAsync());
+            Assert.Same(stopping, fixture.Service.DisposeAsync().AsTask());
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => fixture.Service.RefreshAsync());
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued.WaitAsync(TimeSpan.FromSeconds(5)));
             source.ReleaseDetails.TrySetResult();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loading.WaitAsync(TimeSpan.FromSeconds(5)));
@@ -309,7 +292,7 @@ public class RecommendationLoadMoreTests : DbTestBase
     public async Task CandidateShutdownWaitsForNetworkQueriesAndCancelsGateWaiters()
     {
         var source = new PagedSource(delayCancellation: true, blockTags: true);
-        await using var candidates = CreateCandidates(source);
+        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         var queries = Enumerable.Range(1, 5)
             .Select(id => candidates.GetPreviewAsync(id, CancellationToken.None)).ToArray();
 
@@ -357,15 +340,6 @@ public class RecommendationLoadMoreTests : DbTestBase
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
-
-    private static RecommendationCandidateProvider CreateCandidates(PagedSource source)
-        => new(source, NullLogger<RecommendationCandidateProvider>.Instance);
-
-    private RecommendationService CreateService(
-        RecommendationCandidateProvider candidates, CacheService cache) => new(
-        DbFactory, new TrackingService(DbFactory), new SavedTagService(DbFactory),
-        new ArchiveService(DbFactory), new BrowseHistoryService(DbFactory),
-        new ActionCenterService(DbFactory), cache, candidates);
 
     private sealed class PagedSource(
         bool blockDetails = false,

@@ -584,11 +584,15 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
     {
         await RunProductionMigrationAsync();
         using var handler = KeywordPagesHandler(filterFirstPage);
-        using var client = Client(handler);
-        var source = new PersonalAnimeDataSource(Source(client), DbFactory);
-        var tracking = new TrackingService(DbFactory);
+        var services = new ServiceCollection();
+        services.AddSingleton(DbFactory);
+        services.AddMetadataService();
+        services.AddHttpClient(MetadataServiceSettings.ClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        await using var provider = services.BuildServiceProvider();
+        var source = provider.GetRequiredService<IAnimeDataSource>();
+        var tracking = provider.GetRequiredService<TrackingService>();
         var vm = new GlobalSearchViewModel(source, tracking,
-            FeatureState,
+            provider.GetRequiredService<PersonalFeatureStateStore>(),
             new LocalSearchService(tracking, source, NullLogger<LocalSearchService>.Instance),
             new SavedTagService(DbFactory), NullLogger.Instance);
 
@@ -825,7 +829,8 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
 
     private static StubHandler KeywordPagesHandler(bool filterFirstPage) => new(r =>
     {
-        if (r.RequestUri!.AbsolutePath == "/v1/search")
+        if (r.RequestUri!.AbsolutePath == "/v1/version") return Reply(new { data = new { apiVersion = "v1" } });
+        if (r.RequestUri.AbsolutePath == "/v1/search")
         {
             var offset = int.Parse(Query(r, "offset"));
             return Reply(new { total = 41, items = Enumerable.Range(1, 41).Skip(offset).Take(20).Select(id => new { id }) });

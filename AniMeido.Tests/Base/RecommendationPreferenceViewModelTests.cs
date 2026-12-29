@@ -14,9 +14,8 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
     {
         await RunProductionMigrationAsync();
         var source = new NoNetworkSource { Tags = () => Task.FromException<List<Tag>>(new HttpRequestException()) };
-        await using var provider = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(provider);
-        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var vm = fixture.Open(CreateState());
         var seasonal = new RecommendationFeature(RecommendationFeatureKind.Tag, "popular", "本季热门");
         var reduced = new RecommendationFeature(RecommendationFeatureKind.Tag, "冒险", "冒险");
         vm.SelectedItem = Item(1) with
@@ -35,9 +34,9 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         var handler = new PreviewHandler();
         using var client = new HttpClient(handler) { BaseAddress = new Uri("https://api.animeido.com:38443") };
         var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(DbFactory));
-        await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(provider);
-        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance) { SelectedItem = Item(1) };
+        await using var fixture = new RecommendationFixture(DbFactory, metadata);
+        var vm = fixture.Open(CreateState());
+        vm.SelectedItem = Item(1);
         Assert.Equal(Item(1).Metadata, vm.PreviewMetadata);
         await vm.LoadSelectedTagsAsync();
         Assert.Equal(Item(1).Metadata + " · 前作《第一部》", vm.PreviewMetadata);
@@ -66,9 +65,9 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         });
         using var client = new HttpClient(handler) { BaseAddress = new Uri("https://api.animeido.com:38443") };
         var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(DbFactory));
-        await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(provider);
-        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance) { SelectedItem = Item(1) };
+        await using var fixture = new RecommendationFixture(DbFactory, metadata);
+        var vm = fixture.Open(CreateState());
+        vm.SelectedItem = Item(1);
         var slow = vm.LoadSelectedTagsAsync();
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         vm.SelectedItem = Item(7);
@@ -126,6 +125,80 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
     }
 
     [Fact]
+    public async Task PreviewPrioritizesKnownReasonsAndReusesTheCatalogWithoutFreezingPreferences()
+    {
+        await RunProductionMigrationAsync();
+        var calls = 0;
+        var source = new NoNetworkSource
+        {
+            Tags = () =>
+            {
+                calls++;
+                return Task.FromResult<List<Tag>>([new("B"), new("Z"), new("A"), new(" z ")]);
+            },
+        };
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var vm = fixture.Open(CreateState());
+        var feature = new RecommendationFeature(RecommendationFeatureKind.Tag, "Z", "Z");
+        var reason = new RecommendationReason(feature, 6, false, "喜欢 Z");
+        await vm.SetPreferenceAsync(feature, RecommendationAdjustment.Like);
+        vm.SelectedItem = Item(1) with { IsPersonalized = true, Reasons = [reason, reason] };
+        Assert.Equal(RecommendationAdjustment.Like, Assert.Single(vm.SelectedTags).Adjustment);
+
+        await vm.LoadSelectedTagsAsync();
+        Assert.Equal(["Z", "A", "B"], vm.SelectedTags.Select(tag => tag.Name));
+        Assert.Equal(RecommendationAdjustment.Like, vm.SelectedTags[0].Adjustment);
+        await fixture.Service.SetFeaturePreferenceAsync(feature, RecommendationAdjustment.Reduce, CancellationToken.None);
+        await vm.LoadSelectedTagsAsync();
+
+        Assert.Equal(1, calls);
+        Assert.Equal(RecommendationAdjustment.Reduce, vm.SelectedTags[0].Adjustment);
+        Assert.Equal("标签 · 共 3 个 · 手动设置 1 个", vm.TagSummary);
+    }
+
+    [Fact]
+    public async Task SuspendedPreviewCannotEvictOrReportOverANewerSuccessfulRequestForTheSameTitle()
+    {
+        await RunProductionMigrationAsync();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayed = new TaskCompletionSource<List<Tag>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        var source = new NoNetworkSource
+        {
+            Tags = () =>
+            {
+                if (++requests != 1) return Task.FromResult<List<Tag>>([new("旅行")]);
+                started.SetResult();
+                return delayed.Task;
+            },
+        };
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var logger = new RecordingLogger();
+        var vm = fixture.Open(CreateState(), logger);
+        vm.SelectedItem = Item(1);
+        var budget = TimeSpan.FromSeconds(10);
+        var stale = vm.LoadSelectedTagsAsync();
+        try
+        {
+            await started.Task.WaitAsync(budget);
+            vm.Suspend();
+            await vm.LoadSelectedTagsAsync().WaitAsync(budget);
+            Assert.Equal("旅行", Assert.Single(vm.SelectedTags).Name);
+        }
+        finally
+        {
+            delayed.SetException(new HttpRequestException("late failure"));
+            await stale.WaitAsync(budget);
+        }
+
+        Assert.Null(vm.TagError);
+        Assert.Empty(logger.Entries);
+        await vm.LoadSelectedTagsAsync();
+        Assert.Equal(2, requests);
+        Assert.Equal("旅行", Assert.Single(vm.SelectedTags).Name);
+    }
+
+    [Fact]
     public async Task TagTimeout_RetryStartsANewRequest()
     {
         await RunProductionMigrationAsync();
@@ -136,9 +209,8 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
                 ? Task.FromException<List<Tag>>(new TaskCanceledException("Request timed out"))
                 : Task.FromResult(new List<Tag>()),
         };
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
-        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var vm = fixture.Open(CreateState());
         await vm.LoadAsync();
 
         await vm.LoadSelectedTagsAsync();
@@ -190,12 +262,10 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         NoNetworkSource source, TimeSpan age, Action<RecommendationViewModel>? assert = null)
     {
         await RunProductionMigrationAsync();
-        await using var candidates = new RecommendationCandidateProvider(
-            source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var state = CreateState(age);
         state.SkippedIds.Add(1);
-        var vm = new RecommendationViewModel(service, state, NullLogger.Instance);
+        var vm = fixture.Open(state);
 
         await vm.LoadAsync();
 
@@ -204,12 +274,33 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
     }
 
     [Fact]
+    public async Task TrackingLabelSurvivesReselectionAndChangingAnotherTitleDoesNotReplaceIt()
+    {
+        await RunProductionMigrationAsync();
+        await new TrackingService(DbFactory).SetStatusAsync(1, AnimeTrackingStatus.Watching);
+        var source = new NoNetworkSource { Tags = () => Task.FromResult<List<Tag>>([]) };
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var vm = fixture.Open(CreateState());
+        vm.SelectedItem = Item(1);
+
+        await vm.LoadSelectedTagsAsync();
+        Assert.Equal("已有标记", vm.FollowLabel);
+        await vm.ToggleFollowingAsync(Item(2), CancellationToken.None);
+        Assert.Equal("已有标记", vm.FollowLabel);
+        vm.SelectedItem = Item(2);
+        Assert.Equal("已关注", vm.FollowLabel);
+        vm.SelectedItem = Item(1);
+        Assert.Equal("已有标记", vm.FollowLabel);
+        vm.SelectedItem = null;
+        Assert.Equal("+ 关注", vm.FollowLabel);
+    }
+
+    [Fact]
     public async Task FollowingClick_TogglesAndKeepsCurrentRecommendation()
     {
         await RunProductionMigrationAsync();
-        await using var candidates = new RecommendationCandidateProvider(new NoNetworkSource(), NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
-        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance);
+        await using var fixture = new RecommendationFixture(DbFactory, new NoNetworkSource());
+        var vm = fixture.Open(CreateState());
         await vm.LoadAsync();
         var item = vm.Items[0];
 
@@ -225,15 +316,92 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         Assert.Contains(item, vm.Items);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ColdVisitLoadsTheCachedRoundAndUsesManualPreferencesOnlyWhenThereIsNoProfile(bool hasProfile)
+    {
+        await RunProductionMigrationAsync();
+        var source = new NoNetworkSource();
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var manual = RecommendationFeature.FromTag("手动标签");
+        await fixture.Service.SetFeaturePreferenceAsync(manual, RecommendationAdjustment.Like);
+        var recorded = new RecommendationFeatureProfile(RecommendationFeature.FromTag("已有证据"), 8, null,
+            [new RecommendationEvidence(9, "看过的作品", 8)]);
+        var saved = new RecommendationSnapshot(RecommendationSnapshot.CurrentSchemaVersion,
+            DateTimeOffset.UtcNow, true, [Item(1)], hasProfile ? [recorded] : []);
+        using var store = new RecommendationSnapshotStore(new CacheService(DbFactory));
+        Assert.True(await store.TryWriteAsync(saved, store.CaptureCacheGeneration(), store.Revision, default));
+        var browse = new RecommendationBrowseState();
+        var vm = fixture.Open(browse);
+
+        await vm.LoadAsync();
+
+        Assert.False(vm.HasError, vm.Message);
+        Assert.Equal(1, Assert.Single(vm.Items).Anime.ID);
+        Assert.Equal(hasProfile ? recorded.Feature : manual, Assert.Single(vm.Profile).Feature);
+        Assert.False(vm.IsColdStart);
+        Assert.Equal(vm.Profile, browse.Profile);
+        Assert.Equal(0, source.UnexpectedCalls);
+    }
+
+    [Fact]
+    public async Task ClearingAnAdjustmentKeepsTheEvidenceAndSavedTagsInTheirOriginalOrder()
+    {
+        await RunProductionMigrationAsync();
+        var source = new NoNetworkSource();
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var recorded = new RecommendationFeatureProfile(RecommendationFeature.FromTag("推断"), 4, null,
+            [new RecommendationEvidence(7, "作品", 4)]);
+        var saved = new RecommendationFeatureProfile(RecommendationFeature.FromTag("收藏"), 0, null, [], IsSavedTag: true);
+        var manual = RecommendationFeature.FromTag("手动");
+        var state = CreateState();
+        state.Profile = [recorded, saved];
+        var vm = fixture.Open(state);
+        await vm.LoadAsync();
+
+        foreach (var feature in new[] { recorded.Feature, saved.Feature, manual })
+        {
+            await vm.SetPreferenceAsync(feature, RecommendationAdjustment.Reduce);
+            Assert.Equal(RecommendationAdjustment.Reduce, vm.Profile.Single(p => p.Feature == feature).Adjustment);
+            await vm.SetPreferenceAsync(feature, null);
+        }
+
+        Assert.Equal([recorded, saved], vm.Profile);
+        Assert.Equal(vm.Profile, state.Profile);
+        Assert.Equal(0, source.UnexpectedCalls);
+        Assert.Equal(7, Assert.Single(vm.Profile[0].Evidence).AnimeId);
+    }
+
+    [Fact]
+    public async Task SkippingIsTemporaryButNotInterestedWritesTheTrackingStatus()
+    {
+        await RunProductionMigrationAsync();
+        var source = new NoNetworkSource();
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var state = CreateState();
+        var vm = fixture.Open(state);
+        await vm.LoadAsync();
+
+        vm.Skip(vm.SelectedItem!);
+        Assert.Equal(2, vm.SelectedItem!.Anime.ID);
+        await vm.MarkNotInterestedAsync(vm.SelectedItem);
+
+        Assert.Empty(vm.Items);
+        Assert.Null(vm.SelectedItem);
+        Assert.Null(await fixture.Service.GetTrackingStatusAsync(1));
+        Assert.Equal(AnimeTrackingStatus.NotInterested, await fixture.Service.GetTrackingStatusAsync(2));
+        Assert.Equal(0, source.UnexpectedCalls);
+    }
+
     [Fact]
     public async Task SavePreference_PersistsWithoutReplacingListOrSelection()
     {
         await RunProductionMigrationAsync();
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var state = CreateState();
-        var vm = new RecommendationViewModel(service, state, NullLogger.Instance);
+        var vm = fixture.Open(state);
         await vm.LoadAsync();
         var items = vm.Items;
         var selected = vm.SelectedItem;
@@ -245,10 +413,10 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         Assert.Same(selected, vm.SelectedItem);
         Assert.True(state.HasPendingPreferences);
         Assert.Equal(0, source.UnexpectedCalls);
-        Assert.Equal(RecommendationAdjustment.Like, Assert.Single(await service.GetFeaturePreferencesAsync()).Adjustment);
+        Assert.Equal(RecommendationAdjustment.Like, Assert.Single(await fixture.Service.GetFeaturePreferencesAsync()).Adjustment);
 
         await vm.SetPreferenceAsync(feature, null);
-        Assert.Empty(await service.GetFeaturePreferencesAsync());
+        Assert.Empty(await fixture.Service.GetFeaturePreferencesAsync());
         Assert.Same(items, vm.Items);
         Assert.Equal(0, source.UnexpectedCalls);
     }
@@ -257,9 +425,8 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
     public async Task SaveTag_FailureRetainsOriginalStateAndReenablesEditor()
     {
         await RunProductionMigrationAsync();
-        await using var candidates = new RecommendationCandidateProvider(new NoNetworkSource(), NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
-        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance);
+        await using var fixture = new RecommendationFixture(DbFactory, new NoNetworkSource());
+        var vm = fixture.Open(CreateState());
         var tag = new RecommendationTagPreference(
             new RecommendationFeature(RecommendationFeatureKind.Tag, "旅行", "旅行"), null);
         using var cancellation = new CancellationTokenSource();
@@ -278,14 +445,13 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
     {
         await RunProductionMigrationAsync();
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var state = CreateState();
         state.SelectedAnimeId = 2;
         state.SkippedIds.Add(1);
         state.Section = "profile";
         state.VerticalOffset = 120;
-        var vm = new RecommendationViewModel(service, state, NullLogger.Instance);
+        var vm = fixture.Open(state);
 
         await vm.LoadAsync();
 
@@ -300,16 +466,13 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
     public async Task Suspend_ClearsInterruptedLoadStateAndAsksForReloadOnce()
     {
         await RunProductionMigrationAsync();
-        await using var candidates = new RecommendationCandidateProvider(new NoNetworkSource(), NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, new NoNetworkSource());
         var state = CreateState();
         var savedProfile = state.Profile;
-        var vm = new RecommendationViewModel(service, state, NullLogger.Instance)
-        {
-            // 模拟离开页面时整页刷新还没结束。
-            IsBusy = true,
-            IsRefreshing = true,
-        };
+        var vm = fixture.Open(state);
+        // 模拟离开页面时整页刷新还没结束。
+        vm.IsBusy = true;
+        vm.IsRefreshing = true;
 
         vm.Suspend();
 
@@ -334,22 +497,16 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
             await command.ExecuteNonQueryAsync();
         }
         var source = new NoNetworkSource { Popular = () => Task.FromResult(new List<Anime>()) };
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
-        var vm = new RecommendationViewModel(service, new RecommendationBrowseState(), NullLogger.Instance);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var vm = fixture.Open(new RecommendationBrowseState());
         Assert.True(await vm.RefreshAsync());
-        Assert.Empty(service.LastProfile);
+        Assert.Empty(fixture.Service.LastProfile);
         var invalid = Assert.Single(vm.Profile);
         Assert.Equal("legacy:bangumi:9", invalid.Feature.Key); Assert.Contains("已失效", invalid.Feature.DisplayName);
         Assert.Equal(RecommendationAdjustment.Like, invalid.Adjustment);
         await vm.SetPreferenceAsync(invalid.Feature, null);
-        Assert.Empty(await service.GetFeaturePreferencesAsync());
+        Assert.Empty(await fixture.Service.GetFeaturePreferencesAsync());
     }
-
-    private RecommendationService CreateService(RecommendationCandidateProvider candidates) => new(
-        DbFactory, new TrackingService(DbFactory), new SavedTagService(DbFactory),
-        new ArchiveService(DbFactory), new BrowseHistoryService(DbFactory),
-        new ActionCenterService(DbFactory), new CacheService(DbFactory), candidates);
 
     private static RecommendationBrowseState CreateState(TimeSpan? age = null) => new()
     {
@@ -360,7 +517,7 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
     private static RecommendationItem Item(int id) => new(
         new Anime(id, $"作品{id}", null, [], null, null, "", 2026, 1), 1, [], false, true);
 
-    // These scenarios must never refresh candidates or access a remote service.
+    // 只允许当前用例显式提供的查询，不连接真实资料服务。
     private sealed class NoNetworkSource : StrictAnimeDataSource
     {
         public Func<Task<List<Tag>>>? Tags { get; init; }

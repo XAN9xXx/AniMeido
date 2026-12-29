@@ -1,8 +1,5 @@
 ﻿using System.Collections.ObjectModel;
 using AniMeido.Plugin.Base.Models;
-using AniMeido.Plugin.Base.Services;
-using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AniMeido.Tests;
 
@@ -17,11 +14,10 @@ public partial class RecommendationPreferenceViewModelTests
     {
         await RunProductionMigrationAsync();
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
-        await service.HideAnimeAsync(1, "作品1");
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        await fixture.Service.HideAnimeAsync(1, "作品1");
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         await vm.LoadAsync().WaitAsync(ActionBudget);
         var original = Assert.Single(vm.HiddenAnime);
         using var previousVisit = new CancellationTokenSource();
@@ -36,10 +32,10 @@ public partial class RecommendationPreferenceViewModelTests
             blocker.Dispose();
             await context.FirstPost.WaitAsync(ActionBudget);
             Assert.False(saving.IsCompleted);
-            Assert.Empty(await service.GetHiddenAnimeAsync());
+            Assert.Empty(await fixture.Service.GetHiddenAnimeAsync());
 
-            await service.HideAnimeAsync(2, "作品2");
-            var current = new ObservableCollection<RecommendationHiddenAnime>(await service.GetHiddenAnimeAsync());
+            await fixture.Service.HideAnimeAsync(2, "作品2");
+            var current = new ObservableCollection<RecommendationHiddenAnime>(await fixture.Service.GetHiddenAnimeAsync());
             vm.HiddenAnime = current;
             vm.Suspend();
             if (cancel)
@@ -52,7 +48,7 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.Equal(2, Assert.Single(vm.HiddenAnime).AnimeId);
             Assert.Equal("保留当前访问中的提示。", vm.Message);
             Assert.True(vm.HasError);
-            Assert.Equal(2, Assert.Single(await service.GetHiddenAnimeAsync()).AnimeId);
+            Assert.Equal(2, Assert.Single(await fixture.Service.GetHiddenAnimeAsync()).AnimeId);
             Assert.Empty(logger.Entries);
             Assert.Equal(0, source.UnexpectedCalls);
         }
@@ -71,11 +67,10 @@ public partial class RecommendationPreferenceViewModelTests
     {
         await RunProductionMigrationAsync();
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
-        await service.HideAnimeAsync(1, "作品1");
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        await fixture.Service.HideAnimeAsync(1, "作品1");
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         await vm.LoadAsync().WaitAsync(ActionBudget);
         var original = Assert.Single(vm.HiddenAnime);
 
@@ -83,7 +78,7 @@ public partial class RecommendationPreferenceViewModelTests
             ? vm.RestoreAsync(original, CancellationToken.None)
             : vm.ClearHiddenAsync(CancellationToken.None)).WaitAsync(ActionBudget);
 
-        Assert.Empty(await service.GetHiddenAnimeAsync());
+        Assert.Empty(await fixture.Service.GetHiddenAnimeAsync());
         Assert.Empty(vm.HiddenAnime);
         Assert.False(vm.HasHiddenAnime);
         Assert.Equal(operation == "restore" ? "已恢复。刷新后该作品可能重新出现。" : "已恢复全部隐藏作品。", vm.Message);
@@ -99,11 +94,10 @@ public partial class RecommendationPreferenceViewModelTests
     {
         await RunProductionMigrationAsync();
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
-        await service.HideAnimeAsync(1, "作品1");
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        await fixture.Service.HideAnimeAsync(1, "作品1");
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         using var previousVisit = new CancellationTokenSource();
         var context = new PausedUiContext();
         using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
@@ -115,11 +109,11 @@ public partial class RecommendationPreferenceViewModelTests
             await context.FirstPost.WaitAsync(ActionBudget);
             Assert.False(loading.IsCompleted);
             Assert.Empty(vm.HiddenAnime);
-            Assert.Equal(1, Assert.Single(await service.GetHiddenAnimeAsync()).AnimeId);
+            Assert.Equal(1, Assert.Single(await fixture.Service.GetHiddenAnimeAsync()).AnimeId);
 
-            await service.RestoreAnimeAsync(1);
-            await service.HideAnimeAsync(2, "作品2");
-            var current = new ObservableCollection<RecommendationHiddenAnime>(await service.GetHiddenAnimeAsync());
+            await fixture.Service.RestoreAnimeAsync(1);
+            await fixture.Service.HideAnimeAsync(2, "作品2");
+            var current = new ObservableCollection<RecommendationHiddenAnime>(await fixture.Service.GetHiddenAnimeAsync());
             vm.HiddenAnime = current;
             vm.Suspend();
             if (cancel)
@@ -133,7 +127,7 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.Equal("保留当前访问中的提示。", vm.Message);
             Assert.True(vm.HasError);
             Assert.False(vm.IsBusy);
-            Assert.Equal(2, Assert.Single(await service.GetHiddenAnimeAsync()).AnimeId);
+            Assert.Equal(2, Assert.Single(await fixture.Service.GetHiddenAnimeAsync()).AnimeId);
             Assert.Empty(logger.Entries);
             Assert.Equal(0, source.UnexpectedCalls);
         }

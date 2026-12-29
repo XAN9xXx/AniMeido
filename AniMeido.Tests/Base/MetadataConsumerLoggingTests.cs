@@ -192,11 +192,9 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
             command.CommandText = "DROP TABLE recommendation_hidden_anime";
             await command.ExecuteNonQueryAsync();
         }
-        await using var candidates = new RecommendationCandidateProvider(
-            new ConsumerSource(), NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, new ConsumerSource());
         var logger = new RecordingLogger<RecommendationPage>(LogLevel.Warning);
-        var vm = new RecommendationViewModel(service, Browse(), logger);
+        var vm = fixture.Open(Browse(), logger);
 
         await vm.LoadAsync().WaitAsync(Budget);
 
@@ -222,11 +220,9 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
             Popular = _ => Task.FromException<List<Anime>>(failure),
             TagSearch = _ => Task.FromException<(List<Anime>, int)>(failure),
         };
-        await using var candidates = new RecommendationCandidateProvider(
-            source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var logger = new RecordingLogger<RecommendationPage>(LogLevel.Warning);
-        var vm = new RecommendationViewModel(service, Browse(personalized: operation == "more"), logger);
+        var vm = fixture.Open(Browse(personalized: operation == "more"), logger);
         await vm.LoadAsync().WaitAsync(Budget);
         Assert.False(vm.HasError);
         Assert.Empty(logger.Entries);
@@ -264,11 +260,9 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
         {
             Tags = (_, _) => Task.FromException<List<Tag>>(failure),
         };
-        await using var candidates = new RecommendationCandidateProvider(
-            source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var logger = new RecordingLogger<RecommendationPage>(LogLevel.Warning);
-        var vm = new RecommendationViewModel(service, Browse(), logger);
+        var vm = fixture.Open(Browse(), logger);
         await vm.LoadAsync().WaitAsync(Budget);
         Assert.False(vm.HasError);
         Assert.Empty(logger.Entries);
@@ -308,11 +302,9 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
             TagSearch = _ => PendingAsync<(List<Anime>, int)>(),
             Tags = (_, _) => PendingAsync<List<Tag>>(),
         };
-        await using var candidates = new RecommendationCandidateProvider(
-            source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var logger = new RecordingLogger<RecommendationPage>(LogLevel.Warning);
-        var vm = new RecommendationViewModel(service, Browse(personalized: operation == "more"), logger);
+        var vm = fixture.Open(Browse(personalized: operation == "more"), logger);
         await vm.LoadAsync().WaitAsync(Budget);
         Assert.False(vm.HasError);
         Assert.Empty(logger.Entries);
@@ -343,11 +335,6 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
             await ObserveAsync(pending).WaitAsync(Budget);
         }
     }
-
-    private RecommendationService CreateService(RecommendationCandidateProvider candidates)
-        => new(DbFactory, new TrackingService(DbFactory), new SavedTagService(DbFactory),
-            new ArchiveService(DbFactory), new BrowseHistoryService(DbFactory),
-            new ActionCenterService(DbFactory), new CacheService(DbFactory), candidates);
 
     private static RecommendationBrowseState Browse(bool personalized = false)
         => new()

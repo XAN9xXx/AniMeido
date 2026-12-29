@@ -1,6 +1,5 @@
 ﻿using AniMeido.Plugin.Base.Models;
 using AniMeido.Contracts.Models;
-using System.Globalization;
 using System.Text.Json;
 
 namespace AniMeido.Plugin.Base.Services;
@@ -95,7 +94,7 @@ public sealed partial class MetadataDataSource
         List<(string Category, string Code)> codes, List<MetadataVocab> vocab)
     {
         return codes.Select(code => vocab.FirstOrDefault(v => v.Category == code.Category && v.Code == code.Code))
-            .OfType<MetadataVocab>().Select(v => TagFeature(v.NameZh) with { IsAttribute = v.Category != "tag" })
+            .OfType<MetadataVocab>().Select(v => RecommendationFeature.FromTag(v.NameZh) with { IsAttribute = v.Category != "tag" })
             .DistinctBy(tag => tag.Key).ToArray();
     }
 
@@ -155,7 +154,7 @@ public sealed partial class MetadataDataSource
         IReadOnlyDictionary<string, string> vocabulary, bool withPeople)
     {
         if (work is not { Id: > 0 }) return null;
-        var features = work.Tags.Where(vocabulary.ContainsKey).Select(code => TagFeature(vocabulary[code]))
+        var features = work.Tags.Where(vocabulary.ContainsKey).Select(code => RecommendationFeature.FromTag(vocabulary[code]))
             .DistinctBy(f => f.Key).ToList();
         if (withPeople)
             AddPeople(features, Studios(work), VoiceActors(work));
@@ -167,14 +166,9 @@ public sealed partial class MetadataDataSource
 
     private static void AddPeople(List<RecommendationFeature> features, IEnumerable<Studio> studios, IEnumerable<VoiceActor> actors)
     {
-        features.AddRange(studios.Select(s => new RecommendationFeature(
-            RecommendationFeatureKind.Studio, s.ID.ToString(CultureInfo.InvariantCulture), s.Name)));
-        features.AddRange(actors.Select(a => new RecommendationFeature(
-            RecommendationFeatureKind.VoiceActor, a.VoiceActorId.ToString(CultureInfo.InvariantCulture), a.Name)));
+        features.AddRange(studios.Select(RecommendationFeature.FromStudio));
+        features.AddRange(actors.Select(RecommendationFeature.FromVoiceActor));
     }
-
-    private static RecommendationFeature TagFeature(string name) =>
-        new(RecommendationFeatureKind.Tag, RecommendationCandidateProvider.NormalizeTag(name), name.Trim());
 
     private sealed record ShortDetail(ShortWork? Data, MetadataProblem? Problem);
     private sealed record ShortWork(int Id, List<string>? Tags, List<MetadataName>? Names,

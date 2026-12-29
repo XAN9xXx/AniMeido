@@ -2,12 +2,21 @@
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Exceptions;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 
 namespace AniMeido.Plugin.Base.Services
 {
     public class LocalSearchService
     {
+        private static readonly AnimeTrackingStatus[] SearchOrder =
+        [
+            AnimeTrackingStatus.Watching,
+            AnimeTrackingStatus.PlanToWatch,
+            AnimeTrackingStatus.NotInterested,
+            AnimeTrackingStatus.Following,
+            AnimeTrackingStatus.Completed,
+            AnimeTrackingStatus.Dropped,
+        ];
+
         private readonly TrackingService _tracking;
         private readonly IAnimeDataSource _dataSource;
         private readonly ILogger<LocalSearchService> _logger;
@@ -28,64 +37,30 @@ namespace AniMeido.Plugin.Base.Services
         public async Task<List<SearchResult>> SearchTrackedAsync(string query, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(query))
-                return new List<SearchResult>();
+                return [];
 
             query = query.Trim();
-            var allStatuses = new[]
-            {
-                AnimeTrackingStatus.Watching,
-                AnimeTrackingStatus.PlanToWatch,
-                AnimeTrackingStatus.NotInterested,
-                AnimeTrackingStatus.Following,
-                AnimeTrackingStatus.Completed,
-                AnimeTrackingStatus.Dropped,
-            };
+            var groups = await _tracking.GetAnimeIdsGroupedByStatusAsync();
+            var candidates = SearchOrder
+                .SelectMany(status => groups.GetValueOrDefault(status) ?? [],
+                    (status, id) => (Id: id, Status: status))
+                .DistinctBy(item => item.Id)
+                .ToArray();
 
-            var idsByStatus =
-                await _tracking.GetAnimeIdsGroupedByStatusAsync();
-            var statusById = allStatuses
-                .SelectMany(status =>
-                    (idsByStatus.GetValueOrDefault(status) ?? [])
-                        .Select(id => (id, status)))
-                .GroupBy(item => item.id)
-                .ToDictionary(
-                    group => group.Key,
-                    group => group.First().status);
-            var trackedIds = allStatuses
-                .SelectMany(status =>
-                    idsByStatus.GetValueOrDefault(status) ?? [])
-                .Distinct()
-                .ToList();
-
-            var matches = new ConcurrentBag<(int Index, SearchResult Result)>();
-            await Parallel.ForEachAsync(
-                trackedIds.Select((id, index) => (id, index)),
-                new ParallelOptions
+            // 每个请求只写自己的位置。保留分组和组内的更新时间顺序，不依赖详情返回顺序。
+            var matches = new SearchResult?[candidates.Length];
+            await Parallel.ForAsync(0, candidates.Length,
+                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+                async (index, token) =>
                 {
-                    MaxDegreeOfParallelism = 4,
-                    CancellationToken = ct,
-                },
-                async (item, cancellationToken) =>
-                {
-                    var anime = await TryGetAnimeAsync(
-                        item.id,
-                        cancellationToken);
+                    var (id, status) = candidates[index];
+                    var anime = await TryGetAnimeAsync(id, token);
                     if (anime is not null && MatchesQuery(anime, query))
-                    {
-                        matches.Add((
-                            item.index,
-                            new SearchResult(
-                                anime,
-                                statusById.GetValueOrDefault(item.id))));
-                    }
+                        matches[index] = new SearchResult(anime, status);
                 });
 
-            return matches
-                .OrderBy(item => item.Index)
-                .Select(item => item.Result)
-                .ToList();
+            return matches.OfType<SearchResult>().ToList();
         }
-
 
         private async Task<Anime?> TryGetAnimeAsync(int animeId, CancellationToken ct)
         {

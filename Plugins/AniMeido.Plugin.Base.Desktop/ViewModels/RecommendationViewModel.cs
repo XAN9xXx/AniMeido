@@ -25,8 +25,7 @@ public partial class RecommendationViewModel : ObservableObject
     private readonly RecommendationBrowseState _browse;
     private readonly ILogger _logger;
     private readonly Dictionary<int, Task<RecommendationPreview>> _tagRequests = [];
-    private int _selectionGeneration;
-    private int _tagLoadGeneration;
+    private int _previewGeneration;
     private int _preferenceGeneration;
     private int _loadGeneration;
     private int _loadMoreGeneration;
@@ -48,14 +47,13 @@ public partial class RecommendationViewModel : ObservableObject
     private string? _tagError;
 
     [ObservableProperty]
-    private string _followLabel = "+ 关注";
+    private string _followLabel = RecommendationBrowseState.FollowPrompt;
 
     private readonly HashSet<int> _savingFollowingIds = [];
     public IReadOnlySet<int> SavingFollowingIds => _savingFollowingIds;
 
     private bool _isSavingPreference;
-    private bool _isActionRunning;
-    private readonly AsyncLocal<PersonalWriteOperation?> _personalWrite = new();
+    private readonly RecommendationActions _actions;
     public bool HasSelection => SelectedItem is not null;
     public RecommendationBrowseState BrowseState => _browse;
     public string TagSummary => $"标签 · 共 {SelectedTags.Count} 个 · 手动设置 {SelectedTags.Count(tag => tag.Adjustment is not null)} 个";
@@ -63,19 +61,12 @@ public partial class RecommendationViewModel : ObservableObject
     partial void OnSelectedItemChanged(RecommendationItem? value)
     {
         _browse.SelectedAnimeId = value?.Anime.ID;
-        _selectionGeneration++;
+        _previewGeneration++;
         PreviewMetadata = value?.Metadata ?? "";
-        // 本季补位的正向理由是栏目名，不是可以配置的题材。
-        SelectedTags = new(value?.Reasons.Where(reason => reason.Feature.Kind == RecommendationFeatureKind.Tag
-                && (value.IsPersonalized || reason.IsReduction))
-            .DistinctBy(reason => reason.Feature.Key)
-            .Select(reason => new RecommendationTagPreference(reason.Feature,
-                Profile.FirstOrDefault(profile => profile.Feature.Kind == RecommendationFeatureKind.Tag
-                    && profile.Feature.Key == reason.Feature.Key)?.Adjustment)) ?? []);
+        SelectedTags = new(RecommendationTagPreference.FromReasons(value, Profile));
         TagError = null;
         IsLoadingTags = false;
-        FollowLabel = value is not null && _browse.TrackingLabels.TryGetValue(value.Anime.ID, out var label)
-            ? label : "+ 关注";
+        FollowLabel = _browse.TrackingLabelFor(value?.Anime.ID);
         OnPropertyChanged(nameof(TagSummary));
     }
 
@@ -87,15 +78,14 @@ public partial class RecommendationViewModel : ObservableObject
     {
         var interrupted = IsBusy || IsRefreshing;
         _resumeNeedsReload |= interrupted;
-        _selectionGeneration++;
+        _previewGeneration++;
         _loadGeneration++;
         _refreshGeneration++;
         _loadMoreGeneration++;
         _tagRequests.Clear();
-        // 画像还没读出过时不能用初始的空画像覆盖已保存的画像；读出之后即使刷新被打断也要写回，
-        // 返回后的快速恢复只从 _browse.Profile 取画像。
-        if (_profileLoaded)
-            _browse.Profile = Profile.ToArray();
+        // 首次读取可能在离页时仍未完成，空占位不能覆盖上次已发布的画像。
+        if (_displayedProfile is not null)
+            _browse.Profile = _displayedProfile;
         IsBusy = false;
         IsRefreshing = false;
         IsLoadingTags = false;
@@ -114,31 +104,17 @@ public partial class RecommendationViewModel : ObservableObject
     {
         var item = SelectedItem;
         if (item is null) return;
-        var generation = _selectionGeneration;
-        var tagGeneration = ++_tagLoadGeneration;
-        bool IsCurrent() => generation == _selectionGeneration && tagGeneration == _tagLoadGeneration
-            && !cancellationToken.IsCancellationRequested;
+        var generation = ++_previewGeneration;
+        bool IsCurrent() => generation == _previewGeneration && !cancellationToken.IsCancellationRequested;
         IsLoadingTags = true;
         TagError = null;
-        Task<RecommendationPreview>? request = null;
         try
         {
             var status = await _recommendations.GetTrackingStatusAsync(item.Anime.ID);
             if (!IsCurrent()) return;
-            FollowLabel = status switch
-            {
-                null => "+ 关注",
-                AnimeTrackingStatus.Following => "已关注",
-                _ => "已有标记",
-            };
-            if (status is null) _browse.TrackingLabels.Remove(item.Anime.ID);
-            else _browse.TrackingLabels[item.Anime.ID] = FollowLabel;
-            if (!_tagRequests.TryGetValue(item.Anime.ID, out request))
-            {
-                request = _recommendations.GetPreviewAsync(item.Anime.ID, cancellationToken);
-                _tagRequests[item.Anime.ID] = request;
-            }
-            var (tags, prequels) = await request;
+            FollowLabel = _browse.RememberTrackingStatus(item.Anime.ID, status);
+
+            var (tags, prequels) = await GetPreviewAsync(item.Anime.ID, cancellationToken);
             if (!IsCurrent()) return;
             PreviewMetadata = prequels.Count switch
             {
@@ -149,16 +125,11 @@ public partial class RecommendationViewModel : ObservableObject
             var preferenceGeneration = _preferenceGeneration;
             var preferences = await _recommendations.GetFeaturePreferencesAsync(cancellationToken);
             if (!IsCurrent()) return;
-            // A completed save wins over a preference read started before that save.
+            // 读取途中保存了新偏好，不能用旧值盖掉刚做的选择。
             if (preferenceGeneration != _preferenceGeneration)
                 preferences = await _recommendations.GetFeaturePreferencesAsync(cancellationToken);
             if (!IsCurrent()) return;
-            var reasonKeys = item.Reasons.Select(reason => reason.Feature.Key).ToHashSet();
-            SelectedTags = new(tags.OrderByDescending(tag => reasonKeys.Contains(tag.Key))
-                .ThenBy(tag => tag.DisplayName, StringComparer.Ordinal)
-                .Select(tag => new RecommendationTagPreference(tag,
-                    preferences.FirstOrDefault(preference => preference.Kind == tag.Kind
-                        && preference.Key == tag.Key)?.Adjustment)));
+            SelectedTags = new(RecommendationTagPreference.FromPreview(item, tags, preferences));
             OnPropertyChanged(nameof(TagSummary));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
@@ -172,12 +143,25 @@ public partial class RecommendationViewModel : ObservableObject
         }
         finally
         {
-            // Never retain a failed task, or let an old request remove a newer retry.
-            if (request is { IsCompletedSuccessfully: false }
-                && _tagRequests.TryGetValue(item.Anime.ID, out var cached)
-                && ReferenceEquals(request, cached))
-                _tagRequests.Remove(item.Anime.ID);
             if (IsCurrent()) IsLoadingTags = false;
+        }
+    }
+
+    private async Task<RecommendationPreview> GetPreviewAsync(int animeId, CancellationToken cancellationToken)
+    {
+        if (!_tagRequests.TryGetValue(animeId, out var request))
+        {
+            request = _recommendations.GetPreviewAsync(animeId, cancellationToken);
+            _tagRequests[animeId] = request;
+        }
+
+        try { return await request; }
+        catch
+        {
+            // 离页再回来，同一作品可能已发起新请求。迟到的异常只能移除自己的缓存。
+            if (_tagRequests.TryGetValue(animeId, out var cached) && ReferenceEquals(request, cached))
+                _tagRequests.Remove(animeId);
+            throw;
         }
     }
 
@@ -204,16 +188,9 @@ public partial class RecommendationViewModel : ObservableObject
         OnPropertyChanged(nameof(SavingFollowingIds));
         try
         {
-            var (status, changed) = await CompletePersonalWriteAsync(token => _recommendations.ToggleFollowingAsync(item.Anime.ID, token), cancellationToken);
+            var (status, changed) = await _actions.SaveAsync(token => _recommendations.ToggleFollowingAsync(item.Anime.ID, token), cancellationToken);
             if (cancellationToken.IsCancellationRequested) return;
-            var label = status switch
-            {
-                null => "+ 关注",
-                AnimeTrackingStatus.Following => "已关注",
-                _ => "已有标记",
-            };
-            if (status is null) _browse.TrackingLabels.Remove(item.Anime.ID);
-            else _browse.TrackingLabels[item.Anime.ID] = label;
+            var label = _browse.RememberTrackingStatus(item.Anime.ID, status);
             if (SelectedItem?.Anime.ID == item.Anime.ID) FollowLabel = label;
             Message = status switch
             {
@@ -252,16 +229,20 @@ public partial class RecommendationViewModel : ObservableObject
     private int _refreshGeneration;
     private int _onboardingTagOffset;
     private bool _resumeNeedsReload;
-    private bool _profileLoaded;
 
     [ObservableProperty]
     private ObservableCollection<RecommendationItem> _items = [];
 
-    [ObservableProperty]
-    private ObservableCollection<RecommendationFeatureProfile> _profile = [];
+    // 画像只整批发布。个人设置保存后即使页面已经离开，浏览状态也要保留提交结果。
+    private IReadOnlyList<RecommendationFeatureProfile>? _displayedProfile;
+    public IReadOnlyList<RecommendationFeatureProfile> Profile => _displayedProfile ?? [];
 
-    // 字段初始值只是空占位；被真实画像赋值过之后，离开页面时才写回浏览状态。
-    partial void OnProfileChanged(ObservableCollection<RecommendationFeatureProfile> value) => _profileLoaded = true;
+    private void PublishProfile()
+    {
+        _displayedProfile = _browse.Profile;
+        OnPropertyChanged(nameof(Profile));
+        OnPropertyChanged(nameof(IsColdStart));
+    }
 
     [ObservableProperty]
     private ObservableCollection<RecommendationHiddenAnime> _hiddenAnime = [];
@@ -312,6 +293,7 @@ public partial class RecommendationViewModel : ObservableObject
         _recommendations = recommendations;
         _browse = browse;
         _logger = logger;
+        _actions = new(logger, ReportBusyAction, ReportError);
         RefreshSuggestedTags();
     }
 
@@ -336,72 +318,11 @@ public partial class RecommendationViewModel : ObservableObject
     }
 
     /// <summary>用操作开始时的访问令牌协调串行与错误；确认和保存共用该令牌。</summary>
-    public async Task RunActionAsync(
+    public Task RunActionAsync(
         Func<CancellationToken, Task> action,
         CancellationToken cancellationToken,
         bool serialize = true)
-    {
-        if (cancellationToken.IsCancellationRequested)
-            return;
-
-        if (serialize && _isActionRunning)
-        {
-            ReportBusyAction();
-            return;
-        }
-
-        if (serialize)
-            _isActionRunning = true;
-        var previousWrite = _personalWrite.Value;
-        var write = new PersonalWriteOperation();
-        _personalWrite.Value = write;
-        try
-        {
-            await action(cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !write.Failed)
-        {
-        }
-#pragma warning disable CA1031 // 页面操作的最终错误边界；显示提示，不让事件异常终止应用。
-        catch (Exception ex)
-        {
-            if (write.Failed || !cancellationToken.IsCancellationRequested)
-            {
-                _logger.LogError(ex, "Recommendation action failed.");
-            }
-            if (!cancellationToken.IsCancellationRequested)
-            {
-                ReportError(ex.Message);
-            }
-        }
-#pragma warning restore CA1031
-        finally
-        {
-            _personalWrite.Value = previousWrite;
-            if (serialize)
-                _isActionRunning = false;
-        }
-    }
-
-    private async Task<T> CompletePersonalWriteAsync<T>(Func<CancellationToken, Task<T>> write, CancellationToken pageToken)
-    {
-        pageToken.ThrowIfCancellationRequested();
-        // 点击确认后交给服务完成写入；原令牌继续管后续读取和展示。
-        try { return await write(CancellationToken.None); }
-        catch
-        {
-            if (_personalWrite.Value is { } operation) operation.Failed = true;
-            throw;
-        }
-    }
-
-    private Task CompletePersonalWriteAsync(Func<CancellationToken, Task> write, CancellationToken pageToken)
-        => CompletePersonalWriteAsync(async token => { await write(token); return true; }, pageToken);
-
-    private sealed class PersonalWriteOperation
-    {
-        internal bool Failed { get; set; }
-    }
+        => _actions.RunAsync(action, cancellationToken, serialize);
 
     public void RefreshSuggestedTags()
     {
@@ -536,11 +457,10 @@ public partial class RecommendationViewModel : ObservableObject
             }
 
             ApplySnapshot(result.Snapshot);
-            var displayProfile = await WithInvalidPreferencesAsync(result.Profile, cancellationToken);
+            var preferences = await _recommendations.GetFeaturePreferencesAsync(cancellationToken);
             if (generation != _refreshGeneration || cancellationToken.IsCancellationRequested) return false;
-            Profile = new(displayProfile);
-            _browse.Profile = Profile.ToArray();
-            OnPropertyChanged(nameof(IsColdStart));
+            _browse.Profile = RecommendationProfileDisplay.ForRound(result.Profile, preferences);
+            PublishProfile();
             var hasDifferentItems = result.Snapshot.Items
                 .Select(item => item.Anime.ID)
                 .Any(id => !previousIds.Contains(id));
@@ -630,7 +550,7 @@ public partial class RecommendationViewModel : ObservableObject
         CancellationToken cancellationToken = default)
     {
         var generation = _loadGeneration;
-        await CompletePersonalWriteAsync(token => _recommendations.HideAnimeAsync(
+        await _actions.SaveAsync(token => _recommendations.HideAnimeAsync(
             item.Anime.ID,
             item.Anime.Title,
             token), cancellationToken);
@@ -649,7 +569,7 @@ public partial class RecommendationViewModel : ObservableObject
         RecommendationItem item,
         CancellationToken cancellationToken = default)
     {
-        await CompletePersonalWriteAsync(token => _recommendations.MarkNotInterestedAsync(
+        await _actions.SaveAsync(token => _recommendations.MarkNotInterestedAsync(
             item.Anime.ID,
             token), cancellationToken);
         _browse.RemovedIds.Add(item.Anime.ID);
@@ -663,7 +583,7 @@ public partial class RecommendationViewModel : ObservableObject
         CancellationToken cancellationToken = default)
     {
         var generation = _loadGeneration;
-        await CompletePersonalWriteAsync(token => _recommendations.RestoreAnimeAsync(
+        await _actions.SaveAsync(token => _recommendations.RestoreAnimeAsync(
             item.AnimeId,
             token), cancellationToken);
         if (!IsCurrentLoad(generation, cancellationToken))
@@ -678,7 +598,7 @@ public partial class RecommendationViewModel : ObservableObject
         CancellationToken cancellationToken = default)
     {
         var generation = _loadGeneration;
-        await CompletePersonalWriteAsync(_recommendations.ClearHiddenAnimeAsync, cancellationToken);
+        await _actions.SaveAsync(_recommendations.ClearHiddenAnimeAsync, cancellationToken);
         if (!IsCurrentLoad(generation, cancellationToken))
             return;
 
@@ -692,7 +612,7 @@ public partial class RecommendationViewModel : ObservableObject
 
     internal async Task SetHabitsAsync(PreferenceHabits habits, CancellationToken cancellationToken)
     {
-        await CompletePersonalWriteAsync(token => _recommendations.Preferences.SetHabitsAsync(habits, token), cancellationToken);
+        await _actions.SaveAsync(token => _recommendations.Preferences.SetHabitsAsync(habits, token), cancellationToken);
         _browse.HasPendingPreferences = true;
         if (cancellationToken.IsCancellationRequested) return;
         Message = "看番习惯已保存，刷新推荐后生效。";
@@ -708,25 +628,12 @@ public partial class RecommendationViewModel : ObservableObject
         _isSavingPreference = true;
         try
         {
-            await CompletePersonalWriteAsync(token => _recommendations.SetFeaturePreferenceAsync(feature, adjustment, token), cancellationToken);
+            await _actions.SaveAsync(token => _recommendations.SetFeaturePreferenceAsync(feature, adjustment, token), cancellationToken);
             _preferenceGeneration++;
             _browse.HasPendingPreferences = true;
-            // Preserve the current evidence and ordering; only explicit preference state changes.
-            var existing = Profile.FirstOrDefault(item => item.Feature.Kind == feature.Kind && item.Feature.Key == feature.Key);
-            var updated = existing is null
-                ? new RecommendationFeatureProfile(feature, 0, adjustment, [])
-                : existing with { Adjustment = adjustment };
-            var profile = Profile.ToList();
-            if (adjustment is null && updated.Evidence.Count == 0 && !updated.IsSavedTag)
-            {
-                if (existing is not null) profile.Remove(existing);
-            }
-            else if (existing is not null) profile[profile.IndexOf(existing)] = updated;
-            else profile.Add(updated);
-            _browse.Profile = profile;
+            _browse.Profile = RecommendationProfileDisplay.WithAdjustment(Profile, feature, adjustment);
             if (cancellationToken.IsCancellationRequested) return;
-            Profile = new(profile);
-            OnPropertyChanged(nameof(IsColdStart));
+            PublishProfile();
             foreach (var tag in SelectedTags.Where(tag => tag.Feature.Kind == feature.Kind && tag.Feature.Key == feature.Key))
                 tag.Adjustment = adjustment;
             OnPropertyChanged(nameof(TagSummary));
@@ -750,12 +657,12 @@ public partial class RecommendationViewModel : ObservableObject
             return;
         }
 
-        await CompletePersonalWriteAsync(async token =>
+        await _actions.SaveAsync(async token =>
         {
             foreach (var tag in tags)
             {
                 await _recommendations.SetFeaturePreferenceAsync(
-                    new RecommendationFeature(RecommendationFeatureKind.Tag, RecommendationCandidateProvider.NormalizeTag(tag), tag),
+                    RecommendationFeature.FromTag(tag),
                     RecommendationAdjustment.Like, token);
             }
         }, cancellationToken);
@@ -766,7 +673,7 @@ public partial class RecommendationViewModel : ObservableObject
     public async Task ClearPreferencesAsync(
         CancellationToken cancellationToken = default)
     {
-        await CompletePersonalWriteAsync(_recommendations.ClearFeaturePreferencesAsync, cancellationToken);
+        await _actions.SaveAsync(_recommendations.ClearFeaturePreferencesAsync, cancellationToken);
         if (!cancellationToken.IsCancellationRequested) await RefreshAsync(cancellationToken);
     }
 
@@ -774,55 +681,17 @@ public partial class RecommendationViewModel : ObservableObject
         int generation,
         CancellationToken cancellationToken)
     {
-        var hidden = await _recommendations.GetHiddenAnimeAsync(
-            cancellationToken);
-        if (!IsCurrentLoad(generation, cancellationToken))
-        {
-            return;
-        }
+        await LoadHiddenAsync(generation, cancellationToken);
+        if (!IsCurrentLoad(generation, cancellationToken)) return;
 
-        HiddenAnime = new(hidden);
-        OnPropertyChanged(nameof(HasHiddenAnime));
         var recorded = _browse.Snapshot?.RoundProfile ?? _recommendations.LastProfile;
-        if (recorded.Count > 0)
-        {
-            var profile = await WithInvalidPreferencesAsync(recorded, cancellationToken);
-            if (!IsCurrentLoad(generation, cancellationToken))
-                return;
-            Profile = new(profile);
-        }
-        else
-        {
-            var preferences = await _recommendations
-                .GetFeaturePreferencesAsync(cancellationToken);
-            if (!IsCurrentLoad(generation, cancellationToken))
-            {
-                return;
-            }
+        var preferences = await _recommendations.GetFeaturePreferencesAsync(cancellationToken);
+        if (!IsCurrentLoad(generation, cancellationToken)) return;
 
-            Profile = new(preferences.Select(item =>
-                new RecommendationFeatureProfile(
-                    new RecommendationFeature(
-                        item.Kind,
-                        item.Key,
-                        item.StateDisplayName),
-                    0,
-                    item.Adjustment,
-                    [])));
-        }
-
-        _browse.Profile = Profile.ToArray();
-        OnPropertyChanged(nameof(IsColdStart));
-    }
-
-    private async Task<IEnumerable<RecommendationFeatureProfile>> WithInvalidPreferencesAsync(
-        IReadOnlyList<RecommendationFeatureProfile> profile, CancellationToken cancellationToken)
-    {
-        var invalid = (await _recommendations.GetFeaturePreferencesAsync(cancellationToken)).Where(p => p.Invalid);
-        // 只追加到显示画像；传入推荐计算的画像仍排除失效偏好。
-        return profile.OrderByDescending(p => p.EffectiveScore).Concat(invalid.Select(p =>
-            new RecommendationFeatureProfile(new RecommendationFeature(p.Kind, p.Key, p.StateDisplayName),
-                0, p.Adjustment, [])));
+        _browse.Profile = recorded.Count > 0
+            ? RecommendationProfileDisplay.ForRound(recorded, preferences)
+            : RecommendationProfileDisplay.FromPreferences(preferences);
+        PublishProfile();
     }
 
     private bool IsCurrentLoad(
@@ -845,15 +714,9 @@ public partial class RecommendationViewModel : ObservableObject
     {
         _browse.Snapshot = saved;
         var selectedId = _browse.SelectedAnimeId;
-        Profile = new(_browse.Profile);
-        Items = new(_browse.VisibleItems);
-        SelectedItem = Items.FirstOrDefault(item => item.Anime.ID == selectedId) ?? Items.FirstOrDefault();
-        IsPersonalized = saved.IsPersonalized;
+        PublishProfile();
         HasMoreRecommendations = saved.HasMore;
-        SnapshotText = $"{saved.GeneratedAt.ToLocalTime():M月d日 HH:mm} 更新";
-        TasteSummary = DescribeTaste(saved.Overview);
-        OnPropertyChanged(nameof(HasItems));
-        OnPropertyChanged(nameof(IsColdStart));
+        DisplayRound(saved, _browse.VisibleItems, selectedId);
     }
 
     private void ApplySnapshot(RecommendationSnapshot snapshot)
@@ -863,7 +726,12 @@ public partial class RecommendationViewModel : ObservableObject
         _browse.StartRound(snapshot);
         HasMoreRecommendations = snapshot.HasMore;
         LoadMoreError = null;
-        Items = new(snapshot.Items);
+        DisplayRound(snapshot, snapshot.Items, selectedId);
+    }
+
+    private void DisplayRound(RecommendationSnapshot snapshot, IReadOnlyList<RecommendationItem> items, int? selectedId)
+    {
+        Items = new(items);
         SelectedItem = Items.FirstOrDefault(item => item.Anime.ID == selectedId) ?? Items.FirstOrDefault();
         IsPersonalized = snapshot.IsPersonalized;
         SnapshotText = $"{snapshot.GeneratedAt.ToLocalTime():M月d日 HH:mm} 更新";

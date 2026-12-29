@@ -1,6 +1,5 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
-using System.Reflection;
 using AniMeido.Contracts;
 using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Services;
@@ -45,23 +44,35 @@ public sealed partial class PublicIdMigrationTests
         Assert.Equal(1, handler.Calls);
     }
 
-    [Fact]
-    [Trait("Category", "Mechanism")]
-    public async Task RegistrationSharesOneServiceBudgetAcrossMetadataChecksAndMigration()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MetadataCooldownAlsoStopsIdChecksAndMigrationBeforeSending(bool migrate)
     {
+        if (migrate)
+            await CreateV8Async();
+        else
+            await new AniMeido.App.Services.DatabaseService(DbFactory, Paths).InitializeAsync();
+        await ExecuteAsync("INSERT INTO tracking VALUES(42,1,@at)");
+
+        using var handler = new RateLimitHandler();
         var services = new ServiceCollection();
         services.AddSingleton<IAppDataPaths>(Paths);
         services.AddSingleton(DbFactory);
         services.AddMetadataService();
+        services.AddHttpClient(MetadataServiceSettings.ClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
         await using var provider = services.BuildServiceProvider();
-        var requests = provider.GetRequiredService<PublicServiceRequests>();
-        foreach (var consumer in new object[]
-        {
-            provider.GetRequiredService<MetadataDataSource>(),
-            provider.GetRequiredService<PublicIdCheckService>(),
-            provider.GetRequiredService<PublicIdMigrationService>(),
-        })
-            Assert.Same(requests, consumer.GetType().GetField("_requests", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(consumer));
+
+        var metadata = provider.GetRequiredService<MetadataDataSource>();
+        var first = await Assert.ThrowsAsync<MetadataServiceException>(() => metadata.GetAnimeDetailAsync(42, default));
+        Assert.True(first.IsRateLimited);
+        Assert.Equal(1, handler.Calls);
+
+        var next = await Assert.ThrowsAsync<MetadataServiceException>(() => migrate
+            ? provider.GetRequiredService<PublicIdMigrationService>().MigrateAsync()
+            : provider.GetRequiredService<PublicIdCheckService>().CheckAsync("20261030.1"));
+        Assert.True(next.IsRateLimited);
+        Assert.Equal(1, handler.Calls);
     }
 
     private sealed class RateLimitHandler : HttpMessageHandler

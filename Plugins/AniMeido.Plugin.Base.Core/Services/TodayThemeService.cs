@@ -406,7 +406,7 @@ namespace AniMeido.Plugin.Base.Services
                     try
                     {
                         var tags = await dataSource.GetTagsAsync(animeId, token);
-                        tagLists.Add(tags.Where(tag => !reduced.Contains(RecommendationCandidateProvider.NormalizeTag(tag.Name)))
+                        tagLists.Add(tags.Where(tag => !reduced.Contains(RecommendationFeature.TagKey(tag.Name)))
                             .Select(tag => tag.Name).ToList());
                     }
                     catch (Exception ex) when (

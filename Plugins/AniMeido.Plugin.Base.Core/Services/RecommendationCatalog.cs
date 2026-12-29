@@ -231,11 +231,11 @@ internal sealed class RecommendationCatalog : IDisposable
                     _ when includeDetail && _metadata is not null =>
                         state.Detail!.Features.Where(f => f.Kind == kind).ToArray(),
                     RecommendationFeatureKind.Tag => (await WithNetworkGateAsync(ct => _dataSource.GetTagsAsync(animeId, ct), token))
-                        .Select(tag => new RecommendationFeature(kind, RecommendationCandidateProvider.NormalizeTag(tag.Name), tag.Name.Trim())).ToArray(),
+                        .Select(tag => RecommendationFeature.FromTag(tag.Name)).ToArray(),
                     RecommendationFeatureKind.Studio => (await WithNetworkGateAsync(ct => _dataSource.GetStudioAsync(animeId, ct), token))
-                        .Select(studio => new RecommendationFeature(kind, studio.ID.ToString(System.Globalization.CultureInfo.InvariantCulture), studio.Name)).ToArray(),
+                        .Select(RecommendationFeature.FromStudio).ToArray(),
                     RecommendationFeatureKind.VoiceActor => (await WithNetworkGateAsync(ct => _dataSource.GetCVsAsync(animeId, ct), token))
-                        .Select(actor => new RecommendationFeature(kind, actor.VoiceActorId.ToString(System.Globalization.CultureInfo.InvariantCulture), actor.Name)).ToArray(),
+                        .Select(RecommendationFeature.FromVoiceActor).ToArray(),
                     _ => throw new ArgumentOutOfRangeException(nameof(kinds)),
                 };
             }
@@ -263,8 +263,7 @@ internal sealed class RecommendationCatalog : IDisposable
         var tags = await WithNetworkGateAsync(
             ct => _dataSource.GetTagsAsync(animeId, ct), cancellationToken);
         return new(tags.Where(tag => !string.IsNullOrWhiteSpace(tag.Name))
-            .Select(tag => new RecommendationFeature(RecommendationFeatureKind.Tag,
-                RecommendationCandidateProvider.NormalizeTag(tag.Name), tag.Name.Trim()))
+            .Select(tag => RecommendationFeature.FromTag(tag.Name))
             .DistinctBy(tag => tag.Key).ToArray(), []);
     }
 
@@ -284,20 +283,9 @@ internal sealed class RecommendationCatalog : IDisposable
             cancellationToken);
         await Task.WhenAll(tagsTask, studiosTask, actorsTask);
         return tagsTask.Result
-            .Select(tag => new RecommendationFeature(
-                RecommendationFeatureKind.Tag,
-                RecommendationCandidateProvider.NormalizeTag(tag.Name),
-                tag.Name.Trim()))
-            .Concat(studiosTask.Result.Select(studio =>
-                new RecommendationFeature(
-                    RecommendationFeatureKind.Studio,
-                    studio.ID.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    studio.Name)))
-            .Concat(actorsTask.Result.Select(actor =>
-                new RecommendationFeature(
-                    RecommendationFeatureKind.VoiceActor,
-                    actor.VoiceActorId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    actor.Name)))
+            .Select(tag => RecommendationFeature.FromTag(tag.Name))
+            .Concat(studiosTask.Result.Select(RecommendationFeature.FromStudio))
+            .Concat(actorsTask.Result.Select(RecommendationFeature.FromVoiceActor))
             .DistinctBy(item => (item.Kind, item.Key))
             .ToArray();
     }

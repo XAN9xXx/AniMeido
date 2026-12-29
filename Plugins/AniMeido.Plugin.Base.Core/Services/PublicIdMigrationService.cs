@@ -219,7 +219,7 @@ public sealed partial class PublicIdMigrationService
                 invalid = tag.Invalid;
                 if (!invalid)
                 {
-                    key = RecommendationCandidateProvider.NormalizeTag(tag.Name);
+                    key = RecommendationFeature.TagKey(tag.Name);
                     name = tag.Name;
                 }
             }
@@ -267,27 +267,16 @@ public sealed partial class PublicIdMigrationService
         async Task<List<IdMapping>> MapAsync(string entity, IEnumerable<int> ids)
         {
             var result = new List<IdMapping>();
-            foreach (var batch in ids.Distinct().Order().Chunk(100))
+            foreach (var batch in PublicIdBatch.Split(ids))
             {
-                var response = await GetAsync<MappingResponse>(
-                    $"/v1/mapping/{entity}?source=bangumi&ids={string.Join(',', batch)}").ConfigureAwait(false);
-                var mapped = response.Items
-                    .Select(item => new IdMapping(
-                        MigrationInput.Id(item.SourceId.ValueKind == JsonValueKind.String
-                            ? item.SourceId.GetString()
-                            : item.SourceId.GetRawText()),
-                        item.Status is "active" or "merged" ? item.PublicId : null,
-                        item.Status))
-                    .ToList();
-                if (mapped.Count != batch.Length
-                    || mapped.Select(m => m.SourceId).Distinct().Count() != batch.Length
-                    || mapped.Any(m => !batch.Contains(m.SourceId)
-                        || m.Status is not ("active" or "merged" or "not_found" or "deactivated")
-                        || (m.Status is "active" or "merged" && m.PublicId is not > 0)))
-                {
+                var response = await GetAsync<PublicIdPage<BangumiIdMapping>>(
+                    $"/v1/mapping/{entity}?source=bangumi&ids={batch.Query}").ConfigureAwait(false);
+                if (!batch.Covers(response.Items, item => item.OriginalId)
+                    || response.Items.Any(item => !item.IsValid))
                     throw new InvalidDataException("映射接口未返回完整有效的逐项结果。");
-                }
-                result.AddRange(mapped);
+
+                result.AddRange(response.Items.Select(item => new IdMapping(
+                    item.OriginalId, item.Status is "active" or "merged" ? item.PublicId : null, item.Status)));
             }
             return result;
         }
@@ -312,11 +301,4 @@ public sealed partial class PublicIdMigrationService
             }, ct, budget).ConfigureAwait(false);
         }
     }
-
-    private sealed class MappingResponse
-    {
-        public List<MappingItem> Items { get; set; } = [];
-    }
-
-    private sealed record MappingItem(JsonElement SourceId, int? PublicId, string Status);
 }

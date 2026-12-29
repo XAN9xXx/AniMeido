@@ -66,7 +66,7 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
             .Where(item => item.IsActiveForRecommendation || (taste?.HasCombinations == true && item.HasPositiveExample))
             .GroupBy(item => item.Feature.Kind)
             .SelectMany(group => group
-                .OrderByDescending(GetExplicitPreferencePriority)
+                .OrderByDescending(item => item.ExplicitPriority)
                 .ThenByDescending(item => taste?.HasCombinations == true && item.HasPositiveExample)
                 // 只对已通过正匹配的入口比较支持量，不能用正向评分抵消手动减少。
                 .ThenByDescending(item => item.EffectiveScore + item.RatingSupport)
@@ -421,11 +421,11 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
 
         // 先让各路都有代表，再给手动喜欢和收藏补到三部。同一部作品可以代表多个来源。
         const int manualQuota = 3;
-        var reservations = round.Sources.OrderByDescending(GetExplicitPreferencePriority)
+        var reservations = round.Sources.OrderByDescending(item => item.ExplicitPriority)
             .Select(source => ranked.Where(c => c.SourceFeatures.Contains(source.Feature)
-                    || (GetExplicitPreferencePriority(source) > 0 && source.Feature.Kind == RecommendationFeatureKind.Tag
+                    || (source.ExplicitPriority > 0 && source.Feature.Kind == RecommendationFeatureKind.Tag
                         && c.Summary?.Tags.Any(t => string.Equals(t.Key, source.Feature.Key, StringComparison.OrdinalIgnoreCase)) == true))
-                .Take(GetExplicitPreferencePriority(source) > 0 ? manualQuota : 1).ToArray())
+                .Take(source.ExplicitPriority > 0 ? manualQuota : 1).ToArray())
             .ToArray();
         for (int place = 0; place < manualQuota && selected.Count < limit; place++)
         {
@@ -543,12 +543,6 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
             .DistinctBy(feature => (feature.Kind, feature.Key))
             .ToArray();
 
-    private static int GetExplicitPreferencePriority(
-        RecommendationFeatureProfile profile)
-        => profile.Adjustment == RecommendationAdjustment.Like
-            ? 2
-            : profile.IsSavedTag ? 1 : 0;
-
     private static Anime MergeSummary(Anime current, Anime incoming, RecommendationFeatureKind kind)
     {
         // 标签摘要来自当前资料版本。人物作品表仍可补上缺失字段，不能让到达顺序丢掉评分或日期。
@@ -558,9 +552,6 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
         if (score == main.Score && date == main.AirDate) return main;
         return main with { Score = score, AirDate = date };
     }
-
-    internal static string NormalizeTag(string value)
-        => value.Trim().Normalize().ToUpperInvariant();
 
     public ValueTask DisposeAsync() => _lifetime.StopAsync(_catalog.Dispose);
 

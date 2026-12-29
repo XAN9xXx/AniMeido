@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Text.Json;
 using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
@@ -37,8 +36,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         private readonly LocalSearchService _searchService;
         private readonly ArchiveService _archiveService;
         private readonly ILogger _logger;
-        // 作品详情跨状态、跨次加载复用：返回页面时内容不变，列表就不会重置滚动位置。
-        private readonly ConcurrentDictionary<int, Anime> _animeCache = new();
+        private readonly TrackedCardSession _cardSession;
         private Dictionary<int, (AnimeTrackingStatus Status, DateTimeOffset? MarkedAt)> _tracking = [];
         private IReadOnlyDictionary<int, double> _myRatings = new Dictionary<int, double>();
         private CancellationTokenSource? _viewCancellation;
@@ -138,6 +136,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         {
             _trackingService = trackingService;
             _animeDataSource = dataSource;
+            _cardSession = new(dataSource, logger);
             _savedTagService = savedTagService;
             _searchService = searchService;
             _archiveService = archiveService;
@@ -440,29 +439,20 @@ namespace AniMeido.Plugin.Base.ViewModels
                 .Where(pair => pair.Value.Status == section.Status)
                 .Select(pair => (pair.Key, pair.Value.Status, pair.Value.MarkedAt))
                 .ToList();
-            var missing = rows.Select(row => row.Key).Where(id => !_animeCache.ContainsKey(id)).ToArray();
-            MetadataDataSource? remote = null;
-            if (missing.Length > 0 && _animeDataSource is PersonalAnimeDataSource personal)
-            {
-                var local = await personal.ReadLocalCardsAsync(missing, token);
-                if (!IsCurrent(version, token)) return;
-                foreach (var anime in local.Values) _animeCache[anime.ID] = anime;
-                missing = missing.Where(id => id > 0 && !local.ContainsKey(id)).ToArray();
-                remote = PersonalAnimeDataSource.GetMetadataSource(personal);
-            }
+            var missing = await _cardSession.ReadLocalAsync(rows.Select(row => row.Key), token);
+            if (!IsCurrent(version, token)) return;
             if (missing.Length > 0)
             {
                 // 本地命中立即可用。完全没命中时先让快速请求完成，不闪一下空占位。
                 if (missing.Length < rows.Count) PresentPartial();
-                var load = remote != null && missing.Length > 1
-                    ? LoadBatchesAsync(remote, missing, version, token, PresentPartial)
-                    : EnsureDetailsAsync(missing, token, remote);
+                var load = _cardSession.FillAsync(missing, PresentPartial, token);
                 if (missing.Length == rows.Count && !load.IsCompleted && SortKey == MineSortKey.RecentlyMarked)
                 {
                     await Task.WhenAny(load, Task.Delay(100, token));
                     if (!load.IsCompleted) PresentPartial();
                 }
-                await load;
+                if (await load is { } failure)
+                    HandleLoadException(failure, version, token);
             }
             if (!IsCurrent(version, token))
                 return;
@@ -483,10 +473,10 @@ namespace AniMeido.Plugin.Base.ViewModels
             {
                 // 只有标记时间不依赖远端资料。标题和评分未知时不猜顺序，也不挤动旧分组。
                 if (!IsCurrent(version, token) || SortKey != MineSortKey.RecentlyMarked) return;
-                if (Entries.Count > 0 && !rows.Any(row => _animeCache.ContainsKey(row.Key))) return;
+                if (Entries.Count > 0 && !rows.Any(row => _cardSession.Cards.ContainsKey(row.Key))) return;
                 HeaderText = section.Label;
                 HasNoEntries = false;
-                var slots = MineBrowse.BuildEntries(rows, _animeCache, _myRatings,
+                var slots = MineBrowse.BuildEntries(rows, _cardSession.Cards, _myRatings,
                     DateOnly.FromDateTime(DateTime.Now), keepSlots: true);
                 SyncEntries(MineBrowse.Sort(slots, SortKey));
                 PendingSection = section;
@@ -501,7 +491,7 @@ namespace AniMeido.Plugin.Base.ViewModels
                 return;
 
             foreach (var result in results)
-                _animeCache[result.Anime.ID] = result.Anime;
+                _cardSession.Remember(result.Anime);
             var rows = results
                 .Select(result => result.Anime.ID)
                 .Where(_tracking.ContainsKey)
@@ -567,7 +557,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             IEnumerable<(int AnimeId, AnimeTrackingStatus Status, DateTimeOffset? MarkedAt)> rows)
             => MineBrowse.BuildEntries(
                 rows,
-                _animeCache,
+                _cardSession.Cards,
                 _myRatings,
                 DateOnly.FromDateTime(DateTime.Now));
 
@@ -623,85 +613,6 @@ namespace AniMeido.Plugin.Base.ViewModels
                     _logger.LogWarning(ex, "Personal ratings could not be refreshed; keeping previously loaded ratings");
                 return null;
             }
-        }
-
-        private async Task LoadBatchesAsync(MetadataDataSource remote, int[] ids, int version, CancellationToken token,
-            Action presentPartial)
-        {
-            var read = 0;
-            try
-            {
-                foreach (var batch in ids.Chunk(100))
-                {
-                    var cards = await remote.GetTrackedCardsAsync(batch, token);
-                    if (!IsCurrent(version, token)) return;
-                    foreach (var card in cards) _animeCache[card.ID] = card;
-                    read += batch.Length;
-                    if (read < ids.Length || cards.Count < batch.Length) presentPartial();
-                    // 批量响应不跟随合并；只对漏项走原详情链路，保留个人记录 ID。
-                    await EnsureDetailsAsync(batch, token);
-                }
-            }
-            catch (MetadataServiceException ex) when (!token.IsCancellationRequested)
-            {
-                // 只给失败和未发出的批次找旧卡片，不恢复前面已确认缺失或停用的作品。
-                var missing = ids[read..];
-                var stale = await Task.Run(() => remote.ReadCachedCardsAsync(missing, token, allowExpired: true), token);
-                if (!IsCurrent(version, token)) return;
-                foreach (var card in stale) _animeCache[card.ID] = card;
-                if (stale.Count < missing.Length) HandleLoadException(ex, version, token);
-            }
-        }
-
-        /// <summary>补齐缺少的作品详情，已缓存的不再请求；单部失败时跳过该部。</summary>
-        private async Task EnsureDetailsAsync(IEnumerable<int> ids, CancellationToken cancellationToken,
-            MetadataDataSource? retainedCards = null)
-        {
-            var missing = ids.Where(id => !_animeCache.ContainsKey(id)).Distinct().ToList();
-            if (missing.Count == 0)
-                return;
-
-            await Parallel.ForEachAsync(
-                missing,
-                new ParallelOptions
-                {
-                    MaxDegreeOfParallelism = 4,
-                    CancellationToken = cancellationToken,
-                },
-                async (id, token) =>
-                {
-                    try
-                    {
-                        var anime = _animeDataSource is PersonalAnimeDataSource personal
-                            ? await personal.GetAnimeDetailAsync(id, token, trackedCard: true)
-                            : await _animeDataSource.GetAnimeDetailAsync(id, token);
-                        if (anime is not null && !token.IsCancellationRequested)
-                            _animeCache[id] = anime;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex) when (ex is HttpRequestException
-                        or MetadataServiceException
-                        or InvalidOperationException
-                        or JsonException)
-                    {
-                        if (token.IsCancellationRequested) return;
-                        // 分组只缺一部时沿用单部详情请求。仅请求失败才找旧批次，正常的空结果不回填。
-                        if (retainedCards != null && ex is MetadataServiceException)
-                        {
-                            var old = await retainedCards.ReadCachedCardsAsync([id], token, allowExpired: true);
-                            if (token.IsCancellationRequested) return;
-                            if (old.Count != 0)
-                            {
-                                _animeCache[id] = old[0];
-                                return;
-                            }
-                        }
-                        _logger.LogWarning(ex, "Skipping unavailable tracked anime {AnimeId}", id);
-                    }
-                });
         }
 
         private int BeginView(CancellationToken outer, out CancellationToken token)

@@ -1,7 +1,4 @@
-﻿using AniMeido.Plugin.Base.Services;
-using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
+﻿using Microsoft.Extensions.Logging;
 
 namespace AniMeido.Tests;
 
@@ -13,10 +10,9 @@ public partial class RecommendationPreferenceViewModelTests
     public async Task RunAction_SerialBusyRequestDoesNotRunItsCallback()
     {
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var running = vm.RunActionAsync(async _ =>
@@ -52,9 +48,8 @@ public partial class RecommendationPreferenceViewModelTests
     public async Task RunAction_NonSerialActionRunsConcurrentlyWithoutReleasingSerialAdmission()
     {
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
-        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var vm = fixture.Open(CreateState());
         var serialEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var serialRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var parallelEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -104,9 +99,8 @@ public partial class RecommendationPreferenceViewModelTests
     public async Task RunAction_CompletionReleasesAdmissionForTheNextSerialAction()
     {
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
-        var vm = new RecommendationViewModel(service, CreateState(), NullLogger.Instance);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
+        var vm = fixture.Open(CreateState());
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completed = 0;
@@ -143,10 +137,9 @@ public partial class RecommendationPreferenceViewModelTests
     public async Task RunAction_CurrentFailureReportsOriginalErrorOnceAndReleasesAdmission()
     {
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         var failure = new HttpRequestException("fixture recommendation action failure");
 
         await vm.RunActionAsync(_ => Task.FromException(failure), CancellationToken.None).WaitAsync(ActionBudget);
@@ -171,10 +164,9 @@ public partial class RecommendationPreferenceViewModelTests
     public async Task RunAction_CancelledFailureIsSilentAndReleasesAdmission()
     {
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         using var cancellation = new CancellationTokenSource();
         var actionRan = false;
 
@@ -203,10 +195,9 @@ public partial class RecommendationPreferenceViewModelTests
     public async Task RunAction_PreCancelledRequestDoesNotRunOrChangeExistingMessage()
     {
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         vm.ReportError("保留当前操作的错误提示。");
         var ran = false;
 
@@ -228,10 +219,9 @@ public partial class RecommendationPreferenceViewModelTests
     public async Task RunAction_CancelledPreviousVisitDoesNotReportBusyOrReleaseAcceptedSerialAction()
     {
         var source = new NoNetworkSource();
-        await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
-        await using var service = CreateService(candidates);
+        await using var fixture = new RecommendationFixture(DbFactory, source);
         var logger = new RecordingLogger();
-        var vm = new RecommendationViewModel(service, CreateState(), logger);
+        var vm = fixture.Open(CreateState(), logger);
         using var previousVisit = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -1,4 +1,5 @@
 ﻿using AniMeido.Contracts.Models;
+using System.Globalization;
 
 namespace AniMeido.Plugin.Base.Models;
 
@@ -59,6 +60,18 @@ public sealed record RecommendationFeature(
     string Key,
     string DisplayName)
 {
+    // 标签身份保留全半角差异；口味模型的内容匹配会另外折叠全半角。
+    internal static string TagKey(string name) => name.Trim().Normalize().ToUpperInvariant();
+
+    internal static RecommendationFeature FromTag(string name) =>
+        new(RecommendationFeatureKind.Tag, TagKey(name), name.Trim());
+
+    internal static RecommendationFeature FromStudio(Studio studio) =>
+        new(RecommendationFeatureKind.Studio, studio.ID.ToString(CultureInfo.InvariantCulture), studio.Name);
+
+    internal static RecommendationFeature FromVoiceActor(VoiceActor actor) =>
+        new(RecommendationFeatureKind.VoiceActor, actor.VoiceActorId.ToString(CultureInfo.InvariantCulture), actor.Name);
+
     // 仍允许主动挑选国家、形式、改编来源，但不把这些属性当作题材相似度。
     internal bool IsAttribute { get; init; }
 
@@ -114,6 +127,8 @@ public sealed record RecommendationFeatureProfile(
     };
 
     public bool IsActiveForRecommendation => EffectiveScore > 0.25;
+
+    internal int ExplicitPriority => Adjustment == RecommendationAdjustment.Like ? 2 : IsSavedTag ? 1 : 0;
 
     // 正反题材票抵消时，单个标签不是偏好；仍可用它找齐候选，再核对组合。
     internal bool HasPositiveExample => Feature.Kind == RecommendationFeatureKind.Tag

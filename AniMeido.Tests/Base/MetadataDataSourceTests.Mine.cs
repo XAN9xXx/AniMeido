@@ -573,9 +573,10 @@ public sealed partial class MetadataDataSourceTests
     }
 
     [Fact]
-    public async Task Mine_LaterBatchFailureDoesNotRestoreAWorkAlreadyReportedMissing()
+    public async Task Mine_LaterBatchFailureRecoversUnsentCardsButNotAConfirmedMissingWork()
     {
-        var ids = Enumerable.Range(1, 102).ToArray();
+        // 第二批离线，第三批还没发出。第一批明确缺失的那一部不能由旧卡片补回。
+        var ids = Enumerable.Range(1, 203).ToArray();
         await TrackMineAsync(ids);
         var cache = new CacheService(DbFactory);
         await cache.SetCacheAsync(MetadataDataSource.VersionCacheKey, Version2, TimeSpan.FromDays(1));
@@ -601,6 +602,37 @@ public sealed partial class MetadataDataSourceTests
         Assert.Equal(3, handler.Requests.Count);
         Assert.Equal(ids.Except([missing]), vm.Entries.Select(e => e.Anime.ID).Order());
         Assert.False(vm.IsError, vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Mine_InterruptedLoadKeepsCompletedBatchAndRetriesOnlyOutstandingCards()
+    {
+        var ids = Enumerable.Range(1, 105).ToArray();
+        await TrackMineAsync(ids);
+        var batches = new List<int[]>();
+        using var handler = new StubHandler(request =>
+        {
+            batches.Add(Query(request, "ids").Split(',').Select(int.Parse).ToArray());
+            if (batches.Count == 2) throw new HttpRequestException("offline");
+            return Cards(request);
+        });
+        using var client = Client(handler);
+        var vm = Mine(Source(client));
+
+        await vm.LoadAsync();
+
+        Assert.True(vm.IsError);
+        Assert.False(vm.HasPendingCards);
+        Assert.Equal(2, batches.Count);
+        Assert.Equal(100, batches[0].Length);
+        Assert.Equal(batches[0].Order(), vm.Entries.Select(entry => entry.Anime.ID).Order());
+
+        await vm.LoadAsync();
+
+        Assert.False(vm.IsError, vm.ErrorMessage);
+        Assert.Equal(3, batches.Count);
+        Assert.Equal(batches[1], batches[2]);
+        Assert.Equal(ids, vm.Entries.Select(entry => entry.Anime.ID).Order());
     }
 
     [Theory]

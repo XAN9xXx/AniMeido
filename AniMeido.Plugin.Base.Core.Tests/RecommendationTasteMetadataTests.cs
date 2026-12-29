@@ -35,6 +35,28 @@ public sealed class RecommendationTasteMetadataTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MissingVocabularyAndOneFailedWork_DoNotDiscardOtherReferencesOrPoisonTheNextRead()
+    {
+        var handler = new Handler { FailVocabularyAndFirstWork = true };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://api.animeido.com:38443") };
+        var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(_db.Factory));
+        await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
+        RecommendationSeed[] seeds = [new(1, "", 1), new(2, "", 1)];
+
+        var partial = await provider.ReadReferencesAsync(seeds, [], default);
+        Assert.Equal(2, Assert.Single(partial).Key);
+        Assert.Equal("作品2", partial[2].Title);
+        Assert.Equal(7.25, partial[2].PublicScore);
+        Assert.Empty(partial[2].Features);
+
+        handler.FailVocabularyAndFirstWork = false;
+        var recovered = await provider.ReadReferencesAsync(seeds, [], default);
+        Assert.Equal([1, 2], recovered.Keys.Order());
+        Assert.All(recovered.Values, item => Assert.Equal("科幻", Assert.Single(item.Features).DisplayName));
+        Assert.Equal(1, handler.Requested.Count(id => id == 2));
+    }
+
+    [Fact]
     public async Task AChangedPublicReferenceReranksTheSameCandidatesOnRefreshEvenWhenPersonalScoresAreUnchanged()
     {
         var handler = new Handler();
@@ -358,6 +380,7 @@ public sealed class RecommendationTasteMetadataTests : IAsyncLifetime
     private sealed class Handler : HttpMessageHandler
     {
         internal ConcurrentQueue<int> Requested { get; } = new();
+        internal bool FailVocabularyAndFirstWork { get; set; }
 
         internal static object Work(int id, object[]? edges = null) => new
         {
@@ -376,6 +399,9 @@ public sealed class RecommendationTasteMetadataTests : IAsyncLifetime
             object payload = new { items = Array.Empty<int>(), total = 0 };
             if (request.Method != HttpMethod.Head)
             {
+                if (FailVocabularyAndFirstWork && uri.AbsolutePath is "/v1/vocab" or "/v1/works/1")
+                    throw new HttpRequestException("资料暂时不可用");
+
                 if (uri.AbsolutePath == "/v1/vocab")
                 {
                     payload = new
