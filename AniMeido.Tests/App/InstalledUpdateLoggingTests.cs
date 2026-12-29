@@ -2,10 +2,7 @@
 using AniMeido.Updates;
 using AniMeido.Updates.Install;
 using Microsoft.Extensions.DependencyInjection;
-using Serilog;
-using Serilog.Core;
 using Serilog.Events;
-using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Text;
 using DesktopApp = AniMeido.App.App;
@@ -171,34 +168,6 @@ public sealed class InstalledUpdateLoggingTests
         finally
         {
             DesktopApp.LatestVersion = previousVersion;
-        }
-    }
-
-    private sealed class CapturedLog : IDisposable
-    {
-        private readonly Serilog.ILogger _previous = Log.Logger;
-        private readonly EventSink _sink = new();
-        private readonly Logger _logger;
-
-        public CapturedLog()
-        {
-            _logger = new LoggerConfiguration().WriteTo.Sink(_sink).CreateLogger();
-            Log.Logger = _logger;
-        }
-
-        public IReadOnlyCollection<LogEvent> Events => _sink.Events;
-
-        public void Dispose()
-        {
-            Log.Logger = _previous;
-            _logger.Dispose();
-        }
-
-        private sealed class EventSink : ILogEventSink
-        {
-            public ConcurrentBag<LogEvent> Events { get; } = [];
-
-            public void Emit(LogEvent logEvent) => Events.Add(logEvent);
         }
     }
 }

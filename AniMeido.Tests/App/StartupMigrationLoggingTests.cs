@@ -1,9 +1,6 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Extensions.Logging;
-using Serilog;
-using Serilog.Core;
-using Serilog.Events;
 
 namespace AniMeido.Tests;
 
@@ -13,7 +10,7 @@ public sealed class StartupMigrationLoggingTests : DbTestBase
     [Fact]
     public async Task ClosingDuringMigrationDoesNotLogNormalCancellation()
     {
-        using var logs = new CapturedStartupLog();
+        using var logs = new CapturedLog();
         using var cancellation = new CancellationTokenSource();
         var cancelled = new OperationCanceledException(cancellation.Token);
         var gate = new StartupMigrationGate(_ =>
@@ -32,7 +29,7 @@ public sealed class StartupMigrationLoggingTests : DbTestBase
     [Fact]
     public async Task ClosingAfterMigrationReturnsDoesNotLogTheFinalCancellationCheck()
     {
-        using var logs = new CapturedStartupLog();
+        using var logs = new CapturedLog();
         using var cancellation = new CancellationTokenSource();
         var gate = new StartupMigrationGate(_ =>
         {
@@ -56,7 +53,7 @@ public sealed class StartupMigrationLoggingTests : DbTestBase
             command.CommandText = "PRAGMA user_version = 123";
             await command.ExecuteNonQueryAsync();
         }
-        using var logs = new CapturedStartupLog();
+        using var logs = new CapturedLog();
         using var http = new HttpClient();
         var operationLog = new RecordingLogger<PublicIdMigrationService>();
         var migration = new PublicIdMigrationService(DbFactory, http, operationLog);
@@ -70,33 +67,5 @@ public sealed class StartupMigrationLoggingTests : DbTestBase
         Assert.IsType<InvalidDataException>(entry.Exception);
         Assert.False(gate.IsReady);
         Assert.False(gate.IsRunning);
-    }
-
-    private sealed class CapturedStartupLog : IDisposable
-    {
-        private readonly Serilog.ILogger _previous = Log.Logger;
-        private readonly EventSink _sink = new();
-        private readonly Logger _logger;
-
-        public CapturedStartupLog()
-        {
-            _logger = new LoggerConfiguration().WriteTo.Sink(_sink).CreateLogger();
-            Log.Logger = _logger;
-        }
-
-        public List<LogEvent> Events => _sink.Events;
-
-        public void Dispose()
-        {
-            Log.Logger = _previous;
-            _logger.Dispose();
-        }
-
-        private sealed class EventSink : ILogEventSink
-        {
-            public List<LogEvent> Events { get; } = [];
-
-            public void Emit(LogEvent logEvent) => Events.Add(logEvent);
-        }
     }
 }

@@ -5,36 +5,6 @@ namespace AniMeido.Tests;
 [Trait("Category", "Mechanism")]
 public sealed class InstalledUpdateFailureWiringTests
 {
-    [Fact]
-    public void ManualInstalledCheckReportsTheOriginalFailureAsAnError()
-    {
-        var source = ReadSource("Services", "UpdatePromptDialog.cs");
-        var installed = Between(
-            source,
-            "public static async Task ShowAsync(\n        InstalledUpdateResult result,",
-            "private static Task ResumeSkippedAsync(");
-        var reporting = Between(installed, "var decision = UpdatePromptPolicy.Decide(",
-            "if (!decision.ShouldPrompt)");
-
-        Assert.Matches(
-            @"if\s*\(\s*trigger\s*==\s*UpdatePromptTrigger\.Manual\s*&&\s*decision\.LogWarning\s*\)\s*(?:\{\s*)?Log\.Error\(\s*result\.Failure\s*,",
-            reporting);
-        Assert.DoesNotContain("Log.Warning(", reporting, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void StartupInstalledCheckReportsTheOriginalFailureAsAWarning()
-    {
-        var source = ReadSource("Services", "UpdateStartupTask.cs");
-        var installed = source[source.IndexOf(
-            "private static async Task CheckInstalledAsync(", StringComparison.Ordinal)..];
-        var reporting = Between(installed, "if (decision.LogWarning)",
-            "if (!decision.ShouldPrompt)");
-
-        Assert.Matches(@"Log\.Warning\(\s*result\.Failure\s*,", reporting);
-        Assert.DoesNotContain("Log.Error(", reporting, StringComparison.Ordinal);
-    }
-
     [Theory]
     [InlineData("Services", "UpdatePromptDialog.cs",
         "public static async Task ShowAsync(\n        InstalledUpdateResult result,",

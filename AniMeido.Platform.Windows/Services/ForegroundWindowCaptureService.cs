@@ -54,21 +54,8 @@ public sealed class ForegroundWindowCaptureService :
         var completion =
             new TaskCompletionSource<Direct3D11CaptureFrame>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnFrameArrived(
-            Direct3D11CaptureFramePool sender,
-            object args)
-        {
-            var frame = sender.TryGetNextFrame();
-            if (frame is null)
-            {
-                return;
-            }
-
-            if (!completion.TrySetResult(frame))
-            {
-                frame.Dispose();
-            }
-        }
+        void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
+            => PublishFrame(completion, sender.TryGetNextFrame());
 
         framePool.FrameArrived += OnFrameArrived;
         session.StartCapture();
@@ -102,6 +89,14 @@ public sealed class ForegroundWindowCaptureService :
             capturedFrame.ContentSize.Width,
             capturedFrame.ContentSize.Height,
             DateTimeOffset.UtcNow);
+    }
+
+    // 帧池的通知不保证能取到帧。只有胜过超时和其他回调的那一帧交给调用方释放。
+    internal static void PublishFrame<TFrame>(TaskCompletionSource<TFrame> completion, TFrame? frame)
+        where TFrame : class, IDisposable
+    {
+        if (frame is not null && !completion.TrySetResult(frame))
+            frame.Dispose();
     }
 
     private static GraphicsCaptureItem CreateCaptureItem(nint window)

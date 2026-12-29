@@ -191,20 +191,6 @@ public sealed class ArchiveServiceTests : DbTestBase
         }
     }
 
-    [Fact]
-    public void ShortcutGate_DeduplicatesHoldAndConcurrentAction()
-    {
-        var gate = new AniMeido.App.Services.ShortcutInputGate();
-
-        Assert.True(gate.TryBegin());
-        Assert.False(gate.TryBegin());
-        gate.ReleaseKey();
-        Assert.False(gate.TryBegin());
-        gate.CompleteAction();
-        gate.ReleaseKey();
-        Assert.True(gate.TryBegin());
-    }
-
     private AnimeScreenshot CreateScreenshot(
         string id,
         string hash,

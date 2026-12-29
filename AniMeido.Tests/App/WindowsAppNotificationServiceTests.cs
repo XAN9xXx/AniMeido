@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using AniMeido.Contracts.Notifications;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
-using System.Reflection;
 
 namespace AniMeido.Tests;
 
@@ -18,12 +17,13 @@ public sealed class WindowsAppNotificationServiceTests
             NullLogger<WindowsAppNotificationService>.Instance,
             action => { action(); return true; });
         CancellationToken observed = default;
-        service.Dispatch(async (_, token) =>
+        using var subscription = service.RegisterActivationHandler("fixture", async (_, token) =>
         {
             observed = token;
             entered.SetResult();
             await finish.Task;
-        }, Activation());
+        });
+        service.ReceiveActivation("category=fixture");
 
         Task? stopping = null;
         try
@@ -32,7 +32,7 @@ public sealed class WindowsAppNotificationServiceTests
             stopping = service.DisposeAsync().AsTask();
             Assert.True(observed.IsCancellationRequested);
             Assert.False(stopping.IsCompleted);
-            service.Dispatch((_, _) => throw new InvalidOperationException("Must not run"), Activation());
+            service.ReceiveActivation("category=fixture");
         }
         finally
         {
@@ -45,22 +45,98 @@ public sealed class WindowsAppNotificationServiceTests
     }
 
     [Fact]
-    public async Task RejectedDispatch_UsesTheSameBoundedPendingQueue()
+    public async Task RejectedDispatch_ReplaysOnlyTheLast32InArrivalOrderWhenTheUiIsReady()
+    {
+        var ready = false;
+        await using var service = new WindowsAppNotificationService(
+            NullLogger<WindowsAppNotificationService>.Instance, action =>
+            {
+                if (!ready) return false;
+                action();
+                return true;
+            });
+        var seen = new List<int>();
+        using var initial = service.RegisterActivationHandler("fixture", (_, _) => throw new InvalidOperationException());
+        for (var index = 0; index < 40; index++)
+            service.ReceiveActivation($"category=fixture&index={index}");
+
+        ready = true;
+        using var replacement = service.RegisterActivationHandler("fixture", (item, _) =>
+        {
+            seen.Add(int.Parse(item.Arguments["index"]));
+            return Task.CompletedTask;
+        });
+        Assert.Equal(Enumerable.Range(8, 32), seen);
+    }
+
+    [Fact]
+    public async Task RegistrationReplaysOnlyItsOwnCategoryAndAnOldLeaseCannotDetachTheReplacement()
     {
         await using var service = new WindowsAppNotificationService(
-            NullLogger<WindowsAppNotificationService>.Instance, _ => false);
-        for (var index = 0; index < 40; index++)
-        {
-            service.Dispatch((_, _) => Task.CompletedTask, Activation());
-        }
+            NullLogger<WindowsAppNotificationService>.Instance, action => { action(); return true; });
+        var seen = new List<string>();
+        service.ReceiveActivation("category=Plan&action=first");
+        service.ReceiveActivation("category=plan&action=other");
+        service.ReceiveActivation("category=Plan&action=second");
 
-        var pending = Assert.IsType<Queue<AppNotificationActivation>>(
-            typeof(WindowsAppNotificationService)
-                .GetField("_pending", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .GetValue(service));
-        Assert.Equal(32, pending.Count);
-        await service.DisposeAsync();
-        Assert.Empty(pending);
+        using var old = service.RegisterActivationHandler("Plan", Record("old"));
+        Assert.Equal(["old:first", "old:second"], seen);
+        using var current = service.RegisterActivationHandler("Plan", Record("current"));
+        old.Dispose();
+        service.ReceiveActivation("category=Plan&action=third");
+        current.Dispose();
+        service.ReceiveActivation("category=Plan&action=fourth");
+        using var other = service.RegisterActivationHandler("plan", Record("other"));
+        using var next = service.RegisterActivationHandler("Plan", Record("next"));
+
+        Assert.Equal(["old:first", "old:second", "current:third", "other:other", "next:fourth"], seen);
+
+        Func<AppNotificationActivation, CancellationToken, Task> Record(string owner) => (item, _) =>
+        {
+            seen.Add($"{owner}:{item.Action}");
+            return Task.CompletedTask;
+        };
+    }
+
+    [Fact]
+    public async Task ActivationDecodesEscapedValuesAndSeparatesRoutingKeysFromActionArguments()
+    {
+        var seen = new List<AppNotificationActivation>();
+        await using var service = new WindowsAppNotificationService(
+            NullLogger<WindowsAppNotificationService>.Instance, action => { action(); return true; });
+        using var registration = service.RegisterActivationHandler("watch&plan", (item, _) =>
+        {
+            seen.Add(item);
+            return Task.CompletedTask;
+        });
+        service.ReceiveActivation("CATEGORY=watch%26plan&ACTION=%20&Tag=old&tag=a%3Db%26c&flag&&id=x=y");
+
+        var activation = Assert.Single(seen);
+        Assert.Equal("watch&plan", activation.Category);
+        Assert.Equal("open", activation.Action);
+        Assert.Equal(3, activation.Arguments.Count);
+        Assert.Equal("a=b&c", activation.Arguments["TAG"]);
+        Assert.Equal("", activation.Arguments["flag"]);
+        Assert.Equal("x=y", activation.Arguments["id"]);
+    }
+
+    [Fact]
+    public async Task MissingCategoryDoesNotDispatchOrExposeTheArgumentsAndHandlerFailureIsLoggedOnce()
+    {
+        var logger = new RecordingLogger<WindowsAppNotificationService>();
+        await using var service = new WindowsAppNotificationService(logger, action => { action(); return true; });
+        var error = new InvalidOperationException("handler failure");
+        using var registration = service.RegisterActivationHandler("fixture", (_, _) => Task.FromException(error));
+        service.ReceiveActivation("action=open&note=private-value");
+        var warning = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.DoesNotContain("private-value", warning.Message);
+        logger.Clear();
+        service.ReceiveActivation("category=fixture&action=postpone&note=private-value");
+        await service.StopActivationsAsync();
+        var failure = logger.AssertSingleFailureWithout(LogLevel.Error, "private-value");
+        Assert.Same(error, failure.Exception);
+        Assert.Contains("postpone", failure.Message);
     }
 
     [Fact]
@@ -72,12 +148,13 @@ public sealed class WindowsAppNotificationServiceTests
         await using var service = new WindowsAppNotificationService(
             logger, action => { action(); return true; });
         CancellationToken observed = default;
-        service.Dispatch(async (_, token) =>
+        using var subscription = service.RegisterActivationHandler("fixture", async (_, token) =>
         {
             observed = token;
             entered.SetResult();
             await finish.Task;
-        }, Activation());
+        });
+        service.ReceiveActivation("category=fixture");
 
         Task? stopping = null;
         try
@@ -112,11 +189,12 @@ public sealed class WindowsAppNotificationServiceTests
             queued = action;
             return true;
         });
-        service.Dispatch((_, _) =>
+        using var subscription = service.RegisterActivationHandler("fixture", (_, _) =>
         {
             handlerCalled = true;
             return Task.CompletedTask;
-        }, Activation());
+        });
+        service.ReceiveActivation("category=fixture");
 
         var stopping = service.StopActivationsAsync();
         try
@@ -147,11 +225,12 @@ public sealed class WindowsAppNotificationServiceTests
         var logger = new RecordingLogger<WindowsAppNotificationService>();
         await using var service = new WindowsAppNotificationService(
             logger, action => { action(); return true; });
-        service.Dispatch(async (_, token) =>
+        using var subscription = service.RegisterActivationHandler("fixture", async (_, token) =>
         {
             entered.SetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
-        }, Activation());
+        });
+        service.ReceiveActivation("category=fixture");
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         await service.StopActivationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
@@ -160,7 +239,40 @@ public sealed class WindowsAppNotificationServiceTests
     }
 
     [Fact]
-    public async Task StopActivations_ClearsPendingAndRejectsNewDispatchAndRegistration()
+    public async Task StoppingInsideFirstReplay_DoesNotQueueTheRestOrFinishBeforeTheHandlerReturns()
+    {
+        var dispatched = 0;
+        await using var service = new WindowsAppNotificationService(
+            NullLogger<WindowsAppNotificationService>.Instance, run =>
+            {
+                dispatched++;
+                run();
+                return true;
+            });
+        service.ReceiveActivation("category=fixture&action=first");
+        service.ReceiveActivation("category=fixture&action=second");
+
+        Task? stopping = null;
+        var seen = new List<string>();
+        var completedInsideHandler = false;
+        using var registration = service.RegisterActivationHandler("fixture", (item, _) =>
+        {
+            seen.Add(item.Action);
+            stopping = service.StopActivationsAsync();
+            completedInsideHandler = stopping.IsCompleted;
+            return Task.CompletedTask;
+        });
+
+        Assert.NotNull(stopping);
+        await stopping.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Same(stopping, service.StopActivationsAsync());
+        Assert.False(completedInsideHandler);
+        Assert.Equal(1, dispatched);
+        Assert.Equal(["first"], seen);
+    }
+
+    [Fact]
+    public async Task StopActivations_RejectsFurtherActivationsAndRegistration()
     {
         var enqueueCount = 0;
         await using var service = new WindowsAppNotificationService(
@@ -169,18 +281,13 @@ public sealed class WindowsAppNotificationServiceTests
                 enqueueCount++;
                 return false;
             });
-        service.Dispatch((_, _) => Task.CompletedTask, Activation());
-        var pending = Assert.IsType<Queue<AppNotificationActivation>>(
-            typeof(WindowsAppNotificationService)
-                .GetField("_pending", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .GetValue(service));
-        Assert.Single(pending);
+        using var registration = service.RegisterActivationHandler("fixture", (_, _) => Task.CompletedTask);
+        service.ReceiveActivation("category=fixture");
         Assert.Equal(1, enqueueCount);
 
         await service.StopActivationsAsync();
-        service.Dispatch((_, _) => throw new InvalidOperationException("Must not run"), Activation());
+        service.ReceiveActivation("category=fixture");
 
-        Assert.Empty(pending);
         Assert.Equal(1, enqueueCount);
         Assert.Throws<ObjectDisposedException>(() => service.RegisterActivationHandler(
             "fixture", (_, _) => Task.CompletedTask));
@@ -189,12 +296,14 @@ public sealed class WindowsAppNotificationServiceTests
     [Fact]
     public async Task StopActivations_LeavesOutboundCancellationAvailableUntilFullDisposal()
     {
+        var delivery = new RecordingToastDelivery();
         await using var service = new WindowsAppNotificationService(
-            NullLogger<WindowsAppNotificationService>.Instance, action => { action(); return true; });
+            NullLogger<WindowsAppNotificationService>.Instance, _ => false, delivery);
+        await service.InitializeAsync(isolated: false, () => { });
         var stopping = service.StopActivationsAsync();
         await stopping;
 
-        // 不初始化系统通知；验证停接入没有把出站 API 标成已销毁。
+        Assert.True(service.IsSupported);
         await service.CancelGroupAsync("fixture-group");
         await service.CancelAsync("fixture-group", "fixture-tag");
 
@@ -203,28 +312,10 @@ public sealed class WindowsAppNotificationServiceTests
         Assert.Same(stopping, service.StopActivationsAsync());
         await Assert.ThrowsAsync<ObjectDisposedException>(() => service.CancelGroupAsync("fixture-group"));
         await Assert.ThrowsAsync<ObjectDisposedException>(() => service.CancelAsync("fixture-group", "fixture-tag"));
+        Assert.Equal([new ToastTarget("fixture-group"), new ToastTarget("fixture-group", "fixture-tag")],
+            delivery.Removed);
         Assert.Throws<ObjectDisposedException>(() => service.RegisterActivationHandler(
             "fixture", (_, _) => Task.CompletedTask));
-    }
-
-    [Fact]
-    [Trait("Category", "Mechanism")]
-    public async Task StopActivations_DoesNotChangeSystemNotificationSupportState()
-    {
-        await using var service = new WindowsAppNotificationService(
-            NullLogger<WindowsAppNotificationService>.Instance, action => { action(); return true; });
-        var supported = typeof(WindowsAppNotificationService).GetProperty(nameof(service.IsSupported))!;
-        supported.SetValue(service, true);
-        try
-        {
-            await service.StopActivationsAsync();
-
-            Assert.True(service.IsSupported);
-        }
-        finally
-        {
-            supported.SetValue(service, false);
-        }
     }
 
     [Fact]
@@ -235,13 +326,14 @@ public sealed class WindowsAppNotificationServiceTests
         var reentered = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var service = new WindowsAppNotificationService(
             NullLogger<WindowsAppNotificationService>.Instance, action => { action(); return true; });
-        service.Dispatch(async (_, token) =>
+        using var subscription = service.RegisterActivationHandler("fixture", async (_, token) =>
         {
             using var registration = token.Register(() =>
                 reentered.TrySetResult(service.StopActivationsAsync()));
             entered.SetResult();
             await finish.Task;
-        }, Activation());
+        });
+        service.ReceiveActivation("category=fixture");
 
         Task? stopping = null;
         try
@@ -271,12 +363,13 @@ public sealed class WindowsAppNotificationServiceTests
         var callbackError = new InvalidOperationException("Synthetic cancellation callback failure.");
         var service = new WindowsAppNotificationService(
             NullLogger<WindowsAppNotificationService>.Instance, action => { action(); return true; });
-        service.Dispatch(async (_, token) =>
+        using var subscription = service.RegisterActivationHandler("fixture", async (_, token) =>
         {
             using var registration = token.Register(() => throw callbackError);
             entered.SetResult();
             await finish.Task;
-        }, Activation());
+        });
+        service.ReceiveActivation("category=fixture");
 
         Task? stopping = null;
         Task? disposing = null;
@@ -360,8 +453,6 @@ public sealed class WindowsAppNotificationServiceTests
         await Assert.ThrowsAsync<ArgumentException>(() =>
             service.InitializeAsync(isolated: false, () => throw new ArgumentException("fixture")));
     }
-
-    private static AppNotificationActivation Activation() => new("fixture", "open", new Dictionary<string, string>());
 
     [Fact]
     public void IsNotificationInfrastructureError_ClassifiesWinRtFailures()
