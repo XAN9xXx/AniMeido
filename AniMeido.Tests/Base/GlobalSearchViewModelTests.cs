@@ -227,7 +227,7 @@ public sealed partial class GlobalSearchViewModelTests : DbTestBase
         try
         {
             await Task.WhenAll(localPublished.Task, remoteStarted.Task).WaitAsync(Budget);
-            vm.SetSortKey(SearchSortKey.Score);
+            await vm.SetSortAsync(SearchSortKey.Score);
             vm.CancelPendingSearch();
             await vm.RefreshStatusesAsync();
             Assert.False(vm.HasNoResults);
@@ -522,8 +522,8 @@ public sealed partial class GlobalSearchViewModelTests : DbTestBase
             },
         }, new TrackingService(DbFactory));
         await vm.SearchAsync("作品");
-        vm.SelectFormat(AnimeMediaFormat.Television);
-        vm.SetSortKey(SearchSortKey.Score);
+        await vm.SelectFormatAsync(AnimeMediaFormat.Television);
+        await vm.SetSortAsync(SearchSortKey.Score);
         Assert.Equal([2, 1], vm.Results.Select(entry => entry.Anime.ID));
         vm.CancelPendingSearch();
         Assert.False(vm.CanLoadMore);

@@ -17,6 +17,8 @@ internal sealed class MetadataSearchPage : MetadataResponse
     public bool IsOffline { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public SearchContext Context => new(DataVersion, SearchVersion, AsOf);
+
+    internal bool Matches(SearchContext? expected) => expected is null || Context == expected;
 }
 
 internal sealed class MetadataSearchEntry
@@ -52,4 +54,25 @@ public sealed record ParticipantNameResult(int Id, string Name, string Alias, st
 
 internal sealed record ParticipantNamePage(List<ParticipantNameResult> Items, int NextOffset, int Total, SearchContext Context);
 
-internal sealed record KeywordSearchPage(MetadataSearchPage Raw, IReadOnlyList<Anime> Items);
+// 支持形态筛选、完整排序和跨页版本校验的检索能力。基础分页仍走 IAnimeDataSource。
+internal interface IKeywordSearchSource
+{
+    Task<KeywordSearchPage> SearchPageAsync(KeywordSearchRequest request, CancellationToken ct);
+}
+
+internal sealed record KeywordSearchRequest(
+    string Keyword,
+    int Offset = 0,
+    AnimeMediaFormat? Format = null,
+    bool Complete = false,
+    bool IncludeLowVotes = false,
+    SearchContext? Expected = null,
+    bool ForceRefresh = false);
+
+internal readonly record struct KeywordSearchCursor(
+    int Total, int NextOffset, SearchContext? Context = null, bool Complete = false, DateTimeOffset? OfflineAt = null);
+
+internal sealed record KeywordSearchPage(IReadOnlyList<Anime> Items, KeywordSearchCursor Cursor)
+{
+    internal IEnumerable<(int Id, string Name)> MatchedNames { get; init; } = [];
+}

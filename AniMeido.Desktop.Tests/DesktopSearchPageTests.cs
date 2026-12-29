@@ -802,7 +802,7 @@ public sealed class DesktopSearchPageTests
                 await page.PendingActivation;
                 ((AutoSuggestBox)page.FindName("SearchBox")).Text = "灯塔";
                 await page.SearchAsync("灯塔");
-                if (metadata == null) page.ViewModel.SelectFormat(AnimeMediaFormat.Television);
+                if (metadata == null) await page.ViewModel.SelectFormatAsync(AnimeMediaFormat.Television);
                 var grid = (GridView)page.FindName("ResultGrid");
                 await UnoVisualEvidence.WaitForAsync(() => ((Grid)page.FindName("SearchResultsLayout")).RenderTransform is null && HasDecodedCover(grid));
                 await check(root, page, release);
@@ -1039,7 +1039,7 @@ public sealed class DesktopSearchPageTests
         });
 
     [Fact]
-    public Task TagFavoriteWaitsForTheActualWriteAndRejectsARepeatedClick()
+    public Task TagFavoriteDisablesTheButtonUntilTheWriteFinishesAndKeepsItsStateOnFailure()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await SearchFixture.CreateAsync(new SearchSource());
@@ -1059,8 +1059,10 @@ public sealed class DesktopSearchPageTests
                     return (button.TransformToVisual(page).TransformPoint(default), button.ActualWidth);
                 }
                 var before = Position();
-                writing = page.ToggleFavoriteAsync();
-                Assert.Same(writing, page.ToggleFavoriteAsync());
+                DesktopTestPages.Invoke(button);
+                await UnoVisualEvidence.WaitForAsync(() => !button.IsEnabled);
+                writing = page.PendingFavorite;
+                Assert.False(writing.IsCompleted);
                 Assert.False(button.IsEnabled);
                 Assert.Equal("收藏标签", button.Content);
                 transaction.Rollback();
@@ -1073,13 +1075,61 @@ public sealed class DesktopSearchPageTests
                 using var command = connection.CreateCommand();
                 command.CommandText = "DROP TABLE saved_tags";
                 await command.ExecuteNonQueryAsync();
-                await page.ToggleFavoriteAsync();
+                DesktopTestPages.Invoke(button);
+                await UnoVisualEvidence.WaitForAsync(() => ((TextBlock)page.FindName("FavoriteMessage")).Text.Length > 0);
+                await page.PendingFavorite;
                 Assert.Equal("已收藏", button.Content);
                 Assert.Equal("收藏未能更改，请重试。", ((TextBlock)page.FindName("FavoriteMessage")).Text);
                 Assert.True(button.IsEnabled);
                 Assert.Equal(before, Position());
             }
             finally { await writing; await DetachAsync(root, page); }
+        });
+
+    [Fact]
+    public Task TagFavoriteRetryReadsTheStoredValueWithoutTogglingItOrReloadingTheResults()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await SearchFixture.CreateAsync(new SearchSource());
+            await fixture.SavedTags.SaveTagAsync("科幻");
+            using var connection = await fixture.Factory.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "ALTER TABLE saved_tags RENAME TO unavailable_tags";
+            await command.ExecuteNonQueryAsync();
+            var queries = 0;
+            var page = fixture.TagPage(fixture.TagViewModel((_, _, _, _) =>
+            {
+                ++queries;
+                return Task.FromResult(new List<Anime> { Item(42, "作品") });
+            }));
+            try
+            {
+                await AttachAsync(root, page);
+                await page.OnNavigatedToAsync("科幻");
+                await page.PendingFavorite;
+                var result = Assert.Single(page.ViewModel.Items);
+                var button = (Button)page.FindName("FavoriteTagButton");
+                var message = (TextBlock)page.FindName("FavoriteMessage");
+                Assert.Equal("重试", button.Content);
+                Assert.True(button.IsEnabled);
+                Assert.Equal("收藏状态读取失败", message.Text);
+
+                command.CommandText = "ALTER TABLE unavailable_tags RENAME TO saved_tags";
+                await command.ExecuteNonQueryAsync();
+                DesktopTestPages.Invoke(button);
+                await UnoVisualEvidence.WaitForAsync(() => Equals(button.Content, "已收藏"));
+                await page.PendingFavorite;
+                Assert.True(button.IsEnabled);
+                Assert.Empty(message.Text);
+                Assert.True(await fixture.SavedTags.IsTagSavedAsync("科幻"));
+                Assert.Same(result, Assert.Single(page.ViewModel.Items));
+                Assert.Equal(1, queries);
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                await page.PendingFavorite;
+            }
         });
 
     [Fact]

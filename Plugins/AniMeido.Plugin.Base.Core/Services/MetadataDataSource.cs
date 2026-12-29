@@ -66,7 +66,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     private Task<MetadataPage<MetadataWork>> ReadSeasonAsync(int year, Season season, CancellationToken ct)
     {
         if (!Enum.IsDefined(season)) throw new ArgumentOutOfRangeException(nameof(season));
-        return CachedAsync($"metadata:season:{year}:{season}", TimeSpan.FromHours(12), true,
+        return CachedAsync($"metadata:season:{year}:{season}", TimeSpan.FromHours(12), CacheVersion.ProbeFirst,
             readBudget => FetchPagesAsync<MetadataWork>($"/v1/works?season={year:D4}-{SeasonHelper.ToMonth(season):D2}", ct, readBudget), ct);
     }
 
@@ -79,7 +79,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     public async Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
     {
         var date = MetadataCalendar.Today(_time).ToString("yyyy-MM-dd");
-        var result = await CachedAsync($"metadata:airing:{date}", TimeSpan.FromHours(12), true,
+        var result = await CachedAsync($"metadata:airing:{date}", TimeSpan.FromHours(12), CacheVersion.ProbeFirst,
             readBudget => SendJsonAsync<MetadataPage<MetadataWork>>($"/v1/works/airing?date={date}", ct, readBudget), ct)
             .ConfigureAwait(false);
         return result.Items.Where(w => w.Id > 0).DistinctBy(w => w.Id).Select(w => MapAnime(w)).ToList();
@@ -110,7 +110,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     {
         ct.ThrowIfCancellationRequested();
         if (id <= 0) return null;
-        var detail = await CachedAsync($"metadata:detail:{id}", TimeSpan.FromDays(7), false,
+        var detail = await CachedAsync($"metadata:detail:{id}", TimeSpan.FromDays(7), CacheVersion.Unversioned,
             readBudget => FetchDetailAsync(id, ct, readBudget), ct, budget, acceptCache: acceptCache).ConfigureAwait(false);
         if (detail.Data is { Id: > 0 } work && work.Id != id)
         {
@@ -168,7 +168,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
 
     internal async Task<IReadOnlyList<MetadataSeriesEdge>> GetSeriesAsync(int id, CancellationToken ct)
     {
-        var response = await CachedAsync($"metadata:series:{id}", TimeSpan.FromDays(7), false,
+        var response = await CachedAsync($"metadata:series:{id}", TimeSpan.FromDays(7), CacheVersion.Unversioned,
             budget => SendJsonAsync<MetadataSeries>($"/v1/works/{id}/series", ct, budget), ct).ConfigureAwait(false);
         return response.Data;
     }
@@ -204,7 +204,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     }
 
     private Task<MetadataPage<MetadataVocab>> VocabAsync(string category, CancellationToken ct, ServiceReadBudget? budget = null) =>
-        CachedAsync($"metadata:vocab:{category}", TimeSpan.FromDays(7), true,
+        CachedAsync($"metadata:vocab:{category}", TimeSpan.FromDays(7), CacheVersion.ProbeFirst,
             readBudget => SendJsonAsync<MetadataPage<MetadataVocab>>($"/v1/vocab?category={category}", ct, readBudget), ct, budget);
 
     internal async Task<List<MetadataVocab>> TagVocabAsync(CancellationToken ct, ServiceReadBudget? budget = null)
@@ -258,9 +258,10 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         foreach (var batch in requested.Order().Chunk(100))
         {
             var query = string.Join(',', batch);
-            var response = await CachedAsync(WorksKey(query), TimeSpan.FromHours(12), true,
+            var response = await CachedAsync(WorksKey(query), TimeSpan.FromHours(12),
+                trackedCards ? CacheVersion.UseLastKnown : CacheVersion.ProbeFirst,
                 readBudget => SendJsonAsync<MetadataPage<MetadataWork>>($"/v1/works?ids={query}", ct, readBudget),
-                ct, budget, probeVersion: !trackedCards, acceptCache: trackedCards ? CanReadTrackedBatch : null)
+                ct, budget, acceptCache: trackedCards ? CanReadTrackedBatch : null)
                 .ConfigureAwait(false);
             if (expectedVersion is not null && response.DataVersion != expectedVersion)
                 throw MetadataServiceException.SearchFailure("search_context_changed", "搜索结果已更新，请重新搜索。");
@@ -277,7 +278,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
         if (string.IsNullOrWhiteSpace(keyword)) return ([], 0, offset);
         var budget = new ServiceReadBudget();
         var query = Uri.EscapeDataString(keyword);
-        var response = await CachedAsync($"metadata:search:{query}:{offset}", TimeSpan.FromMinutes(5), true,
+        var response = await CachedAsync($"metadata:search:{query}:{offset}", TimeSpan.FromMinutes(5), CacheVersion.ProbeFirst,
             readBudget => SendJsonAsync<MetadataPage<MetadataSearchItem>>($"/v1/search?q={query}&type=work&offset={offset}&limit={PageSize}", ct, readBudget), ct, budget)
             .ConfigureAwait(false);
         if (response.Items.Count == 0 && offset < response.Total)
@@ -325,7 +326,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
             return [];
         }
         var filter = $"{TagParameter(entry.Category)}={Uri.EscapeDataString(entry.Code)}";
-        var response = await CachedAsync($"metadata:brief:{filter}", TimeSpan.FromHours(12), true,
+        var response = await CachedAsync($"metadata:brief:{filter}", TimeSpan.FromHours(12), CacheVersion.ProbeFirst,
             readBudget => SendJsonAsync<MetadataPage<MetadataBrief>>($"/v1/brief?{filter}", ct, readBudget), ct, budget).ConfigureAwait(false);
         return response.Items;
     }
@@ -366,7 +367,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     {
         ct.ThrowIfCancellationRequested();
         if (personId <= 0) return [];
-        var response = await CachedAsync($"metadata:person-works:{personId}", TimeSpan.FromDays(7), false,
+        var response = await CachedAsync($"metadata:person-works:{personId}", TimeSpan.FromDays(7), CacheVersion.Unversioned,
             readBudget => FetchPagesAsync<MetadataPersonWork>($"/v1/participants/{personId}/works", ct, readBudget), ct).ConfigureAwait(false);
         return await MapPersonWorksAsync(response.Items, ct).ConfigureAwait(false);
     }
@@ -375,7 +376,7 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
     {
         ct.ThrowIfCancellationRequested();
         if (studioId <= 0) return [];
-        var response = await CachedAsync($"metadata:studio-works:{studioId}", TimeSpan.FromDays(7), false,
+        var response = await CachedAsync($"metadata:studio-works:{studioId}", TimeSpan.FromDays(7), CacheVersion.Unversioned,
             budget => FetchPagesAsync<MetadataPersonWork>($"/v1/participants/{studioId}/works?relation=staff", ct, budget), ct).ConfigureAwait(false);
         // 反查和详情使用同一组制作方职务；只做片头动画的公司不算整部作品的制作方。
         var items = response.Items.Where(i => i.Role is not null && StudioRoles.Contains(i.Role)).ToList();
@@ -384,14 +385,14 @@ public sealed partial class MetadataDataSource : IAnimeDataSource, IMetadataCach
 
     internal async Task<IReadOnlyList<ParticipantAlbum>> GetParticipantAlbumsAsync(int id, CancellationToken ct)
     {
-        var page = await CachedAsync($"metadata:participant-albums:{id}", TimeSpan.FromDays(7), false,
+        var page = await CachedAsync($"metadata:participant-albums:{id}", TimeSpan.FromDays(7), CacheVersion.Unversioned,
             budget => FetchPagesAsync<ParticipantAlbum>($"/v1/participants/{id}/albums", ct, budget), ct).ConfigureAwait(false);
         return page.Items;
     }
 
     internal async Task<List<PersonWork>> GetParticipantCreditsAsync(int personId, CancellationToken ct)
     {
-        var response = await CachedAsync($"metadata:participant-credits:{personId}", TimeSpan.FromDays(7), false, async budget =>
+        var response = await CachedAsync($"metadata:participant-credits:{personId}", TimeSpan.FromDays(7), CacheVersion.Unversioned, async budget =>
         {
             var path = $"/v1/participants/{personId}/works?relation=";
             var cv = await FetchPagesAsync<MetadataPersonWork>(path + "cv", ct, budget).ConfigureAwait(false);

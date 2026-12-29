@@ -2,7 +2,10 @@
 
 namespace AniMeido.Plugin.Base.Services;
 
-internal sealed record SeasonGuideEntry(Anime Anime, string Category, string DateLabel, string Format, long? WishCount);
+internal enum SeasonGuideOrigin { Unknown, Original, Manga, Novel, Game, Anime, LiveAction, Doujin }
+
+internal sealed record SeasonGuideEntry(
+    Anime Anime, SeasonGuideOrigin Origin, int? PremiereMonth, string? FormatCode, long? WishCount);
 
 public sealed partial class MetadataDataSource
 {
@@ -12,22 +15,24 @@ public sealed partial class MetadataDataSource
         return page.Items.Where(w => w.Id > 0).DistinctBy(w => w.Id).Select(w =>
         {
             var anime = MapAnime(w);
-            var date = anime.AirDate is { } day ? $"{day.Month} 月 {day.Day} 日开播"
-                : w.FirstDate is { Length: 7 } raw && StartDate(raw) is { } month ? $"{month.Month} 月开播"
-                : "日期待定";
+            var month = anime.AirDate?.Month
+                ?? (w.FirstDate is { Length: 7 } raw ? StartDate(raw)?.Month : null);
             long? wishes = null;
             foreach (var collection in w.Collections)
                 if (collection.Platform is "bangumi" or "anilist" or "mal" && collection.Breakdown?.Wish is >= 0 and int count)
                     wishes = (wishes ?? 0) + count;
-            return new SeasonGuideEntry(anime, w.SourceType switch
+            var origin = w.SourceType switch
             {
-                "original" => "原创", "manga" => "漫画改编", "novel" => "小说改编", "game" => "游戏改编",
-                "anime" => "动画改编", "live-action" => "真人作品改编", "doujin" => "同人作品改编", _ => "类型待补",
-            }, date, w.Format switch
-            {
-                "tv" => "电视动画", "web" => "网络动画", "movie" => "剧场版", "ova" => "OVA",
-                "motion-comic" => "动态漫画", _ => "其他形式",
-            }, wishes);
+                "original" => SeasonGuideOrigin.Original,
+                "manga" => SeasonGuideOrigin.Manga,
+                "novel" => SeasonGuideOrigin.Novel,
+                "game" => SeasonGuideOrigin.Game,
+                "anime" => SeasonGuideOrigin.Anime,
+                "live-action" => SeasonGuideOrigin.LiveAction,
+                "doujin" => SeasonGuideOrigin.Doujin,
+                _ => SeasonGuideOrigin.Unknown,
+            };
+            return new SeasonGuideEntry(anime, origin, month, w.Format, wishes);
         }).ToList();
     }
 }

@@ -12,6 +12,7 @@ namespace AniMeido.Plugin.Base.ViewModels;
 
 public partial class TodayViewModel : ObservableObject
 {
+    // 多个今天页实例可能先后发现同一条旧记录；补建前的检查和写入共用一个入口。
     private static readonly SemaphoreSlim MissingPlanGate = new(1, 1);
     private readonly IAnimeDataSource _dataSource;
     private readonly TrackingService _tracking;
@@ -153,222 +154,6 @@ public partial class TodayViewModel : ObservableObject
         "M月d日 dddd",
         System.Globalization.CultureInfo.GetCultureInfo("zh-CN"));
 
-    [RelayCommand]
-    public async Task LoadAsync(CancellationToken cancellationToken = default)
-    {
-        var loadVersion = Interlocked.Increment(ref _loadVersion);
-        CancelPlanDetailsRequest();
-        IsLoadInterrupted = true;
-        OnPropertyChanged(nameof(TodayLabel));
-        _ = Theme.LoadAsync();
-        IsLoading = true;
-        ErrorMessage = null;
-        _scheduleFailed = false;
-        Task<List<Anime>>? scheduleTask = null;
-        Task? browseTask = null;
-        try
-        {
-            var trackingTask = _tracking.GetAllTrackingAsync();
-            scheduleTask = _dataSource.GetCurrentBroadcastScheduleAsync(
-                cancellationToken);
-            var trackingRows = await trackingTask;
-            if (!IsCurrentLoad(loadVersion, cancellationToken))
-                return;
-
-            var statusById = trackingRows.ToDictionary(
-                row => row.AnimeId,
-                row => row.Status);
-            // 本地标记已经能确定周历是否占位。慢请求先排真实日期，既不报「0 部」也不挤走计划。
-            if (!scheduleTask.IsCompleted && !HasBroadcastDays && statusById.Values.Any(TodayBroadcastWeek.Includes))
-                BroadcastDays = new(TodayBroadcastWeek.PendingDays(DateOnly.FromDateTime(DateTime.Today)));
-            var blockedIds = statusById
-                .Where(pair => pair.Value == AnimeTrackingStatus.Blocked)
-                .Select(pair => pair.Key)
-                .ToHashSet();
-            var plansTask = _actionCenter.GetPlansAsync(
-                cancellationToken: cancellationToken);
-            var remindersTask = _actionCenter.GetRemindersAsync(
-                state: PlanReminderState.Pending,
-                cancellationToken: cancellationToken);
-            browseTask = LoadBrowseHistoryAsync(
-                blockedIds,
-                loadVersion,
-                cancellationToken);
-            await Task.WhenAll(plansTask, remindersTask);
-            if (!IsCurrentLoad(loadVersion, cancellationToken))
-                return;
-
-            var plans = await plansTask;
-            var reminders = await remindersTask;
-            // 本地计划先显示，不等放送日程与作品详情。补建后沿用同一批日期、提醒和已有封面。
-            var deck = CreatePlanDeck(statusById, reminders);
-            ApplyPlanEntries(deck.Build(plans, DesktopPresentationPreferences.ShowPlanReminders));
-            PlansReady = true;
-
-            IReadOnlyList<Anime> seasonal;
-            try
-            {
-                seasonal = AnimeListPresentation.Filter(
-                    await scheduleTask,
-                    blockedIds);
-            }
-            catch (Exception ex) when (
-                ex is HttpRequestException
-                or MetadataServiceException
-                or InvalidOperationException
-                or System.Text.Json.JsonException)
-            {
-                if (!IsCurrentLoad(loadVersion, cancellationToken))
-                    return;
-
-                if (ex is not MetadataServiceException { IsRateLimited: true })
-                    _logger.LogWarning(ex, "放送数据加载失败，继续显示本地计划。");
-                seasonal = [];
-                _scheduleFailed = true;
-                ErrorMessage = ex is MetadataServiceException { IsRateLimited: true }
-                    ? MetadataServiceException.RateLimitMessage : $"放送数据加载失败：{ex.Message}";
-            }
-
-            if (!IsCurrentLoad(loadVersion, cancellationToken))
-                return;
-
-            var broadcastDate = DateOnly.FromDateTime(DateTime.Today);
-            AllBroadcasts = new(TodayBroadcastWeek.AiringOn(seasonal, broadcastDate));
-            _seasonal = seasonal;
-            ApplyPersonalStatuses(statusById, broadcastDate);
-
-            await EnsureMissingPlansAsync(
-                trackingRows,
-                seasonal,
-                loadVersion,
-                cancellationToken);
-            // Re-read after legacy plan creation, then reuse the existing bounded detail resolver for covers.
-            plans = await _actionCenter.GetPlansAsync(cancellationToken: cancellationToken);
-            if (!IsCurrentLoad(loadVersion, cancellationToken))
-                return;
-
-            ApplyPlanEntries(deck.Build(plans, DesktopPresentationPreferences.ShowPlanReminders));
-            await EnsurePlanDetailsAsync(loadVersion, cancellationToken);
-            if (!IsCurrentLoad(loadVersion, cancellationToken)) return;
-            var playbackTask = LoadPlaybackActivityAsync(
-                new TodayActivity(statusById, plans), seasonal,
-                loadVersion, cancellationToken);
-            await Task.WhenAll(browseTask, playbackTask);
-            if (!IsCurrentLoad(loadVersion, cancellationToken))
-                return;
-
-            try
-            {
-                await _reminders.ReconcileAsync(cancellationToken);
-                if (!IsCurrentLoad(loadVersion, cancellationToken))
-                    return;
-
-                NotificationMessage = _reminders.NotificationsAvailable
-                    ? null
-                    : "系统通知不可用，补番计划只会显示在今天页。";
-            }
-            catch (InvalidOperationException ex)
-            {
-                if (!IsCurrentLoad(loadVersion, cancellationToken))
-                    return;
-
-                NotificationMessage = ex.Message;
-            }
-
-            MarkLoadFinished(loadVersion);
-        }
-        catch (OperationCanceledException)
-            when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (
-            ex is HttpRequestException
-            or MetadataServiceException
-            or InvalidOperationException
-            or System.Text.Json.JsonException)
-        {
-            if (!IsCurrentLoad(loadVersion, cancellationToken))
-                return;
-
-            if (ex is not MetadataServiceException { IsRateLimited: true })
-                _logger.LogError(ex, "今天页加载失败。");
-            ErrorMessage = ex is MetadataServiceException { IsRateLimited: true }
-                ? MetadataServiceException.RateLimitMessage : $"今天页加载失败：{ex.Message}";
-            // 失败已经提示，由用户点刷新重试，返回页面时不自动重来。
-            MarkLoadFinished(loadVersion);
-        }
-        finally
-        {
-            // 取消或换代只阻止发布，已经启动的请求仍由本次加载负责收尾。
-            await Task.WhenAll(scheduleTask ?? Task.CompletedTask, browseTask ?? Task.CompletedTask)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-
-            if (loadVersion == _loadVersion)
-            {
-                if (BroadcastDays.FirstOrDefault()?.Pending == true) BroadcastDays = [];
-                IsLoading = false;
-            }
-        }
-    }
-
-    /// <summary>
-    /// 最近一次整页加载没有走完（例如离开页面时被取消）。页面按原实例返回时据此重新加载。
-    /// </summary>
-    public bool IsLoadInterrupted { get; private set; }
-
-    private void MarkLoadFinished(int loadVersion)
-    {
-        // 被新一次加载取代的旧加载不能替新加载报告完成。
-        if (loadVersion == _loadVersion)
-            IsLoadInterrupted = false;
-    }
-
-    /// <summary>
-    /// 在今日主题里改了标记之后调用：只重读标记、计划与提醒，刷新补番计划、今日放送与“还没开始看”。
-    /// 放送日程与封面沿用本次已加载的，不重跑今日主题、浏览记录、播放记录与提醒对账。
-    /// 整页加载还没结束时改为整页重新加载。
-    /// </summary>
-    public async Task RefreshAfterStatusChangeAsync(CancellationToken cancellationToken = default)
-    {
-        if (IsLoading)
-        {
-            await LoadAsync(cancellationToken);
-            return;
-        }
-
-        // 与整页加载共用版本：重叠的刷新以最后一次为准，先开始、后完成的一次不再写回。
-        var loadVersion = Interlocked.Increment(ref _loadVersion);
-        CancelPlanDetailsRequest();
-        bool IsCurrent() => loadVersion == _loadVersion && !cancellationToken.IsCancellationRequested;
-        try
-        {
-            var trackingRows = await _tracking.GetAllTrackingAsync();
-            // 刚标成补番的作品还没有计划记录，与整页加载一样先补建，再读取计划。
-            await EnsureMissingPlansAsync(trackingRows, _seasonal, loadVersion, cancellationToken);
-            var plans = await _actionCenter.GetPlansAsync(cancellationToken: cancellationToken);
-            var reminders = await _actionCenter.GetRemindersAsync(
-                state: PlanReminderState.Pending,
-                cancellationToken: cancellationToken);
-            if (!IsCurrent())
-                return;
-
-            var statusById = trackingRows.ToDictionary(row => row.AnimeId, row => row.Status);
-            var deck = CreatePlanDeck(statusById, reminders);
-            ApplyPlanEntries(deck.Build(plans, DesktopPresentationPreferences.ShowPlanReminders));
-            await EnsurePlanDetailsAsync(loadVersion, cancellationToken);
-            if (!IsCurrent())
-                return;
-            ApplyPersonalStatuses(statusById, DateOnly.FromDateTime(DateTime.Today));
-            var activity = new TodayActivity(statusById, plans);
-            var unstarted = ContinueWatching.Where(entry => activity.CanRemainUnstarted(entry.Anime.ID)).ToList();
-            if (unstarted.Count != ContinueWatching.Count)
-                ContinueWatching = new ObservableCollection<TodayAnimeEntry>(unstarted);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-    }
-
     public async Task RemoveBlockedEntriesAsync(
         CancellationToken cancellationToken = default)
     {
@@ -414,21 +199,20 @@ public partial class TodayViewModel : ObservableObject
 
     private async Task LoadBrowseHistoryAsync(
         IReadOnlySet<int> blockedIds,
-        int loadVersion,
-        CancellationToken cancellationToken)
+        LoadAttempt load)
     {
         var browseHistoryVersion = _browseHistoryVersion;
         var records = await _browseHistory.GetHistoryAsync(
             8,
-            cancellationToken);
+            load.Token);
         var visibleRecords = records
             .Where(record => !blockedIds.Contains(record.AnimeId))
             .ToList();
         var resolved = (await ResolveAnimeAsync(
                 visibleRecords.Select(record => record.AnimeId).ToList(),
                 new Dictionary<int, Anime>(),
-                loadVersion,
-                cancellationToken))
+                load.Version,
+                load.Token))
             .ToDictionary(anime => anime.ID);
         var entries = new List<TodayBrowseEntry>();
         foreach (var record in visibleRecords)
@@ -449,7 +233,7 @@ public partial class TodayViewModel : ObservableObject
                 TodayActivity.FormatRelativeTime(record.LastViewed.ToLocalTime(), DateTime.Now)));
         }
 
-        if (IsCurrentLoad(loadVersion, cancellationToken)
+        if (load.CanPublish
             && browseHistoryVersion == _browseHistoryVersion)
         {
             RecentBrowsed = new(entries);
@@ -460,26 +244,25 @@ public partial class TodayViewModel : ObservableObject
     private async Task LoadPlaybackActivityAsync(
         TodayActivity activity,
         IReadOnlyList<Anime> seasonal,
-        int loadVersion,
-        CancellationToken cancellationToken)
+        LoadAttempt load)
     {
         var progress = await _actionCenter.GetProgressAsync(
-            cancellationToken);
+            load.Token);
         var seasonalById = seasonal.ToDictionary(item => item.ID);
         var watchingIds = IsPlaybackAvailable ? activity.UnstartedIds(progress) : [];
         var watchingAnime = await ResolveAnimeAsync(
             watchingIds,
             seasonalById,
-            loadVersion,
-            cancellationToken);
+            load.Version,
+            load.Token);
         var continueWatching = new ObservableCollection<TodayAnimeEntry>(
             watchingAnime.Select(anime => new TodayAnimeEntry(anime, "尚无播放记录") { CanPlay = true }));
         var recentProgress = activity.Recent(progress);
         var recentAnime = await ResolveAnimeAsync(
             recentProgress.Select(item => item.AnimeId).ToList(),
             seasonalById,
-            loadVersion,
-            cancellationToken);
+            load.Version,
+            load.Token);
         var recentActivity = new ObservableCollection<TodayAnimeEntry>(
             recentProgress
                 .Join(
@@ -487,18 +270,12 @@ public partial class TodayViewModel : ObservableObject
                     item => item.AnimeId,
                     anime => anime.ID,
                     (item, anime) => TodayActivity.PlaybackEntry(anime, item, IsPlaybackAvailable, DateTime.Now)));
-        if (IsCurrentLoad(loadVersion, cancellationToken))
+        if (load.CanPublish)
         {
             ContinueWatching = continueWatching;
             RecentActivity = recentActivity;
         }
     }
-
-    private bool IsCurrentLoad(
-        int loadVersion,
-        CancellationToken cancellationToken)
-        => !cancellationToken.IsCancellationRequested
-            && loadVersion == _loadVersion;
 
     private async Task EnsureMissingPlansAsync(
         IReadOnlyList<(
@@ -506,16 +283,15 @@ public partial class TodayViewModel : ObservableObject
             AnimeTrackingStatus Status,
             string UpdatedAt)> tracking,
         IReadOnlyList<Anime> seasonal,
-        int loadVersion,
-        CancellationToken cancellationToken)
+        LoadAttempt load)
     {
         // 补番状态可能在今日页首次加载后新增；每次加载都只检查尚无计划记录的作品。
-        await MissingPlanGate.WaitAsync(cancellationToken);
+        await MissingPlanGate.WaitAsync(load.Token);
         try
         {
             var currentPlans = await _actionCenter.GetPlansAsync(
                 includeArchived: true,
-                cancellationToken);
+                load.Token);
             var planIds = currentPlans.Select(item => item.AnimeId).ToHashSet();
             var rows = tracking.Where(row =>
                     row.Status == AnimeTrackingStatus.PlanToWatch
@@ -525,8 +301,8 @@ public partial class TodayViewModel : ObservableObject
             var resolved = (await ResolveMissingPlanTitlesAsync(
                     rows.Select(row => row.AnimeId).ToList(),
                     seasonalById,
-                    loadVersion,
-                    cancellationToken))
+                    load.Version,
+                    load.Token))
                 .ToDictionary(anime => anime.ID);
             foreach (var row in rows)
             {
@@ -537,7 +313,7 @@ public partial class TodayViewModel : ObservableObject
                     AnimePlanPriority.Normal,
                     targetStartDate: null,
                     sortOrder: 0,
-                    cancellationToken);
+                    load.Token);
             }
         }
         finally
@@ -576,12 +352,7 @@ public partial class TodayViewModel : ObservableObject
                     animeId,
                     token);
             }
-            catch (Exception ex) when (
-                ex is HttpRequestException
-                or MetadataServiceException
-                or InvalidOperationException
-                or System.Text.Json.JsonException
-                or TaskCanceledException)
+            catch (Exception ex) when (CatalogLoadFailure.CanPresent(ex))
             {
                 if (ex is OperationCanceledException
                     && token.IsCancellationRequested)
@@ -589,7 +360,8 @@ public partial class TodayViewModel : ObservableObject
                     throw;
                 }
 
-                if (IsCurrentLoad(loadVersion, token) && ex is not MetadataServiceException { IsRateLimited: true })
+                if (!token.IsCancellationRequested && loadVersion == _loadVersion
+                    && ex is not MetadataServiceException { IsRateLimited: true })
                     _logger.LogWarning(ex, "今天页作品 {AnimeId} 的详情加载失败，沿用已有资料或占位。", animeId);
             }
         });

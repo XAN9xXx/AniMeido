@@ -1,4 +1,5 @@
 ﻿using AniMeido.Contracts.Models;
+using AniMeido.Plugin.Base.Views;
 
 namespace AniMeido.Tests;
 
@@ -26,6 +27,27 @@ public sealed partial class MetadataDataSourceTests
     }
 
     [Fact]
+    public async Task SeasonGuide_UnknownSourceOrFormatAndPartialDatesKeepTheirOwnLabels()
+    {
+        await CreateBaseTablesAsync();
+        using var handler = new StubHandler(_ => Raw("""
+            {"total":5,"items":[
+              {"id":1,"firstDate":"2027","sourceType":"original","format":"web"},
+              {"id":2,"firstDate":"2027-13","sourceType":"game","format":"ova"},
+              {"id":3,"firstDate":"2027-04-03","sourceType":"doujin","format":"other"},
+              {"id":4,"firstDate":"2027-04","sourceType":"new-type"},
+              {"id":5,"firstDate":"2027-04-31","sourceType":"live-action"}]}
+            """));
+        using var client = Client(handler);
+        var guide = await Source(client).GetSeasonGuideAsync(2027, Season.Spring, default);
+
+        Assert.Equal([
+            "原创　网络动画　日期待定", "游戏改编　OVA　日期待定", "同人作品改编　其他形式　4 月 3 日开播",
+            "类型待补　其他形式　4 月开播", "真人作品改编　其他形式　日期待定",
+        ], guide.Select(entry => new SeasonGuideRow(entry).Metadata));
+    }
+
+    [Fact]
     public async Task SeasonGuide_SharesCatalogPagesAndPreservesPartialDatesAndUnclassifiedWorks()
     {
         await CreateBaseTablesAsync();
@@ -45,8 +67,8 @@ public sealed partial class MetadataDataSourceTests
         var guide = await source.GetSeasonGuideAsync(2027, Season.Winter, default);
         Assert.Single(handler.GetPaths);
         Assert.Equal(new[] { 1, 2, 3 }, guide.Select(item => item.Anime.ID));
-        Assert.Equal(("漫画改编", "1 月开播"), (guide[0].Category, guide[0].DateLabel));
-        Assert.Equal(("类型待补", "2 月 8 日开播"), (guide[1].Category, guide[1].DateLabel));
-        Assert.Equal("日期待定", guide[2].DateLabel);
+        Assert.Equal("漫画改编　电视动画　1 月开播", new SeasonGuideRow(guide[0]).Metadata);
+        Assert.Equal("类型待补　动态漫画　2 月 8 日开播", new SeasonGuideRow(guide[1]).Metadata);
+        Assert.Equal("类型待补　剧场版　日期待定", new SeasonGuideRow(guide[2]).Metadata);
     }
 }

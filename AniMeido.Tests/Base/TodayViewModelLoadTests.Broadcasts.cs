@@ -171,6 +171,59 @@ public sealed partial class TodayViewModelLoadTests
     }
 
     [Fact]
+    public async Task StatusChangeDuringScheduleLoadStartsANewVisitAndIgnoresLateSuccess()
+    {
+        await RunProductionMigrationAsync();
+        var slow = NewCompletion<List<Anime>>();
+        var plansReady = NewCompletion();
+        int reads = 0;
+        var source = new OfflineSource
+        {
+            ScheduleRequest = _ => Interlocked.Increment(ref reads) == 1
+                ? slow.Task : Task.FromResult(new List<Anime> { Broadcast(2) }),
+        };
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, source);
+        await page.Tracking.SetStatusAsync(1, AnimeTrackingStatus.Following);
+        var vm = page.ViewModel;
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(vm.PlansReady) && vm.PlansReady) plansReady.TrySetResult();
+        };
+
+        var original = vm.LoadAsync();
+        var originalTheme = vm.Theme.PendingLoad;
+        try
+        {
+            await plansReady.Task.WaitAsync(Budget);
+            Assert.True(vm.IsLoading);
+            Assert.Equal(7, vm.BroadcastDays.Count);
+            Assert.All(vm.BroadcastDays, day => Assert.True(day.Pending));
+            await page.Tracking.SetStatusAsync(2, AnimeTrackingStatus.Watching);
+            await vm.RefreshAfterStatusChangeAsync().WaitAsync(Budget);
+
+            Assert.False(original.IsCompleted);
+            Assert.False(vm.IsLoading);
+            Assert.False(vm.IsLoadInterrupted);
+            var current = Assert.Single(vm.PersonalBroadcasts);
+            Assert.Equal(2, current.Anime.ID);
+            Assert.Equal("追番中", current.Badge);
+
+            slow.SetResult([Broadcast(1)]);
+            await original.WaitAsync(Budget);
+            Assert.Same(current, Assert.Single(vm.PersonalBroadcasts));
+            Assert.Equal(2, Assert.Single(vm.AllBroadcasts).ID);
+            Assert.False(vm.IsLoadInterrupted);
+            Assert.Equal(2, reads);
+        }
+        finally
+        {
+            slow.TrySetResult([]);
+            vm.Theme.CancelLoad();
+            await Task.WhenAll(original, originalTheme, vm.Theme.PendingLoad).WaitAsync(Budget);
+        }
+    }
+
+    [Fact]
     public async Task StatusRefreshReusesUnchangedCardsAndUpdatesBadgesAndEmptyStateWithoutRefetching()
     {
         await RunProductionMigrationAsync();

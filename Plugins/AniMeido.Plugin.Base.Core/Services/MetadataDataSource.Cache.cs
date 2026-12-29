@@ -10,9 +10,8 @@ public sealed partial class MetadataDataSource
 {
     internal const string VersionCacheKey = "metadata:data-version";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private readonly SemaphoreSlim _versionGate = new(1, 1);
-    private readonly Dictionary<string, CacheMissGate> _cacheMissGates = [];
-    private readonly object _cacheMissGateLock = new();
+    private readonly AsyncGate _versionGate = new();
+    private readonly MetadataCacheMisses _misses = new();
     private string? _dataVersion;
     private DateTimeOffset _nextVersionCheck;
     internal event Action<string>? DataVersionChanged;
@@ -45,33 +44,29 @@ public sealed partial class MetadataDataSource
     // HEAD 只核对响应头，最多每五分钟一次；持久化版本供重启后离线定位同一组缓存。
     private async Task EnsureVersionAsync(CancellationToken ct, ServiceReadBudget? budget = null)
     {
-        await _versionGate.WaitAsync(ct).ConfigureAwait(false);
+        using var check = await _versionGate.EnterAsync(ct).ConfigureAwait(false);
+        if (_dataVersion is not null && _time.GetUtcNow() < _nextVersionCheck) return;
+        await RestoreVersionAsync().ConfigureAwait(false);
         try
         {
-            if (_dataVersion is not null && _time.GetUtcNow() < _nextVersionCheck) return;
-            await RestoreVersionAsync().ConfigureAwait(false);
-            try
+            var generation = _cacheService.CaptureGeneration();
+            await _requests.ReadAsync("/v1/works?limit=1", async (response, token) =>
             {
-                var generation = _cacheService.CaptureGeneration();
-                await _requests.ReadAsync("/v1/works?limit=1", async (response, token) =>
-                {
-                    response.EnsureSuccessStatusCode();
-                    await ObserveVersionAsync(response, generation).ConfigureAwait(false);
-                    return true;
-                }, ct, budget, HttpMethod.Head).ConfigureAwait(false);
-                _nextVersionCheck = _time.GetUtcNow().AddMinutes(5);
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested && IsServiceFailure(ex))
-            {
-                if (_dataVersion is null && ex is MetadataServiceException { IsRateLimited: true }) throw;
-                if (_dataVersion is null)
-                    throw new MetadataServiceException("无法取得资料服务数据版本。", ex);
-                _nextVersionCheck = _time.GetUtcNow().AddMinutes(1);
-                if (ex is not MetadataServiceException { IsRateLimited: true })
-                    _logger.LogWarning(ex, "Version check failed; using cached metadata version {Version}", _dataVersion);
-            }
+                response.EnsureSuccessStatusCode();
+                await ObserveVersionAsync(response, generation).ConfigureAwait(false);
+                return true;
+            }, ct, budget, HttpMethod.Head).ConfigureAwait(false);
+            _nextVersionCheck = _time.GetUtcNow().AddMinutes(5);
         }
-        finally { _versionGate.Release(); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && IsServiceFailure(ex))
+        {
+            if (_dataVersion is null && ex is MetadataServiceException { IsRateLimited: true }) throw;
+            if (_dataVersion is null)
+                throw new MetadataServiceException("无法取得资料服务数据版本。", ex);
+            _nextVersionCheck = _time.GetUtcNow().AddMinutes(1);
+            if (ex is not MetadataServiceException { IsRateLimited: true })
+                _logger.LogWarning(ex, "Version check failed; using cached metadata version {Version}", _dataVersion);
+        }
     }
 
     private async Task<string> ObserveVersionAsync(HttpResponseMessage response, long generation)
@@ -136,83 +131,58 @@ public sealed partial class MetadataDataSource
         }
     }
 
-    private async Task<T> CachedAsync<T>(string key, TimeSpan expiration, bool versioned,
+    private enum CacheVersion
+    {
+        Unversioned,
+        ProbeFirst,
+        UseLastKnown,
+    }
+
+    private async Task<T> CachedAsync<T>(string key, TimeSpan expiration, CacheVersion version,
         Func<ServiceReadBudget, Task<T>> fetch, CancellationToken ct, ServiceReadBudget? budget = null,
-        bool probeVersion = true, Predicate<T>? acceptCache = null) where T : MetadataResponse
+        Predicate<T>? acceptCache = null) where T : MetadataResponse
     {
         ct.ThrowIfCancellationRequested();
         budget ??= new();
-        if (versioned)
-        {
-            if (probeVersion) await EnsureVersionAsync(ct, budget).ConfigureAwait(false);
-            else await RestoreVersionAsync().ConfigureAwait(false);
-        }
+        if (version == CacheVersion.ProbeFirst) await EnsureVersionAsync(ct, budget).ConfigureAwait(false);
+        if (version == CacheVersion.UseLastKnown) await RestoreVersionAsync().ConfigureAwait(false);
+
+        bool versioned = version != CacheVersion.Unversioned;
         // 首次补缺可能没有任何已知版本。此时不猜缓存键，等同批请求结束后按实际版本复查。
-        string? CacheKey() => !versioned ? key : _dataVersion is { } version ? VersionedKey(key, version) : null;
+        string? CacheKey() => !versioned ? key : _dataVersion is { } current ? VersionedKey(key, current) : null;
         var cached = await ReadCacheAsync<T>(CacheKey()).ConfigureAwait(false);
         if (cached is not null && acceptCache?.Invoke(cached) != false) return cached;
 
-        CacheMissGate gate;
-        lock (_cacheMissGateLock)
-        {
-            if (!_cacheMissGates.TryGetValue(key, out gate!))
-                _cacheMissGates.Add(key, gate = new CacheMissGate());
-            gate.Leases++;
-        }
-        var entered = false;
-        try
-        {
-            await gate.Semaphore.WaitAsync(ct).ConfigureAwait(false);
-            entered = true;
-            var lookupKey = CacheKey();
-            cached = await ReadCacheAsync<T>(lookupKey).ConfigureAwait(false);
-            if (cached is not null && acceptCache?.Invoke(cached) != false) return cached;
-            var generation = _cacheService.CaptureGeneration();
-            T data;
-            try { data = await fetch(budget).ConfigureAwait(false); }
-            catch (Exception ex) when (!ct.IsCancellationRequested && IsServiceFailure(ex))
-            {
-                cached = await ReadCacheAsync<T>(lookupKey, expired: true).ConfigureAwait(false);
-                if (cached is null && versioned)
-                {
-                    var lastKey = await _cacheService.GetCacheAllowExpiredAsync(key + ":last").ConfigureAwait(false);
-                    if (lastKey is not null)
-                        cached = await ReadCacheAsync<T>(lastKey, expired: true).ConfigureAwait(false);
-                }
-                // 同键的旧响应也可能包含坏行。保留原请求异常，由调用方决定能否逐项补缺。
-                if (cached is null || acceptCache?.Invoke(cached) == false) throw;
-                if (ex is not MetadataServiceException { IsRateLimited: true })
-                    _logger.LogWarning(ex, "Using stale metadata cache {Key}", key);
-                return cached;
-            }
-            // 404 不缓存七天，避免刚公布的作品长期不可见。
-            if (data is not MetadataDetail { Data: null })
-            {
-                var savedKey = versioned ? VersionedKey(key, data.DataVersion) : key;
-                await _cacheService.SetCacheAsync(savedKey, JsonSerializer.Serialize(data, JsonOptions), expiration, generation)
-                    .ConfigureAwait(false);
-                if (versioned)
-                    await _cacheService.SetCacheAsync(key + ":last", savedKey, expiration, generation).ConfigureAwait(false);
-            }
-            return data;
-        }
-        finally
-        {
-            if (entered) gate.Semaphore.Release();
-            lock (_cacheMissGateLock)
-            {
-                if (--gate.Leases == 0)
-                {
-                    _cacheMissGates.Remove(key);
-                    gate.Semaphore.Dispose();
-                }
-            }
-        }
-    }
+        using var lease = await _misses.EnterAsync(key, ct).ConfigureAwait(false);
+        var lookupKey = CacheKey();
+        cached = await ReadCacheAsync<T>(lookupKey).ConfigureAwait(false);
+        if (cached is not null && acceptCache?.Invoke(cached) != false) return cached;
 
-    private sealed class CacheMissGate
-    {
-        public SemaphoreSlim Semaphore { get; } = new(1, 1);
-        public int Leases { get; set; }
+        var generation = _cacheService.CaptureGeneration();
+        T data;
+        try { data = await fetch(budget).ConfigureAwait(false); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && IsServiceFailure(ex))
+        {
+            cached = await ReadCacheAsync<T>(lookupKey, expired: true).ConfigureAwait(false);
+            if (cached is null && versioned)
+            {
+                var lastKey = await _cacheService.GetCacheAllowExpiredAsync(key + ":last").ConfigureAwait(false);
+                cached = await ReadCacheAsync<T>(lastKey, expired: true).ConfigureAwait(false);
+            }
+            // 同键的旧响应也可能包含坏行。保留原请求异常，由调用方决定能否逐项补缺。
+            if (cached is null || acceptCache?.Invoke(cached) == false) throw;
+            if (ex is not MetadataServiceException { IsRateLimited: true })
+                _logger.LogWarning(ex, "Using stale metadata cache {Key}", key);
+            return cached;
+        }
+
+        // 404 不缓存七天，避免刚公布的作品长期不可见。
+        if (data is MetadataDetail { Data: null }) return data;
+        var savedKey = versioned ? VersionedKey(key, data.DataVersion) : key;
+        await _cacheService.SetCacheAsync(savedKey, JsonSerializer.Serialize(data, JsonOptions), expiration, generation)
+            .ConfigureAwait(false);
+        if (versioned)
+            await _cacheService.SetCacheAsync(key + ":last", savedKey, expiration, generation).ConfigureAwait(false);
+        return data;
     }
 }

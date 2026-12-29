@@ -68,23 +68,30 @@ public sealed class AnimeDetailRequestOwnershipTests : DbTestBase
     [Theory]
     [InlineData("network", "网络请求失败：synthetic network")]
     [InlineData("metadata", "数据源请求失败：synthetic metadata")]
+    [InlineData("rate-limit", "请求较多，请稍后重试。")]
     [InlineData("timeout", "网络请求超时，请检查网络后重试")]
     [InlineData("state", "数据解析失败：synthetic state")]
     [InlineData("json", "数据解析失败：synthetic json")]
     public async Task CurrentFailureStillReportsTheExistingError(string failure, string message)
     {
         var source = new DetailSource();
-        var model = new AnimeDetailViewModel(source, new TrackingService(DbFactory), null!, NullLogger.Instance);
+        var logger = new RecordingLogger(Microsoft.Extensions.Logging.LogLevel.Warning);
+        var model = new AnimeDetailViewModel(source, new TrackingService(DbFactory), null!, logger);
         var loading = model.LoadDetailCommand.ExecuteAsync(1);
 
         try
         {
             await source.FirstStarted.Task.WaitAsync(Budget);
-            source.First.TrySetException(Failure(failure));
+            var error = Failure(failure);
+            source.First.TrySetException(error);
             await loading.WaitAsync(Budget);
 
             Assert.True(model.IsError);
             Assert.Equal(message, model.ErrorMessage);
+            if (failure == "rate-limit")
+                Assert.Empty(logger.Entries);
+            else
+                Assert.Same(error, Assert.Single(logger.Entries).Exception);
             Assert.False(model.HasData);
             Assert.False(model.IsLoading);
         }
@@ -135,6 +142,7 @@ public sealed class AnimeDetailRequestOwnershipTests : DbTestBase
     private static Exception Failure(string kind) => kind switch
     {
         "network" => new HttpRequestException("synthetic network"),
+        "rate-limit" => MetadataServiceException.RateLimited(),
         "metadata" => new MetadataServiceException("synthetic metadata"),
         "timeout" => new TaskCanceledException("synthetic timeout"),
         "state" => new InvalidOperationException("synthetic state"),

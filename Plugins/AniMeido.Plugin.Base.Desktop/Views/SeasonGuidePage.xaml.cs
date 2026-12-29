@@ -2,9 +2,7 @@
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Services;
-using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views.Controls;
-using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
@@ -17,55 +15,6 @@ using Windows.System;
 
 namespace AniMeido.Plugin.Base.Views;
 
-public sealed class SeasonGuideRow : ObservableObject
-{
-    private AnimeTrackingStatus? _status;
-    private bool _busy;
-    internal SeasonGuideRow(SeasonGuideEntry entry)
-    {
-        Anime = entry.Anime;
-        DateLabel = entry.DateLabel;
-        Metadata = $"{entry.Category}　{entry.Format}　{entry.DateLabel}";
-        Category = entry.Category;
-        WishCount = entry.WishCount;
-    }
-
-    public Anime Anime { get; }
-    public string Metadata { get; }
-    public string DateLabel { get; }
-    public string Category { get; }
-    internal long? WishCount { get; }
-    public bool HasWishes => WishCount.HasValue;
-    public string Popularity => WishCount is long count ? $"想看合计 {count:N0}" : "";
-    public string TileCount => WishCount is long count ? $"{count:N0} 人" : "";
-    private bool _selected;
-    public bool IsSelected { get => _selected; internal set => SetProperty(ref _selected, value); }
-    internal bool IsFeatured { get; set; }
-    public string PreviewHeading => IsFeatured ? "本季热门" : "作品预览";
-    public bool ShowSummary => !string.IsNullOrWhiteSpace(Anime.Description);
-    public bool CanFollow => !_busy && _status is null or AnimeTrackingStatus.None or AnimeTrackingStatus.Following;
-    public string FollowLabel => _status switch
-    {
-        null or AnimeTrackingStatus.None => "关注",
-        AnimeTrackingStatus.Following => "取消关注",
-        { } status => TrackingActionDescriptor.ActiveLabelFor(status) ?? "已标记",
-    };
-
-    internal void SetBusy(bool busy) { _busy = busy; OnPropertyChanged(nameof(CanFollow)); }
-    internal void SetStatus(AnimeTrackingStatus? value)
-    {
-        _status = value;
-        OnPropertyChanged(nameof(FollowLabel));
-        OnPropertyChanged(nameof(CanFollow));
-    }
-}
-
-public sealed record SeasonGuideSection(string Category, IReadOnlyList<SeasonGuideRow> Works)
-{
-    public string Caption => $"{Works.Count} 部  ·  按想看合计排序";
-    public string CountLabel => $"共 {Works.Count} 部";
-}
-
 public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
 {
     private readonly MetadataDataSource _source;
@@ -73,8 +22,8 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
     private readonly IPluginNavigator _navigator;
     private readonly ILogger<SeasonGuidePage> _logger;
     private CancellationTokenSource? _visit;
-    private List<SeasonGuideRow>? _rows;
-    private SeasonGuideSection[] _sections = [];
+    private SeasonGuideProjection? _guide;
+    private SeasonGuideSection[] Sections => _guide?.Sections ?? [];
     private SeasonGuideRow? _featured;
     private SeasonGuideRow? _selected;
     private readonly DesktopSectionMotion _previewMotion = new();
@@ -157,8 +106,8 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
 
     private void BindEntries()
     {
-        Entries.ItemsSource = _layout == "Fluent11" ? _sections
-            : _sections.SelectMany(section => section.Works.Cast<object>().Prepend(section)).ToArray();
+        Entries.ItemsSource = _layout == "Fluent11" ? Sections
+            : Sections.SelectMany(section => section.Works.Cast<object>().Prepend(section)).ToArray();
     }
 
     private void BindFeature()
@@ -166,8 +115,8 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         var split = _layout == "Fluent11";
         Spotlight.Content = split ? null : _featured;
         Spotlight.Visibility = Spotlight.Content is null ? Visibility.Collapsed : Visibility.Visible;
-        CategoryLinks.ItemsSource = _layout == "Fluent10" ? _sections : null;
-        CategoryLinks.Visibility = _layout == "Fluent10" && _sections.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CategoryLinks.ItemsSource = _layout == "Fluent10" ? Sections : null;
+        CategoryLinks.Visibility = _layout == "Fluent10" && Sections.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         FeatureBand.Visibility = !split && (Spotlight.Content is not null || CategoryLinks.ItemsSource is not null)
             ? Visibility.Visible : Visibility.Collapsed;
         Inspector.Content = split ? _selected : null;
@@ -272,9 +221,8 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         var target = NextSeason(DateOnly.FromDateTime(DateTime.Today));
         if (_target != target)
         {
-            _rows = null;
+            _guide = null;
             Entries.ItemsSource = null;
-            _sections = [];
             _selected = _featured = null;
             BindFeature();
             WorkCount.Text = "";
@@ -283,42 +231,38 @@ public sealed partial class SeasonGuidePage : Page, IDesktopLoadingPage
         }
         var seasonName = target.Season switch { Season.Winter => "冬", Season.Spring => "春", Season.Summer => "夏", _ => "秋" };
         var caption = $"{target.Year} 年{seasonName}季";
-        if (_rows is null) SeasonCaption.Text = caption;
+        if (_guide is null) SeasonCaption.Text = caption;
         Notice.IsOpen = false;
         MessagePanel.Visibility = Visibility.Collapsed;
-        if (_rows is null) LoadSurface.Reset();
+        if (_guide is null) LoadSurface.Reset();
         using var hint = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
         {
-            if (_rows is null) _ = ShowHintAsync(hint.Token);
+            if (_guide is null) _ = ShowHintAsync(hint.Token);
             await PendingSave;
             token.ThrowIfCancellationRequested();
             var groups = await _tracking.GetAnimeIdsGroupedByStatusAsync();
             token.ThrowIfCancellationRequested();
             var statuses = groups.SelectMany(g => g.Value.Select(id => (id, g.Key))).ToDictionary(pair => pair.id, pair => pair.Key);
-            if (_rows is null)
+            if (_guide is null)
             {
                 var works = await _source.GetSeasonGuideAsync(target.Year, target.Season, token);
                 token.ThrowIfCancellationRequested();
-                string[] order = ["原创", "漫画改编", "小说改编", "游戏改编", "动画改编", "真人作品改编", "同人作品改编", "类型待补"];
-                _rows = works.Select(w => new SeasonGuideRow(w)).OrderByDescending(w => w.WishCount)
-                    .ThenBy(w => w.Anime.ID).ToList();
-                var candidates = _rows.TakeWhile(row => row.HasWishes).Take(10).ToArray();
+                _guide = new SeasonGuideProjection(works);
+                var candidates = _guide.FeaturedCandidates;
                 if (candidates.Length > 0)
                 {
                     _featured = candidates[Random.Shared.Next(candidates.Length)];
                     _featured.IsFeatured = true;
                 }
-                _sections = _rows.GroupBy(row => row.Category).OrderBy(g => Array.IndexOf(order, g.Key))
-                    .Select(g => new SeasonGuideSection(g.Key, g.ToArray())).ToArray();
                 BindEntries();
-                _selected = _featured ?? _sections.FirstOrDefault()?.Works[0];
+                _selected = _featured ?? Sections.FirstOrDefault()?.Works[0];
                 if (_selected is not null) _selected.IsSelected = true;
                 BindFeature();
             }
-            foreach (var row in _rows) row.SetStatus(statuses.GetValueOrDefault(row.Anime.ID));
-            WorkCount.Text = $"共 {_rows.Count} 部";
-            if (_rows.Count == 0) ShowMessage("这一季还没有已收录的作品。", false);
+            foreach (var row in _guide.Rows) row.SetStatus(statuses.GetValueOrDefault(row.Anime.ID));
+            WorkCount.Text = $"共 {_guide.Rows.Count} 部";
+            if (_guide.Rows.Count == 0) ShowMessage("这一季还没有已收录的作品。", false);
             else
             {
                 GuideBody.Visibility = Visibility.Visible;

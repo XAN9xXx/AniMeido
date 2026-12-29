@@ -1,5 +1,5 @@
 ﻿using AniMeido.Contracts;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Services;
@@ -28,6 +28,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests : DbTestBase
         Json,
         InvalidOperation,
         Timeout,
+        RateLimited,
     }
 
     [Theory]
@@ -41,15 +42,18 @@ public sealed partial class CurrentSeasonLoadLifetimeTests : DbTestBase
     [InlineData(LoadFailure.InvalidOperation, true)]
     [InlineData(LoadFailure.Timeout, false)]
     [InlineData(LoadFailure.Timeout, true)]
+    [InlineData(LoadFailure.RateLimited, false)]
+    [InlineData(LoadFailure.RateLimited, true)]
     public async Task MainLoad_ReportsOnlyCurrentFailuresAndIgnoresCancelledLateErrors(
         LoadFailure failureKind,
         bool cancelBeforeFailure)
     {
         await RunProductionMigrationAsync();
         var source = new PendingScheduleSource();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new CurrentSeasonViewModel(source, new TrackingService(DbFactory),
             _featureState,
-            new CalendarTestTime(new DateOnly(2026, 9, 18)), NullLogger.Instance);
+            new CalendarTestTime(new DateOnly(2026, 9, 18)), logger);
         var loading = vm.LoadSeasonalAnimeCommand.ExecuteAsync(null);
 
         try
@@ -63,7 +67,8 @@ public sealed partial class CurrentSeasonLoadLifetimeTests : DbTestBase
                 Assert.True(source.ObservedToken.IsCancellationRequested);
             }
 
-            source.Schedule.SetException(CreateFailure(failureKind));
+            var error = CreateFailure(failureKind);
+            source.Schedule.SetException(error);
             await loading.WaitAsync(Budget);
 
             Assert.False(vm.IsLoading);
@@ -80,11 +85,16 @@ public sealed partial class CurrentSeasonLoadLifetimeTests : DbTestBase
                 {
                     LoadFailure.Http => "网络请求失败：",
                     LoadFailure.Metadata => "数据源请求失败：",
+                    LoadFailure.RateLimited => "请求较多，请稍后重试。",
                     LoadFailure.Timeout => "网络请求超时，请检查网络后重试",
                     _ => "数据解析失败：",
                 };
                 Assert.StartsWith(prefix, vm.ErrorMessage);
             }
+            if (cancelBeforeFailure || failureKind == LoadFailure.RateLimited)
+                Assert.Empty(logger.Entries);
+            else
+                Assert.Same(error, Assert.Single(logger.Entries).Exception);
         }
         finally
         {
@@ -99,6 +109,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests : DbTestBase
     private static Exception CreateFailure(LoadFailure failureKind)
         => failureKind switch
         {
+            LoadFailure.RateLimited => MetadataServiceException.RateLimited(),
             LoadFailure.Http => new HttpRequestException("fixture late HTTP failure"),
             LoadFailure.Metadata => new MetadataServiceException("fixture late metadata failure"),
             LoadFailure.Json => new JsonException("fixture late JSON failure"),

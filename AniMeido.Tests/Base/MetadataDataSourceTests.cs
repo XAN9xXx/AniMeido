@@ -516,6 +516,56 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
         Assert.Null(await cache.GetCacheAsync(MetadataDataSource.GetSeasonCacheKey(2026, Season.Spring, Version2)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CacheMiss_OtherKeysCanCompleteAndWaitersRetryAfterTheLeaderStops(bool cancelLeader)
+    {
+        await CreateBaseTablesAsync();
+        var attempts = 0;
+        var blocked = new PausedResponse(_ => throw new HttpRequestException("offline"));
+        using var handler = new StubHandler((request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v1/works/43")
+                return Task.FromResult(Reply(new { data = Work(43) }));
+            Assert.Equal("/v1/works/42", request.RequestUri.AbsolutePath);
+            return Interlocked.Increment(ref attempts) == 1
+                ? blocked.SendAsync(request, token)
+                : Task.FromResult(Raw(DetailJson));
+        });
+        using var client = Client(handler);
+        using var cancel = new CancellationTokenSource();
+        var source = Source(client);
+        var leader = source.GetAnimeDetailAsync(42, cancel.Token);
+        await blocked.WaitForRequestAsync();
+        var waiter = source.GetStudioAsync(42, default);
+        var other = source.GetAnimeDetailAsync(43, default);
+        try
+        {
+            Assert.Equal(43, (await other.WaitAsync(ResponseBudget))!.ID);
+            Assert.False(leader.IsCompleted);
+            Assert.False(waiter.IsCompleted);
+            Assert.Equal(1, Volatile.Read(ref attempts));
+
+            if (cancelLeader) cancel.Cancel();
+            else blocked.Release();
+
+            if (cancelLeader)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => leader.WaitAsync(ResponseBudget));
+            else
+                await Assert.ThrowsAsync<MetadataServiceException>(() => leader.WaitAsync(ResponseBudget));
+
+            Assert.Equal([11, 12, 13, 14, 15], (await waiter.WaitAsync(ResponseBudget)).Select(s => s.ID));
+            Assert.Equal(42, (await source.GetAnimeDetailAsync(42, default))!.ID);
+            Assert.Equal(2, attempts);
+        }
+        finally
+        {
+            blocked.Release();
+            await WaitForObservedCompletionAsync(Task.WhenAll(leader, waiter, other), ResponseBudget, null);
+        }
+    }
+
     [Fact]
     public async Task CancelledWaiter_DoesNotCancelSharedDetailOrSendAnotherRequest()
     {
@@ -592,17 +642,8 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
     {
         await RunProductionMigrationAsync();
         using var handler = KeywordPagesHandler(filterFirstPage);
-        var services = new ServiceCollection();
-        services.AddSingleton(DbFactory);
-        services.AddMetadataService();
-        services.AddHttpClient(MetadataServiceSettings.ClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
-        await using var provider = services.BuildServiceProvider();
-        var source = provider.GetRequiredService<IAnimeDataSource>();
-        var tracking = provider.GetRequiredService<TrackingService>();
-        var vm = new GlobalSearchViewModel(source, tracking,
-            provider.GetRequiredService<PersonalFeatureStateStore>(),
-            new LocalSearchService(tracking, source, NullLogger<LocalSearchService>.Instance),
-            new SavedTagService(DbFactory), NullLogger.Instance);
+        await using var provider = SearchProvider(handler);
+        var vm = RegisteredWorkSearch(provider);
 
         await vm.SearchAsync("测试");
         Assert.Equal(filterFirstPage ? [] : new[] { 1 }, vm.Results.Select(entry => entry.Anime.ID));
@@ -831,6 +872,25 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
                 return Work(id, brief.FirstDate, brief.Ratings);
             }) });
         });
+    }
+
+    private ServiceProvider SearchProvider(StubHandler handler)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(DbFactory);
+        services.AddMetadataService();
+        services.AddHttpClient(MetadataServiceSettings.ClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        return services.BuildServiceProvider();
+    }
+
+    private GlobalSearchViewModel RegisteredWorkSearch(ServiceProvider provider)
+    {
+        var source = provider.GetRequiredService<IAnimeDataSource>();
+        var tracking = provider.GetRequiredService<TrackingService>();
+        return new GlobalSearchViewModel(source, tracking,
+            provider.GetRequiredService<PersonalFeatureStateStore>(),
+            new LocalSearchService(tracking, source, NullLogger<LocalSearchService>.Instance),
+            new SavedTagService(DbFactory), NullLogger.Instance);
     }
 
     private static StubHandler KeywordPagesHandler(bool filterFirstPage) => new(r =>

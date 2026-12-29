@@ -1,4 +1,6 @@
-﻿using AniMeido.Contracts.Models;
+﻿using AniMeido.Contracts;
+using AniMeido.Contracts.Models;
+using Microsoft.Extensions.DependencyInjection;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.ViewModels;
@@ -19,7 +21,7 @@ public sealed partial class MetadataDataSourceTests
         {
             if (!online) throw new HttpRequestException("offline");
             if (request.RequestUri!.AbsolutePath == "/v1/version")
-                return Reply(new { data = new { search = new { searchVersion = "lucene-1", completeWorkSort = true } } });
+                return SearchCapabilities();
             Assert.Equal("/v1/search/brief", request.RequestUri.AbsolutePath);
             return Reply(new { searchVersion = "lucene-1", asOf = "2026-10-19", complete = true, total = 2, items = new[]
             {
@@ -30,18 +32,19 @@ public sealed partial class MetadataDataSourceTests
             } });
         });
         using var client = Client(handler);
-        var source = Source(client, time: clock);
-        var first = await source.SearchPageAsync("query", 0, null, true, false, null, default);
+        IKeywordSearchSource source = Source(client, time: clock);
+        var request = new KeywordSearchRequest("query", Complete: true);
+        var first = await source.SearchPageAsync(request, default);
         Assert.NotNull(first.Items[0].Score);
-        Assert.Equal("别名", first.Raw.Items[0].MatchedName);
+        Assert.Equal("别名", first.MatchedNames.First().Name);
         Assert.Equal(new DateOnly(2020, 1, 1), first.Items[0].AirDate);
         clock.Now += TimeSpan.FromMinutes(2); online = false;
-        var next = await source.SearchPageAsync("query", 0, null, true, false, null, default);
-        Assert.True(next.Raw.IsOffline);
+        var next = await source.SearchPageAsync(request, default);
+        Assert.NotNull(next.Cursor.OfflineAt);
         Assert.Null(next.Items[0].Score);
-        var low = await source.SearchPageAsync("query", 0, null, true, true, null, default);
+        var low = await source.SearchPageAsync(request with { IncludeLowVotes = true }, default);
         Assert.Equal(6, low.Items[0].Score);
-        Assert.Equal(new[] { 1, 2 }, low.Raw.Items.Select(i => i.Id));
+        Assert.Equal(new[] { 1, 2 }, low.MatchedNames.Select(i => i.Id));
     }
 
     [Theory]
@@ -50,12 +53,147 @@ public sealed partial class MetadataDataSourceTests
     public async Task SearchContractErrorsDoNotFallBackToOldCompleteResults(string code, HttpStatusCode status)
     {
         await CreateBaseTablesAsync();
-        using var handler = new StubHandler(r => r.RequestUri!.AbsolutePath == "/v1/version"
-            ? Reply(new { data = new { search = new { searchVersion = "lucene-1", completeWorkSort = true } } })
-            : Reply(new { code }, status: status));
+        var clock = new TestTime { Now = new(2026, 10, 19, 15, 59, 0, TimeSpan.Zero) };
+        var rejected = false;
+        using var handler = new StubHandler(r =>
+        {
+            if (r.RequestUri!.AbsolutePath == "/v1/version") return SearchCapabilities();
+            Assert.Equal("/v1/search/brief", r.RequestUri.AbsolutePath);
+            return rejected ? Reply(new { code }, status: status) : CompleteMatch();
+        });
         using var client = Client(handler);
-        var error = await Assert.ThrowsAsync<MetadataServiceException>(() => Source(client).SearchPageAsync("q", 0, null, true, false, null, default));
+        IKeywordSearchSource source = Source(client, time: clock);
+        var request = new KeywordSearchRequest("q", Complete: true);
+        Assert.Equal(7, Assert.Single((await source.SearchPageAsync(request, default)).Items).ID);
+
+        // 跨过上海午夜，让今日缓存未命中，但保留昨日可用的 :last。
+        clock.Now += TimeSpan.FromMinutes(2);
+        rejected = true;
+        var error = await Assert.ThrowsAsync<MetadataServiceException>(() => source.SearchPageAsync(request, default));
         Assert.Equal(code, error.Code);
+        Assert.Equal(2, handler.GetPaths.Count(path => path.StartsWith("/v1/search/brief?", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task SearchCacheHonorsExpectedContextAndNeverMasksForceRefreshFailures()
+    {
+        await CreateBaseTablesAsync();
+        var clock = new TestTime { Now = new(2026, 10, 19, 15, 59, 0, TimeSpan.Zero) };
+        var online = true;
+        using var handler = new StubHandler(r =>
+        {
+            if (r.RequestUri!.AbsolutePath == "/v1/version") return SearchCapabilities();
+            Assert.Equal("/v1/search/brief", r.RequestUri.AbsolutePath);
+            return online ? CompleteMatch() : throw new HttpRequestException("offline");
+        });
+        using var client = Client(handler);
+        IKeywordSearchSource source = Source(client, time: clock);
+        var request = new KeywordSearchRequest("a&中文", Complete: true, Format: AnimeMediaFormat.Ona);
+        var initial = await source.SearchPageAsync(request, default);
+        var context = Assert.IsType<SearchContext>(initial.Cursor.Context);
+        Assert.Equal(new SearchContext(Version1, "lucene-1", "2026-10-19"), context);
+        request = request with { Expected = context };
+
+        online = false;
+        var hit = await source.SearchPageAsync(request, default);
+        Assert.Null(hit.Cursor.OfflineAt);
+        Assert.Equal(7, Assert.Single(hit.Items).ID);
+        // 强制刷新直接传播请求错误；普通读取找不到同一上下文的旧页时包装为搜索失败。
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            source.SearchPageAsync(request with { ForceRefresh = true }, default));
+        await Assert.ThrowsAsync<MetadataServiceException>(() =>
+            source.SearchPageAsync(request with { Expected = context with { SearchVersion = "lucene-2" } }, default));
+
+        clock.Now += TimeSpan.FromMinutes(2);
+        var stale = await source.SearchPageAsync(request, default);
+        Assert.Equal(initial.Cursor.Context, stale.Cursor.Context);
+        Assert.Equal(clock.Now - TimeSpan.FromMinutes(2), stale.Cursor.OfflineAt);
+        Assert.Equal(7, Assert.Single(stale.Items).ID);
+        var requests = handler.GetPaths.Where(path => path.StartsWith("/v1/search/brief?", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(4, requests.Length);
+        Assert.All(requests, path =>
+        {
+            Assert.Contains("q=" + Uri.EscapeDataString("a&中文"), path);
+            Assert.Contains("&format=web", path);
+            Assert.DoesNotContain("&offset=", path);
+            Assert.DoesNotContain("&limit=", path);
+        });
+        Assert.DoesNotContain("&expected", requests[0]);
+        Assert.Contains("&expectedSearchVersion=lucene-2", requests[2]);
+        Assert.Contains("&expectedDataVersion=" + Version1, requests[3]);
+        Assert.Contains("&expectedAsOf=2026-10-19", requests[3]);
+    }
+
+    [Theory]
+    [InlineData(false, 2, 8)]
+    [InlineData(true, 3, 8)]
+    [InlineData(true, 2, 7)]
+    public async Task IncompleteSearchDoesNotSeedTheNextLookup(bool complete, int total, int secondId)
+    {
+        await CreateBaseTablesAsync();
+        var valid = false;
+        using var handler = new StubHandler(r => r.RequestUri!.AbsolutePath == "/v1/version"
+            ? SearchCapabilities()
+            : valid ? CompleteMatch()
+            : Reply(new { searchVersion = "lucene-1", asOf = "2026-10-19", complete, total,
+                items = new[] { new { id = 7 }, new { id = secondId } } }));
+        using var client = Client(handler);
+        IKeywordSearchSource source = Source(client);
+        var request = new KeywordSearchRequest("q", Complete: true);
+        await Assert.ThrowsAsync<MetadataServiceException>(() => source.SearchPageAsync(request, default));
+
+        valid = true;
+        var result = await source.SearchPageAsync(request, default);
+        Assert.Equal(7, Assert.Single(result.Items).ID);
+        Assert.Equal(2, handler.GetPaths.Count(path => path.StartsWith("/v1/search/brief?", StringComparison.Ordinal)));
+    }
+
+    private static HttpResponseMessage SearchCapabilities()
+        => Reply(new { data = new { search = new { searchVersion = "lucene-1", completeWorkSort = true } } });
+
+    private static HttpResponseMessage CompleteMatch()
+        => Reply(new { searchVersion = "lucene-1", asOf = "2026-10-19", complete = true, total = 1,
+            items = new[] { new { id = 7, mainNames = new { ja = "匹配" } } } });
+
+    [Fact]
+    public async Task RegisteredSearchUsesOneSourceForPublicResultsParticipantsAndLocalOnlyTitles()
+    {
+        await RunProductionMigrationAsync();
+        using (var connection = await DbFactory.OpenAsync())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO legacy_anime_refs(LocalId, LegacyBangumiId, Reason, TitleSnapshot, RecordedAt)
+                VALUES(-7, 7, 'not_found', '记忆中的作品', '2026-11-01');
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        using var handler = new StubHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v1/version" => Reply(new { data = new { apiVersion = "v1" } }),
+            "/v1/search" when Query(request, "type") == "participant" => Reply(new
+            {
+                total = 1, items = new[] { new { id = 11, mainNames = new { ja = "制作人" }, matchedName = "别名" } },
+            }),
+            "/v1/search" => Reply(new { total = 1, items = new[] { new { id = 5, matchedName = "作品" } } }),
+            "/v1/works" => Reply(new { total = 1, items = new[] { Work(5) } }),
+            _ => throw new InvalidOperationException($"意外的资料请求：{request.RequestUri}"),
+        });
+        await using var provider = SearchProvider(handler);
+        await provider.GetRequiredService<TrackingService>().SetStatusAsync(-7, AnimeTrackingStatus.Watching);
+        var works = RegisteredWorkSearch(provider);
+        var people = new ParticipantSearchViewModel(provider.GetRequiredService<IAnimeDataSource>(), NullLogger.Instance);
+
+        await works.SearchAsync("作品");
+        await people.SearchAsync("别名");
+
+        var local = Assert.Single(works.LocalMatches).Anime;
+        Assert.Equal((-7, "记忆中的作品"), (local.ID, local.Title));
+        Assert.Equal(5, Assert.Single(works.Results).Anime.ID);
+        var person = Assert.Single(people.Items);
+        Assert.Equal((11, "制作人", "别名"), (person.Id, person.Name, person.Alias));
+        Assert.DoesNotContain(handler.GetPaths, path => path.Contains("-7", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -64,7 +202,7 @@ public sealed partial class MetadataDataSourceTests
         await RunProductionMigrationAsync();
         using var handler = new StubHandler(r =>
         {
-            if (r.RequestUri!.AbsolutePath == "/v1/version") return Reply(new { data = new { search = new { searchVersion = "lucene-1", completeWorkSort = true } } });
+            if (r.RequestUri!.AbsolutePath == "/v1/version") return SearchCapabilities();
             if (r.RequestUri.AbsolutePath == "/v1/works/33") return Reply(new { data = Work(33) });
             if (r.RequestUri.AbsolutePath == "/v1/search")
                 return Reply(new { searchVersion = "lucene-1", asOf = "2026-10-19", total = 25, items = Enumerable.Range(1, 20).Select(id => new { id, matchedName = "命中" + id }) });
@@ -130,11 +268,13 @@ public sealed partial class MetadataDataSourceTests
             return Reply(new { total = 2, items = new[] { Work(1), Work(2) } });
         });
         using var client = Client(handler);
-        var source = Source(client);
-        var first = await source.SearchPageAsync("query", 0, null, false, false, null, default);
-        var second = await source.SearchPageAsync("query", 1, null, false, false, first.Raw.Context, default);
+        IKeywordSearchSource source = Source(client);
+        var first = await source.SearchPageAsync(new("query"), default);
+        Assert.Equal(1, first.Cursor.NextOffset);
+        var second = await source.SearchPageAsync(new("query", first.Cursor.NextOffset, Expected: first.Cursor.Context), default);
         Assert.Equal(2, Assert.Single(second.Items).ID);
-        var error = await Assert.ThrowsAsync<MetadataServiceException>(() => source.SearchPageAsync("query", 0, "movie", false, false, null, default));
+        var error = await Assert.ThrowsAsync<MetadataServiceException>(() =>
+            source.SearchPageAsync(new("query", Format: AnimeMediaFormat.Movie), default));
         Assert.Equal("full_sort_unavailable", error.Code);
     }
 
@@ -148,7 +288,7 @@ public sealed partial class MetadataDataSourceTests
         var finish = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var handler = new StubHandler(async (r, _) =>
         {
-            if (r.RequestUri!.AbsolutePath == "/v1/version") return Reply(new { data = new { search = new { searchVersion = "lucene-1", completeWorkSort = true } } });
+            if (r.RequestUri!.AbsolutePath == "/v1/version") return SearchCapabilities();
             if (r.RequestUri.AbsolutePath == "/v1/search/brief") { entered.TrySetResult(); return await finish.Task; }
             if (r.RequestUri.AbsolutePath == "/v1/search") return Reply(new { searchVersion = "lucene-1", asOf = "2026-10-19", total = 1,
                 items = new[] { new { id = Query(r, "q") == "old" ? 1 : 2 } } });
@@ -180,7 +320,7 @@ public sealed partial class MetadataDataSourceTests
         var firstPageCalls = 0;
         using var handler = new StubHandler(r =>
         {
-            if (r.RequestUri!.AbsolutePath == "/v1/version") return Reply(new { data = new { search = new { searchVersion = "lucene-1", completeWorkSort = true } } });
+            if (r.RequestUri!.AbsolutePath == "/v1/version") return SearchCapabilities();
             if (r.RequestUri.AbsolutePath == "/v1/search")
             {
                 if (Query(r, "offset") != "0") return Reply(new { code = "search_context_changed" }, status: HttpStatusCode.Conflict);
@@ -280,7 +420,7 @@ public sealed partial class MetadataDataSourceTests
         var clock = new TestTime();
         using var handler = new StubHandler(r =>
         {
-            if (r.RequestUri!.AbsolutePath == "/v1/version") return Reply(new { data = new { search = new { searchVersion = "lucene-1", completeWorkSort = true } } });
+            if (r.RequestUri!.AbsolutePath == "/v1/version") return SearchCapabilities();
             if (r.RequestUri.AbsolutePath == "/v1/search") return Reply(new { searchVersion = "lucene-1", asOf = "2026-10-19", total = 1, items = new[] { new { id = 1 } } });
             if (r.RequestUri.AbsolutePath == "/v1/search/brief")
                 return reject ? Reply(new { code = "full_sort_unavailable" }, status: HttpStatusCode.UnprocessableEntity)

@@ -13,7 +13,7 @@ namespace AniMeido.Plugin.Base.Views;
 public sealed partial class TagSearchResultPage : Page, INavigationAware, IDesktopLoadingPage
 {
     private readonly DragDropService _dragDrop;
-    private readonly SavedTagService _savedTags;
+    private readonly TagFavoriteState _favorite;
     private readonly IPluginNavigator _navigator;
     private readonly ILogger<TagSearchResultPage> _logger;
     private readonly DesktopSectionMotion _resultMotion = new();
@@ -22,13 +22,8 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
     private string? _tag;
     private int _visit;
     private int _request;
-    private int _favoriteVersion;
     private bool _active;
     private bool _syncing = true;
-    private bool _isSaved;
-    private bool _savingFavorite;
-    private bool _readingFavorite;
-    private Task _favoriteWrite = Task.CompletedTask;
 
     public TagSearchResultsViewModel ViewModel { get; }
     public DesktopPageLoadSurface LoadSurface { get; }
@@ -46,7 +41,8 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
         SavedTagService savedTagService, IPluginNavigator pluginNavigator, ILogger<TagSearchResultPage> logger)
     {
         _dragDrop = dragDropService;
-        _savedTags = savedTagService;
+        _favorite = new(savedTagService.IsTagSavedAsync, savedTagService.SaveTagAsync, savedTagService.RemoveTagAsync, logger);
+        _favorite.Changed += UpdateFavorite;
         _navigator = pluginNavigator;
         _logger = logger;
         ViewModel = viewModel;
@@ -79,7 +75,7 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
         _tag = tag;
         TagTitle.Text = tag;
         ResetControls();
-        PendingFavorite = RefreshFavoriteAsync();
+        PendingFavorite = _favorite.RefreshAsync(tag);
         PendingActivation = ObserveAsync(() => ViewModel.InitializeAsync(tag, DateTime.Now.Year - 3, DateTime.Now.Year), "加载标签作品", applySort: true);
         return PendingActivation;
     }
@@ -107,7 +103,7 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
         _dropHost = _dragDrop.AttachCatalogDragHost(RootGrid, DragOverlay, feedback);
         ViewModel.PropertyChanged += OnViewModelChanged;
         UpdatePresentation();
-        if (_tag is not null) PendingFavorite = RefreshFavoriteAsync();
+        if (_tag is not null) PendingFavorite = _favorite.RefreshAsync(_tag);
         if (PendingActivation.IsCompleted) PendingActivation = ObserveAsync(ViewModel.ResumeAsync, "恢复标签作品");
     }
 
@@ -115,7 +111,7 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
     {
         _active = false;
         ++_visit;
-        ++_favoriteVersion;
+        _favorite.Suspend();
         ViewModel.PropertyChanged -= OnViewModelChanged;
         ViewModel.Suspend();
         PendingActivation = Task.CompletedTask;
@@ -151,86 +147,14 @@ public sealed partial class TagSearchResultPage : Page, INavigationAware, IDeskt
         }
     }
 
-    private async Task RefreshFavoriteAsync()
-    {
-        var visit = _visit;
-        await _favoriteWrite;
-        if (visit == _visit) await ReadFavoriteAsync();
-    }
-
-    private async Task ReadFavoriteAsync()
-    {
-        if (_tag is not { } tag) return;
-        var version = ++_favoriteVersion;
-        _readingFavorite = true;
-        FavoriteTagButton.IsEnabled = false;
-        try
-        {
-            var saved = await _savedTags.IsTagSavedAsync(tag);
-            if (version != _favoriteVersion) return;
-            _isSaved = saved;
-            UpdateFavorite();
-        }
-#pragma warning disable CA1031 // 收藏状态读取失败可在按钮处重试，已有作品列表保留。
-        catch (Exception error)
-        {
-            if (version != _favoriteVersion) return;
-            _logger.LogWarning(error, "Saved tag state could not be read for {Tag}", tag);
-            FavoriteMessage.Text = "收藏状态读取失败";
-            FavoriteTagButton.Content = "重试";
-            FavoriteTagButton.Tag = "retry";
-        }
-#pragma warning restore CA1031
-        finally
-        {
-            if (version == _favoriteVersion)
-            {
-                _readingFavorite = false;
-                FavoriteTagButton.IsEnabled = !_savingFavorite;
-            }
-        }
-    }
-
     private void OnFavoriteClick(object sender, RoutedEventArgs args)
-        => PendingFavorite = FavoriteTagButton.Tag as string == "retry" ? ReadFavoriteAsync() : ToggleFavoriteAsync();
-
-    internal Task ToggleFavoriteAsync()
-        => _favoriteWrite = _savingFavorite ? _favoriteWrite : SaveFavoriteCoreAsync();
-
-    private async Task SaveFavoriteCoreAsync()
-    {
-        if (_savingFavorite || _tag is not { } tag || !FavoriteTagButton.IsEnabled) return;
-        _savingFavorite = true;
-        var next = !_isSaved;
-        var version = ++_favoriteVersion;
-        FavoriteTagButton.IsEnabled = false;
-        FavoriteMessage.Text = string.Empty;
-        try
-        {
-            if (next) await _savedTags.SaveTagAsync(tag); else await _savedTags.RemoveTagAsync(tag);
-            if (version != _favoriteVersion) return;
-            _isSaved = next;
-            UpdateFavorite();
-        }
-#pragma warning disable CA1031 // 已接纳收藏写入完整结束，失败时保留原收藏态。
-        catch (Exception error)
-        {
-            _logger.LogError(error, "Saved tag change failed for {Tag}", tag);
-            if (version == _favoriteVersion) FavoriteMessage.Text = "收藏未能更改，请重试。";
-        }
-#pragma warning restore CA1031
-        finally
-        {
-            _savingFavorite = false;
-            if (_active && !_readingFavorite) FavoriteTagButton.IsEnabled = true;
-        }
-    }
+        => PendingFavorite = _favorite.InvokeAsync();
 
     private void UpdateFavorite()
     {
-        FavoriteTagButton.Content = _isSaved ? "已收藏" : "收藏标签";
-        FavoriteTagButton.Tag = null;
-        FavoriteMessage.Text = string.Empty;
+        FavoriteTagButton.Content = _favorite.Caption;
+        FavoriteTagButton.IsEnabled = _favorite.CanInvoke;
+        FavoriteMessage.Text = _favorite.Message;
     }
 
     private void OnYearRangeChanged(object sender, SelectionChangedEventArgs args)

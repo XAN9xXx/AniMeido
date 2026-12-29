@@ -24,7 +24,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         private readonly ILogger _logger;
         private readonly ExplicitSortCollection<PastSeasonEntry> _results = [];
         private IReadOnlyDictionary<int, AnimeTrackingStatus> _statuses = new Dictionary<int, AnimeTrackingStatus>();
-        public bool IncludeLowVotes { get; private set; }
+        private Presentation _presentation = Presentation.Default;
         private CancellationTokenSource? _searchCancellation;
         private int _searchVersion;
         private int _landingVersion;
@@ -82,9 +82,15 @@ namespace AniMeido.Plugin.Base.ViewModels
         [ObservableProperty]
         private bool _hasLocalMatches;
 
-        public AnimeMediaFormat? SelectedFormat { get; private set; }
+        public AnimeMediaFormat? SelectedFormat => _presentation.Format;
+        public SearchSortKey SortKey => _presentation.Sort;
+        public bool IncludeLowVotes => _presentation.IncludeLowVotes;
 
-        public SearchSortKey SortKey { get; private set; } = SearchSortKey.Match;
+        private readonly record struct Presentation(SearchSortKey Sort, AnimeMediaFormat? Format, bool IncludeLowVotes)
+        {
+            internal static Presentation Default => new(SearchSortKey.Match, null, false);
+            internal bool RequiresCompleteSet => Sort != SearchSortKey.Match || Format == AnimeMediaFormat.Unknown;
+        }
 
         public bool IsLanding => !HasSearched;
 
@@ -175,9 +181,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             _remoteSearchPending = true;
             ClearError();
             _pages.Reset();
-            IncludeLowVotes = false;
-            SortKey = SearchSortKey.Match;
-            SelectedFormat = null;
+            _presentation = Presentation.Default;
             LocalMatches.Clear();
             UpdateLocalSummary();
             ApplyResults();
@@ -196,7 +200,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             if (!_localSearchPending && !_remoteSearchPending)
             {
                 if (_pages.IsComplete)
-                    return ReloadPresentationAsync(SortKey, SelectedFormat, preservePosition: true);
+                    return ReloadPresentationAsync(_presentation, preservePosition: true);
                 UpdateCanLoadMore(_pages.HasNextPage);
                 return Task.CompletedTask;
             }
@@ -282,24 +286,6 @@ namespace AniMeido.Plugin.Base.ViewModels
             ClearError();
         }
 
-        public void SelectFormat(AnimeMediaFormat? format)
-        {
-            if (SelectedFormat == format)
-                return;
-
-            SelectedFormat = format;
-            ApplyResults();
-        }
-
-        public void SetSortKey(SearchSortKey key)
-        {
-            if (SortKey == key)
-                return;
-
-            SortKey = key;
-            ApplyResults(explicitSort: true);
-        }
-
         public async Task ClearRecentSearchesAsync()
         {
             var version = Interlocked.Increment(ref _landingVersion);
@@ -383,34 +369,29 @@ namespace AniMeido.Plugin.Base.ViewModels
         }
 
         public Task SetSortAsync(SearchSortKey key)
-        {
-            if (HasSearched && _pages.SupportsPresentationRequests)
-                return ReloadPresentationAsync(key, SelectedFormat);
-            SetSortKey(key);
-            return Task.CompletedTask;
-        }
+            => ChangePresentationAsync(_presentation with { Sort = key });
 
         public Task SelectFormatAsync(AnimeMediaFormat? format)
-        {
-            if (HasSearched && _pages.SupportsPresentationRequests)
-                return ReloadPresentationAsync(SortKey, format);
-            SelectFormat(format);
-            return Task.CompletedTask;
-        }
+            => ChangePresentationAsync(_presentation with { Format = format });
 
         public Task SetIncludeLowVotesAsync(bool include)
+            => ChangePresentationAsync(_presentation with { IncludeLowVotes = include });
+
+        private Task ChangePresentationAsync(Presentation requested)
         {
             if (HasSearched && _pages.SupportsPresentationRequests)
-                return ReloadPresentationAsync(SortKey, SelectedFormat, includeLowVotes: include);
-            IncludeLowVotes = include;
+                return ReloadPresentationAsync(requested);
+
+            var previous = _presentation;
+            _presentation = requested;
+            if (previous.Sort != requested.Sort || previous.Format != requested.Format)
+                ApplyResults(explicitSort: previous.Sort != requested.Sort);
             return Task.CompletedTask;
         }
 
-        private async Task ReloadPresentationAsync(SearchSortKey sort, AnimeMediaFormat? format,
-            bool preservePosition = false, bool? includeLowVotes = null)
+        private async Task ReloadPresentationAsync(Presentation requested, bool preservePosition = false)
         {
             var previousSort = SortKey;
-            var requestedLowVotes = includeLowVotes ?? IncludeLowVotes;
             var version = BeginSearch(out var token);
             IsSearching = true;
             IsLoadingMore = false;
@@ -418,13 +399,11 @@ namespace AniMeido.Plugin.Base.ViewModels
             var local = _localSearchPending ? PublishLocalMatchesAsync(Query, version, token) : Task.CompletedTask;
             try
             {
-                var complete = sort != SearchSortKey.Match || format == AnimeMediaFormat.Unknown;
-                // 缓存保存原始评分；服务按当天重算，并在跨日或版本变化后重新读取。
-                var page = await _pages.ReadAsync(Query, format, requestedLowVotes, token, complete: complete);
+                // 只有当前请求成功后，整组选择和对应结果才能一起生效。
+                var page = await _pages.ReadAsync(Query, requested.Format, requested.IncludeLowVotes,
+                    token, complete: requested.RequiresCompleteSet);
                 if (!IsCurrent(version, token)) return;
-                SortKey = sort;
-                SelectedFormat = format;
-                IncludeLowVotes = requestedLowVotes;
+                _presentation = requested;
                 _pages.Accept(page, preservePosition);
             }
             catch (Exception error) when (HandleException(error, version, token)) { }

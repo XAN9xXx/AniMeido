@@ -231,9 +231,7 @@ namespace AniMeido.Plugin.Base.ViewModels
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
             }
-            catch (Exception ex) when (ex is HttpRequestException
-                or MetadataServiceException or TaskCanceledException
-                or InvalidOperationException or JsonException)
+            catch (Exception ex) when (CatalogLoadFailure.CanPresent(ex))
             {
                 if (!IsCurrentLoad(loadVersion, ct))
                 {
@@ -242,14 +240,7 @@ namespace AniMeido.Plugin.Base.ViewModels
 
                 if (ex is not MetadataServiceException { IsRateLimited: true })
                     _logger.LogError(ex, "Anime detail load failed for {AnimeId}.", animeID);
-                ErrorMessage = ex switch
-                {
-                    HttpRequestException => $"网络请求失败：{ex.Message}",
-                    MetadataServiceException { IsRateLimited: true } => MetadataServiceException.RateLimitMessage,
-                    MetadataServiceException => $"数据源请求失败：{ex.Message}",
-                    TaskCanceledException => "网络请求超时，请检查网络后重试",
-                    _ => $"数据解析失败：{ex.Message}",
-                };
+                ErrorMessage = CatalogLoadFailure.MessageFor(ex);
                 IsError = true;
             }
             finally

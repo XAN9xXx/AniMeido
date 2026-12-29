@@ -1,5 +1,4 @@
-﻿using System.Reflection;
-using AniMeido.Contracts.Models;
+﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
@@ -238,33 +237,28 @@ public sealed partial class TodayViewModelLoadTests
         var logger = new RecordingLogger(LogLevel.Warning);
         using var page = new TodayPageFixture<OfflineSource>(DbFactory, source, logger);
         var vm = page.ViewModel;
-        var initialLoad = vm.LoadAsync();
-        var initialTheme = vm.Theme.PendingLoad;
-        Task oldBrowse = Task.CompletedTask;
+        await new BrowseHistoryService(DbFactory).RecordAsync(301, "浏览记录301");
+        // 让详情请求来自真实浏览模块；今日主题独立加载，不参与这次交错。
+        source.ScheduleRequest = _ =>
+        {
+            vm.Theme.CancelLoad();
+            return Task.FromResult(new List<Anime>());
+        };
+        var oldLoad = vm.LoadAsync();
+        var oldTheme = vm.Theme.PendingLoad;
         Task replacement = Task.CompletedTask;
         try
         {
-            await initialLoad.WaitAsync(Budget);
-            await initialTheme.WaitAsync(Budget);
-            await new BrowseHistoryService(DbFactory).RecordAsync(301, "浏览记录301");
-
-            // 主加载失去版本后可能先返回。直接保留真实子任务，避免漏等晚到的降级处理。
-            var versionField = typeof(TodayViewModel).GetField("_loadVersion", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.NotNull(versionField);
-            var version = Assert.IsType<int>(versionField.GetValue(vm));
-            var browseMethod = typeof(TodayViewModel).GetMethod("LoadBrowseHistoryAsync", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.NotNull(browseMethod);
-            var loadBrowse = browseMethod.CreateDelegate<Func<IReadOnlySet<int>, int, CancellationToken, Task>>(vm);
-            oldBrowse = loadBrowse(new HashSet<int>(), version, CancellationToken.None);
             await entered.Task.WaitAsync(Budget);
 
             replacement = vm.LoadAsync();
             await replacement.WaitAsync(Budget);
             Assert.Equal("作品301", Assert.Single(vm.RecentBrowsed).Anime.Title);
             Assert.False(observedToken.IsCancellationRequested);
+            Assert.False(oldLoad.IsCompleted);
 
             detail.SetException(failure);
-            await oldBrowse.WaitAsync(Budget);
+            await oldLoad.WaitAsync(Budget);
 
             Assert.DoesNotContain(logger.Entries, entry => ReferenceEquals(entry.Exception, failure));
             Assert.Equal("作品301", Assert.Single(vm.RecentBrowsed).Anime.Title);
@@ -275,8 +269,7 @@ public sealed partial class TodayViewModelLoadTests
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
             detail.TrySetResult(null);
-            await Task.WhenAll(initialLoad, initialTheme, oldBrowse, replacement,
-                vm.Theme.PendingLoad).WaitAsync(Budget);
+            await Task.WhenAll(oldLoad, oldTheme, replacement, vm.Theme.PendingLoad).WaitAsync(Budget);
         }
     }
 
