@@ -68,7 +68,7 @@ public sealed class ArchiveReviewExporter(ArchiveService archive)
                 // A screenshot can disappear after it was listed.
             }
         }
-        var duration = $"{statistics.EstimatedWatchMinutes / 60} 小时 {statistics.EstimatedWatchMinutes % 60} 分钟";
+        var duration = ArchiveStatisticsDisplay.FormatDuration(statistics.EstimatedWatchMinutes);
         var playbackCards = $"<div class=\"card\"><strong>{statistics.ScreenshotCount}</strong><small>截图记录</small></div>"
             + $"<div class=\"card\"><strong>{duration}</strong><small>估算观看时长</small></div>";
         var gallery = $"<h2>这一年的截图</h2><div class=\"gallery\">{images}</div>";

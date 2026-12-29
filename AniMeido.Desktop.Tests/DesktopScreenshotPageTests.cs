@@ -20,23 +20,6 @@ public sealed class DesktopScreenshotPageTests
     }
 
     [Fact]
-    public void DeepLinkUsesTheFilteredGalleryOrder()
-    {
-        var screenshots = Enumerable.Range(0, 150)
-            .Select(id => (Id: id, AnimeId: id % 3 == 0 ? (int?)null : 7))
-            .Where(item => item.AnimeId is null)
-            .ToArray();
-
-        var page = DesktopScreenshotPaging.SelectContaining(
-            screenshots, item => item.Id == 147);
-
-        Assert.Equal(1, page.Index);
-        Assert.Contains(page.Items, item => item.Id == 147);
-        Assert.All(page.Items, item => Assert.Null(item.AnimeId));
-        Assert.Equal(50, page.TotalCount);
-    }
-
-    [Fact]
     public void MissingDeepLinkKeepsTheClampedFallbackPage()
     {
         var screenshots = Enumerable.Range(0, 60).ToArray();

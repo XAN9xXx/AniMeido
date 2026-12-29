@@ -116,7 +116,7 @@ public sealed partial class ArchivePage
     private readonly Controls.DesktopImageHandoff _thumbnailFrame = new();
     private readonly Controls.DesktopImageHandoff _previewFrame = new();
 
-    private void ApplyScreenshotFilter()
+    private void ApplyScreenshotFilter(int? pageIndex = null)
     {
         if (_pageLifetime is null || _screenshotGroups is null || ScreenshotList is null)
             return;
@@ -128,18 +128,12 @@ public sealed partial class ArchivePage
         var year = double.IsNaN(ScreenshotYearFilter.Value)
             ? null
             : (int?)ScreenshotYearFilter.Value;
-        var filtered = ViewModels.ArchiveBrowse.FilterScreenshots(
-            _panels.Screenshots, _panels.ScreenshotTags, ScreenshotFilter.Text.Trim(), year);
-        if (ScreenshotUnassignedOnly.IsChecked == true)
-            filtered = filtered.Where(item => item.AnimeId is null).ToArray();
-        var requestedScreenshotId = _requestedScreenshotId;
-        var page = requestedScreenshotId is null
-            ? ViewModels.DesktopScreenshotPaging.Select(filtered, _desktopScreenshotPage)
-            : ViewModels.DesktopScreenshotPaging.SelectContaining(
-                filtered, item => item.ScreenshotId == requestedScreenshotId, _desktopScreenshotPage);
+        var restoredSelection = _gallery.ApplyFilter(
+            _panels.Screenshots, _panels.ScreenshotTags,
+            new(ScreenshotFilter.Text, year, UnassignedOnly: ScreenshotUnassignedOnly.IsChecked == true),
+            selectedIds, pageIndex, _requestedScreenshotId);
         _requestedScreenshotId = null;
-        _desktopScreenshotPage = page.Index;
-        _desktopScreenshotPageCount = page.PageCount;
+        var page = _gallery.Page;
         // 按未筛选时的总数给同字号的数字留位，筛选和跨十翻页都不移动指针下的按钮。
         var total = _panels.Screenshots.Count;
         var lastPage = DesktopScreenshotPaging.CountPages(total);
@@ -148,8 +142,6 @@ public sealed partial class ArchivePage
         ScreenshotPageText.Text = $"{page.Index + 1} / {page.PageCount}";
         ScreenshotPreviousButton.IsEnabled = page.HasPrevious;
         ScreenshotNextButton.IsEnabled = page.HasNext;
-        var restoredSelection = _gallery.ApplyFilter(
-            page.Items, _panels.ScreenshotTags, string.Empty, null, selectedIds);
 
         _suppressScreenshotSelectionChanged = true;
         try
@@ -176,8 +168,7 @@ public sealed partial class ArchivePage
             }
             else
             {
-                ScreenshotList.SelectedItem = page.Items.FirstOrDefault(item => item.ScreenshotId == requestedScreenshotId)
-                    ?? restoredSelection.FirstOrDefault();
+                ScreenshotList.SelectedItem = restoredSelection.FirstOrDefault();
             }
         }
         finally
@@ -260,15 +251,11 @@ public sealed partial class ArchivePage
 
         ScreenshotDetailAnime.Text = item.ReviewTitle;
         ScreenshotDetailTime.Text = ScreenshotLocalTime(item.CapturedAt);
-        ScreenshotDetailEpisode.Text = item.EpisodeNumber is { } episode
-            ? $"第 {episode} 集" : "未设置";
-        ScreenshotDetailPosition.Text = item.PlaybackPositionSeconds is { } seconds
-            ? TimeSpan.FromSeconds(seconds).ToString(@"hh\:mm\:ss", CultureInfo.CurrentCulture)
-            : "未记录";
-        ScreenshotDetailSize.Text = $"{item.Width} × {item.Height}";
-        var note = GetScreenshotNote(item);
-        ScreenshotDetailContext.Text = string.IsNullOrWhiteSpace(note)
-            ? "尚未添加备注" : note;
+        var display = new ArchiveScreenshotDisplay(item);
+        ScreenshotDetailEpisode.Text = display.EpisodeText;
+        ScreenshotDetailPosition.Text = display.PositionText;
+        ScreenshotDetailSize.Text = display.SizeText;
+        ScreenshotDetailContext.Text = display.NoteText;
         ScreenshotDetailFileState.Text = item.FileExists
             ? string.Empty : "原图文件已缺失";
         ScreenshotDetailFileState.Visibility = item.FileExists
@@ -280,25 +267,6 @@ public sealed partial class ArchivePage
             ScreenshotDetailTags.ItemsSource = tags;
     }
 
-    private static string GetScreenshotNote(AnimeScreenshot item)
-    {
-        if (item.EpisodeNumber is not { } episode)
-            return item.ContextNote;
-
-        // Older captures repeated playback metadata in ContextNote. Keep the
-        // note field for user text; playback metadata has its own fields.
-        var generated = $"第 {episode} 集";
-        if (item.PlaybackPositionSeconds is { } seconds)
-        {
-            var position = TimeSpan.FromSeconds(seconds);
-            generated += " · " + (position.TotalHours >= 1
-                ? position.ToString(@"h\:mm\:ss")
-                : position.ToString(@"m\:ss"));
-        }
-        return string.Equals(item.ContextNote, generated, StringComparison.Ordinal)
-            ? string.Empty : item.ContextNote;
-    }
-
     private void OnScreenshotFilterChanged(object sender, TextChangedEventArgs e) => RestartScreenshotFilter();
 
     private void OnScreenshotYearFilterChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
@@ -308,8 +276,7 @@ public sealed partial class ArchivePage
     {
         if (_pageLifetime is null) return;
         _screenshotPagingMotion.Stop();
-        _desktopScreenshotPage = 0;
-        ApplyScreenshotFilter();
+        ApplyScreenshotFilter(pageIndex: 0);
         ScrollToFirstScreenshotGroup();
     }
 
@@ -322,79 +289,42 @@ public sealed partial class ArchivePage
 
     private void RenderStatistics(ArchiveStatistics statistics)
     {
-        StatisticsStartText.Text = statistics.RecordingStartedAt is { } started
-            ? $"统计起点 {started.ToLocalTime():yyyy/MM/dd}"
-            : "尚无记录";
-        StatisticsArchiveCountText.Text = $"{statistics.ArchiveCount} 部";
-        StatisticsRatedCountText.Text = $"{statistics.RatedCount} 部";
-        StatisticsEntryCountText.Text = $"{statistics.EntryCount} 条";
-        StatisticsScreenshotCountText.Text = $"{statistics.ScreenshotCount} 张";
+        var display = new ArchiveStatisticsDisplay(statistics);
+        StatisticsStartText.Text = display.StatisticsStart;
+        StatisticsArchiveCountText.Text = display.ArchiveCount;
+        StatisticsRatedCountText.Text = display.RatedCount;
+        StatisticsEntryCountText.Text = display.EntryCount;
+        StatisticsScreenshotCountText.Text = display.ScreenshotCount;
+        StatisticsCompletedText.Text = display.CompletedCount;
+        StatisticsDurationText.Text = display.WatchDuration;
+        StatisticsCoverageBar.Value = display.Coverage;
+        StatisticsCoveragePercentText.Text = $"{display.Coverage:0}%";
+        StatisticsCoverageText.Text = display.CoverageCounts;
+        StatisticsUnratedText.Text = display.UnratedCount;
+        StatisticsStatusChangesText.Text = display.StatusChanges;
 
-        var tags = statistics.TagCounts
-            .OrderByDescending(item => item.Value)
-            .ThenBy(item => item.Key, StringComparer.CurrentCulture)
-            .Take(6)
-            .ToArray();
-        var maximum = tags.Length == 0 ? 0 : tags[0].Value;
-        StatisticsTagList.ItemsSource = tags.Select(item => new ArchiveTagBarData(
-            item.Key,
-            item.Value,
-            maximum > 0 ? item.Value * 100d / maximum : 0)).ToArray();
-        StatisticsTagsEmpty.Visibility = tags.Length == 0
-            ? Visibility.Visible : Visibility.Collapsed;
-
-        StatisticsCompletedText.Text = $"{statistics.CompletedEpisodeCount} 集";
-        var minutes = Math.Max(0, statistics.EstimatedWatchMinutes);
-        StatisticsDurationText.Text = $"{minutes / 60} 小时 {minutes % 60} 分钟";
-
-        var coverage = statistics.ArchiveCount > 0
-            ? Math.Clamp(statistics.RatedCount * 100d / statistics.ArchiveCount, 0, 100)
-            : 0;
-        StatisticsCoverageBar.Value = coverage;
-        StatisticsCoveragePercentText.Text = $"{coverage:0}%";
-        StatisticsCoverageText.Text = $"{statistics.RatedCount} / {statistics.ArchiveCount} 部";
-        StatisticsUnratedText.Text = $"{Math.Max(0, statistics.ArchiveCount - statistics.RatedCount)} 部未评分";
-        StatisticsStatusChangesText.Text = $"{statistics.TrackingChangeCount} 次";
+        var tags = ArchiveTagBarData.TopSix(statistics.TagCounts);
+        StatisticsTagList.ItemsSource = tags;
+        StatisticsTagsEmpty.Visibility = tags.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void RenderReview(
-        int year,
-        ArchiveStatistics statistics,
-        IReadOnlyList<ArchiveReviewCover> covers,
-        IReadOnlyList<AnnualReviewMoment> moments,
-        IReadOnlyList<AnimeScreenshot> screenshots)
+    private void RenderReview(ArchiveReviewData review)
     {
-        ReviewHeroYear.Text = year.ToString(CultureInfo.CurrentCulture);
-        ReviewYearState.Text = year switch
-        {
-            var selected when selected < DateTime.Now.Year => "这一年已结束",
-            var selected when selected > DateTime.Now.Year => "这一年尚未开始",
-            _ => $"截至 {DateTime.Now:M月d日} · 本年度尚未结束",
-        };
-        ReviewRecordingStart.Text = statistics.RecordingStartedAt is { } started
-            ? $"记录起点：{started.ToLocalTime():yyyy/MM/dd}"
-            : "记录起点：暂无";
-        ReviewArchiveCount.Text = $"{statistics.ArchiveCount} 部";
-        ReviewEntryCount.Text = $"{statistics.EntryCount} 条";
-        ReviewScreenshotCount.Text = $"{statistics.ScreenshotCount} 张";
-        var minutes = Math.Max(0, statistics.EstimatedWatchMinutes);
-        ReviewWatchDuration.Text = $"{minutes / 60} 小时 {minutes % 60} 分钟";
+        var display = new ArchiveStatisticsDisplay(review.Statistics);
+        ReviewHeroYear.Text = review.Year.ToString(CultureInfo.CurrentCulture);
+        ReviewYearState.Text = ArchiveStatisticsDisplay.YearState(review.Year, DateTime.Now);
+        ReviewRecordingStart.Text = display.ReviewStart;
+        ReviewArchiveCount.Text = display.ArchiveCount;
+        ReviewEntryCount.Text = display.EntryCount;
+        ReviewScreenshotCount.Text = display.ScreenshotCount;
+        ReviewWatchDuration.Text = display.WatchDuration;
 
-        ReviewCovers.ItemsSource = covers;
-        ReviewCoversEmpty.Visibility = covers.Count == 0
-            ? Visibility.Visible : Visibility.Collapsed;
-        ReviewMoments.ItemsSource = moments;
-        ReviewMomentsEmpty.Visibility = moments.Count == 0
-            ? Visibility.Visible : Visibility.Collapsed;
-
-        var images = screenshots
-            .Where(item => item.FileExists
-                && item.CapturedAt.ToLocalTime().Year == year)
-            .Take(2)
-            .ToArray();
-        ReviewScreenshots.ItemsSource = images;
-        ReviewScreenshotsEmpty.Visibility = images.Length == 0
-            ? Visibility.Visible : Visibility.Collapsed;
+        ReviewCovers.ItemsSource = review.Covers;
+        ReviewCoversEmpty.Visibility = review.Covers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ReviewMoments.ItemsSource = review.Moments;
+        ReviewMomentsEmpty.Visibility = review.Moments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ReviewScreenshots.ItemsSource = review.Screenshots;
+        ReviewScreenshotsEmpty.Visibility = review.Screenshots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnArchiveDetailsSelectionChanged(ArchiveListItem? selectedArchive, int selectionVersion)
@@ -792,7 +722,21 @@ public sealed partial class ArchivePage
                 | StringSplitOptions.TrimEntries);
 }
 
-public sealed record ArchiveTagBarData(string Name, int Count, double Percent);
+public sealed record ArchiveTagBarData(string Name, int Count, double Percent)
+{
+    internal static IReadOnlyList<ArchiveTagBarData> TopSix(IReadOnlyDictionary<string, int> counts)
+    {
+        var tags = counts.OrderByDescending(item => item.Value)
+            .ThenBy(item => item.Key, StringComparer.CurrentCulture)
+            .Take(6)
+            .ToArray();
+        if (tags.Length == 0) return [];
+
+        var maximum = tags[0].Value;
+        return tags.Select(item => new ArchiveTagBarData(item.Key, item.Value,
+            maximum > 0 ? item.Value * 100d / maximum : 0)).ToArray();
+    }
+}
 
 public sealed class ScreenshotDayGroup : List<AnimeScreenshot>
 {

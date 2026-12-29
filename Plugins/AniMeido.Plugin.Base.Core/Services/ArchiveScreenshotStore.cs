@@ -1,6 +1,5 @@
 ﻿using AniMeido.Plugin.Base.Models;
 using Microsoft.Data.Sqlite;
-using System.Globalization;
 using System.Text.Json;
 
 namespace AniMeido.Plugin.Base.Services;
@@ -56,8 +55,7 @@ internal sealed class ArchiveScreenshotStore
         CancellationToken cancellationToken,
         bool reviewPreview)
     {
-        var bounds = year is null ? (Start: (string?)null, End: (string?)null)
-            : LocalYearRangeUtc(year.Value);
+        var range = new ArchiveYearRange(year);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         var filter = (animeId is not null, year is not null) switch
@@ -78,12 +76,7 @@ internal sealed class ArchiveScreenshotStore
         command.Parameters.AddWithValue(
             "@animeId",
             animeId is null ? DBNull.Value : animeId.Value);
-        command.Parameters.AddWithValue(
-            "@start",
-            bounds.Start is null ? DBNull.Value : bounds.Start);
-        command.Parameters.AddWithValue(
-            "@end",
-            bounds.End is null ? DBNull.Value : bounds.End);
+        range.BindTo(command);
         var items = new List<AnimeScreenshot>();
         await using var reader = await command.ExecuteReaderAsync(
             cancellationToken);
@@ -94,7 +87,7 @@ internal sealed class ArchiveScreenshotStore
             bool? fileExists = null;
             if (reviewPreview)
             {
-                capturedAt = ParseTimestamp(reader.GetString(3));
+                capturedAt = ArchiveRows.Timestamp(reader.GetString(3));
                 if (capturedAt.Value.ToLocalTime().Year != year)
                     continue;
                 fileExists = File.Exists(path);
@@ -120,7 +113,7 @@ internal sealed class ArchiveScreenshotStore
             reader.GetString(0),
             path,
             reader.GetString(2),
-            capturedAt ?? ParseTimestamp(reader.GetString(3)),
+            capturedAt ?? ArchiveRows.Timestamp(reader.GetString(3)),
             reader.GetString(4),
             reader.GetString(5),
             reader.GetInt32(6),
@@ -632,22 +625,4 @@ internal sealed class ArchiveScreenshotStore
             await command.ExecuteNonQueryAsync(cancellationToken);
         }).ConfigureAwait(false);
     }
-
-    private static (string Start, string End) LocalYearRangeUtc(int year)
-    {
-        static string ToUtc(DateTime localDate) => new DateTimeOffset(
-            localDate,
-            TimeZoneInfo.Local.GetUtcOffset(localDate))
-            .ToUniversalTime().ToString("O");
-
-        return (
-            ToUtc(new DateTime(year, 1, 1)),
-            ToUtc(new DateTime(year + 1, 1, 1)));
-    }
-
-    private static DateTimeOffset ParseTimestamp(string value)
-        => DateTimeOffset.Parse(
-            value,
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.RoundtripKind);
 }

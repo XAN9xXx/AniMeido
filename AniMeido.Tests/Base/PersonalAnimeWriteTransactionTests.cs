@@ -110,17 +110,8 @@ public sealed partial class PersonalAnimeWriteTransactionTests : DbTestBase
                 preserveSortOrder: true,
                 now: DateTimeOffset.UtcNow.ToString("O"),
                 cancellationToken: CancellationToken.None);
-            await ArchiveService.UpsertArchiveInTransactionAsync(
-                connection,
-                (SqliteTransaction)transaction,
-                72,
-                "导入档案",
-                rating: null,
-                summary: "新摘要",
-                now: DateTimeOffset.UtcNow.ToString("O"),
-                preserveRating: true,
-                preserveSummary: false,
-                cancellationToken: CancellationToken.None);
+            var writer = new ArchiveWriter(connection, (SqliteTransaction)transaction, CancellationToken.None);
+            await writer.SetSummaryAsync(72, "导入档案", "新摘要", DateTimeOffset.UtcNow.ToString("O"));
             await transaction.CommitAsync();
         }
 

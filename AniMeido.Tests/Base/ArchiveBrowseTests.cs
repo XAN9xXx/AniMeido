@@ -8,6 +8,20 @@ public sealed class ArchiveBrowseTests
 {
     private static readonly DateTimeOffset Date = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
 
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(0, 1, 0)]
+    [InlineData(1, 2, 100)]
+    public void AnnualCoverageKeepsRawCountsWhenOlderTitlesWereRatedThisYear(int created, int rated, double coverage)
+    {
+        var display = new ArchiveStatisticsDisplay(new ArchiveStatistics(
+            null, created, rated, 0, 0, 0, 0, 0, new Dictionary<string, int>()));
+
+        Assert.Equal(coverage, display.Coverage);
+        Assert.Equal($"{rated} / {created} 部", display.CoverageCounts);
+        Assert.Equal("0 部未评分", display.UnratedCount);
+    }
+
     [Fact]
     public void ArchiveFilters_CombineCriteriaAndPreserveOrder()
     {
@@ -32,8 +46,26 @@ public sealed class ArchiveBrowseTests
         var screenshot = new AnimeScreenshot("shot", "fixture.png", "", Date, "", "player", 1, 1,
             1, "作品", null, null, "备注", true);
         var tags = new Dictionary<string, IReadOnlyList<string>> { ["shot"] = ["标签"] };
-        Assert.Equal([screenshot], ArchiveBrowse.FilterScreenshots([screenshot], tags, filter, 2026));
-        Assert.Empty(ArchiveBrowse.FilterScreenshots([screenshot], tags, filter, 2025));
+        Assert.Equal([screenshot], ArchiveBrowse.FilterScreenshots([screenshot], tags, new(filter, 2026)));
+        Assert.Empty(ArchiveBrowse.FilterScreenshots([screenshot], tags, new(filter, 2025)));
+    }
+
+    [Theory]
+    [InlineData(AnimeTrackingStatus.Watching, "追番中")]
+    [InlineData(AnimeTrackingStatus.PlanToWatch, "补番中")]
+    [InlineData(AnimeTrackingStatus.Following, "关注")]
+    [InlineData(AnimeTrackingStatus.Completed, "已看完")]
+    [InlineData(AnimeTrackingStatus.Dropped, "弃坑")]
+    [InlineData(AnimeTrackingStatus.NotInterested, "不感兴趣")]
+    [InlineData(AnimeTrackingStatus.Blocked, "屏蔽")]
+    [InlineData(AnimeTrackingStatus.None, null)]
+    public void ListAndTimeline_ShareLabelsButDescribeAnUnsetMarkInContext(AnimeTrackingStatus status, string? label)
+    {
+        var item = Archive(1, "作品", status, []);
+        var timeline = ArchiveBrowse.BuildTimeline([], [], [new ArchiveTrackingChange(Date, status)]);
+
+        Assert.Equal(label ?? "未标记状态", item.StatusText);
+        Assert.Equal($"标记为{label ?? "无标记"}", Assert.Single(timeline).Heading);
     }
 
     [Fact]

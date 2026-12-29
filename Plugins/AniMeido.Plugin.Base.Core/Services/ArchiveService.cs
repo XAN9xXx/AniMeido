@@ -8,6 +8,7 @@ public sealed class ArchiveService
 {
     private readonly SqliteConnectionFactory _dbFactory;
     private readonly ArchiveScreenshotStore _screenshots;
+    private readonly ArchiveReviewQueries _review;
     public PreferenceService Preferences { get; }
     internal PersonalDataAccess Access => _dbFactory.Access;
 
@@ -15,6 +16,7 @@ public sealed class ArchiveService
     {
         _dbFactory = dbFactory;
         _screenshots = new ArchiveScreenshotStore(dbFactory);
+        _review = new ArchiveReviewQueries(dbFactory);
         Preferences = new PreferenceService(dbFactory);
     }
 
@@ -36,7 +38,7 @@ public sealed class ArchiveService
             await using var reader = await command.ExecuteReaderAsync(
                 cancellationToken);
             return await reader.ReadAsync(cancellationToken)
-                ? ReadArchive(reader)
+                ? ArchiveRows.Archive(reader)
                 : null;
         }, cancellationToken);
 
@@ -46,8 +48,8 @@ public sealed class ArchiveService
         using var operation = _dbFactory.Access.BeginWrite();
         await using var connection = await _dbFactory.OpenAsync(ct);
         using var transaction = connection.BeginTransaction();
-        await UpsertArchiveInTransactionAsync(connection, transaction, animeId, title, rating, "",
-            DateTimeOffset.UtcNow.ToString("O"), preserveRating: false, preserveSummary: true, cancellationToken: ct);
+        var writer = new ArchiveWriter(connection, transaction, ct);
+        await writer.SetRatingAsync(animeId, title, rating, DateTimeOffset.UtcNow.ToString("O"));
         transaction.Commit();
     }
     public async Task SetSummaryNoteAsync(int animeId, string title, string summary, CancellationToken ct = default)
@@ -56,8 +58,8 @@ public sealed class ArchiveService
         using var operation = _dbFactory.Access.BeginWrite();
         await using var connection = await _dbFactory.OpenAsync(ct);
         using var tx = connection.BeginTransaction();
-        await UpsertArchiveInTransactionAsync(connection, tx, animeId, title, null, summary, DateTimeOffset.UtcNow.ToString("O"),
-            preserveRating: true, preserveSummary: false, cancellationToken: ct);
+        var writer = new ArchiveWriter(connection, tx, ct);
+        await writer.SetSummaryAsync(animeId, title, summary, DateTimeOffset.UtcNow.ToString("O"));
         tx.Commit();
     }
 
@@ -70,8 +72,9 @@ public sealed class ArchiveService
         await using var connection = await _dbFactory.OpenAsync(ct);
         using var tx = connection.BeginTransaction();
         var now = DateTimeOffset.UtcNow;
-        await EnsureArchiveAndAddEntryInTransactionAsync(connection, tx, Guid.NewGuid().ToString("N"),
-            animeId, title, now, episode, body.Trim(), now.ToString("O"), ct);
+        var writer = new ArchiveWriter(connection, tx, ct);
+        await writer.AppendToWorkAsync(
+            Guid.NewGuid().ToString("N"), animeId, title, now, episode, body.Trim(), now.ToString("O"));
         tx.Commit();
     }
 
@@ -87,31 +90,11 @@ public sealed class ArchiveService
         ValidateRating(rating);
         var normalized = NormalizeTags(tags);
         var now = DateTimeOffset.UtcNow.ToString("O");
-        await Task.Run(async () =>
+        await WriteInBackgroundAsync(async writer =>
         {
-            await using var connection = await _dbFactory.OpenAsync(
-                cancellationToken);
-            await using var transaction = await connection.BeginTransactionAsync(
-                cancellationToken);
-            await UpsertArchiveInTransactionAsync(
-                connection,
-                (SqliteTransaction)transaction,
-                animeId,
-                title,
-                rating,
-                summary,
-                now,
-                preserveRating: false,
-                preserveSummary: false,
-                cancellationToken: cancellationToken);
-            await SetAnimeTagsInTransactionAsync(
-                connection,
-                (SqliteTransaction)transaction,
-                animeId,
-                normalized,
-                cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }).ConfigureAwait(false);
+            await writer.SaveAsync(animeId, title, rating, summary, now);
+            await writer.ReplaceTagsAsync(animeId, normalized);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task UpsertArchiveAsync(
@@ -124,79 +107,19 @@ public sealed class ArchiveService
         using var operation = _dbFactory.Access.BeginWrite();
         ValidateRating(rating);
         var now = DateTimeOffset.UtcNow.ToString("O");
-        await Task.Run(async () =>
-        {
-            await using var connection = await _dbFactory.OpenAsync(
-                cancellationToken);
-            await using var transaction = await connection.BeginTransactionAsync(
-                cancellationToken);
-            await UpsertArchiveInTransactionAsync(
-                connection,
-                (SqliteTransaction)transaction,
-                animeId,
-                title,
-                rating,
-                summary,
-                now,
-                preserveRating: false,
-                preserveSummary: false,
-                cancellationToken: cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }).ConfigureAwait(false);
+        await WriteInBackgroundAsync(writer => writer.SaveAsync(animeId, title, rating, summary, now),
+            cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Writes an archive row using a caller-owned transaction. Imports can
-    /// update the title/summary without overwriting the user's rating.
-    /// </summary>
-    internal static async Task UpsertArchiveInTransactionAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        int animeId,
-        string title,
-        double? rating,
-        string summary,
-        string now,
-        bool preserveRating,
-        bool preserveSummary,
-        CancellationToken cancellationToken)
-    {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            INSERT INTO anime_archives(
-                AnimeId, TitleSnapshot, PersonalRating, SummaryNote,
-                CreatedAt, UpdatedAt)
-            VALUES(@animeId, @title, @rating, @summary, @now, @now)
-            ON CONFLICT(AnimeId) DO UPDATE SET
-                TitleSnapshot = excluded.TitleSnapshot,
-                PersonalRating = CASE
-                    WHEN @preserveRating = 1
-                    THEN anime_archives.PersonalRating
-                    ELSE excluded.PersonalRating
-                END,
-                SummaryNote = CASE
-                    WHEN @preserveSummary = 1
-                    THEN anime_archives.SummaryNote
-                    ELSE excluded.SummaryNote
-                END,
-                UpdatedAt = excluded.UpdatedAt
-            """;
-        command.Parameters.AddWithValue("@animeId", animeId);
-        command.Parameters.AddWithValue("@title", title.Trim());
-        command.Parameters.AddWithValue(
-            "@rating",
-            rating is null ? DBNull.Value : rating.Value);
-        command.Parameters.AddWithValue("@summary", summary.Trim());
-        command.Parameters.AddWithValue("@now", now);
-        command.Parameters.AddWithValue(
-            "@preserveRating",
-            preserveRating ? 1 : 0);
-        command.Parameters.AddWithValue(
-            "@preserveSummary",
-            preserveSummary ? 1 : 0);
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
+    // 写入资格和参数快照在排队前取得，整个事务结束后才能让独占导入继续。
+    private Task WriteInBackgroundAsync(Func<ArchiveWriter, Task> write, CancellationToken cancellationToken)
+        => Task.Run(async () =>
+        {
+            await using var connection = await _dbFactory.OpenAsync(cancellationToken);
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+            await write(new ArchiveWriter(connection, (SqliteTransaction)transaction, cancellationToken));
+            await transaction.CommitAsync(cancellationToken);
+        });
 
     public async Task<IReadOnlyList<ArchiveListItem>> GetArchiveListAsync(
         CancellationToken cancellationToken = default)
@@ -228,7 +151,7 @@ public sealed class ArchiveService
             while (await reader.ReadAsync(cancellationToken))
             {
                 rows.Add((
-                    ReadArchive(reader),
+                    ArchiveRows.Archive(reader),
                     reader.GetInt32(7),
                     reader.GetInt32(8),
                     reader.IsDBNull(6)
@@ -319,35 +242,10 @@ public sealed class ArchiveService
                 reader.GetInt32(0),
                 reader.GetString(1),
                 reader.GetDouble(2),
-                ParseTimestamp(reader.GetString(3))));
+                ArchiveRows.Timestamp(reader.GetString(3))));
         }
 
         return seeds;
-    }
-
-    internal async Task<IReadOnlyList<ArchiveReviewCover>> GetReviewCoversAsync(
-        int year,
-        CancellationToken cancellationToken = default)
-    {
-        await using var connection = await _dbFactory.OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT AnimeId, TitleSnapshot, CreatedAt
-            FROM anime_archives
-            ORDER BY UpdatedAt DESC
-            """;
-        var covers = new List<ArchiveReviewCover>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var createdAt = ParseTimestamp(reader.GetString(2));
-            if (createdAt.ToLocalTime().Year == year)
-            {
-                covers.Add(new ArchiveReviewCover(reader.GetInt32(0), reader.GetString(1), createdAt));
-            }
-        }
-
-        return covers.OrderByDescending(cover => cover.CreatedAt).Take(3).ToArray();
     }
 
     /// <summary>所有打过分的作品及个人评分（“我的番剧”列表显示用）。</summary>
@@ -408,20 +306,8 @@ public sealed class ArchiveService
     {
         using var operation = _dbFactory.Access.BeginWrite();
         var normalized = NormalizeTags(tags);
-        await Task.Run(async () =>
-        {
-            await using var connection = await _dbFactory.OpenAsync(
-                cancellationToken);
-            await using var transaction = await connection.BeginTransactionAsync(
-                cancellationToken);
-            await SetAnimeTagsInTransactionAsync(
-                connection,
-                (SqliteTransaction)transaction,
-                animeId,
-                normalized,
-                cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }).ConfigureAwait(false);
+        await WriteInBackgroundAsync(writer => writer.ReplaceTagsAsync(animeId, normalized),
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static List<string> NormalizeTags(IEnumerable<string> tags)
@@ -431,38 +317,6 @@ public sealed class ArchiveService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(30)
             .ToList();
-
-    private static async Task SetAnimeTagsInTransactionAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        int animeId,
-        IReadOnlyList<string> normalized,
-        CancellationToken cancellationToken)
-    {
-        await using (var delete = connection.CreateCommand())
-        {
-            delete.Transaction = transaction;
-            delete.CommandText =
-                "DELETE FROM anime_personal_tags WHERE AnimeId = @animeId";
-            delete.Parameters.AddWithValue("@animeId", animeId);
-            await delete.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        foreach (var tag in normalized)
-        {
-            await using var insertTag = connection.CreateCommand();
-            insertTag.Transaction = transaction;
-            insertTag.CommandText = """
-                INSERT OR IGNORE INTO personal_tags(Name) VALUES(@name);
-                INSERT OR IGNORE INTO anime_personal_tags(AnimeId, TagId)
-                SELECT @animeId, TagId FROM personal_tags
-                WHERE Name = @name COLLATE NOCASE;
-                """;
-            insertTag.Parameters.AddWithValue("@name", tag);
-            insertTag.Parameters.AddWithValue("@animeId", animeId);
-            await insertTag.ExecuteNonQueryAsync(cancellationToken);
-        }
-    }
 
     public async Task AddEntryAsync(
         int animeId,
@@ -479,110 +333,8 @@ public sealed class ArchiveService
         }
 
         var now = DateTimeOffset.UtcNow.ToString("O");
-        await Task.Run(async () =>
-        {
-            await using var connection = await _dbFactory.OpenAsync(
-                cancellationToken);
-            await using var transaction = await connection.BeginTransactionAsync(
-                cancellationToken);
-            using (var check = connection.CreateCommand())
-            {
-                check.Transaction = (SqliteTransaction)transaction;
-                check.CommandText = "SELECT EXISTS(SELECT 1 FROM anime_archives WHERE AnimeId = @animeId)";
-                check.Parameters.AddWithValue("@animeId", animeId);
-                if (Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken)) == 0)
-                {
-                    throw new InvalidOperationException("作品尚未建立档案，无法追加条目。");
-                }
-            }
-            await AddEntryInTransactionAsync(
-                connection,
-                (SqliteTransaction)transaction,
-                Guid.NewGuid().ToString("N"),
-                animeId,
-                occurredAt,
-                episodeNumber,
-                body,
-                now,
-                cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Inserts an archive entry using a caller-owned transaction. It does not
-    /// create an archive row; callers that need that behavior must use the
-    /// explicit ensure-and-add helper below.
-    /// </summary>
-    internal static async Task AddEntryInTransactionAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        string entryId,
-        int animeId,
-        DateTimeOffset occurredAt,
-        int? episodeNumber,
-        string body,
-        string now,
-        CancellationToken cancellationToken)
-    {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            INSERT INTO archive_entries(
-                EntryId, AnimeId, OccurredAt, EpisodeNumber, Body,
-                CreatedAt, UpdatedAt)
-            VALUES(@id, @animeId, @occurredAt, @episode, @body, @now, @now)
-            """;
-        command.Parameters.AddWithValue("@id", entryId);
-        command.Parameters.AddWithValue("@animeId", animeId);
-        command.Parameters.AddWithValue(
-            "@occurredAt",
-            occurredAt.ToUniversalTime().ToString("O"));
-        command.Parameters.AddWithValue(
-            "@episode",
-            episodeNumber is null ? DBNull.Value : episodeNumber.Value);
-        command.Parameters.AddWithValue("@body", body.Trim());
-        command.Parameters.AddWithValue("@now", now);
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    /// <summary>
-    /// Ensures the archive exists and inserts one gateway entry atomically.
-    /// Existing personal ratings are retained by design.
-    /// </summary>
-    internal static async Task EnsureArchiveAndAddEntryInTransactionAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        string entryId,
-        int animeId,
-        string title,
-        DateTimeOffset occurredAt,
-        int? episodeNumber,
-        string body,
-        string now,
-        CancellationToken cancellationToken)
-    {
-        await UpsertArchiveInTransactionAsync(
-            connection,
-            transaction,
-            animeId,
-            title,
-            rating: null,
-            summary: string.Empty,
-            now: now,
-            preserveRating: true,
-            preserveSummary: true,
-            cancellationToken: cancellationToken);
-        await AddEntryInTransactionAsync(
-            connection,
-            transaction,
-            entryId,
-            animeId,
-            occurredAt,
-            episodeNumber,
-            body,
-            now,
-            cancellationToken);
+        await WriteInBackgroundAsync(writer => writer.AppendToExistingAsync(
+            animeId, occurredAt, episodeNumber, body, now), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<ArchiveEntry>> GetEntriesAsync(
@@ -605,59 +357,10 @@ public sealed class ArchiveService
             cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            entries.Add(new ArchiveEntry(
-                reader.GetString(0),
-                reader.GetInt32(1),
-                ParseTimestamp(reader.GetString(2)),
-                reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                reader.GetString(4),
-                ParseTimestamp(reader.GetString(5)),
-                ParseTimestamp(reader.GetString(6))));
+            entries.Add(ArchiveRows.Entry(reader));
         }
 
         return entries;
-    }
-
-    public async Task<IReadOnlyList<AnnualReviewMoment>> GetReviewMomentsAsync(
-        int year,
-        int limit = 3,
-        CancellationToken cancellationToken = default)
-    {
-        var (start, end) = LocalYearRangeUtc(year);
-        await using var connection = await _dbFactory.OpenAsync(
-            cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT e.EntryId, e.AnimeId, e.OccurredAt, e.EpisodeNumber,
-                   e.Body, e.CreatedAt, e.UpdatedAt, a.TitleSnapshot
-            FROM archive_entries e
-            LEFT JOIN anime_archives a ON a.AnimeId = e.AnimeId
-            WHERE e.OccurredAt >= @start AND e.OccurredAt < @end
-            ORDER BY e.OccurredAt DESC
-            LIMIT @limit
-            """;
-        command.Parameters.AddWithValue("@start", start);
-        command.Parameters.AddWithValue("@end", end);
-        command.Parameters.AddWithValue("@limit", limit);
-        var moments = new List<AnnualReviewMoment>();
-        await using var reader = await command.ExecuteReaderAsync(
-            cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var entry = new ArchiveEntry(
-                reader.GetString(0),
-                reader.GetInt32(1),
-                ParseTimestamp(reader.GetString(2)),
-                reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                reader.GetString(4),
-                ParseTimestamp(reader.GetString(5)),
-                ParseTimestamp(reader.GetString(6)));
-            moments.Add(new AnnualReviewMoment(
-                entry,
-                reader.IsDBNull(7) ? AnimeTitleFallback.Untitled : reader.GetString(7)));
-        }
-
-        return moments;
     }
 
     public async Task UpdateEntryAsync(
@@ -827,7 +530,7 @@ public sealed class ArchiveService
                 reader.GetString(0),
                 reader.GetInt32(1),
                 reader.GetString(2),
-                ParseTimestamp(reader.GetString(3)),
+                ArchiveRows.Timestamp(reader.GetString(3)),
                 reader.GetInt32(4),
                 reader.GetInt32(5),
                 reader.IsDBNull(6) ? null : reader.GetInt32(6),
@@ -906,8 +609,8 @@ public sealed class ArchiveService
         command.Parameters.AddWithValue("@title", title);
         command.Parameters.AddWithValue("@id", screenshotId);
         if (await command.ExecuteNonQueryAsync(ct) != 1) throw new InvalidOperationException("图片不存在。");
-        await UpsertArchiveInTransactionAsync(connection, tx, animeId, title, null, "", DateTimeOffset.UtcNow.ToString("O"),
-            preserveRating: true, preserveSummary: true, ct);
+        var writer = new ArchiveWriter(connection, tx, ct);
+        await writer.EnsureAsync(animeId, title, DateTimeOffset.UtcNow.ToString("O"));
         tx.Commit();
     }
 
@@ -977,150 +680,17 @@ public sealed class ArchiveService
         CancellationToken cancellationToken = default)
         => _screenshots.SaveScreenshotSettingsAsync(settings, cancellationToken);
 
-    public async Task<ArchiveStatistics> GetStatisticsAsync(
-        int? year = null,
-        CancellationToken cancellationToken = default)
-    {
-        await using var connection = await _dbFactory.OpenAsync(
-            cancellationToken);
-        var bounds = year is null ? (Start: (string?)null, End: (string?)null)
-            : LocalYearRangeUtc(year.Value);
-        static string DateFilter(string column) =>
-            $"(@start IS NULL OR ({column} >= @start AND {column} < @end))";
+    public Task<ArchiveStatistics> GetStatisticsAsync(
+        int? year = null, CancellationToken cancellationToken = default)
+        => _review.GetStatisticsAsync(year, cancellationToken);
 
-        await using var summaryCommand = connection.CreateCommand();
-        summaryCommand.CommandText = $"""
-            SELECT
-                (SELECT COUNT(*) FROM anime_archives
-                 WHERE {DateFilter("CreatedAt")}),
-                (SELECT COUNT(*) FROM anime_archives
-                 WHERE PersonalRating IS NOT NULL
-                   AND {DateFilter("UpdatedAt")}),
-                (SELECT COUNT(*) FROM archive_entries
-                 WHERE {DateFilter("OccurredAt")}),
-                (SELECT COUNT(*) FROM screenshots
-                 WHERE {DateFilter("CapturedAt")}),
-                (SELECT COUNT(*) FROM tracking_events
-                 WHERE {DateFilter("ChangedAt")}),
-                playback.CompletedCount,
-                manual.EpisodeCount,
-                playback.WatchMinutes,
-                manual.WatchMinutes,
-                (SELECT MIN(Value) FROM (
-                    SELECT MIN(CreatedAt) Value FROM anime_archives
-                    UNION ALL SELECT MIN(OccurredAt) FROM archive_entries
-                    UNION ALL SELECT MIN(ObservedAt) FROM watch_sessions
-                    UNION ALL SELECT MIN(OccurredAt) FROM manual_watch_events
-                    UNION ALL SELECT MIN(CapturedAt) FROM screenshots
-                    UNION ALL SELECT MIN(ChangedAt) FROM tracking_events
-                ))
-            FROM (
-                SELECT COUNT(*) AS CompletedCount,
-                       COALESCE(SUM(DurationSeconds) / 60, 0) AS WatchMinutes
-                FROM watch_sessions
-                WHERE IsCompleted = 1 AND {DateFilter("ObservedAt")}
-            ) playback
-            CROSS JOIN (
-                SELECT COALESCE(SUM(EpisodeTo - EpisodeFrom + 1), 0) AS EpisodeCount,
-                       COALESCE(SUM(DurationMinutes), 0) AS WatchMinutes
-                FROM manual_watch_events
-                WHERE {DateFilter("OccurredAt")}
-            ) manual
-            """;
-        summaryCommand.Parameters.AddWithValue(
-            "@start",
-            bounds.Start is null ? DBNull.Value : bounds.Start);
-        summaryCommand.Parameters.AddWithValue(
-            "@end",
-            bounds.End is null ? DBNull.Value : bounds.End);
-        await using var summaryReader = await summaryCommand.ExecuteReaderAsync(
-            cancellationToken);
-        await summaryReader.ReadAsync(cancellationToken);
-        var archiveCount = Convert.ToInt32(
-            summaryReader.GetValue(0),
-            CultureInfo.InvariantCulture);
-        var ratedCount = Convert.ToInt32(
-            summaryReader.GetValue(1),
-            CultureInfo.InvariantCulture);
-        var entryCount = Convert.ToInt32(
-            summaryReader.GetValue(2),
-            CultureInfo.InvariantCulture);
-        var screenshotCount = Convert.ToInt32(
-            summaryReader.GetValue(3),
-            CultureInfo.InvariantCulture);
-        var trackingChangeCount = Convert.ToInt32(
-            summaryReader.GetValue(4),
-            CultureInfo.InvariantCulture);
-        var completedFromPlayer = Convert.ToInt32(
-            summaryReader.GetValue(5),
-            CultureInfo.InvariantCulture);
-        var completedManual = Convert.ToInt32(
-            summaryReader.GetValue(6),
-            CultureInfo.InvariantCulture);
-        var estimatedPlayerMinutes = Convert.ToInt32(
-            summaryReader.GetValue(7),
-            CultureInfo.InvariantCulture);
-        var manualMinutes = Convert.ToInt32(
-            summaryReader.GetValue(8),
-            CultureInfo.InvariantCulture);
-        var first = summaryReader.IsDBNull(9)
-            ? null
-            : summaryReader.GetValue(9);
-        DateTimeOffset? recordingStartedAt = first is string firstText
-            && !string.IsNullOrWhiteSpace(firstText)
-            ? ParseTimestamp(firstText)
-            : null;
-        await summaryReader.DisposeAsync();
+    internal Task<IReadOnlyList<ArchiveReviewCover>> GetReviewCoversAsync(
+        int year, CancellationToken cancellationToken = default)
+        => _review.GetCoversAsync(year, cancellationToken);
 
-        var tagCounts = new Dictionary<string, int>(
-            StringComparer.OrdinalIgnoreCase);
-        await using var tagCommand = connection.CreateCommand();
-        tagCommand.CommandText = """
-            SELECT t.Name, COUNT(*)
-            FROM personal_tags t
-            JOIN anime_personal_tags at ON at.TagId = t.TagId
-            JOIN anime_archives a ON a.AnimeId = at.AnimeId
-            WHERE @start IS NULL
-               OR (a.CreatedAt >= @start AND a.CreatedAt < @end)
-            GROUP BY t.TagId, t.Name
-            ORDER BY COUNT(*) DESC, t.Name COLLATE NOCASE
-            """;
-        tagCommand.Parameters.AddWithValue(
-            "@start",
-            bounds.Start is null ? DBNull.Value : bounds.Start);
-        tagCommand.Parameters.AddWithValue(
-            "@end",
-            bounds.End is null ? DBNull.Value : bounds.End);
-        await using var tagReader = await tagCommand.ExecuteReaderAsync(
-            cancellationToken);
-        while (await tagReader.ReadAsync(cancellationToken))
-        {
-            tagCounts[tagReader.GetString(0)] = tagReader.GetInt32(1);
-        }
-
-        return new ArchiveStatistics(
-            recordingStartedAt,
-            archiveCount,
-            ratedCount,
-            entryCount,
-            screenshotCount,
-            trackingChangeCount,
-            completedFromPlayer + completedManual,
-            estimatedPlayerMinutes + manualMinutes,
-            tagCounts);
-    }
-
-    private static (string Start, string End) LocalYearRangeUtc(int year)
-    {
-        static string ToUtc(DateTime localDate) => new DateTimeOffset(
-            localDate,
-            TimeZoneInfo.Local.GetUtcOffset(localDate))
-            .ToUniversalTime().ToString("O");
-
-        return (
-            ToUtc(new DateTime(year, 1, 1)),
-            ToUtc(new DateTime(year + 1, 1, 1)));
-    }
+    public Task<IReadOnlyList<AnnualReviewMoment>> GetReviewMomentsAsync(
+        int year, int limit = 3, CancellationToken cancellationToken = default)
+        => _review.GetMomentsAsync(year, limit, cancellationToken);
 
     internal static void ValidateRating(double? rating)
     {
@@ -1139,19 +709,4 @@ public sealed class ArchiveService
                 "个人评分必须是 0.5 到 10.0 之间的半分值。");
         }
     }
-
-    private static AnimeArchive ReadArchive(SqliteDataReader reader)
-        => new(
-            reader.GetInt32(0),
-            reader.GetString(1),
-            reader.IsDBNull(2) ? null : reader.GetDouble(2),
-            reader.GetString(3),
-            ParseTimestamp(reader.GetString(4)),
-            ParseTimestamp(reader.GetString(5)));
-
-    private static DateTimeOffset ParseTimestamp(string value)
-        => DateTimeOffset.Parse(
-            value,
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.RoundtripKind);
 }

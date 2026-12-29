@@ -42,8 +42,6 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
     private Task _archiveSelectionRead = Task.CompletedTask;
     private int _readFailures;
     private readonly Controls.DesktopSectionMotion _screenshotPagingMotion = new();
-    private int _desktopScreenshotPage;
-    private int _desktopScreenshotPageCount = 1;
     public Controls.DesktopPageLoadSurface LoadSurface { get; }
     internal Task PendingActivation { get; private set; } = Task.CompletedTask;
     internal Task PendingOperation => _operations.Pending;
@@ -204,9 +202,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         {
             case ArchivePanelKind.Archives: ApplyArchiveFilter(refreshDetails: true); break;
             case ArchivePanelKind.Statistics: RenderStatistics(_panels.Statistics!); break;
-            case ArchivePanelKind.Review:
-                var review = _panels.Review!;
-                RenderReview(review.Year, review.Statistics, review.Covers, review.Moments, review.Screenshots); break;
+            case ArchivePanelKind.Review: RenderReview(_panels.Review!); break;
             case ArchivePanelKind.Screenshots: ApplyScreenshotFilter(); break;
         }
         // 新数据发布后立刻预排，让图库在完成通知到达前生成首屏容器。
@@ -317,18 +313,17 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         _ = ReadAsync(async () => await EnsureActivePanelAsync());
     }
     private void OnScreenshotUnassignedChanged(object sender, RoutedEventArgs e) => RestartScreenshotFilter();
-    private void OnPreviousScreenshotPage(object sender, RoutedEventArgs e) => TurnScreenshotPage(_desktopScreenshotPage - 1);
-    private void OnNextScreenshotPage(object sender, RoutedEventArgs e) => TurnScreenshotPage(_desktopScreenshotPage + 1);
+    private void OnPreviousScreenshotPage(object sender, RoutedEventArgs e) => TurnScreenshotPage(_gallery.Page.Index - 1);
+    private void OnNextScreenshotPage(object sender, RoutedEventArgs e) => TurnScreenshotPage(_gallery.Page.Index + 1);
 
     private void TurnScreenshotPage(int index)
     {
-        if (index < 0 || index >= _desktopScreenshotPageCount) return;
-        var previous = _desktopScreenshotPage;
-        _desktopScreenshotPage = index;
-        ApplyScreenshotFilter();
-        if (_desktopScreenshotPage == previous) return;
+        if (index < 0 || index >= _gallery.Page.PageCount) return;
+        var previous = _gallery.Page.Index;
+        ApplyScreenshotFilter(index);
+        if (_gallery.Page.Index == previous) return;
 
         ScrollToFirstScreenshotGroup();
-        _screenshotPagingMotion.Play(ScreenshotList, _desktopScreenshotPage < previous);
+        _screenshotPagingMotion.Play(ScreenshotList, _gallery.Page.Index < previous);
     }
 }

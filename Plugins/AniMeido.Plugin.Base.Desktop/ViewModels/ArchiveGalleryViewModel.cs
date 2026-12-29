@@ -5,7 +5,9 @@ namespace AniMeido.Plugin.Base.ViewModels;
 /// <summary>拥有图库的可见结果、详情身份和批选模式；控件选择仍由页面映射。</summary>
 internal sealed class ArchiveGalleryViewModel
 {
-    public IReadOnlyList<AnimeScreenshot> VisibleScreenshots { get; private set; } = [];
+    public DesktopScreenshotPage<AnimeScreenshot> Page { get; private set; }
+        = DesktopScreenshotPaging.Select<AnimeScreenshot>([], 0);
+    public IReadOnlyList<AnimeScreenshot> VisibleScreenshots => Page.Items;
     public string? DetailScreenshotId { get; private set; }
     public bool IsBatchMode { get; private set; }
 
@@ -15,11 +17,18 @@ internal sealed class ArchiveGalleryViewModel
     public IReadOnlyList<AnimeScreenshot> ApplyFilter(
         IEnumerable<AnimeScreenshot> screenshots,
         IReadOnlyDictionary<string, IReadOnlyList<string>> tags,
-        string filter,
-        int? year,
-        IReadOnlySet<string> previouslySelectedIds)
+        ArchiveGalleryFilter filter,
+        IReadOnlySet<string> previouslySelectedIds,
+        int? pageIndex = null,
+        string? requestedId = null)
     {
-        VisibleScreenshots = ArchiveBrowse.FilterScreenshots(screenshots, tags, filter.Trim(), year);
+        var filtered = ArchiveBrowse.FilterScreenshots(screenshots, tags, filter);
+        var index = pageIndex ?? Page.Index;
+        Page = requestedId is null
+            ? DesktopScreenshotPaging.Select(filtered, index)
+            : DesktopScreenshotPaging.SelectContaining(filtered, item => item.ScreenshotId == requestedId, index);
+
+        // 指定截图只定位批选页，不替用户勾选；单选时才优先打开它。
         if (IsBatchMode)
         {
             return VisibleScreenshots
@@ -27,8 +36,8 @@ internal sealed class ArchiveGalleryViewModel
                 .ToArray();
         }
 
-        var selected = VisibleScreenshots.FirstOrDefault(
-            item => previouslySelectedIds.Contains(item.ScreenshotId))
+        var selected = VisibleScreenshots.FirstOrDefault(item => item.ScreenshotId == requestedId)
+            ?? VisibleScreenshots.FirstOrDefault(item => previouslySelectedIds.Contains(item.ScreenshotId))
             ?? VisibleScreenshots.FirstOrDefault();
         return selected is null ? [] : [selected];
     }

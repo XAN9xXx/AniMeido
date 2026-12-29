@@ -235,6 +235,7 @@ public sealed class PersonalAnimeDataGateway : IPersonalAnimeDataGateway
         CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow.ToString("O");
+        var archive = new ArchiveWriter(connection, transaction, cancellationToken);
         switch (change.Kind)
         {
             case PersonalAnimeChangeKind.SetTrackingStatus:
@@ -263,36 +264,14 @@ public sealed class PersonalAnimeDataGateway : IPersonalAnimeDataGateway
                     cancellationToken: cancellationToken);
                 break;
             case PersonalAnimeChangeKind.SetPersonalRating:
-                await ArchiveService.UpsertArchiveInTransactionAsync(connection,transaction,change.AnimeId,change.Title,
-                    rating:change.Rating,summary:"",now:now,preserveRating:false,preserveSummary:true,cancellationToken:cancellationToken);
+                await archive.SetRatingAsync(change.AnimeId, change.Title, change.Rating, now);
                 break;
             case PersonalAnimeChangeKind.ReplaceArchiveSummary:
-                await ArchiveService.UpsertArchiveInTransactionAsync(
-                    connection,
-                    transaction,
-                    change.AnimeId,
-                    change.Title,
-                    rating: null,
-                    summary: change.Text!,
-                    now: now,
-                    preserveRating: true,
-                    preserveSummary: false,
-                    cancellationToken: cancellationToken);
+                await archive.SetSummaryAsync(change.AnimeId, change.Title, change.Text!, now);
                 break;
             case PersonalAnimeChangeKind.AppendArchiveEntry:
-                await ArchiveService
-                    .EnsureArchiveAndAddEntryInTransactionAsync(
-                        connection,
-                        transaction,
-                        change.ChangeId,
-                        change.AnimeId,
-                        change.Title,
-                        (change.OccurredAt ?? DateTimeOffset.UtcNow)
-                            .ToUniversalTime(),
-                        change.EpisodeNumber,
-                        change.Text!,
-                        now,
-                        cancellationToken: cancellationToken);
+                await archive.AppendToWorkAsync(change.ChangeId, change.AnimeId, change.Title,
+                    (change.OccurredAt ?? DateTimeOffset.UtcNow).ToUniversalTime(), change.EpisodeNumber, change.Text!, now);
                 break;
             default:
                 throw new InvalidOperationException("不支持的变更类型。");

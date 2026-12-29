@@ -79,7 +79,13 @@ public sealed partial class ArchivePage
                 };
                 var title = new TextBox { Header = "显示标题", Text = item.AnimeTitle ?? "" };
                 var episode = new NumberBox { Header = "集数（可选）", Minimum = 1, Value = item.EpisodeNumber ?? double.NaN };
-                var note = new TextBox { Header = "截图备注", Text = GetScreenshotNote(item), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
+                var note = new TextBox
+                {
+                    Header = "截图备注",
+                    Text = new ArchiveScreenshotDisplay(item).EditorNote,
+                    AcceptsReturn = true,
+                    TextWrapping = TextWrapping.Wrap,
+                };
                 try
                 {
                     Task<bool>? saving = null;

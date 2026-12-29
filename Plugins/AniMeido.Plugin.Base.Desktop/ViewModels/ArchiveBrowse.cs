@@ -3,6 +3,8 @@ using AniMeido.Plugin.Base.Models;
 
 namespace AniMeido.Plugin.Base.ViewModels;
 
+internal sealed record ArchiveGalleryFilter(string Text = "", int? Year = null, bool UnassignedOnly = false);
+
 /// <summary>档案页的筛选与时间线投影；不持有控件、选中项或页面生命周期。</summary>
 internal static class ArchiveBrowse
 {
@@ -34,12 +36,12 @@ internal static class ArchiveBrowse
     internal static IReadOnlyList<AnimeScreenshot> FilterScreenshots(
         IEnumerable<AnimeScreenshot> screenshots,
         IReadOnlyDictionary<string, IReadOnlyList<string>> tagsByScreenshot,
-        string filter,
-        int? year)
+        ArchiveGalleryFilter criteria)
     {
+        var filter = criteria.Text.Trim();
         return screenshots.Where(item =>
-            (year is null
-                || item.CapturedAt.ToLocalTime().Year == year)
+            (!criteria.UnassignedOnly || item.AnimeId is null)
+            && (criteria.Year is null || item.CapturedAt.ToLocalTime().Year == criteria.Year)
             && (filter.Length == 0
                 || (item.AnimeTitle?.Contains(
                     filter,
@@ -81,24 +83,9 @@ internal static class ArchiveBrowse
             .Concat(changes.Select(change => new ArchiveTimelineItem(
                 change.ChangedAt,
                 "状态变更",
-                $"标记为{FormatTrackingStatus(change.NewStatus)}",
+                $"标记为{change.StatusText}",
                 string.Empty)))
             .OrderByDescending(item => item.OccurredAt)
             .ToArray();
     }
-
-    private static string FormatTrackingStatus(
-        AnimeTrackingStatus status)
-        => status switch
-        {
-            AnimeTrackingStatus.Watching => "追番中",
-            AnimeTrackingStatus.PlanToWatch => "补番中",
-            AnimeTrackingStatus.Following => "关注",
-            AnimeTrackingStatus.Completed => "已看完",
-            AnimeTrackingStatus.Dropped => "弃坑",
-            AnimeTrackingStatus.NotInterested => "不感兴趣",
-            AnimeTrackingStatus.Blocked => "屏蔽",
-            _ => "无标记",
-        };
-
 }

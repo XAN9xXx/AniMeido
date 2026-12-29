@@ -36,6 +36,81 @@ public sealed class ArchiveEditSaveTests : IAsyncLifetime
             Assert.Null(await Archive.GetArchiveAsync(42));
     }
 
+    [Theory]
+    [InlineData(9.5)]
+    [InlineData(null)]
+    public async Task ReplacingOrClearingOneFieldKeepsTheOtherFieldAndItsTags(double? rating)
+    {
+        await SeedAsync(existingArchive: true);
+        var archive = Archive;
+        var original = Assert.IsType<AnimeArchive>(await archive.GetArchiveAsync(42));
+        var tags = await archive.GetAnimeTagsAsync(42);
+
+        await archive.SetPersonalRatingAsync(42, " 新标题 ", rating);
+        var rated = Assert.IsType<AnimeArchive>(await archive.GetArchiveAsync(42));
+        Assert.Equal(rating, rated.PersonalRating);
+        Assert.Equal("新标题", rated.TitleSnapshot);
+        Assert.Equal(original.SummaryNote, rated.SummaryNote);
+
+        await archive.SetSummaryNoteAsync(42, "新标题", " 新摘要 ");
+        var edited = Assert.IsType<AnimeArchive>(await archive.GetArchiveAsync(42));
+        Assert.Equal(rating, edited.PersonalRating);
+        Assert.Equal("新摘要", edited.SummaryNote);
+        await archive.SetSummaryNoteAsync(42, "新标题", " ");
+        var cleared = Assert.IsType<AnimeArchive>(await archive.GetArchiveAsync(42));
+        Assert.Equal(rating, cleared.PersonalRating);
+        Assert.Empty(cleared.SummaryNote);
+        Assert.Equal(original.CreatedAt, cleared.CreatedAt);
+        Assert.Equal(tags, await archive.GetAnimeTagsAsync(42));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AppendingAnEntryOrLinkingAPictureCreatesMissingParentsButKeepsExistingFields(bool exists)
+    {
+        await SeedAsync(exists);
+        var archive = Archive;
+        await archive.AddEntryForWorkAsync(42, "条目标题", 2, " 随记 ");
+        var entry = Assert.Single(await archive.GetEntriesAsync(42));
+        Assert.Equal("随记", entry.Body);
+        Assert.Equal(2, entry.EpisodeNumber);
+        var parent = Assert.IsType<AnimeArchive>(await archive.GetArchiveAsync(42));
+        Assert.Equal("条目标题", parent.TitleSnapshot);
+        Assert.Equal(exists ? 7.5 : (double?)null, parent.PersonalRating);
+        Assert.Equal(exists ? "原摘要" : "", parent.SummaryNote);
+
+        await AddPictureAsync();
+        await archive.LinkSharedPictureAsync("fixture", 42, "截图标题");
+        var linked = Assert.IsType<AnimeArchive>(await archive.GetArchiveAsync(42));
+        Assert.Equal("截图标题", linked.TitleSnapshot);
+        Assert.Equal(parent.PersonalRating, linked.PersonalRating);
+        Assert.Equal(parent.SummaryNote, linked.SummaryNote);
+        Assert.Equal(parent.CreatedAt, linked.CreatedAt);
+        Assert.Equal(entry, Assert.Single(await archive.GetEntriesAsync(42)));
+        Assert.Equal("fixture", Assert.Single(await archive.GetScreenshotsAsync(42)).ScreenshotId);
+    }
+
+    [Fact]
+    public async Task FailedParentWriteRollsBackThePictureLink()
+    {
+        await AddPictureAsync();
+        await ExecuteAsync("""
+            CREATE TRIGGER reject_parent BEFORE INSERT ON anime_archives
+            BEGIN SELECT RAISE(ABORT, 'fixture archive failure'); END;
+            """);
+        var failure = await Assert.ThrowsAsync<SqliteException>(() => Archive.LinkSharedPictureAsync("fixture", 42, "标题"));
+        Assert.Contains("fixture archive failure", failure.Message);
+        Assert.Null(await Archive.GetArchiveAsync(42));
+        var shot = Assert.Single(await Archive.GetScreenshotsAsync());
+        Assert.Null(shot.AnimeId);
+        Assert.Null(shot.AnimeTitle);
+    }
+
+    private Task AddPictureAsync()
+        => Archive.InsertScreenshotAsync(new("fixture", Path.ChangeExtension(Factory.DatabasePath, ".png"),
+            "synthetic", DateTimeOffset.UnixEpoch, "合成画面", "test", 1, 1, null, null, null, null, "", false));
+
     [Fact]
     public async Task SuccessfulSaveKeepsCreationTimeAndTheExistingNormalizationRules()
     {

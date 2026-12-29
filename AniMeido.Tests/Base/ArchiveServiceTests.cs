@@ -81,15 +81,16 @@ public sealed class ArchiveServiceTests : DbTestBase
     }
 
     [Fact]
+    [Trait("Category", "Mechanism")]
     public async Task EnsureArchiveAndAddEntry_CommitsOrRollsBackTogether()
     {
         await RunProductionMigrationAsync();
         using var connection = await DbFactory.OpenAsync();
         using (var transaction = connection.BeginTransaction())
         {
-            await ArchiveService.EnsureArchiveAndAddEntryInTransactionAsync(
-                connection, transaction, "gateway-entry", 43, "网关档案", DateTimeOffset.UtcNow,
-                1, "网关笔记", DateTimeOffset.UtcNow.ToString("O"), CancellationToken.None);
+            var writer = new ArchiveWriter(connection, transaction, CancellationToken.None);
+            await writer.AppendToWorkAsync("gateway-entry", 43, "网关档案", DateTimeOffset.UtcNow,
+                1, "网关笔记", DateTimeOffset.UtcNow.ToString("O"));
             transaction.Commit();
         }
         var service = new ArchiveService(DbFactory);
@@ -99,10 +100,10 @@ public sealed class ArchiveServiceTests : DbTestBase
         using (var transaction = connection.BeginTransaction())
         {
             // 第二次追加使用冲突的 EntryId，先创建的父档案也必须回滚。
+            var writer = new ArchiveWriter(connection, transaction, CancellationToken.None);
             await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() =>
-                ArchiveService.EnsureArchiveAndAddEntryInTransactionAsync(
-                    connection, transaction, "gateway-entry", 44, "应回滚档案", DateTimeOffset.UtcNow,
-                    1, "失败笔记", DateTimeOffset.UtcNow.ToString("O"), CancellationToken.None));
+                writer.AppendToWorkAsync("gateway-entry", 44, "应回滚档案", DateTimeOffset.UtcNow,
+                    1, "失败笔记", DateTimeOffset.UtcNow.ToString("O")));
             transaction.Rollback();
         }
         Assert.Null(await service.GetArchiveAsync(44));

@@ -11,6 +11,7 @@ public sealed class ArchiveReviewExporterTests : DbTestBase
         var archive = new ArchiveService(DbFactory);
         await archive.UpsertArchiveAsync(42, "作品", 8, "感想");
         var occurredAt = DateTimeOffset.Now;
+        await archive.AddManualWatchEventAsync(new("manual", 42, "作品", occurredAt, 1, 4, 125, "", occurredAt));
         await archive.AddEntryAsync(42, occurredAt, null, "<script>alert(1)</script>");
         var path = Path.Combine(Paths.BackupDirectory, "review.html");
         Directory.CreateDirectory(Paths.BackupDirectory);
@@ -28,6 +29,7 @@ public sealed class ArchiveReviewExporterTests : DbTestBase
         Assert.Contains("data:image/png;base64," + Convert.ToBase64String(image), html);
         Assert.Contains("本地截图", html);
         Assert.Contains("估算观看时长", html);
+        Assert.Contains("2 小时 5 分钟", html);
         Assert.Empty(Directory.GetFiles(Paths.BackupDirectory, "*.tmp"));
     }
 

@@ -28,7 +28,7 @@ public sealed class ArchiveGalleryViewModelTests
         AnimeScreenshot[] screenshots = [first, second];
         var gallery = new ArchiveGalleryViewModel();
 
-        var restored = gallery.ApplyFilter(screenshots, NoTags, "", null, Selected());
+        var restored = gallery.ApplyFilter(screenshots, NoTags, new(), Selected());
 
         Assert.Equal(screenshots, gallery.VisibleScreenshots);
         Assert.Same(first, Assert.Single(restored));
@@ -62,10 +62,66 @@ public sealed class ArchiveGalleryViewModelTests
         var gallery = new ArchiveGalleryViewModel();
 
         var restored = gallery.ApplyFilter(
-            [old, matching, Screenshot("other")], tags, $"  {filter}  ", CapturedAt.ToLocalTime().Year, Selected());
+            [old, matching, Screenshot("other")], tags, new($"  {filter}  ", CapturedAt.ToLocalTime().Year), Selected());
 
         Assert.Same(matching, Assert.Single(gallery.VisibleScreenshots));
         Assert.Same(matching, Assert.Single(restored));
+    }
+
+    [Fact]
+    public void RequestedScreenshotWinsOverSelectionOnThePageOfFilteredUnassignedShots()
+    {
+        var gallery = new ArchiveGalleryViewModel();
+        var all = Enumerable.Range(0, 150)
+            .Select(id => Screenshot($"shot{id}") with { AnimeId = id % 3 == 0 ? null : 7 })
+            .ToArray();
+
+        var restored = gallery.ApplyFilter(all, NoTags, new(UnassignedOnly: true),
+            Selected("shot144"), requestedId: "shot147");
+
+        Assert.Equal(50, gallery.Page.TotalCount);
+        Assert.Equal(1, gallery.Page.Index);
+        Assert.Equal(2, gallery.Page.PageCount);
+        Assert.Equal([all[144], all[147]], gallery.VisibleScreenshots);
+        Assert.Same(all[147], Assert.Single(restored));
+    }
+
+    [Fact]
+    public void RefreshKeepsTheCurrentPageAndOnlyRestoresCheckedItemsStillOnIt()
+    {
+        var gallery = new ArchiveGalleryViewModel();
+        var all = Enumerable.Range(0, 52).Select(id => Screenshot($"shot{id}")).ToArray();
+        gallery.ToggleBatchMode();
+        gallery.ApplyFilter(all, NoTags, new(), Selected(), pageIndex: 1);
+
+        var restored = gallery.ApplyFilter(all[1..], NoTags, new(),
+            Selected("shot48", "shot50"), requestedId: "gone");
+        gallery.CompleteFilterSelection(Assert.Single(restored).ScreenshotId);
+
+        Assert.Equal(1, gallery.Page.Index);
+        Assert.Equal(all[49..], gallery.VisibleScreenshots);
+        Assert.Same(all[50], gallery.DetailScreenshot);
+
+        restored = gallery.ApplyFilter(all[..30], NoTags, new(), Selected("shot50"));
+        gallery.CompleteFilterSelection(null);
+        Assert.Equal(0, gallery.Page.Index);
+        Assert.False(gallery.Page.HasNext);
+        Assert.Empty(restored);
+        Assert.Same(all[0], gallery.DetailScreenshot);
+    }
+
+    [Fact]
+    public void BatchRequestChangesPageWithoutAddingAnUncheckedItemToTheSelection()
+    {
+        var gallery = new ArchiveGalleryViewModel();
+        var all = Enumerable.Range(0, 60).Select(id => Screenshot($"shot{id}")).ToArray();
+        gallery.ToggleBatchMode();
+
+        var restored = gallery.ApplyFilter(all, NoTags, new(),
+            Selected("shot2", "shot49"), requestedId: "shot55");
+
+        Assert.Equal(1, gallery.Page.Index);
+        Assert.Same(all[49], Assert.Single(restored));
     }
 
     [Fact]
@@ -75,12 +131,12 @@ public sealed class ArchiveGalleryViewModelTests
         var second = Screenshot("second");
         var gallery = new ArchiveGalleryViewModel();
 
-        var preserved = gallery.ApplyFilter([first, second], NoTags, "", null, Selected(second.ScreenshotId));
+        var preserved = gallery.ApplyFilter([first, second], NoTags, new(), Selected(second.ScreenshotId));
         Assert.Same(second, Assert.Single(preserved));
         gallery.CompleteFilterSelection(second.ScreenshotId);
         Assert.Same(second, gallery.DetailScreenshot);
 
-        var fallback = gallery.ApplyFilter([first], NoTags, "", null, Selected(second.ScreenshotId));
+        var fallback = gallery.ApplyFilter([first], NoTags, new(), Selected(second.ScreenshotId));
         Assert.Same(first, Assert.Single(fallback));
         gallery.CompleteFilterSelection(first.ScreenshotId);
         Assert.Same(first, gallery.DetailScreenshot);
@@ -92,7 +148,7 @@ public sealed class ArchiveGalleryViewModelTests
         var first = Screenshot("first");
         var second = Screenshot("second");
         var gallery = new ArchiveGalleryViewModel();
-        var restored = gallery.ApplyFilter([first, second], NoTags, "", null, Selected());
+        var restored = gallery.ApplyFilter([first, second], NoTags, new(), Selected());
         Assert.Same(first, Assert.Single(restored));
 
         gallery.CompleteFilterSelection(second.ScreenshotId);
@@ -108,13 +164,13 @@ public sealed class ArchiveGalleryViewModelTests
         var second = Screenshot("second") with { AnimeTitle = "第二张" };
         AnimeScreenshot[] screenshots = [first, second];
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter(screenshots, NoTags, "", null, Selected(second.ScreenshotId));
+        gallery.ApplyFilter(screenshots, NoTags, new(), Selected(second.ScreenshotId));
         gallery.CompleteFilterSelection(second.ScreenshotId);
 
-        var filtered = gallery.ApplyFilter(screenshots, NoTags, "第一", null, Selected(second.ScreenshotId));
+        var filtered = gallery.ApplyFilter(screenshots, NoTags, new("第一"), Selected(second.ScreenshotId));
         Assert.Same(first, Assert.Single(filtered));
         gallery.CompleteFilterSelection(first.ScreenshotId);
-        var cleared = gallery.ApplyFilter(screenshots, NoTags, "", null, Selected(first.ScreenshotId));
+        var cleared = gallery.ApplyFilter(screenshots, NoTags, new(), Selected(first.ScreenshotId));
         gallery.CompleteFilterSelection(first.ScreenshotId);
 
         Assert.Same(first, Assert.Single(cleared));
@@ -126,10 +182,10 @@ public sealed class ArchiveGalleryViewModelTests
     {
         var screenshot = Screenshot("first");
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([screenshot], NoTags, "", null, Selected());
+        gallery.ApplyFilter([screenshot], NoTags, new(), Selected());
         gallery.CompleteFilterSelection(screenshot.ScreenshotId);
 
-        var restored = gallery.ApplyFilter([screenshot], NoTags, "找不到", null, Selected(screenshot.ScreenshotId));
+        var restored = gallery.ApplyFilter([screenshot], NoTags, new("找不到"), Selected(screenshot.ScreenshotId));
         gallery.CompleteFilterSelection(null);
 
         Assert.Empty(restored);
@@ -148,7 +204,7 @@ public sealed class ArchiveGalleryViewModelTests
         gallery.ToggleBatchMode();
 
         var restored = gallery.ApplyFilter(
-            [first, hidden, last], NoTags, "保留", null,
+            [first, hidden, last], NoTags, new("保留"),
             Selected(last.ScreenshotId, hidden.ScreenshotId, first.ScreenshotId, "missing"));
 
         Assert.Equal([first, last], gallery.VisibleScreenshots);
@@ -161,11 +217,11 @@ public sealed class ArchiveGalleryViewModelTests
         var first = Screenshot("first");
         var detail = Screenshot("detail");
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([first, detail], NoTags, "", null, Selected(detail.ScreenshotId));
+        gallery.ApplyFilter([first, detail], NoTags, new(), Selected(detail.ScreenshotId));
         gallery.CompleteFilterSelection(detail.ScreenshotId);
         gallery.ToggleBatchMode();
 
-        var restored = gallery.ApplyFilter([first, detail], NoTags, "", null, Selected(first.ScreenshotId));
+        var restored = gallery.ApplyFilter([first, detail], NoTags, new(), Selected(first.ScreenshotId));
         gallery.CompleteFilterSelection(first.ScreenshotId);
 
         Assert.Same(first, Assert.Single(restored));
@@ -179,11 +235,11 @@ public sealed class ArchiveGalleryViewModelTests
         var removed = Screenshot("removed") with { AnimeTitle = "移除" };
         var last = Screenshot("last") with { AnimeTitle = "保留二" };
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([first, removed, last], NoTags, "", null, Selected(removed.ScreenshotId));
+        gallery.ApplyFilter([first, removed, last], NoTags, new(), Selected(removed.ScreenshotId));
         gallery.CompleteFilterSelection(removed.ScreenshotId);
         gallery.ToggleBatchMode();
 
-        gallery.ApplyFilter([first, removed, last], NoTags, "保留", null, Selected(first.ScreenshotId, last.ScreenshotId));
+        gallery.ApplyFilter([first, removed, last], NoTags, new("保留"), Selected(first.ScreenshotId, last.ScreenshotId));
         gallery.CompleteFilterSelection(last.ScreenshotId);
 
         Assert.Same(last, gallery.DetailScreenshot);
@@ -195,11 +251,11 @@ public sealed class ArchiveGalleryViewModelTests
         var first = Screenshot("first");
         var removed = Screenshot("removed");
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([first, removed], NoTags, "", null, Selected(removed.ScreenshotId));
+        gallery.ApplyFilter([first, removed], NoTags, new(), Selected(removed.ScreenshotId));
         gallery.CompleteFilterSelection(removed.ScreenshotId);
         gallery.ToggleBatchMode();
 
-        gallery.ApplyFilter([first], NoTags, "", null, Selected(removed.ScreenshotId));
+        gallery.ApplyFilter([first], NoTags, new(), Selected(removed.ScreenshotId));
         gallery.CompleteFilterSelection(null);
 
         Assert.Same(first, gallery.DetailScreenshot);
@@ -211,7 +267,7 @@ public sealed class ArchiveGalleryViewModelTests
         var first = Screenshot("first");
         var last = Screenshot("last");
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([first, last], NoTags, "", null, Selected());
+        gallery.ApplyFilter([first, last], NoTags, new(), Selected());
 
         gallery.UpdateSelection(last.ScreenshotId, first.ScreenshotId);
         Assert.Same(last, gallery.DetailScreenshot);
@@ -227,7 +283,7 @@ public sealed class ArchiveGalleryViewModelTests
     {
         var screenshot = Screenshot("first");
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([screenshot], NoTags, "", null, Selected());
+        gallery.ApplyFilter([screenshot], NoTags, new(), Selected());
         gallery.CompleteFilterSelection(screenshot.ScreenshotId);
         if (batchMode)
             gallery.ToggleBatchMode();
@@ -245,7 +301,7 @@ public sealed class ArchiveGalleryViewModelTests
     {
         var screenshot = Screenshot("first");
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([screenshot], NoTags, "", null, Selected());
+        gallery.ApplyFilter([screenshot], NoTags, new(), Selected());
         gallery.CompleteFilterSelection(screenshot.ScreenshotId);
 
         gallery.ToggleBatchMode();
@@ -262,10 +318,10 @@ public sealed class ArchiveGalleryViewModelTests
         var old = Screenshot("same") with { AnimeId = 42, AnimeTitle = "原作品" };
         var updated = old with { AnimeId = 43, AnimeTitle = "新作品", ContextNote = "新备注" };
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([old], NoTags, "", null, Selected());
+        gallery.ApplyFilter([old], NoTags, new(), Selected());
         gallery.CompleteFilterSelection(old.ScreenshotId);
 
-        var restored = gallery.ApplyFilter([updated], NoTags, "", null, Selected(old.ScreenshotId));
+        var restored = gallery.ApplyFilter([updated], NoTags, new(), Selected(old.ScreenshotId));
         gallery.CompleteFilterSelection(updated.ScreenshotId);
 
         Assert.Same(updated, Assert.Single(restored));
@@ -279,17 +335,17 @@ public sealed class ArchiveGalleryViewModelTests
         var removed = Screenshot("removed");
         var survivor = Screenshot("survivor");
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([removed, survivor], NoTags, "", null, Selected(removed.ScreenshotId));
+        gallery.ApplyFilter([removed, survivor], NoTags, new(), Selected(removed.ScreenshotId));
         gallery.CompleteFilterSelection(removed.ScreenshotId);
         gallery.ToggleBatchMode();
 
         var restored = gallery.ApplyFilter(
-            [survivor], NoTags, "", null, Selected(removed.ScreenshotId, survivor.ScreenshotId));
+            [survivor], NoTags, new(), Selected(removed.ScreenshotId, survivor.ScreenshotId));
         gallery.CompleteFilterSelection(survivor.ScreenshotId);
         Assert.Same(survivor, Assert.Single(restored));
         Assert.Same(survivor, gallery.DetailScreenshot);
 
-        var empty = gallery.ApplyFilter([], NoTags, "", null, Selected(survivor.ScreenshotId));
+        var empty = gallery.ApplyFilter([], NoTags, new(), Selected(survivor.ScreenshotId));
         gallery.CompleteFilterSelection(null);
         Assert.Empty(empty);
         Assert.Empty(gallery.VisibleScreenshots);
@@ -303,7 +359,7 @@ public sealed class ArchiveGalleryViewModelTests
         var first = Screenshot("first");
         var second = Screenshot("second");
         var gallery = new ArchiveGalleryViewModel();
-        gallery.ApplyFilter([first, second], NoTags, "", null, Selected());
+        gallery.ApplyFilter([first, second], NoTags, new(), Selected());
         gallery.CompleteFilterSelection(first.ScreenshotId);
         var visible = gallery.VisibleScreenshots;
 

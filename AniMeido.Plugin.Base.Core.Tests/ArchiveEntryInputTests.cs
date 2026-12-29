@@ -15,18 +15,45 @@ public sealed class ArchiveEntryInputTests : IAsyncLifetime
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public async Task UpdateEntry_InvalidEpisodeKeepsTheCompleteExistingEntry(int episodeNumber)
+    public async Task InvalidEpisodeCannotAppendOrChangeAnEntry(int episodeNumber)
     {
         var archive = new ArchiveService(_database.Factory);
         var original = await CreateEntryAsync(archive);
 
-        var error = await Record.ExceptionAsync(() => archive.UpdateEntryAsync(
-            original.EntryId, OccurredAt.AddDays(1), episodeNumber, "不应保存的正文"));
-        var saved = Assert.Single(await archive.GetEntriesAsync(42));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>("episodeNumber", () =>
+            archive.AddEntryAsync(42, OccurredAt, episodeNumber, "不应追加"));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>("episodeNumber", () =>
+            archive.UpdateEntryAsync(original.EntryId, OccurredAt.AddDays(1), episodeNumber, "不应覆盖"));
+        Assert.Equal(original, Assert.Single(await archive.GetEntriesAsync(42)));
+    }
 
-        Assert.Equal(original, saved);
-        var inputError = Assert.IsType<ArgumentOutOfRangeException>(error);
-        Assert.Equal("episodeNumber", inputError.ParamName);
+    [Fact]
+    public async Task BlankEditDoesNotEraseAnExistingEntry()
+    {
+        var archive = new ArchiveService(_database.Factory);
+        var original = await CreateEntryAsync(archive);
+
+        await Assert.ThrowsAsync<ArgumentException>("body", () =>
+            archive.UpdateEntryAsync(original.EntryId, OccurredAt.AddDays(1), 4, " \t\n"));
+        Assert.Equal(original, Assert.Single(await archive.GetEntriesAsync(42)));
+    }
+
+    [Theory]
+    [InlineData(0, 1, null)]
+    [InlineData(2, 1, 10)]
+    [InlineData(1, 1, 0)]
+    [InlineData(1, 2, -1)]
+    public async Task InvalidManualWatchLeavesNoHistoryOrClaimOnItsEventId(int from, int to, int? minutes)
+    {
+        var archive = new ArchiveService(_database.Factory);
+        var item = new ManualWatchEvent("event", 42, "作品", OccurredAt, from, to, minutes, "", OccurredAt);
+        await Assert.ThrowsAsync<ArgumentException>("item", () => archive.AddManualWatchEventAsync(item));
+        Assert.Empty(await archive.GetWatchHistoryAsync(42));
+
+        await archive.AddManualWatchEventAsync(item with { EpisodeFrom = 1, EpisodeTo = 1, DurationMinutes = null });
+        var saved = Assert.Single(await archive.GetWatchHistoryAsync(42));
+        Assert.Equal(item.EventId, saved.EventId);
+        Assert.True(saved.IsManual);
     }
 
     [Theory]

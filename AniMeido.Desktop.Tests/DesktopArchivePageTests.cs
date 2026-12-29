@@ -426,6 +426,49 @@ public sealed class DesktopArchivePageTests
             finally { await DetachAsync(root, page); await page.PendingRead; }
         });
 
+    [Theory]
+    [InlineData(2, 62.75, "第 2 集 · 1:02", "00:01:02", "")]
+    [InlineData(2, 3604.0, "第 2 集 · 1:00:04", "01:00:04", "")]
+    [InlineData(2, null, "第 2 集", "未记录", "")]
+    [InlineData(2, 62.0, "第 2 集 · 1:02 片头", "00:01:02", "第 2 集 · 1:02 片头")]
+    [InlineData(null, 62.0, "第 2 集 · 1:02", "00:01:02", "第 2 集 · 1:02")]
+    public Task ScreenshotDetailsAndEditorHideOnlyExactLegacyPlaybackNotes(
+        int? episode, double? seconds, string note, string position, string userText)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var item = Shot(fixture, 1) with
+            {
+                EpisodeNumber = episode,
+                PlaybackPositionSeconds = seconds,
+                ContextNote = note,
+            };
+            await new ArchiveService(fixture.Factory).ImportScreenshotsAsync([item]);
+            var page = fixture.Archives(new Source());
+            await page.OnNavigatedToAsync(item.ScreenshotId);
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.PendingRead;
+                Assert.Equal(episode is null ? "未设置" : "第 2 集", ((TextBlock)page.FindName("ScreenshotDetailEpisode")).Text);
+                Assert.Equal(position, ((TextBlock)page.FindName("ScreenshotDetailPosition")).Text);
+                Assert.Equal("800 × 450", ((TextBlock)page.FindName("ScreenshotDetailSize")).Text);
+                Assert.Equal(userText.Length == 0 ? "尚未添加备注" : userText,
+                    ((TextBlock)page.FindName("ScreenshotDetailContext")).Text);
+
+                Invoke(Find<Button>(page, button => button.Content as string == "编辑信息"));
+                var dialog = await DialogAsync(page);
+                Assert.Equal(userText, Find<TextBox>(dialog, input => input.Header as string == "截图备注").Text);
+                dialog.Hide();
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                await page.PendingRead;
+            }
+        });
+
     [Fact]
     public Task GalleryRefreshKeepsUnchangedThumbnailContainersAndReadsUpdatedMetadata()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -482,25 +525,69 @@ public sealed class DesktopArchivePageTests
         });
 
     [Fact]
+    public Task StatisticsShowExactRatingCoverageAndTheSixMostUsedTagsRelativeToTheLeader()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var archive = new ArchiveService(fixture.Factory);
+            await archive.SaveArchiveWithTagsAsync(1, "甲", 8, "", ["A", "B", "G", "F", "E", "D", "C"]);
+            await archive.SaveArchiveWithTagsAsync(2, "乙", null, "", ["B", "A"]);
+            await archive.SaveArchiveWithTagsAsync(3, "丙", null, "", ["A"]);
+            var page = fixture.Archives(new Source());
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                Invoke(ButtonBase(page, "StatisticsSectionButton"));
+                await page.PendingRead;
+
+                Assert.Equal("33%", ((TextBlock)page.FindName("StatisticsCoveragePercentText")).Text);
+                Assert.Equal(100d / 3, ((ProgressBar)page.FindName("StatisticsCoverageBar")).Value, 6);
+                Assert.Equal("2 部未评分", ((TextBlock)page.FindName("StatisticsUnratedText")).Text);
+                var bars = ((ItemsControl)page.FindName("StatisticsTagList")).Items.Cast<ArchiveTagBarData>().ToArray();
+                Assert.Equal(["A", "B", "C", "D", "E", "F"], bars.Select(bar => bar.Name));
+                Assert.Equal([3, 2, 1, 1, 1, 1], bars.Select(bar => bar.Count));
+                Assert.Equal(100, bars[0].Percent);
+                Assert.Equal(200d / 3, bars[1].Percent, 6);
+            }
+            finally { await DetachAsync(root, page); await page.PendingRead; }
+        });
+
+    [Fact]
     public Task StatisticsAndReviewKeepPersonalCountsWithoutPlayer()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var archive = new ArchiveService(fixture.Factory);
             await archive.SaveArchiveWithTagsAsync(1, "作品1", 8, "笔记", ["旅行"]);
-            await archive.AddEntryAsync(1, DateTimeOffset.Now, 1, "开篇");
+            var now = DateTimeOffset.Now;
+            await archive.AddEntryAsync(1, now, 1, "开篇");
+            await archive.AddManualWatchEventAsync(new("manual", 1, "作品1", now, 1, 4, 125, "", now));
             var page = fixture.Archives(new Source());
             try
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-                Invoke((ButtonBase(page, "StatisticsSectionButton"))); await page.PendingRead;
+                Invoke(ButtonBase(page, "StatisticsSectionButton"));
+                await page.PendingRead;
                 Assert.Equal("1 部", ((TextBlock)page.FindName("StatisticsArchiveCountText")).Text);
                 Assert.Equal("100%", ((TextBlock)page.FindName("StatisticsCoveragePercentText")).Text);
                 Assert.Equal(Visibility.Visible, ((Border)page.FindName("StatisticsWatchCard")).Visibility);
-                Invoke((ButtonBase(page, "ReviewSectionButton"))); await page.PendingRead;
+                Assert.Equal("2 小时 5 分钟", ((TextBlock)page.FindName("StatisticsDurationText")).Text);
+                Invoke(ButtonBase(page, "ReviewSectionButton"));
+                await page.PendingRead;
+                Assert.Equal("2 小时 5 分钟", ((TextBlock)page.FindName("ReviewWatchDuration")).Text);
                 Assert.Equal("1 条", ((TextBlock)page.FindName("ReviewEntryCount")).Text);
                 Assert.Single(((ItemsControl)page.FindName("ReviewMoments")).Items);
                 Assert.Equal(Visibility.Visible, ((Border)page.FindName("ReviewScreenshotsCard")).Visibility);
+
+                var year = (NumberBox)page.FindName("ReviewYear");
+                year.Value = now.Year - 1;
+                await page.PendingRead;
+                Assert.Equal("这一年已结束", ((TextBlock)page.FindName("ReviewYearState")).Text);
+                Assert.Equal("0 小时 0 分钟", ((TextBlock)page.FindName("ReviewWatchDuration")).Text);
+                year.Value = now.Year + 1;
+                await page.PendingRead;
+                Assert.Equal("这一年尚未开始", ((TextBlock)page.FindName("ReviewYearState")).Text);
             }
             finally { await DetachAsync(root, page); await page.PendingRead; }
         });

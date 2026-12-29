@@ -1,4 +1,6 @@
-﻿namespace AniMeido.Plugin.Base.Models;
+﻿using AniMeido.Contracts.Models;
+
+namespace AniMeido.Plugin.Base.Models;
 
 public sealed record AnimeArchive(
     int AnimeId,
@@ -94,7 +96,7 @@ public sealed record ArchiveListItem(
     IReadOnlyList<string> Tags,
     int EntryCount,
     int ScreenshotCount,
-    AniMeido.Contracts.Models.AnimeTrackingStatus? TrackingStatus,
+    AnimeTrackingStatus? TrackingStatus,
     bool Unavailable = false)
 {
     public string Title => Archive.TitleSnapshot;
@@ -112,22 +114,25 @@ public sealed record ArchiveListItem(
 
     public string EntryCountText => $"感想 {EntryCount}";
 
-    public string StatusText => TrackingStatus switch
-    {
-        AniMeido.Contracts.Models.AnimeTrackingStatus.Watching => "追番中",
-        AniMeido.Contracts.Models.AnimeTrackingStatus.PlanToWatch => "补番中",
-        AniMeido.Contracts.Models.AnimeTrackingStatus.NotInterested => "不感兴趣",
-        AniMeido.Contracts.Models.AnimeTrackingStatus.Following => "关注",
-        AniMeido.Contracts.Models.AnimeTrackingStatus.Completed => "已看完",
-        AniMeido.Contracts.Models.AnimeTrackingStatus.Dropped => "弃坑",
-        AniMeido.Contracts.Models.AnimeTrackingStatus.Blocked => "屏蔽",
-        _ => "未标记状态",
-    };
+    public string StatusText => ArchiveTrackingChange.LabelFor(TrackingStatus) ?? "未标记状态";
 }
 
-public sealed record ArchiveTrackingChange(
-    DateTimeOffset ChangedAt,
-    AniMeido.Contracts.Models.AnimeTrackingStatus NewStatus);
+public sealed record ArchiveTrackingChange(DateTimeOffset ChangedAt, AnimeTrackingStatus NewStatus)
+{
+    internal string StatusText => LabelFor(NewStatus) ?? "无标记";
+
+    internal static string? LabelFor(AnimeTrackingStatus? status) => status switch
+    {
+        AnimeTrackingStatus.Watching => "追番中",
+        AnimeTrackingStatus.PlanToWatch => "补番中",
+        AnimeTrackingStatus.NotInterested => "不感兴趣",
+        AnimeTrackingStatus.Following => "关注",
+        AnimeTrackingStatus.Completed => "已看完",
+        AnimeTrackingStatus.Dropped => "弃坑",
+        AnimeTrackingStatus.Blocked => "屏蔽",
+        _ => null,
+    };
+}
 
 public sealed record ArchiveStatistics(
     DateTimeOffset? RecordingStartedAt,
