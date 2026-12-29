@@ -27,7 +27,7 @@ public sealed partial class RecommendationRoundIntegrityTests
         })) { BaseAddress = new Uri("https://api.animeido.com:38443") };
         var remote = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(_db.Factory));
         await using var provider = new RecommendationCandidateProvider(new PersonalAnimeDataSource(remote, _db.Factory), NullLogger<RecommendationCandidateProvider>.Instance);
-        var round = provider.CreateRound([Tag], new HashSet<int> { 201 }, new DateOnly(2026, 11, 12));
+        var round = new CandidateRound([Tag], new HashSet<int> { 201 }, new DateOnly(2026, 11, 12), TasteRanking.WithoutHistory());
         Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
         Assert.True(round.HasMore);
         Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
@@ -40,7 +40,7 @@ public sealed partial class RecommendationRoundIntegrityTests
     {
         var source = new Source { Ids = [101], DetailFailures = 2 };
         await using var provider = Provider(source);
-        var round = provider.CreateRound([Tag], new HashSet<int>());
+        var round = new CandidateRound([Tag], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         for (var i = 0; i < 3; i++) Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
         Assert.False(round.HasMore); Assert.Equal(2, source.Calls[(101, "detail")]);
         Assert.Equal(1, source.Calls[(101, "tags")]);
@@ -51,7 +51,7 @@ public sealed partial class RecommendationRoundIntegrityTests
     {
         var source = new Source { Ids = [101], MissingDetails = true };
         await using var provider = Provider(source);
-        var round = provider.CreateRound([Tag], new HashSet<int>());
+        var round = new CandidateRound([Tag], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
         Assert.False(round.HasMore); Assert.Equal(1, source.Calls[(101, "detail")]);
     }
@@ -62,7 +62,7 @@ public sealed partial class RecommendationRoundIntegrityTests
         var source = new Source { Ids = [101, 102], Canonical = _ => 201, FailTag = (id, attempt) => id == 101 || attempt == 1 };
         await using var provider = Provider(source);
         RecommendationFeatureProfile negative = new(new(RecommendationFeatureKind.Tag, "B", "B"), -2, null, []);
-        var round = provider.CreateRound([Tag, negative], new HashSet<int>());
+        var round = new CandidateRound([Tag, negative], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
         Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
         Assert.Contains(201, round.ExcludedIds); Assert.False(round.HasMore);

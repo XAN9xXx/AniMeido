@@ -153,7 +153,8 @@ public sealed class RecommendationTasteMetadataTests : IAsyncLifetime
         await PutAsync(cache, new ArchiveService(_db.Factory), 101, "sf", 8,
             links: [new { id = 51, relation = "prequel", title = "前作" }]);
         var feature = new RecommendationFeature(RecommendationFeatureKind.Tag, "科幻", "科幻");
-        var round = provider.CreateRound([new(feature, 2, null, [])], new HashSet<int>(), new(2026, 12, 1));
+        var round = new CandidateRound([new(feature, 2, null, [])], new HashSet<int>(), new(2026, 12, 1),
+            TasteRanking.WithoutHistory());
         var first = Assert.Single(await provider.GetNextWindowAsync(round, 30, default));
         Assert.Equal([51], first.PrequelIds);
         metadata.RememberMergedIdentity(51, 1);

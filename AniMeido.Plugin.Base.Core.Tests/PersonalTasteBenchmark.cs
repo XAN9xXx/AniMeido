@@ -37,8 +37,8 @@ public static class PersonalTasteBenchmark
         {
             if (id <= 0 || !ids.Add(id))
                 throw new ArgumentException("每个系列在历史与候选中合计只能出现一次。");
-            return tags.Select(tag => new RecommendationFeature(RecommendationFeatureKind.Tag, tag, tag))
-                .Where(PersonalTasteModel.IsContent).DistinctBy(PersonalTasteModel.ContentKey).ToArray();
+            var features = tags.Select(tag => new RecommendationFeature(RecommendationFeatureKind.Tag, tag, tag));
+            return TasteTags.FirstByKey(features).Values.ToArray();
         }
 
         var rows = trial.History.Select(item =>
@@ -72,10 +72,10 @@ public static class PersonalTasteBenchmark
         var legacy = RecommendationScorer.BuildProfile(
             previous.OrderByDescending(s => Math.Abs(s.Weight)).Take(30).ToArray(), features, []);
         var single = RecommendationScorer.BuildProfile(seeds, features, []);
-        var ranking = model.Ranking;
-        int[] Rank(IReadOnlyList<RecommendationFeatureProfile> profile, TasteRanking? taste, bool page = false) =>
-            RecommendationScorer.Rank(profile, pool, Today, requirePositiveMatch: page, taste: taste)
-                .Select(item => item.Anime.ID).ToArray();
+        var baseline = RecommendationScorer.FeatureBaseline;
+        var personalized = RecommendationScorer.Personalized(model.Ranking);
+        var coldStart = RecommendationScorer.Personalized(TasteRanking.WithoutHistory());
+        static int[] Ids(IReadOnlyList<RecommendationItem> items) => items.Select(item => item.Anime.ID).ToArray();
 
         // v15 只在基准的纯评分场景复算：没有表态、分界、浏览或手动控制时，
         // 旧顺序等价于先比长期相似度，再比较单项分。分块取分避免 20 部的展示上限。
@@ -86,7 +86,7 @@ public static class PersonalTasteBenchmark
             var old = new PersonalTasteModel(rows.Select(r => r with { PublicScore = null }), DateTimeOffset.UnixEpoch);
             var matches = old.Ranking.PredictPool(pool).ToDictionary(p => p.Candidate.Anime.ID,
                 p => Math.Round(p.Prediction.Familiarity, 12));
-            return pool.Chunk(20).SelectMany(chunk => RecommendationScorer.Rank(single, chunk, Today, false))
+            return pool.Chunk(20).SelectMany(chunk => baseline.TopByScore(single, chunk, Today))
                 .OrderByDescending(item => matches[item.Anime.ID]).ThenByDescending(item => item.Score)
                 .ThenBy(item => item.Anime.ID).Select(item => item.Anime.ID).Take(20).ToArray();
         }
@@ -101,14 +101,14 @@ public static class PersonalTasteBenchmark
             completion = Vector(model.Completion.Distribution),
             raw = predictions.Select(p => Vector(p.Raw)),
             direction = predictions.Select(p => enabled ? p.Direction : 0),
-            legacy = Rank(legacy, null),
-            single = Rank(single, null),
+            legacy = Ids(baseline.TopByScore(legacy, pool, Today)),
+            single = Ids(baseline.TopByScore(single, pool, Today)),
             previous = PreviousRatingOrder(),
-            current = Rank(single, ranking),
-            legacyPage = Rank(legacy, null, true),
-            singlePage = Rank(single, null, true),
-            qualityPage = Rank(single, new TasteRanking(new([], 0)), true),
-            currentPage = Rank(single, ranking, true),
+            current = Ids(personalized.TopByScore(single, pool, Today)),
+            legacyPage = Ids(baseline.RankPage(legacy, pool, Today)),
+            singlePage = Ids(baseline.RankPage(single, pool, Today)),
+            qualityPage = Ids(coldStart.RankPage(single, pool, Today)),
+            currentPage = Ids(personalized.RankPage(single, pool, Today)),
         }, Options);
     }
 }

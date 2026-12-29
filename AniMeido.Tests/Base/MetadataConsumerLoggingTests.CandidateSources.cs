@@ -35,7 +35,7 @@ public sealed partial class MetadataConsumerLoggingTests
         };
         var logger = new RecordingLogger<RecommendationCandidateProvider>(LogLevel.Warning);
         await using var provider = new RecommendationCandidateProvider(source, logger);
-        var round = provider.CreateRound([Profile()], new HashSet<int>());
+        var round = new CandidateRound([Profile()], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         using var cancellation = new CancellationTokenSource();
         var pending = provider.GetNextWindowAsync(round, 1, cancellation.Token);
         try
@@ -78,7 +78,7 @@ public sealed partial class MetadataConsumerLoggingTests
         };
         var logger = new RecordingLogger<RecommendationCandidateProvider>(LogLevel.Warning);
         await using var provider = new RecommendationCandidateProvider(source, logger);
-        var round = provider.CreateRound([Profile()], new HashSet<int>());
+        var round = new CandidateRound([Profile()], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
 
         var first = await provider.GetNextWindowAsync(round, 1, CancellationToken.None).WaitAsync(Budget);
 

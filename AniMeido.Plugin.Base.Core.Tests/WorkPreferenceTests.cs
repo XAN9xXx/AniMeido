@@ -99,6 +99,34 @@ public sealed class WorkPreferenceTests
         Assert.Equal(RecommendationEvidenceSource.ExplicitAttitude, restored.Signal?.Source);
     }
 
+    [Theory]
+    [InlineData(AnimeTrackingStatus.Blocked, WorkAttitude.Like, false, 0, 0)]
+    [InlineData(AnimeTrackingStatus.NotInterested, WorkAttitude.Dislike, false, 0, 0)]
+    [InlineData(AnimeTrackingStatus.Completed, WorkAttitude.Like, true, 0, 0)]
+    [InlineData(AnimeTrackingStatus.Completed, WorkAttitude.Neutral, false, 1, 0)]
+    [InlineData(AnimeTrackingStatus.Dropped, WorkAttitude.Like, false, 1, 3)]
+    [InlineData(AnimeTrackingStatus.Watching, WorkAttitude.Dislike, false, 1, -3)]
+    public void ExplicitOpinionMayBeRetainedWithoutBecomingASignal(
+        AnimeTrackingStatus status, WorkAttitude attitude, bool excluded, int labels, double weight)
+    {
+        var preference = new WorkPreference(attitude, excluded);
+        var interpreted = WorkPreferenceEvaluator.Evaluate(status, 9, default, preference);
+        var history = new PersonalTasteModel(
+            [new TasteObservation(42, [new(RecommendationFeatureKind.Tag, "SF", "科幻")], preference, status, Rating: 9)],
+            DateTimeOffset.UnixEpoch);
+
+        Assert.Equal(attitude, interpreted.Attitude);
+        Assert.Equal(labels, history.Labels);
+        Assert.Equal(labels, history.UsableLabels);
+        if (weight == 0)
+            Assert.Null(interpreted.Signal);
+        else
+        {
+            Assert.Equal(RecommendationEvidenceSource.ExplicitAttitude, interpreted.Signal?.Source);
+            Assert.Equal(weight, interpreted.Signal?.Weight);
+        }
+    }
+
     [Fact]
     public void GenreUsesTheViewersOwnScaleWhenChoosingFromCompletions()
     {
@@ -126,12 +154,12 @@ public sealed class WorkPreferenceTests
             [3] = new(WorkAttitude.Dislike, true),
             [4] = new(WorkAttitude.Like),
         };
-        var baseline = WorkPreferenceEvaluator.CompletionWeight([], works);
-        Assert.Equal(baseline, WorkPreferenceEvaluator.CompletionWeight([3, 5], works));
-        var positive = WorkPreferenceEvaluator.CompletionWeight([1, 4], works);
+        var baseline = PersonalTasteModel.CompletionWeight([], works);
+        Assert.Equal(baseline, PersonalTasteModel.CompletionWeight([3, 5], works));
+        var positive = PersonalTasteModel.CompletionWeight([1, 4], works);
         Assert.True(positive > baseline);
-        Assert.True(WorkPreferenceEvaluator.CompletionWeight([2], works) < baseline);
-        Assert.Equal(positive, WorkPreferenceEvaluator.CompletionWeight([1, 4, 5], works));
+        Assert.True(PersonalTasteModel.CompletionWeight([2], works) < baseline);
+        Assert.Equal(positive, PersonalTasteModel.CompletionWeight([1, 4, 5], works));
     }
 
     [Fact]

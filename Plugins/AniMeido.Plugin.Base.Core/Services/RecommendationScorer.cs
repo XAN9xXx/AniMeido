@@ -2,8 +2,16 @@
 
 namespace AniMeido.Plugin.Base.Services;
 
-internal static class RecommendationScorer
+internal sealed class RecommendationScorer
 {
+    private readonly TasteRanking? _taste;
+
+    private RecommendationScorer(TasteRanking? taste) => _taste = taste;
+
+    // 热门回退也用单项权重处理“减少”。没有个人历史的推荐页仍用个性化计分，不能退回这条基线。
+    internal static RecommendationScorer FeatureBaseline { get; } = new(null);
+    internal static RecommendationScorer Personalized(TasteRanking taste) => new(taste);
+
     internal const int RecentTarget = 14;
     internal const int ClassicTarget = 6;
     internal const int DiscoveryTarget = 4;
@@ -141,15 +149,32 @@ internal static class RecommendationScorer
         return selected.ToArray();
     }
 
-    public static IReadOnlyList<RecommendationItem> Rank(
+    internal IReadOnlyList<RecommendationItem> RankPage(
         IReadOnlyList<RecommendationFeatureProfile> profile,
         IReadOnlyList<RecommendationCandidate> candidates,
         DateOnly today,
-        bool requirePositiveMatch = true,
-        TasteRanking? taste = null,
         IReadOnlySet<int>? completed = null,
         IReadOnlySet<int>? previous = null)
+        => SelectPage(ScoreCandidates(profile, candidates, today, requirePositiveMatch: true, completed, previous));
+
+    // 不要求正向命中，也不分配年代、探索或系列名额。用于热门回退和同池排序对照。
+    internal IReadOnlyList<RecommendationItem> TopByScore(
+        IReadOnlyList<RecommendationFeatureProfile> profile,
+        IReadOnlyList<RecommendationCandidate> candidates,
+        DateOnly today)
+        => ScoreCandidates(profile, candidates, today, requirePositiveMatch: false, completed: null, previous: null)
+            .OrderByDescending(item => item.Order).ThenBy(item => item.Item.Anime.ID)
+            .Take(RecentTarget + ClassicTarget).Select(item => item.Item).ToArray();
+
+    private List<ScoredCandidate> ScoreCandidates(
+        IReadOnlyList<RecommendationFeatureProfile> profile,
+        IReadOnlyList<RecommendationCandidate> candidates,
+        DateOnly today,
+        bool requirePositiveMatch,
+        IReadOnlySet<int>? completed,
+        IReadOnlySet<int>? previous)
     {
+        var taste = _taste;
         var profileMap = profile.ToDictionary(
             item => (item.Feature.Kind, item.Feature.Key),
             item => item,
@@ -254,10 +279,11 @@ internal static class RecommendationScorer
                 candidate.RatingCount, candidate.IsDiscovery && !reduced && direction >= 0 && evidenceScore > 0));
         }
 
-        if (!requirePositiveMatch)
-            return scored.OrderByDescending(item => item.Order).ThenBy(item => item.Item.Anime.ID)
-                .Take(RecentTarget + ClassicTarget).Select(item => item.Item).ToArray();
+        return scored;
+    }
 
+    private static IReadOnlyList<RecommendationItem> SelectPage(List<ScoredCandidate> scored)
+    {
         // 先用正分候选完成一批；只有不足时才让非正分候选补位。
         var recent = scored.Where(item => item.Item.IsRecent && item.Primary)
             .OrderByDescending(item => item.Order)

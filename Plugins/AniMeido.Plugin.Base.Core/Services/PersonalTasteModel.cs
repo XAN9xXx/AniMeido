@@ -1,5 +1,4 @@
-﻿using System.Text;
-using AniMeido.Contracts.Models;
+﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 
 namespace AniMeido.Plugin.Base.Services;
@@ -16,31 +15,8 @@ internal sealed record TasteObservation(
     double? PublicScore = null,
     int? PremiereYear = null)
 {
-    internal (bool Series, int Id) Group => (SeriesId.HasValue, SeriesId ?? AnimeId);
-}
-
-internal readonly record struct TasteVector(double Like, double Neutral, double Dislike)
-{
-    internal double Net => Like - Dislike;
-
-    internal static TasteVector From(WorkAttitude attitude) => attitude switch
-    {
-        WorkAttitude.Like => new(1, 0, 0),
-        WorkAttitude.Neutral => new(0, 1, 0),
-        WorkAttitude.Dislike => new(0, 0, 1),
-        _ => throw new ArgumentOutOfRangeException(nameof(attitude)),
-    };
-
-    public static TasteVector operator +(TasteVector a, TasteVector b) =>
-        new(a.Like + b.Like, a.Neutral + b.Neutral, a.Dislike + b.Dislike);
-
-    public static TasteVector operator -(TasteVector a, TasteVector b) =>
-        new(a.Like - b.Like, a.Neutral - b.Neutral, a.Dislike - b.Dislike);
-
-    public static TasteVector operator *(TasteVector a, double scale) =>
-        new(a.Like * scale, a.Neutral * scale, a.Dislike * scale);
-
-    internal double Dot(TasteVector b) => Like * b.Like + Neutral * b.Neutral + Dislike * b.Dislike;
+    internal (bool Series, int Id) Group => RecommendationSeries.GroupKey(AnimeId, SeriesId);
+    internal bool CanLearn => WorkPreferenceEvaluator.CanLearn(Status, Preference);
 }
 
 internal sealed record CompletionEstimate(int Total, int Labeled, int Groups,
@@ -49,17 +25,12 @@ internal sealed record CompletionEstimate(int Total, int Labeled, int Groups,
     // 旧候选入口在没有表态时仍可从看完的作品找相似作。已有反馈时只向正向净票收缩。
     // 单独的发现权重，不参与三态估计，也不作为另一份评价。
     internal double ReferenceWeight => Groups == 0 ? 2 : Hint <= 0 ? 0
-        : (8 + 3 * Hint * (Groups + 1.5)) / (4 + Groups);
+        : (8 + 3 * Hint * (Groups + TasteVector.PriorMass)) / (4 + Groups);
 }
-
-internal readonly record struct TastePrediction(
-    TasteVector? Raw, TasteVector? Estimate, double Mass, double EffectiveGroups,
-    double Delta, int Direction, double Familiarity, double Interest, double RatingLift = 0);
 
 /// <summary>只对给定的历史与候选计算。明确态度用于三态估计，行为只影响发现顺序。</summary>
 internal sealed class PersonalTasteModel
 {
-    private const double Smoothing = 0.5;
     private const double HalfLifeDays = 14;
     private const double RatingPriorSupport = 16;
     private const double Epsilon = 1e-12;
@@ -76,7 +47,7 @@ internal sealed class PersonalTasteModel
     {
         habits.Validate();
         var works = history.ToDictionary(r => r.AnimeId).Values;
-        var rows = works.Where(CanLearn).ToArray();
+        var rows = works.Where(r => r.CanLearn).ToArray();
         Completion = EstimateCompletion(rows, habits.Completion);
         Labels = rows.Count(r => r.Preference.Attitude.HasValue);
         Positions = RatingPositions(rows);
@@ -89,7 +60,7 @@ internal sealed class PersonalTasteModel
         {
             bool direct = series.Any(r => r.Preference.Attitude.HasValue);
             RecordPremiere(series, direct, habits, watchedYears, savedYears);
-            var tagged = series.Select(r => (Work: r, Tags: Content(r.Features)))
+            var tagged = series.Select(r => (Work: r, Tags: TasteTags.Keys(r.Features)))
                 .Where(x => x.Tags.Count > 0).ToArray();
             if (tagged.Length == 0) continue;
             UsableLabels += tagged.Count(x => x.Work.Preference.Attitude.HasValue);
@@ -181,14 +152,6 @@ internal sealed class PersonalTasteModel
         return terms.ToDictionary(p => p.Key, p => p.Value.Sum / (RatingPriorSupport + p.Value.Support), StringComparer.Ordinal);
     }
 
-    internal static double TagLift(HashSet<string> tags, Dictionary<string, double>? effects)
-    {
-        if (effects is null || tags.Count == 0) return 0;
-        double lift = 0;
-        foreach (var tag in tags) lift += effects.GetValueOrDefault(tag);
-        return lift / Math.Sqrt(tags.Count);
-    }
-
     private static Dictionary<int, double>? PremiereEffects(List<RatedPoint> ratings, Dictionary<string, double> tags)
     {
         // 学的是首播年代，不是观看时间。先扣掉题材已解释的部分，再在有年份的样本中居中。
@@ -202,7 +165,7 @@ internal sealed class PersonalTasteModel
         foreach (var r in dated)
         {
             var year = r.PremiereYear!.Value;
-            var delta = r.Weight * (r.Rating - r.PublicScore - TagLift(r.Tags, tags));
+            var delta = r.Weight * (r.Rating - r.PublicScore - TasteTags.RatingLift(r.Tags, tags));
             var prior = years.GetValueOrDefault(year);
             years[year] = (prior.Sum + delta, prior.Weight + r.Weight);
             sum += delta;
@@ -255,15 +218,14 @@ internal sealed class PersonalTasteModel
         return points.ToArray();
     }
 
-    internal static TasteVector? Smooth(TasteVector counts, int groups) => groups == 0 ? null :
-        (counts + new TasteVector(Smoothing, Smoothing, Smoothing)) * (1 / (groups + 3 * Smoothing));
-
-    internal static bool CanLearn(TasteObservation r) =>
-        !r.Preference.ExcludeFromLearning && r.Status is not (AnimeTrackingStatus.Blocked or AnimeTrackingStatus.NotInterested);
+    internal static double CompletionWeight(IEnumerable<int> completedIds, IReadOnlyDictionary<int, WorkPreference> works)
+        => EstimateCompletion(completedIds.Select(id =>
+            new TasteObservation(id, [], works.GetValueOrDefault(id), AnimeTrackingStatus.Completed)),
+            CompletionHabit.Reference).ReferenceWeight;
 
     internal static CompletionEstimate EstimateCompletion(IEnumerable<TasteObservation> rows, CompletionHabit habit)
     {
-        var completed = rows.Where(r => r.Status == AnimeTrackingStatus.Completed && CanLearn(r)).ToArray();
+        var completed = rows.Where(r => r.Status == AnimeTrackingStatus.Completed && r.CanLearn).ToArray();
         var labeled = completed.Where(r => r.Preference.Attitude.HasValue).ToArray();
         var groups = labeled.GroupBy(r => r.Group).ToArray();
         TasteVector counts = default;
@@ -274,7 +236,7 @@ internal sealed class PersonalTasteModel
                 counts += TasteVector.From(r.Preference.Attitude!.Value) * weight;
         }
 
-        var distribution = Smooth(counts, groups.Length);
+        var distribution = counts.Smoothed(groups.Length);
         double hint = habit switch
         {
             CompletionHabit.UsuallyLike => 1,
@@ -291,7 +253,7 @@ internal sealed class PersonalTasteModel
 
     internal static IReadOnlyDictionary<double, double> RatingPositions(IEnumerable<TasteObservation> rows)
     {
-        var groups = rows.Where(r => r.Rating.HasValue && CanLearn(r)).GroupBy(r => r.Group).ToArray();
+        var groups = rows.Where(r => r.Rating.HasValue && r.CanLearn).GroupBy(r => r.Group).ToArray();
         var histogram = new Dictionary<double, double>();
         foreach (var group in groups)
         {
@@ -334,21 +296,6 @@ internal sealed class PersonalTasteModel
 
     internal static double TimeWeight(double ageDays) =>
         ageDays < 0 ? 0 : Math.Pow(2, -ageDays / HalfLifeDays);
-
-    internal static bool IsContent(RecommendationFeature feature) =>
-        feature.Kind == RecommendationFeatureKind.Tag && !feature.IsAttribute &&
-        ContentKey(feature) is not ("" or "日本" or "中国" or "TV" or "剧场版" or "OVA" or "ONA" or "漫画改" or "漫改" or "小说改" or "原创");
-
-    internal static string ContentKey(RecommendationFeature feature) =>
-        feature.DisplayName.Trim().Normalize(NormalizationForm.FormKC).ToUpperInvariant();
-
-    internal static HashSet<string> Content(IReadOnlyList<RecommendationFeature> features)
-    {
-        var result = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var feature in features)
-            if (IsContent(feature)) result.Add(ContentKey(feature));
-        return result;
-    }
 
     internal TastePrediction Predict(IReadOnlyList<RecommendationFeature> features) => Ranking.Predict(features);
 

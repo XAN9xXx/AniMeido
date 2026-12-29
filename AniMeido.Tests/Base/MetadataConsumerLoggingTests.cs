@@ -120,7 +120,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
         };
         var logger = new RecordingLogger<RecommendationCandidateProvider>(LogLevel.Warning);
         await using var provider = new RecommendationCandidateProvider(source, logger);
-        var round = provider.CreateRound([Profile()], new HashSet<int>());
+        var round = new CandidateRound([Profile()], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
 
         var candidates = await provider.GetNextWindowAsync(round, 30, CancellationToken.None).WaitAsync(Budget);
 

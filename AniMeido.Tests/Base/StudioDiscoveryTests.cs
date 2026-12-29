@@ -55,7 +55,8 @@ public sealed partial class MetadataDataSourceTests
         else
         {
             await using var provider = new RecommendationCandidateProvider(personal, NullLogger<RecommendationCandidateProvider>.Instance);
-            var round = provider.CreateRound([new(new(RecommendationFeatureKind.Studio, "7", "制作公司"), 6, null, [])], new HashSet<int> { 40 });
+            var round = new CandidateRound([new(new(RecommendationFeatureKind.Studio, "7", "制作公司"), 6, null, [])], new HashSet<int> { 40 },
+                new(2026, 11, 12), TasteRanking.WithoutHistory());
             var result = Assert.Single(await provider.GetNextWindowAsync(round, 10, default));
             Assert.Equal(41, result.Anime.ID);
             Assert.Contains(result.Features, f => f.Kind == RecommendationFeatureKind.Studio && f.Key == "7");

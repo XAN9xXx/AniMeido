@@ -41,7 +41,7 @@ public sealed class RecommendationSeedProjectionPerformanceTests(ITestOutputHelp
             source.ResetReads();
             var started = Stopwatch.GetTimestamp();
             var model = new PersonalTasteModel(history, DateTimeOffset.UnixEpoch);
-            var round = provider.CreateRound(sources, new HashSet<int>(), new DateOnly(2026, 12, 1), model.Ranking);
+            var round = new CandidateRound(sources, new HashSet<int>(), new DateOnly(2026, 12, 1), model.Ranking);
             round.InitialFetchComplete = true;
             foreach (var summary in i % 2 == 0 ? summaries : summaries.Reverse())
                 round.Add(summary, sources[summary.ID % sources.Length]);

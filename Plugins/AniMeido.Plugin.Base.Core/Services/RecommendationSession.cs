@@ -1,5 +1,4 @@
 ﻿using AniMeido.Plugin.Base.Models;
-using CandidateRound = AniMeido.Plugin.Base.Services.RecommendationCandidateProvider.CandidateRound;
 
 namespace AniMeido.Plugin.Base.Services;
 
@@ -25,7 +24,7 @@ internal sealed class RecommendationSession
 
     internal CandidateRound StartBatch(
         RecommendationSnapshot? previous, RecommendationBasis basis,
-        RecommendationCandidateProvider candidates, HashSet<int> excluded, DateOnly today)
+        IReadOnlySet<int> excluded, DateOnly today)
     {
         // 同一天、同一口味下，换一批和下拉共用游标。只排除上一屏会让第三批又回到第一批。
         if (previous is { IsPersonalized: true, HasMore: true }
@@ -34,21 +33,20 @@ internal sealed class RecommendationSession
             active.Exclude(excluded);
             return active;
         }
-        return candidates.CreateRound(basis.Profile, excluded, today, basis.Ranking);
+        return new CandidateRound(basis.Profile, excluded, today, basis.Ranking);
     }
 
     internal CandidateRound Resume(
         RecommendationSnapshot snapshot,
-        RecommendationCandidateProvider candidates,
-        HashSet<int> excluded,
+        IReadOnlySet<int> excluded,
         TimeZoneInfo localTimeZone)
     {
         var round = FindRound(snapshot);
         if (round is null)
         {
             var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(snapshot.GeneratedAt, localTimeZone).DateTime);
-            round = candidates.CreateRound(snapshot.RoundProfile ?? [], excluded, date,
-                new TasteRanking(snapshot.RoundTaste ?? new([], 0)));
+            round = new CandidateRound(snapshot.RoundProfile ?? [], excluded, date,
+                snapshot.RoundTaste is { } basis ? new TasteRanking(basis) : TasteRanking.WithoutHistory());
             _active = (snapshot.GeneratedAt, round);
         }
         round.Exclude(excluded);

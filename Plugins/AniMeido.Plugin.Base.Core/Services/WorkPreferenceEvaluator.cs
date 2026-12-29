@@ -8,10 +8,11 @@ internal readonly record struct WorkEvaluation(WorkAttitude? Attitude, Recommend
 
 internal static class WorkPreferenceEvaluator
 {
-    internal static double CompletionWeight(IEnumerable<int> completedIds, IReadOnlyDictionary<int, WorkPreference> works)
-        => PersonalTasteModel.EstimateCompletion(completedIds.Select(id =>
-            new TasteObservation(id, [], works.GetValueOrDefault(id), AnimeTrackingStatus.Completed)),
-            CompletionHabit.Reference).ReferenceWeight;
+    internal static bool IsSuppressed(AnimeTrackingStatus status)
+        => status is AnimeTrackingStatus.Blocked or AnimeTrackingStatus.NotInterested;
+
+    internal static bool CanLearn(AnimeTrackingStatus status, WorkPreference work)
+        => !work.ExcludeFromLearning && !IsSuppressed(status);
 
     internal static WorkEvaluation Evaluate(AnimeTrackingStatus status, double? rating,
         PreferenceHabits habits, WorkPreference work, RecommendationSignal? activity = null,
@@ -19,9 +20,7 @@ internal static class WorkPreferenceEvaluator
     {
         var result = Interpret(status, rating, habits, work.Attitude, activity, completionWeight, positions);
         // 排除与推荐意愿限制的是迁移到其他作品的信号，不改写本人的态度。
-        return work.ExcludeFromLearning || status is AnimeTrackingStatus.Blocked or AnimeTrackingStatus.NotInterested
-            ? result with { Signal = null }
-            : result;
+        return CanLearn(status, work) ? result : result with { Signal = null };
     }
 
     private static WorkEvaluation Interpret(AnimeTrackingStatus status, double? rating,

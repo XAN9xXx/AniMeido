@@ -21,7 +21,7 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
     {
         var source = new Source();
         await using var provider = Provider(source);
-        var round = provider.CreateRound([Positive], new HashSet<int>());
+        var round = new CandidateRound([Positive], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         var first = await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
         round.Consume(first.Take(20).Select(x => x.Anime.ID));
         var second = await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
@@ -34,9 +34,9 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
     {
         var source = new Source { Count = 1, FailTagsOnce = true };
         await using var provider = Provider(source);
-        var round = provider.CreateRound([Positive, Negative], new HashSet<int>());
+        var round = new CandidateRound([Positive, Negative], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         var first = await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
-        Assert.Empty(RecommendationScorer.Rank([Positive, Negative], first, DateOnly.FromDateTime(DateTime.Today)));
+        Assert.Empty(RecommendationScorer.Personalized(round.Taste).RankPage([Positive, Negative], first, round.Today));
         var second = await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
         Assert.Contains(Assert.Single(second).Features, f => f.Key == "B");
         Assert.Equal(2, source.Calls[(1, "tags")]);
@@ -50,11 +50,11 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
     {
         var source = new Source { Count = 1, AlwaysFailTags = true };
         await using var provider = Provider(source);
-        var round = provider.CreateRound([Positive, Negative], new HashSet<int>());
+        var round = new CandidateRound([Positive, Negative], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         for (var attempt = 0; attempt < 4; attempt++)
         {
             var window = await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
-            Assert.Empty(RecommendationScorer.Rank([Positive, Negative], window, DateOnly.FromDateTime(DateTime.Today)));
+            Assert.Empty(RecommendationScorer.Personalized(round.Taste).RankPage([Positive, Negative], window, round.Today));
         }
         Assert.Equal(2, source.Calls[(1, "tags")]);
         Assert.False(round.HasMore);
@@ -113,7 +113,7 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
         var source = new Source();
         await using var provider = Provider(source);
         var date = new DateOnly(2026, 11, 11);
-        var round = provider.CreateRound([Positive], new HashSet<int>(), date);
+        var round = new CandidateRound([Positive], new HashSet<int>(), date, TasteRanking.WithoutHistory());
         await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
         Assert.Equal(date, round.Today);
         Assert.Contains(source.Ranges, range => range.From == "2023-11-11");
@@ -125,7 +125,7 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
     {
         var source = new Source { Count = 1, PauseFirstTag = true };
         await using var provider = Provider(source);
-        var round = provider.CreateRound([Positive, Negative], new HashSet<int>());
+        var round = new CandidateRound([Positive, Negative], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         using var cancellation = new CancellationTokenSource();
         var reading = provider.GetNextWindowAsync(round, 30, cancellation.Token);
         await source.TagStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));

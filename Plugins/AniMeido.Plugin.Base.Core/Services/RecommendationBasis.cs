@@ -1,5 +1,4 @@
 ﻿using AniMeido.Plugin.Base.Models;
-using CandidateRound = AniMeido.Plugin.Base.Services.RecommendationCandidateProvider.CandidateRound;
 
 namespace AniMeido.Plugin.Base.Services;
 
@@ -20,8 +19,7 @@ internal sealed class RecommendationBasis
             taste.Labels, taste.UsableLabels, Ranking.HasCombinations);
     }
 
-    internal bool CanPersonalize => Profile.Any(item => item.IsActiveForRecommendation ||
-        (Ranking.HasCombinations && item.HasPositiveExample));
+    internal bool CanPersonalize => RecommendationSources.Eligible(Profile, Ranking).Any();
 
     internal bool Matches(RecommendationSnapshot previous)
         => SameProfile(previous.RoundProfile)
@@ -36,7 +34,7 @@ internal sealed class RecommendationBasis
         {
             // 个性化来源耗尽时仍保留偏好说明，但热门结果不能沿用个性化标记与续页数据。
             Overview = round is null ? Overview with { UsesCombinations = false } : Overview,
-            RoundTaste = round?.Taste?.SnapshotBasis,
+            RoundTaste = round?.Taste.SnapshotBasis,
         };
 
     private bool SameProfile(IReadOnlyList<RecommendationFeatureProfile>? previous)

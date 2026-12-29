@@ -16,23 +16,61 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     public Task InitializeAsync() => _db.InitializeAsync();
     public Task DisposeAsync() => _db.DisposeAsync();
     private static RecommendationFeatureProfile Tag => new(new(RecommendationFeatureKind.Tag, "A", "A"), 2, null, []);
+    private static CandidateRound SingleHit(RecommendationFeatureProfile[] profile)
+    {
+        var round = new CandidateRound(profile, new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory())
+        {
+            InitialFetchComplete = true,
+        };
+        foreach (var cursor in round.Cursors) cursor.Complete();
+        round.Add(new Anime(1, "", null, [], null, null, "", 0, 0), Tag);
+        return round;
+    }
+
     private static RecommendationCandidateProvider Provider(Source source) => new(source, NullLogger<RecommendationCandidateProvider>.Instance);
+
+    [Fact]
+    public async Task TrimmingOldDetailsPreservesTheCurrentWindowAndDoesNotConsumeCandidates()
+    {
+        var source = new Source { Ids = [] };
+        await using var provider = Provider(source);
+        var round = new CandidateRound([Tag], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
+
+        // 同分时小 ID 优先。让最后一批恰好排在最前，也最容易被按 ID 淘汰。
+        for (int start = 121; start >= 1; start -= 30)
+        {
+            var ids = Enumerable.Range(start, 30);
+            foreach (var id in ids) round.Add(Source.Anime(id), Tag);
+            var page = await provider.GetNextWindowAsync(round, 30, default);
+            Assert.Equal(ids, page.Select(item => item.Anime.ID));
+        }
+
+        Assert.Equal(120, round.Enriched.Count);
+        var retry = await provider.GetNextWindowAsync(round, 30, default);
+        Assert.Equal(Enumerable.Range(1, 30), retry.Select(item => item.Anime.ID));
+        Assert.All(retry, item => Assert.Equal(1, source.Calls[(item.Anime.ID, "detail")]));
+
+        round.Consume(retry.Select(item => item.Anime.ID));
+        var next = await provider.GetNextWindowAsync(round, 30, default);
+        Assert.Equal(Enumerable.Range(31, 30), next.Select(item => item.Anime.ID));
+    }
 
     [Fact]
     public async Task CanonicalIdentityIsDeduplicatedConsumedAndExcluded()
     {
         var source = new Source { Ids = [101, 102], Canonical = _ => 201 };
         await using var provider = Provider(source);
-        var round = provider.CreateRound([Tag], new HashSet<int>());
+        var round = new CandidateRound([Tag], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         var first = await provider.GetNextWindowAsync(round, 30, default);
         Assert.Equal(201, Assert.Single(first).Anime.ID);
         round.Consume([201]);
         Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
         Assert.False(round.HasMore);
-        var excluded = provider.CreateRound([Tag], new HashSet<int> { 201 });
+        var excluded = new CandidateRound([Tag], new HashSet<int> { 201 }, new(2026, 11, 12), TasteRanking.WithoutHistory());
         Assert.Empty(await provider.GetNextWindowAsync(excluded, 30, default));
         Assert.False(excluded.HasMore);
-        var failed = provider.CreateRound([Tag, new(new(RecommendationFeatureKind.Tag, "B", "B"), -2, null, [])], new HashSet<int>());
+        var failed = new CandidateRound([Tag, new(new(RecommendationFeatureKind.Tag, "B", "B"), -2, null, [])], new HashSet<int>(),
+            new(2026, 11, 12), TasteRanking.WithoutHistory());
         await provider.GetNextWindowAsync(failed, 30, default);
         failed.Exclude([101]);
         Assert.Contains(201, failed.ExcludedIds);
@@ -68,18 +106,50 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(1, true, true)]
+    [InlineData(2, true, false)]
+    [InlineData(2, false, true)]
+    public async Task StudioReadFailureDefersThenRequiresEvidenceOnlyForNegativeRules(
+        int failures, bool hasNegativeStudio, bool accepted)
+    {
+        var source = new Source { StudioFailures = failures };
+        await using var provider = Provider(source);
+        RecommendationFeatureProfile studio = new(new(RecommendationFeatureKind.Studio, "42", "工作室"), 5, null, []);
+        RecommendationFeatureProfile avoid = new(new(RecommendationFeatureKind.Studio, "9", "已减少"), -1, null, []);
+        var round = new CandidateRound(hasNegativeStudio ? [studio, avoid] : [studio],
+            new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
+
+        Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
+        Assert.True(round.HasMore);
+        var second = await provider.GetNextWindowAsync(round, 30, default);
+        if (accepted)
+        {
+            var item = Assert.Single(second);
+            Assert.DoesNotContain(item.Features, feature => feature.Kind == RecommendationFeatureKind.Studio);
+            round.Consume([item.Anime.ID]);
+        }
+        else Assert.Empty(second);
+
+        Assert.False(round.HasMore);
+        Assert.Equal(2, source.Calls[(1, "studios")]);
+        Assert.Equal(1, source.Calls[(1, "detail")]);
+        Assert.Equal(1, source.Calls[(1, "tags")]);
+        Assert.Equal(1, source.Calls[(1, "actors")]);
+    }
+
+    [Theory]
     [InlineData(RecommendationFeatureKind.VoiceActor)]
     [InlineData(RecommendationFeatureKind.Studio)]
     public async Task PersonSourceDoesNotOverrideSuccessfullyEmptyRelations(RecommendationFeatureKind kind)
     {
         await using var provider = Provider(new Source { Ids = [1] });
         RecommendationFeatureProfile profile = new(new(kind, "42", "某人"), 5, null, []);
-        var round = provider.CreateRound([profile], new HashSet<int>());
+        var round = new CandidateRound([profile], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         var window = await provider.GetNextWindowAsync(round, 30, default);
         Assert.Equal(8, round.Pending[1].Anime.Score);
         Assert.Equal(new DateOnly(2026, 1, 1), round.Pending[1].Anime.AirDate);
         Assert.DoesNotContain(Assert.Single(window).Features, feature => feature.Kind == kind);
-        Assert.Empty(RecommendationScorer.Rank([profile], window, DateOnly.FromDateTime(DateTime.Today)));
+        Assert.Empty(RecommendationScorer.Personalized(round.Taste).RankPage([profile], window, round.Today));
     }
 
     [Theory]
@@ -89,7 +159,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     {
         var source = new Source();
         await using var provider = Provider(source);
-        var round = provider.CreateRound([Tag], new HashSet<int>(), new DateOnly(2026, 11, 12));
+        var round = new CandidateRound([Tag], new HashSet<int>(), new DateOnly(2026, 11, 12), TasteRanking.WithoutHistory());
         round.InitialFetchComplete = true;
         for (int i = 1; i <= 60; i++)
         {
@@ -114,7 +184,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         var source = new Source();
         await using var provider = Provider(source);
         var taste = new TasteRanking(new([], 0, PremiereEffects: new() { [2010] = 0.1 }));
-        var round = provider.CreateRound([Tag], new HashSet<int>(), new DateOnly(2026, 11, 12), taste);
+        var round = new CandidateRound([Tag], new HashSet<int>(), new DateOnly(2026, 11, 12), taste);
         round.InitialFetchComplete = true;
         for (int i = 1; i <= 60; i++)
             round.Add(Source.Anime(i) with
@@ -143,7 +213,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
                 i <= 9 ? RecommendationFeatureKind.Studio : RecommendationFeatureKind.VoiceActor;
             return new RecommendationFeatureProfile(new(kind, $"{i}", $"来源{i}"), 0, RecommendationAdjustment.Like, []);
         }).ToArray();
-        var round = provider.CreateRound(sources, new HashSet<int>());
+        var round = new CandidateRound(sources, new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         round.InitialFetchComplete = true;
         for (int i = 0; i < sources.Length; i++)
             for (int j = 1; j <= 4; j++)
@@ -154,26 +224,6 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         var counts = window.GroupBy(c => c.Anime.ID / 10).ToDictionary(g => g.Key, g => g.Count());
         Assert.Equal(14, counts.Count);
         Assert.All(counts.Values, count => Assert.InRange(count, 2, 3));
-    }
-
-    [Fact]
-    public async Task RepeatedSourcesKeepTheScoredTagSummaryRegardlessOfArrivalOrder()
-    {
-        await using var provider = Provider(new Source());
-        var person = new RecommendationFeatureProfile(new(RecommendationFeatureKind.Studio, "1", "工作室"), 1, null, []);
-        foreach (var order in new[] { new[] { Tag, person }, new[] { person, Tag } })
-        {
-            var round = provider.CreateRound(order, new HashSet<int>());
-            foreach (var item in order)
-                round.Add(Source.Anime(1) with
-                {
-                    AirDate = item == person ? new DateOnly(2024, 1, 1) : null,
-                    Score = item == person ? null : 8.5,
-                }, item);
-            Assert.Equal(8.5, round.Pending[1].Anime.Score);
-            Assert.Equal(new DateOnly(2024, 1, 1), round.Pending[1].Anime.AirDate);
-            Assert.Equal(2, round.Pending[1].SourceFeatures.Count);
-        }
     }
 
     [Fact]
@@ -339,9 +389,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         var observed = new ConcurrentBag<int>();
         metadata.MergedDetailObserved += observed.Add;
         await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
-        var round = provider.CreateRound([Tag], new HashSet<int>());
-        round.Cursors.Clear();
-        round.Add(new Anime(1, "", null, [], null, null, "", 0, 0), Tag);
+        var round = SingleHit([Tag]);
         var work = Assert.Single(await provider.GetNextWindowAsync(round, 30, default));
 
         Assert.Equal(101, work.Anime.ID);
@@ -372,9 +420,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
         var reduce = new RecommendationFeatureProfile(new(RecommendationFeatureKind.Tag, "安静", "安静"), 0,
             RecommendationAdjustment.Reduce, []);
-        var round = provider.CreateRound([Tag, reduce], new HashSet<int>());
-        round.Cursors.Clear();
-        round.Add(new Anime(1, "", null, [], null, null, "", 0, 0), Tag);
+        var round = SingleHit([Tag, reduce]);
         Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
         var item = Assert.Single(await provider.GetNextWindowAsync(round, 30, default));
         Assert.Contains(item.Features, f => f.Key == "安静");
@@ -405,7 +451,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
         var reduce = new RecommendationFeatureProfile(new(RecommendationFeatureKind.Tag, "安静", "安静"), 0,
             RecommendationAdjustment.Reduce, []);
-        var round = provider.CreateRound([Tag, reduce], new HashSet<int>());
+        var round = new CandidateRound([Tag, reduce], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         foreach (var id in Enumerable.Range(1, 4)) round.Add(Source.Anime(id), Tag);
         Assert.Empty(await provider.GetNextWindowAsync(round, 4, default));
         int first = vocab;
@@ -430,9 +476,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         })) { BaseAddress = new Uri("https://api.animeido.com:38443") };
         var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(_db.Factory));
         await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
-        var round = provider.CreateRound([Tag], new HashSet<int>());
-        round.Cursors.Clear();
-        round.Add(new Anime(1, "", null, [], null, null, "", 0, 0), Tag);
+        var round = SingleHit([Tag]);
         Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
         Assert.Equal(1, details);
         Assert.True(round.HasMore);
@@ -573,7 +617,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         RecommendationFeatureProfile[] profile = [Tag, new(new(RecommendationFeatureKind.Tag, "B", "B"), 1, null, []),
             new(new(RecommendationFeatureKind.Tag, "WANT", "WANT"), 0, RecommendationAdjustment.Like, []),
             new(new(RecommendationFeatureKind.Tag, "AVOID", "AVOID"), 0, RecommendationAdjustment.Reduce, [])];
-        var round = provider.CreateRound(profile, new HashSet<int>(), new(2026, 11, 12), new(new([], 0)));
+        var round = new CandidateRound(profile, new HashSet<int>(), new(2026, 11, 12), new(new([], 0)));
         var window = await provider.GetNextWindowAsync(round, 30, default);
 
         Assert.Equal(2, batches.Count);
@@ -620,7 +664,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         })) { BaseAddress = new Uri("https://api.animeido.com:38443") };
         var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(_db.Factory));
         await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
-        var round = provider.CreateRound([Tag], new HashSet<int> { 1 }, new(2026, 11, 12));
+        var round = new CandidateRound([Tag], new HashSet<int> { 1 }, new(2026, 11, 12), TasteRanking.WithoutHistory());
         var first = await provider.GetNextWindowAsync(round, 30, default);
         Assert.Equal(30, first.Count);
         Assert.Equal(Enumerable.Range(2, 20).Concat(Enumerable.Range(26, 20)), Assert.Single(requests));
@@ -661,7 +705,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         })) { BaseAddress = new Uri("https://api.animeido.com:38443") };
         var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(_db.Factory));
         await using var provider = new RecommendationCandidateProvider(metadata, NullLogger<RecommendationCandidateProvider>.Instance);
-        var round = provider.CreateRound([Tag], new HashSet<int>(), new(2026, 11, 12));
+        var round = new CandidateRound([Tag], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         await Assert.ThrowsAsync<HttpRequestException>(() => provider.GetNextWindowAsync(round, 30, default));
         Assert.Equal(1, attempts);
         Assert.All(round.Cursors, c => Assert.True(!c.Exhausted && c.Offset == 0));
@@ -711,10 +755,10 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         remote.RememberMergedIdentity(32, 31);
         await using var provider = new RecommendationCandidateProvider(remote, NullLogger<RecommendationCandidateProvider>.Instance);
         RecommendationFeatureProfile[] profile = [Tag, new(new(RecommendationFeatureKind.Tag, "B", "B"), 1, null, [])];
-        var taste = new TasteRanking(new([], 0));
-        var round = provider.CreateRound(profile, new HashSet<int> { 31 }, new(2026, 11, 12), taste);
+        var taste = TasteRanking.WithoutHistory();
+        var round = new CandidateRound(profile, new HashSet<int> { 31 }, new(2026, 11, 12), taste);
         var window = await provider.GetNextWindowAsync(round, 30, default);
-        var page = RecommendationScorer.Rank(profile, window, round.Today, taste: taste);
+        var page = RecommendationScorer.Personalized(taste).RankPage(profile, window, round.Today);
 
         Assert.Equal(2, batches.Count);
         Assert.DoesNotContain(batches.SelectMany(ids => ids), id => id is 31 or 32);
@@ -754,7 +798,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         await remote.GetCurrentDataVersionAsync(default);
         remote.RememberMergedIdentity(201, 1);
         await using var provider = new RecommendationCandidateProvider(remote, NullLogger<RecommendationCandidateProvider>.Instance);
-        var round = provider.CreateRound([Tag], Enumerable.Range(1, 200).ToHashSet(), new(2026, 11, 12));
+        var round = new CandidateRound([Tag], Enumerable.Range(1, 200).ToHashSet(), new(2026, 11, 12), TasteRanking.WithoutHistory());
 
         var first = await provider.GetNextWindowAsync(round, 30, default);
         Assert.Equal(30, first.Count);
@@ -791,7 +835,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         })) { BaseAddress = new Uri("https://api.animeido.com:38443") };
         var remote = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(_db.Factory));
         await using var provider = new RecommendationCandidateProvider(new PersonalAnimeDataSource(remote, _db.Factory), NullLogger<RecommendationCandidateProvider>.Instance);
-        var round = provider.CreateRound([Tag], new HashSet<int>(), new DateOnly(2026, 11, 12));
+        var round = new CandidateRound([Tag], new HashSet<int>(), new DateOnly(2026, 11, 12), TasteRanking.WithoutHistory());
         var window = await provider.GetNextWindowAsync(round, 30, default);
         Assert.Contains(window, candidate => candidate.Anime.ID == 21);
         Assert.Equal(partial ? 20 : 1, window.Count);
@@ -819,7 +863,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         var personal = new PersonalAnimeDataSource(remote, _db.Factory);
         Assert.Equal(101, (await personal.GetAnimeDetailAsync(101, default))!.ID);
         await using var provider = new RecommendationCandidateProvider(personal, NullLogger<RecommendationCandidateProvider>.Instance);
-        var round = provider.CreateRound([Tag], new HashSet<int> { 201 }, new DateOnly(2026, 11, 12));
+        var round = new CandidateRound([Tag], new HashSet<int> { 201 }, new DateOnly(2026, 11, 12), TasteRanking.WithoutHistory());
         Assert.Empty(await provider.GetNextWindowAsync(round, 30, default));
         Assert.False(round.HasMore);
     }
@@ -842,6 +886,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         public Func<int, int> Canonical { get; init; } = id => id;
         public bool Popular { get; init; }
         public int TagFailures { get; init; }
+        public int StudioFailures { get; init; }
         public int DetailFailures { get; init; }
         public bool MissingDetails { get; init; }
         public Func<int, int, bool>? FailTag { get; init; }
@@ -854,7 +899,11 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         { if (Count(id, "detail") <= DetailFailures) throw new HttpRequestException("合成详情失败"); return Task.FromResult<Anime?>(MissingDetails ? null : Anime(Canonical(id))); }
         public override Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct)
         { var attempt = Count(id, "tags"); if (attempt <= TagFailures || FailTag?.Invoke(id, attempt) == true) throw new HttpRequestException("合成失败"); return Task.FromResult(new List<Tag> { new("A") }); }
-        public override Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct) => Task.FromResult(new List<Studio>());
+        public override Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct)
+        {
+            if (Count(id, "studios") <= StudioFailures) throw new HttpRequestException("合成制作方查询失败");
+            return Task.FromResult(new List<Studio>());
+        }
         public override async Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct) { Count(id, "actors"); if (AfterActors is { } callback) await callback(); return []; }
         public override Task<List<PersonWork>> GetPersonWorksAsync(int id, CancellationToken ct) => Task.FromResult(Ids.Select(id => new PersonWork(id, $"作品{id}", "导演", null, 8, new(2026, 1, 1))).ToList());
         public override Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)

@@ -88,18 +88,17 @@ public static class RecommendationRecallBenchmark
         {
             var pool = works.Values.Where(w => !excluded.Contains(w.Id))
                 .Select(w => new RecommendationCandidate(w.Anime, w.Features(true))).ToArray();
-            int[] Order(TasteRanking taste) => RecommendationScorer.Rank(profile, pool, today,
-                requirePositiveMatch: false, taste: taste).Select(item => item.Anime.ID).ToArray();
+            int[] Order(TasteRanking taste) => RecommendationScorer.Personalized(taste).TopByScore(profile, pool, today).Select(item => item.Anime.ID).ToArray();
             return JsonSerializer.Serialize(new { previous = Order(withoutYear), current = Order(model.Ranking) }, Options);
         }
 
         int[] Rank(IReadOnlyList<RecommendationCandidate> items, TasteRanking taste, IReadOnlySet<int>? completed = null,
             IReadOnlySet<int>? lastPage = null) =>
-            RecommendationScorer.Rank(profile, items.Select(c => c with
+            RecommendationScorer.Personalized(taste).RankPage(profile, items.Select(c => c with
             {
                 RatingCount = works[c.Anime.ID].Votes,
                 PrequelIds = completed is null ? [] : works[c.Anime.ID].Prequels ?? [],
-            }).ToArray(), today, taste: taste, completed: completed, previous: lastPage).Select(r => r.Anime.ID).ToArray();
+            }).ToArray(), today, completed: completed, previous: lastPage).Select(r => r.Anime.ID).ToArray();
 
         var done = trial.Catalog.Any(w => w.Prequels is not null)
             ? trial.History.Where(h => !h.Following).Select(h => h.Id).ToHashSet() : null;
@@ -110,7 +109,7 @@ public static class RecommendationRecallBenchmark
             {
                 var data = new Catalog(works, true);
                 await using var provider = new RecommendationCandidateProvider(data, NullLogger<RecommendationCandidateProvider>.Instance);
-                var round = provider.CreateRound(profile, excluded, today, model.Ranking);
+                var round = new CandidateRound(profile, excluded, today, model.Ranking);
                 var batches = new List<Batch>();
                 for (int i = 0; i < trial.Batches && round.HasMore; i++)
                 {
@@ -123,7 +122,7 @@ public static class RecommendationRecallBenchmark
                     if (page.Length == 0) break;
                     round.Consume(page);
                     if (!reuse && round.HasMore && i + 1 < trial.Batches)
-                        round = provider.CreateRound(profile, excluded.Concat(page).ToHashSet(), today, model.Ranking);
+                        round = new CandidateRound(profile, excluded.Concat(page).ToHashSet(), today, model.Ranking);
                 }
                 return batches;
             }
@@ -131,14 +130,14 @@ public static class RecommendationRecallBenchmark
             return JsonSerializer.Serialize(new { restart = await Collect(false), reuse = await Collect(true) }, Options);
         }
 
-        async Task<(RecommendationCandidateProvider.CandidateSource[] Found,
+        async Task<(CandidateSource[] Found,
             IReadOnlyList<RecommendationCandidate> Window, Catalog Source,
             IReadOnlyList<RecommendationFeatureProfile> Sources)> Retrieve(
             IReadOnlyList<RecommendationFeatureProfile> inputs, TasteRanking taste, bool skipSeen)
         {
             var catalog = new Catalog(works, skipSeen);
             await using var provider = new RecommendationCandidateProvider(catalog, NullLogger<RecommendationCandidateProvider>.Instance);
-            var round = provider.CreateRound(inputs, excluded, today, taste);
+            var round = new CandidateRound(inputs, excluded, today, taste);
             var batch = await provider.GetNextWindowAsync(round, 30, default);
             return (round.Pending.Values.ToArray(), batch, catalog, round.Sources);
         }
@@ -167,10 +166,10 @@ public static class RecommendationRecallBenchmark
         var withoutNomination = new TasteRanking(ratingYears.Basis with { RatingEffects = null });
         var (priorPool, priorWindow, priorSource, _) = await Retrieve(profile, withoutNomination, true);
         var retrieved = pending.Select(c => c.Anime.ID).ToHashSet();
-        int[] Window(IEnumerable<RecommendationCandidateProvider.CandidateSource> orderedSources) =>
+        int[] Window(IEnumerable<CandidateSource> orderedSources) =>
             orderedSources.Take(30).Select(c => c.Anime.ID).ToArray();
         // v16 只在来源权重相同时使用标签返回的评分。仅改变检索的对照也沿用此规则。
-        int[] LegacyWindow(RecommendationCandidateProvider.CandidateSource[] pool) =>
+        int[] LegacyWindow(CandidateSource[] pool) =>
             Window(pool.OrderByDescending(c => c.SourceScore)
                 .ThenByDescending(c => c.SourceFeatures.Any(f => f.Kind == RecommendationFeatureKind.Tag)
                     ? works[c.Anime.ID].Quality : 0).ThenBy(c => c.Anime.ID));

@@ -6,7 +6,6 @@ namespace AniMeido.Plugin.Base.Services;
 /// <summary>从本轮的匿名题材权重计算候选。首屏、翻页与重启恢复共用同一套计算。</summary>
 internal sealed class TasteRanking
 {
-    private const double Smoothing = 0.5;
     private const double PriorGroups = 2;
     private const double MinimumMass = 1;
     private const double MinimumChange = 0.05;
@@ -26,6 +25,8 @@ internal sealed class TasteRanking
     internal bool HasCombinations => _hasCombinations ??= CanCompare && BeatsSimplerModels();
     // 冷启动保留相似作品这条线索；一旦对照不利，不能换成普通相似度再次把它顶上去。
     internal bool UseFamiliarity => !CanCompare || HasCombinations;
+
+    internal static TasteRanking WithoutHistory() => new(new([], 0));
 
     internal TasteRanking(TasteBasis basis)
     {
@@ -62,7 +63,7 @@ internal sealed class TasteRanking
             _series[i] = new(items, total);
             _counts += total;
         }
-        Baseline = PersonalTasteModel.Smooth(_counts, _groups);
+        Baseline = _counts.Smoothed(_groups);
     }
 
     internal double PremiereLift(Anime anime) =>
@@ -84,8 +85,7 @@ internal sealed class TasteRanking
     internal (RecommendationFeature First, RecommendationFeature Second)? Example(
         IReadOnlyList<RecommendationFeature> features)
     {
-        var content = features.Where(PersonalTasteModel.IsContent)
-            .DistinctBy(PersonalTasteModel.ContentKey).ToDictionary(PersonalTasteModel.ContentKey);
+        var content = TasteTags.FirstByKey(features);
         if (content.Count < 2) return null;
         int best = 0;
         string[]? shared = null;
@@ -109,12 +109,12 @@ internal sealed class TasteRanking
         Predict(features, new Reference[_groups]);
 
     private TastePrediction Predict(IReadOnlyList<RecommendationFeature> features, Reference[] references) =>
-        Predict(PersonalTasteModel.Content(features), references);
+        Predict(TasteTags.Keys(features), references);
 
     private TastePrediction Predict(HashSet<string> query, Reference[] references)
     {
         if (query.Count == 0) return new(Baseline, Baseline, 0, 0, 0, 0, 0, 0);
-        var lift = PersonalTasteModel.TagLift(query, Basis.RatingEffects);
+        var lift = TasteTags.RatingLift(query, Basis.RatingEffects);
         var queryWeight = query.Sum(Weight);
         int index = 0;
         double mass = 0, squared = 0, signed = 0, support = 0, inferred = 0, recent = 0;
@@ -171,7 +171,7 @@ internal sealed class TasteRanking
     }
 
     private TasteVector Shift(TasteVector local, double mass) =>
-        (local * _groups - _counts * mass) * (1 / ((_groups + 3 * Smoothing) * (PriorGroups + mass)));
+        (local * _groups - _counts * mass) * (1 / ((_groups + TasteVector.PriorMass) * (PriorGroups + mass)));
 
     private (bool Reliable, int Direction) CheckStability(
         TasteVector shift, TasteVector local, double mass, Reference[] references)

@@ -247,6 +247,40 @@ public sealed class PersonalTasteModelTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void RestoredRankingMatchesFoldedTagsButExplainsWithTheFirstOriginalLabel()
+    {
+        var wide = RecommendationFeature.FromTag("Ｉｄｏｌ");
+        var narrow = RecommendationFeature.FromTag("idol");
+        var music = RecommendationFeature.FromTag("音乐");
+        Assert.NotEqual(wide.Key, narrow.Key);
+        var model = new PersonalTasteModel(
+            [Work(1, WorkAttitude.Like, [narrow, music]), Work(2, WorkAttitude.Dislike, ScienceLife)], Now);
+        var restored = new TasteRanking(model.Ranking.Basis);
+        Assert.Equal(model.Completion.Distribution, restored.Baseline);
+        Assert.Equal(new TasteVector(1.5 / 3.5, .5 / 3.5, 1.5 / 3.5), restored.Baseline);
+        Assert.Equal(model.Predict([narrow, music]), restored.Predict([wide, narrow, music]));
+
+        var pair = restored.Example([wide, narrow, music]);
+        Assert.True(pair.HasValue);
+        Assert.Same(wide, pair.Value.First);
+        Assert.Same(music, pair.Value.Second);
+        Assert.Null(restored.Example([wide, narrow]));
+    }
+
+    [Fact]
+    public void RatingLiftUsesOnlyDistinctContentAndCountsUnknownTagsInTheLength()
+    {
+        var ranking = new TasteRanking(new TasteBasis([], 0, new() { ["IDOL"] = 3, ["音乐"] = 6 }));
+        var result = ranking.Predict([
+            .. Tags(" idol ", "ＩＤＯＬ", "日本", "ＯＶＡ", "未知"),
+            RecommendationFeature.FromTag("音乐") with { IsAttribute = true },
+            new(RecommendationFeatureKind.Studio, "studio", "音乐"),
+        ]);
+        Assert.Equal(3 / Math.Sqrt(2), result.RatingLift, 12);
+        Assert.Null(result.Estimate);
+    }
+
+    [Fact]
     public void NoFrequencyBoostForRepeatingASeasonOrAddingGenericAttributes()
     {
         var rows = Combinations(2);
@@ -416,7 +450,7 @@ public sealed class PersonalTasteModelTests(ITestOutputHelper output)
         {
             var m = new PersonalTasteModel(rows, Now);
             Assert.True(m.Ranking.HasCombinations);
-            return RecommendationScorer.Rank([], batch, date, requirePositiveMatch: false, taste: m.Ranking)
+            return RecommendationScorer.Personalized(m.Ranking).TopByScore([], batch, date)
                 .Select(x => x.Anime.ID).ToArray();
         }
         var expected = Evaluate(history.Reverse(), pool.Reverse().ToArray());
@@ -445,7 +479,7 @@ public sealed class PersonalTasteModelTests(ITestOutputHelper output)
             : Work(i, null, Tags("科幻")) with { Rating = 2, PublicScore = 9 });
         var model = new PersonalTasteModel(rows, Now);
         var pool = new[] { Candidate(201, Tags("科幻")), Candidate(202, Tags("校园")) };
-        var result = RecommendationScorer.Rank([], pool, new(2026, 12, 1), false, model.Ranking);
+        var result = RecommendationScorer.Personalized(model.Ranking).TopByScore([], pool, new(2026, 12, 1));
         Assert.Equal([202, 201], result.Select(i => i.Anime.ID));
         Assert.Equal([8.75, 7.25], result.Select(i => i.Score));
         Assert.All(result, item => Assert.Equal(8, item.Anime.Score));
@@ -464,18 +498,18 @@ public sealed class PersonalTasteModelTests(ITestOutputHelper output)
         var date = new DateOnly(2026, 12, 1);
         RecommendationCandidate[] pool = [Candidate(101, ScienceLife), Candidate(102, SciencePolitics),
             Candidate(103, SchoolPolitics), Candidate(104, SchoolLife)];
-        var standard = RecommendationScorer.Rank(current, pool, date);
-        var all = RecommendationScorer.Rank(current, pool, date, requirePositiveMatch: false);
+        var standard = RecommendationScorer.FeatureBaseline.RankPage(current, pool, date);
+        var all = RecommendationScorer.FeatureBaseline.TopByScore(current, pool, date);
         var model = new PersonalTasteModel(rows, Now);
         int[] Rank(RecommendationCandidate[] items, IReadOnlyList<RecommendationFeatureProfile> profile)
-            => RecommendationScorer.Rank(profile, items, date, requirePositiveMatch: false, taste: model.Ranking)
+            => RecommendationScorer.Personalized(model.Ranking).TopByScore(profile, items, date)
                 .Select(x => x.Anime.ID).ToArray();
         var ranked = Rank(pool, current);
         Assert.Empty(standard);
         Assert.Equal([101, 102, 103, 104], all.Select(x => x.Anime.ID));
         Assert.Equal([102, 104, 101, 103], ranked);
         Assert.Equal(ranked, Rank(pool.Reverse().ToArray(), current));
-        var filtered = RecommendationScorer.Rank(current, pool, date, taste: model.Ranking);
+        var filtered = RecommendationScorer.Personalized(model.Ranking).RankPage(current, pool, date);
         Assert.Equal([102, 104], filtered.Select(x => x.Anime.ID));
         output.WriteLine("同池 4 部，单项正匹配返回 {0}；关闭正匹配过滤 {1}；组合模型 {2}。",
             standard.Count, string.Join(",", all.Select(x => x.Anime.ID)), string.Join(",", ranked));

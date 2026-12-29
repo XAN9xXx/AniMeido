@@ -2,7 +2,6 @@
 using AniMeido.Plugin.Base.Models;
 using Microsoft.Data.Sqlite;
 using System.Globalization;
-using CandidateRound = AniMeido.Plugin.Base.Services.RecommendationCandidateProvider.CandidateRound;
 
 namespace AniMeido.Plugin.Base.Services;
 
@@ -183,8 +182,8 @@ public sealed partial class RecommendationService : IAsyncDisposable
                 return null;
             var suppressed = new HashSet<int>();
             var currentUnavailable = await ReadUnavailableIdsAsync(cancellationToken, suppressed);
-            if (!suppressed.SetEquals(tracking.Where(t => t.Status is AnimeTrackingStatus.Blocked
-                or AnimeTrackingStatus.NotInterested).Select(t => t.AnimeId)))
+            if (!suppressed.SetEquals(tracking.Where(t => WorkPreferenceEvaluator.IsSuppressed(t.Status))
+                .Select(t => t.AnimeId)))
                 return null;
             excluded = _candidates.ExpandKnownExcludedIds(excluded);
             items = items.Where(item => !excluded.Contains(item.Anime.ID) && !currentUnavailable.Contains(item.Anime.ID))
@@ -213,12 +212,12 @@ public sealed partial class RecommendationService : IAsyncDisposable
     }
 
     private async Task<(IReadOnlyList<RecommendationItem> Items, CandidateRound? Round)> GenerateFirstBatchAsync(
-        RecommendationBasis basis, RecommendationSnapshot? previous, HashSet<int> excluded,
+        RecommendationBasis basis, RecommendationSnapshot? previous, IReadOnlySet<int> excluded,
         IEnumerable<int> completed, DateOnly roundDate, CancellationToken cancellationToken)
     {
         if (basis.CanPersonalize)
         {
-            var round = _session.StartBatch(previous, basis, _candidates, excluded, roundDate);
+            var round = _session.StartBatch(previous, basis, excluded, roundDate);
             var items = await GenerateBatchAsync(round, basis.Profile, completed, previous, cancellationToken);
             if (items.Count > 0 || round.HasMore)
                 return (items, round);
@@ -265,7 +264,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
                 return new RecommendationPageBatch(snapshot with { HasMore = false }, []);
             var excluded = unavailable.Concat(shownIds)
                 .ToHashSet();
-            var round = _session.Resume(snapshot, _candidates, excluded, Clock.LocalTimeZone);
+            var round = _session.Resume(snapshot, excluded, Clock.LocalTimeZone);
             var items = await GenerateBatchAsync(round, profile, completed, snapshot, cancellationToken);
             var currentUnavailable = await ReadUnavailableIdsAsync(cancellationToken);
             round.Exclude(currentUnavailable);
@@ -313,6 +312,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
         RecommendationSnapshot? previous,
         CancellationToken cancellationToken)
     {
+        var scorer = RecommendationScorer.Personalized(round.Taste);
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var window = await _candidates.GetNextWindowAsync(round, 30, cancellationToken);
@@ -327,8 +327,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
             var lastPage = known is null ? null : previous?.Items
                 .TakeLast(RecommendationScorer.RecentTarget + RecommendationScorer.ClassicTarget)
                 .Select(item => _candidates.KnownId(item.Anime.ID)).ToHashSet();
-            var ranked = RecommendationScorer.Rank(profile, window, round.Today, taste: round.Taste,
-                completed: known, previous: lastPage);
+            var ranked = scorer.RankPage(profile, window, round.Today, completed: known, previous: lastPage);
             if (ranked.Count > 0) return ranked;
             // None of these candidates matched a positive feature. Do not keep
             // offering the same window or misreport it as source exhaustion.
@@ -588,7 +587,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
             result.Add(id);
             if ((suppressed is null && completed is null) || reader.IsDBNull(1)) continue;
             var status = (AnimeTrackingStatus)reader.GetInt32(1);
-            if (status is AnimeTrackingStatus.Blocked or AnimeTrackingStatus.NotInterested) suppressed?.Add(id);
+            if (WorkPreferenceEvaluator.IsSuppressed(status)) suppressed?.Add(id);
             if (status == AnimeTrackingStatus.Completed) completed?.Add(id);
         }
         return _candidates.ExpandKnownExcludedIds(result);

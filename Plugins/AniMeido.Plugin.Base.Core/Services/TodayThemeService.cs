@@ -371,7 +371,7 @@ namespace AniMeido.Plugin.Base.Services
         {
             IEnumerable<int> ids = context.Statuses.Where(pair => pair.Value == AnimeTrackingStatus.Completed)
                 .Select(pair => pair.Key).ToArray();
-            double completionWeight = choices is null ? 2 : WorkPreferenceEvaluator.CompletionWeight(ids, choices.Works);
+            double completionWeight = choices is null ? 2 : PersonalTasteModel.CompletionWeight(ids, choices.Works);
             var positions = RatingPositions(context, ratings.Select(p => (p.Key, p.Value)), choices);
             if (choices is not null)
                 ids = ids.Union(choices.Works.Where(x => x.Value.Attitude == WorkAttitude.Like).Select(x => x.Key));

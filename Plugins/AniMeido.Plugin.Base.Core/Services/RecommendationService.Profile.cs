@@ -52,7 +52,7 @@ public sealed partial class RecommendationService
         var ordered = SelectReferences(works, choices.Habits, completion.ReferenceWeight,
             PersonalTasteModel.RatingPositions(inputs));
         // 明确无感、未过查询门槛的浏览等仍可能在本机有资料，不另占联网名额。
-        var localIds = inputs.Where(r => r.AnimeId > 0 && PersonalTasteModel.CanLearn(r)
+        var localIds = inputs.Where(r => r.AnimeId > 0 && r.CanLearn
             && (r.Preference.Attitude.HasValue || r.Rating.HasValue || r.LastViewed.HasValue
                 || r.Status == AnimeTrackingStatus.Completed)).Select(r => r.AnimeId);
         var references = await _candidates.ReadReferencesAsync(ordered, localIds, ct);
@@ -71,16 +71,16 @@ public sealed partial class RecommendationService
             work.PublicScore = reference.PublicScore;
             work.PremiereYear = reference.PremiereYear;
             work.Features = reference.Features.Where(f => f.Kind != RecommendationFeatureKind.Tag
-                || PersonalTasteModel.IsContent(f)).ToArray();
+                || TasteTags.Key(f) is not null).ToArray();
         }
         ct.ThrowIfCancellationRequested();
         var taste = new PersonalTasteModel(works.Select(w => w.Observation()), now, choices.Habits);
         var seeds = new List<RecommendationSeed>();
         var features = new Dictionary<int, IReadOnlyList<RecommendationFeature>>();
-        foreach (var group in works.Where(w => w.Features.Count != 0).GroupBy(w => w.Observation().Group))
+        foreach (var group in works.Where(w => w.Features.Count != 0).GroupBy(w => RecommendationSeries.GroupKey(w.Id, w.SeriesId)))
         {
             // 明确态度优先于同系列的未评价续季。无感占一份分母，但不贡献正负分。
-            var eligible = group.Where(w => PersonalTasteModel.CanLearn(w.Observation())).ToArray();
+            var eligible = group.Where(w => w.CanLearn).ToArray();
             var direct = eligible.Where(w => w.Preference.Attitude.HasValue).ToArray();
             var selected = (direct.Length == 0 ? eligible : direct)
                 .Select(w => (Work: w, Seed: w.Seed(choices.Habits, taste.Completion.ReferenceWeight, taste.Positions)))
@@ -107,7 +107,7 @@ public sealed partial class RecommendationService
         // 先给正反例、当前兴趣各留少量位置，再按原有优先级填满。同分保留原始读取顺序。
         var direct = signals.Where(s => s.Signals![0].Source == RecommendationEvidenceSource.ExplicitAttitude).ToArray();
         var neutral = direct.Length < 2 ? [] : works.Where(w => w.Id > 0 &&
-                w.Preference.Attitude == WorkAttitude.Neutral && PersonalTasteModel.CanLearn(w.Observation()))
+                w.Preference.Attitude == WorkAttitude.Neutral && w.CanLearn)
             .Select(w => new RecommendationSeed(w.Id, w.Title ?? "", 0)).ToArray();
         return direct.Where(s => s.Weight > 0).Take(4)
             .Concat(direct.Where(s => s.Weight < 0).Take(4))
@@ -164,6 +164,8 @@ public sealed partial class RecommendationService
             if (!string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(Title)) Title = title;
             if (Activity is null || weight > Activity.Weight) Activity = new(source, weight);
         }
+
+        internal bool CanLearn => WorkPreferenceEvaluator.CanLearn(Status, Preference);
 
         internal TasteObservation Observation() => new(Id, Features, Preference, Status, Rating, SeriesId, LastViewed,
             PublicScore, PremiereYear);

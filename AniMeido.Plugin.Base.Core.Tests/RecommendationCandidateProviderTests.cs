@@ -77,7 +77,7 @@ public class RecommendationCandidateProviderTests
             [],
             ["科幻"]);
 
-        var round = provider.CreateRound(profile, new HashSet<int>());
+        var round = new CandidateRound(profile, new HashSet<int>(), new(2026, 8, 1), TasteRanking.WithoutHistory());
         var candidates = await provider.GetNextWindowAsync(round, 30,
             CancellationToken.None);
 
@@ -86,37 +86,11 @@ public class RecommendationCandidateProviderTests
             candidate.Features,
             feature => feature.Kind == RecommendationFeatureKind.Tag
                 && feature.Key == "科幻");
-        var result = RecommendationScorer.Rank(
+        var result = RecommendationScorer.Personalized(round.Taste).RankPage(
             profile,
             candidates,
-            new DateOnly(2026, 8, 1));
+            round.Today);
         Assert.Contains("收藏了标签", Assert.Single(result).ReasonSummary);
-    }
-
-    [Fact]
-    public async Task SourceSelectionUsesPositiveRatingSupportWithoutAdmittingANegativeFeature()
-    {
-        // A 有三次正向评分，一次反例。B 的净分更高，但只有一个正例。
-        var seeds = new List<RecommendationSeed>();
-        var features = new Dictionary<int, IReadOnlyList<RecommendationFeature>>();
-        void Add(string tag, double weight)
-        {
-            int id = seeds.Count + 1;
-            seeds.Add(new(id, tag, weight, [new(RecommendationEvidenceSource.PersonalRating, weight)]));
-            features[id] = [new(RecommendationFeatureKind.Tag, tag, tag)];
-        }
-        for (int i = 0; i < 5; i++) Add($"主题{i}", 3);
-        Add("A", 1); Add("A", 1); Add("A", 1); Add("A", -2);
-        Add("B", 1.5);
-        Add("C", 3); Add("C", 2); Add("C", -6);
-        var profile = RecommendationScorer.BuildProfile(seeds, features, []);
-        await using var provider = new RecommendationCandidateProvider(new TagCandidateDataSource(),
-            NullLogger<RecommendationCandidateProvider>.Instance);
-        var round = provider.CreateRound(profile, new HashSet<int>());
-        Assert.Equal(6, round.Sources.Count);
-        Assert.Contains(round.Sources, item => item.Feature.Key == "A");
-        Assert.DoesNotContain(round.Sources, item => item.Feature.Key is "B" or "C");
-        Assert.Equal(1, profile.Single(p => p.Feature.Key == "A").EffectiveScore);
     }
 
     [Fact]
@@ -146,7 +120,7 @@ public class RecommendationCandidateProviderTests
                 IsSavedTag: true))
             .ToArray();
 
-        var round = provider.CreateRound(profile, new HashSet<int>());
+        var round = new CandidateRound(profile, new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
         await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
 
         Assert.Contains("百合", dataSource.SearchedTags);
@@ -178,7 +152,7 @@ public class RecommendationCandidateProviderTests
                 IsSavedTag: true))
             .ToArray();
 
-        var round = provider.CreateRound(profile, new HashSet<int>());
+        var round = new CandidateRound(profile, new HashSet<int>(), new(2026, 8, 1), TasteRanking.WithoutHistory());
         var candidates = await provider.GetNextWindowAsync(round, 30,
             CancellationToken.None);
 
@@ -195,7 +169,7 @@ public class RecommendationCandidateProviderTests
             NullLogger<RecommendationCandidateProvider>.Instance);
         var profile = RecommendationScorer.BuildProfile([], new Dictionary<int,
             IReadOnlyList<RecommendationFeature>>(), [], ["科幻"]);
-        var round = provider.CreateRound(profile, new HashSet<int>());
+        var round = new CandidateRound(profile, new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
 
         var first = await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
         Assert.Equal(30, first.Count);
@@ -218,7 +192,7 @@ public class RecommendationCandidateProviderTests
             NullLogger<RecommendationCandidateProvider>.Instance);
         var profile = RecommendationScorer.BuildProfile([], new Dictionary<int,
             IReadOnlyList<RecommendationFeature>>(), [], ["科幻"]);
-        var round = provider.CreateRound(profile, new HashSet<int>());
+        var round = new CandidateRound(profile, new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
 
         var first = await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
         Assert.Equal(20, first.Count);
@@ -228,6 +202,60 @@ public class RecommendationCandidateProviderTests
         var next = await provider.GetNextWindowAsync(round, 30, CancellationToken.None);
         Assert.Contains(next, item => item.Anime.ID == 21);
         Assert.True(source.RequestedOffsets.Count(offset => offset == 20) >= 2);
+    }
+
+    [Theory]
+    [InlineData(5, "a", false, 2)]
+    [InlineData(6, "a", false, 6)]
+    [InlineData(6, "b", false, 2)]
+    [InlineData(6, "a", true, 2)]
+    public async Task RecentInterestRequiresSixComparableWorksBeforeLiftingALowerScore(
+        int count, string platform, bool discovery, int lastPick)
+    {
+        var source = new PagedTagDataSource();
+        await using var provider = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
+        var tag = new RecommendationFeatureProfile(new(RecommendationFeatureKind.Tag, "A", "A"), 2, null, []);
+        var round = new CandidateRound([tag], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory())
+        {
+            InitialFetchComplete = true,
+        };
+        for (int id = 1; id <= count; ++id)
+        {
+            var challenger = id == count;
+            var work = new Anime(id, $"作品{id}", null, [], new(2026, 1, 1), null, "", 2026, 1,
+                Score: challenger ? 7.95 : 8);
+            round.Add(work, tag, discovery && challenger,
+                new([], Votes: 100, Wishes: challenger ? 200 : 10, Platform: challenger ? platform : "a"));
+        }
+
+        var window = await provider.GetNextWindowAsync(round, 2, default);
+        Assert.Equal([1, lastPick], window.Select(item => item.Anime.ID));
+        Assert.Empty(source.RequestedOffsets);
+    }
+
+    [Theory]
+    [InlineData(5, 6, 7, 8)]
+    [InlineData(6, 1, 7, 8)]
+    [InlineData(8, 1, 2, 3)]
+    public async Task ReducedSummariesOnlyFillVacanciesInAShortWindow(int reducedCount, int first, int second, int third)
+    {
+        var source = new PagedTagDataSource();
+        await using var provider = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
+        var tag = new RecommendationFeatureProfile(new(RecommendationFeatureKind.Tag, "A", "A"), 2, null, []);
+        var reduce = new RecommendationFeatureProfile(new(RecommendationFeatureKind.Tag, "X", "减少"), 0, RecommendationAdjustment.Reduce, []);
+        var round = new CandidateRound([tag, reduce], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory())
+        {
+            InitialFetchComplete = true,
+        };
+        for (int id = 1; id <= 8; ++id)
+        {
+            var work = new Anime(id, $"作品{id}", null, [], new(2026, 1, 1), null, "", 2026, 1, Score: 9 - id * 0.1);
+            round.Add(work, tag, summary: new(id <= reducedCount ? [reduce.Feature] : []));
+        }
+
+        var window = await provider.GetNextWindowAsync(round, 3, default);
+        Assert.Equal([first, second, third], window.Select(item => item.Anime.ID));
+        Assert.Empty(source.RequestedOffsets);
     }
 
     private sealed class PagedTagDataSource : StrictAnimeDataSource

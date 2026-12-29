@@ -178,39 +178,28 @@ internal sealed class RecommendationCatalog : IDisposable
         return seeds.Select(seed => result[seed.AnimeId]).ToArray();
     }
 
-    internal sealed class CandidateEnrichment
-    {
-        internal RecommendationCandidate? Detail { get; set; }
-        internal bool DetailCompleted { get; set; }
-        internal int DetailAttempts { get; set; }
-        internal List<(string Category, string Code)> TagCodes { get; set; } = [];
-        internal bool NeedsVocabulary => !DetailCompleted ||
-            Categories.GetValueOrDefault(RecommendationFeatureKind.Tag) is { Features: null, Attempts: < 2 };
-        internal Dictionary<RecommendationFeatureKind, FeatureRead> Categories { get; } = new();
-    }
-
-    internal sealed record FeatureRead(IReadOnlyList<RecommendationFeature>? Features, int Attempts);
-
     internal async Task EnrichAsync(int animeId, CandidateEnrichment state,
         IReadOnlyList<RecommendationFeatureKind> kinds, bool includeDetail, CancellationToken token,
         List<MetadataVocab>? vocabulary = null)
     {
-        if (includeDetail && !state.DetailCompleted && state.DetailAttempts < 2)
+        if (includeDetail && state.NeedsDetail)
         {
             try
             {
                 if (_metadata is { } metadata)
-                    (state.Detail, state.TagCodes) = await WithNetworkGateAsync(
-                        ct => metadata.GetRecommendationDetailAsync(animeId, ct), token);
+                {
+                    var result = await WithNetworkGateAsync(ct => metadata.GetRecommendationDetailAsync(animeId, ct), token);
+                    state.RecordDetail(result.Candidate, result.Tags);
+                }
                 else
-                    state.Detail = await WithNetworkGateAsync(ct => _dataSource.GetAnimeDetailAsync(animeId, ct), token) is { } anime
-                        ? new(anime, []) : null;
-                state.DetailCompleted = true;
-                state.DetailAttempts++;
+                {
+                    var anime = await WithNetworkGateAsync(ct => _dataSource.GetAnimeDetailAsync(animeId, ct), token);
+                    state.RecordDetail(anime is null ? null : new(anime, []), []);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                state.DetailAttempts++;
+                state.RecordDetailFailure();
                 LogEnrichmentFailure(ex, token);
             }
         }
@@ -219,8 +208,7 @@ internal sealed class RecommendationCatalog : IDisposable
         // 各类别保留成功空集合；只有失败类别下一次读取时重试一次。
         foreach (var kind in kinds)
         {
-            state.Categories.TryGetValue(kind, out var previous);
-            if (previous?.Features is not null || previous?.Attempts >= 2) continue;
+            if (!state.NeedsFeatures(kind)) continue;
             IReadOnlyList<RecommendationFeature>? features;
             try
             {
@@ -244,7 +232,7 @@ internal sealed class RecommendationCatalog : IDisposable
                 features = null;
                 LogEnrichmentFailure(ex, token);
             }
-            state.Categories[kind] = new(features, (previous?.Attempts ?? 0) + 1);
+            state.RecordFeatures(kind, features);
         }
     }
 
