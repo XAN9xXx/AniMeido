@@ -619,18 +619,16 @@ public sealed partial class MetadataDataSourceTests(ITestOutputHelper output) : 
         await RunProductionMigrationAsync();
         using var handler = KeywordPagesHandler(filterFirstPage: false);
         using var client = Client(handler);
-        var remap = new PersonalIdRemapService(DbFactory, NullLogger<PersonalIdRemapService>.Instance);
-        var vm = new PendingReviewViewModel(new PendingReviewService(DbFactory, remap), remap,
-            new PersonalAnimeDataSource(Source(client), DbFactory));
+        var source = new PersonalAnimeDataSource(Source(client), DbFactory);
 
-        var first = await vm.SearchAsync("测试", 0, default);
+        var first = await source.SearchByKeywordAsync("测试", 0, default);
         Assert.Equal(1, Assert.Single(first.Results).ID);
         Assert.Equal(20, first.NextOffset);
-        var middle = await vm.SearchAsync("测试", first.NextOffset, default);
+        var middle = await source.SearchByKeywordAsync("测试", first.NextOffset, default);
         Assert.Empty(middle.Results);
         Assert.Equal(40, middle.NextOffset);
         Assert.True(middle.NextOffset < middle.Total);
-        var last = await vm.SearchAsync("测试", middle.NextOffset, default);
+        var last = await source.SearchByKeywordAsync("测试", middle.NextOffset, default);
         Assert.Equal(41, Assert.Single(last.Results).ID);
         Assert.Equal(last.Total, last.NextOffset);
         Assert.Equal(new[] { "0", "20", "40" }, handler.GetPaths.Where(p => p.StartsWith("/v1/search?", StringComparison.Ordinal))

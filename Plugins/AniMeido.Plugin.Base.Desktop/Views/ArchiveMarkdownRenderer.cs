@@ -6,8 +6,7 @@ using Microsoft.UI.Xaml.Documents;
 
 namespace AniMeido.Plugin.Base.Views;
 
-// Render into native text elements. Links and images remain text, so stored notes
-// cannot inject HTML, run scripts, or fetch arbitrary resources in a WebView.
+// 笔记只生成原生文本。链接与图片保留可读文字，不导航、不加载外部资源。
 internal static class ArchiveMarkdownRenderer
 {
     private static readonly MarkdownPipeline Pipeline =
@@ -18,68 +17,44 @@ internal static class ArchiveMarkdownRenderer
         target.Blocks.Clear();
         if (string.IsNullOrWhiteSpace(source))
         {
-            target.Blocks.Add(new Paragraph
-            {
-                Inlines = { new Run { Text = "还没有作品笔记。" } },
-            });
+            target.Blocks.Add(PlainText("还没有作品笔记。"));
             return;
         }
 
         foreach (var block in Markdown.Parse(source, Pipeline))
-        {
             AddBlock(target, block);
+    }
+
+    private static Paragraph PlainText(string text) => new() { Inlines = { new Run { Text = text } } };
+
+    private static void AddBlock(RichTextBlock target, Markdig.Syntax.Block block, string prefix = "")
+    {
+        switch (block)
+        {
+            case ListBlock list:
+                var index = int.TryParse(list.OrderedStart, out var start) ? start : 1;
+                foreach (var item in list)
+                    AddBlock(target, item, list.IsOrdered ? $"{index++}. " : "• ");
+                break;
+            case QuoteBlock quote:
+                foreach (var child in quote)
+                    AddBlock(target, child, "│ ");
+                break;
+            case ThematicBreakBlock:
+                target.Blocks.Add(PlainText("────────"));
+                break;
+            case ContainerBlock group:
+                foreach (var child in group)
+                    AddBlock(target, child, prefix);
+                break;
+            case LeafBlock leaf:
+                target.Blocks.Add(CreateParagraph(leaf, prefix));
+                break;
         }
     }
 
-    private static void AddBlock(
-        RichTextBlock target,
-        Markdig.Syntax.Block block,
-        string prefix = "")
+    private static Paragraph CreateParagraph(LeafBlock leaf, string prefix)
     {
-        if (block is ListBlock list)
-        {
-            var index = int.TryParse(list.OrderedStart, out var start)
-                ? start : 1;
-            foreach (var child in list)
-            {
-                AddBlock(target, child,
-                    list.IsOrdered ? $"{index++}. " : "• ");
-            }
-            return;
-        }
-
-        if (block is QuoteBlock quote)
-        {
-            foreach (var child in quote)
-            {
-                AddBlock(target, child, "│ ");
-            }
-            return;
-        }
-
-        if (block is ThematicBreakBlock)
-        {
-            target.Blocks.Add(new Paragraph
-            {
-                Inlines = { new Run { Text = "────────" } },
-            });
-            return;
-        }
-
-        if (block is ContainerBlock container)
-        {
-            foreach (var child in container)
-            {
-                AddBlock(target, child, prefix);
-            }
-            return;
-        }
-
-        if (block is not LeafBlock leaf)
-        {
-            return;
-        }
-
         var paragraph = new Paragraph
         {
             Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10),
@@ -89,7 +64,7 @@ internal static class ArchiveMarkdownRenderer
             paragraph.Inlines.Add(new Run { Text = prefix });
         }
 
-        if (block is HeadingBlock heading)
+        if (leaf is HeadingBlock heading)
         {
             paragraph.FontSize = heading.Level switch
             {
@@ -101,7 +76,7 @@ internal static class ArchiveMarkdownRenderer
             paragraph.Margin = new Microsoft.UI.Xaml.Thickness(0, 14, 0, 10);
         }
 
-        if (block is CodeBlock)
+        if (leaf is CodeBlock)
         {
             paragraph.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas");
             paragraph.FontSize = 14;
@@ -117,13 +92,12 @@ internal static class ArchiveMarkdownRenderer
             paragraph.Inlines.Add(new Run { Text = leaf.Lines.ToString() });
         }
 
-        target.Blocks.Add(paragraph);
+        return paragraph;
     }
 
     private static void AddInline(InlineCollection output, ContainerInline parent)
     {
-        for (var child = parent.FirstChild; child is not null;
-             child = child.NextSibling)
+        foreach (var child in parent)
         {
             switch (child)
             {
@@ -162,7 +136,6 @@ internal static class ArchiveMarkdownRenderer
                     output.Add(span);
                     break;
                 case LinkInline link:
-                    // Do not navigate or load images from untrusted note text.
                     if (link.IsImage)
                     {
                         output.Add(new Run { Text = "[图片] " });

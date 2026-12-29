@@ -15,7 +15,7 @@ public sealed partial class TodayPage
         => _ = RunOperationAsync(async token =>
         {
             var dialog = Confirm("清空最近浏览", "确定要清空所有浏览记录吗？", "确认清空");
-            if (await ShowDialogAsync(dialog, token) == ContentDialogResult.Primary)
+            if (await Dialogs.ShowAsync(dialog, token) == ContentDialogResult.Primary)
                 await ViewModel.ClearBrowseHistoryCommand.ExecuteAsync(null);
         });
 
@@ -47,7 +47,7 @@ public sealed partial class TodayPage
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(priority); panel.Children.Add(useDate); panel.Children.Add(date); panel.Children.Add(order);
         var dialog = Confirm($"调整《{entry.Title}》的计划", panel, "保存");
-        if (await ShowDialogAsync(dialog, token) != ContentDialogResult.Primary) return;
+        if (await Dialogs.ShowAsync(dialog, token) != ContentDialogResult.Primary) return;
 
         DateOnly? selectedDate = useDate.IsChecked == true && date.Date is { } value
             ? DateOnly.FromDateTime(value.LocalDateTime) : null;
@@ -89,7 +89,7 @@ public sealed partial class TodayPage
         UpdateFields();
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(kind); panel.Children.Add(days); panel.Children.Add(date); panel.Children.Add(time);
-        if (await ShowDialogAsync(Confirm($"添加《{entry.Title}》提醒", panel, "添加"), token) != ContentDialogResult.Primary) return;
+        if (await Dialogs.ShowAsync(Confirm($"添加《{entry.Title}》提醒", panel, "添加"), token) != ContentDialogResult.Primary) return;
         try
         {
             if (kind.SelectedIndex == 0)
@@ -120,7 +120,7 @@ public sealed partial class TodayPage
             };
             var dialog = Confirm($"管理《{entry.Title}》提醒", list, "删除所选");
             anchor?.Bind(dialog);
-            if (await ShowDialogAsync(dialog, token) != ContentDialogResult.Primary
+            if (await Dialogs.ShowAsync(dialog, token) != ContentDialogResult.Primary
                 || list.SelectedItem is not ReminderChoice choice) return;
             await _reminders.RemoveReminderAsync(choice.Reminder);
             if (!token.IsCancellationRequested) await ActivateAsync(token, reload: true);

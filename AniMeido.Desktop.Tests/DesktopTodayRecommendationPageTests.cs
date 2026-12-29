@@ -217,6 +217,11 @@ public sealed class DesktopTodayRecommendationPageTests
                 Assert.Same(surface, Assert.Single(((Canvas)page.FindName("PlanDismissCanvas")).Children));
                 await page.OpenPlansAsync();
                 Assert.Single(((Canvas)page.FindName("PlanDismissCanvas")).Children);
+
+                var canceled = page.Dialogs.ShowAsync(new ContentDialog(), new CancellationToken(canceled: true));
+                Assert.True(canceled.IsCompletedSuccessfully);
+                Assert.Equal(ContentDialogResult.None, await canceled);
+                Assert.True(page.IsPlanDeckOpen);
                 await DetachAsync(root, page);
                 Assert.False(page.IsPlanDeckOpen);
                 Assert.Same(surface, Assert.Single(host.Children));
@@ -243,8 +248,8 @@ public sealed class DesktopTodayRecommendationPageTests
             var today = recommendation ? null : fixture.Today(new Source());
             var feed = recommendation ? fixture.Recommendation(new Source(), State()) : null;
             Page page = today is not null ? today : feed!;
-            Task<ContentDialogResult> Show(ContentDialog dialog) => today is not null
-                ? today.ShowDialogAsync(dialog, CancellationToken.None) : feed!.ShowDialogAsync(dialog, CancellationToken.None);
+            Task<ContentDialogResult> Show(ContentDialog dialog, CancellationToken token = default)
+                => today is not null ? today.Dialogs.ShowAsync(dialog, token) : feed!.Dialogs.ShowAsync(dialog, token);
             await AttachAsync(root, page);
             await (today?.PendingActivation ?? feed!.PendingActivation);
             try
@@ -254,8 +259,24 @@ public sealed class DesktopTodayRecommendationPageTests
                 Assert.Equal(ContentDialogResult.None, await Show(new ContentDialog { Title = "重复弹窗" }));
                 await DetachAsync(root, page);
                 Assert.Equal(ContentDialogResult.None, await first);
+
                 await AttachAsync(root, page);
                 await (today?.PendingActivation ?? feed!.PendingActivation);
+                using var canceled = new CancellationTokenSource();
+                Assert.Equal(ContentDialogResult.None, await ConfirmAsync(canceled));
+                Assert.Equal(ContentDialogResult.Primary, await ConfirmAsync(null));
+
+                async Task<ContentDialogResult> ConfirmAsync(CancellationTokenSource? cancelBeforeClick)
+                {
+                    var dialog = new ContentDialog { Title = "确认操作", PrimaryButtonText = "确认", CloseButtonText = "取消" };
+                    var result = Show(dialog, cancelBeforeClick?.Token ?? default);
+                    Assert.False(result.IsCompleted);
+                    await UnoVisualEvidence.WaitForAsync(() => dialog.IsLoaded);
+                    if (feed is not null) Assert.False(feed.TryRefreshFromKeyboard(_ => { }));
+                    cancelBeforeClick?.Cancel();
+                    Invoke(Find<Button>(dialog, button => button.Name == "PrimaryButton"));
+                    return await result.WaitAsync(TimeSpan.FromSeconds(5));
+                }
             }
             finally
             {
@@ -584,6 +605,54 @@ public sealed class DesktopTodayRecommendationPageTests
 
     [Fact]
     [Trait("Category", "Mechanism")]
+    public Task ManagingRemindersExcludesPlanEditsBeforeTheDialogIsVisible()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var action = new ActionCenterService(fixture.Factory);
+            await action.UpsertPlanAsync(1, "计划1", AnimePlanPriority.Normal, null, 0);
+            await action.AddReminderAsync(PlanReminder.Absolute(1, DateTimeOffset.Now.AddDays(1)));
+            var previous = DesktopPresentationPreferences.ShowPlanReminders;
+            DesktopPresentationPreferences.Apply(DesktopPresentationPreferences.UseDetailedCatalogCards, true);
+            var page = fixture.Today(new Source());
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.ViewModel.Theme.PendingLoad;
+                var edit = Find<Button>(page, button => Equals(button.Content, "调整计划"));
+                var reminders = Find<DropDownButton>(page, button => Equals(button.Content, "提醒"));
+                var menu = Assert.IsType<MenuFlyout>(reminders.Flyout);
+                var manage = menu.Items.OfType<MenuFlyoutItem>().Single(item => item.Text == "管理提醒");
+                using (await LockDatabaseAsync(fixture))
+                {
+                    Invoke(manage);
+                    var pending = page.PendingOperation;
+                    Assert.False(pending.IsCompleted);
+                    Invoke(edit);
+                    Invoke(manage);
+                    Assert.Same(pending, page.PendingOperation);
+                    Assert.Null(UnoVisualEvidence.OpenDialog(page));
+                }
+
+                var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
+                Assert.Equal("管理《计划1》提醒", dialog.Title);
+                dialog.Hide();
+                await page.PendingOperation;
+                Invoke(edit);
+                Assert.Equal("调整《计划1》的计划", (await UnoVisualEvidence.WaitForDialogAsync(page)).Title);
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                await page.PendingOperation;
+                await page.ViewModel.Theme.PendingLoad;
+                DesktopPresentationPreferences.Apply(DesktopPresentationPreferences.UseDetailedCatalogCards, previous);
+            }
+        });
+
+    [Fact]
+    [Trait("Category", "Mechanism")]
     public Task APlanSaveSurvivesARepeatedEditAndReentryWaitsForItsCommit()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
@@ -601,10 +670,13 @@ public sealed class DesktopTodayRecommendationPageTests
             using (var blocker = await LockDatabaseAsync(fixture))
             {
                 Invoke(Find<Button>(dialog, button => button.Name == "PrimaryButton"));
-                await Task.Delay(20);
-                Assert.False(page.PendingOperation.IsCompleted);
+                // 弹窗本身也算待完成的操作。等页面接收确认后再离开，才是在测保存而非取消弹窗。
+                await UnoVisualEvidence.WaitForAsync(() => !page.Dialogs.IsOpen);
+                var saving = page.PendingOperation;
+                Assert.False(saving.IsCompleted);
                 Invoke(edit);
-                Assert.False(page.PendingOperation.IsCompleted);
+                Assert.Same(saving, page.PendingOperation);
+                Assert.False(page.Dialogs.IsOpen);
                 await DetachAsync(root, page);
                 await AttachAsync(root, page);
                 Assert.False(page.PendingActivation.IsCompleted);

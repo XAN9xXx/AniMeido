@@ -167,21 +167,63 @@ public sealed class PendingReviewTests : DbTestBase
     }
 
     [Fact]
-    public async Task CancelOrUnconfirmedConflict_DoesNotChangeAnything_KeepAndUnkeepOnlyMark()
+    public async Task InspectingAConflictDoesNotChangeIt_KeepAndUnkeepOnlyMark()
     {
-        await RunProductionMigrationAsync(); await SeedAsync(-1); await SeedAsync(2); await AddLegacyAsync(1);
-        var remap = Remap(); var pending = new PendingReviewService(DbFactory, remap);
-        using var handler = new CheckHandler(); using var http = handler.Client();
-        var vm = new PendingReviewViewModel(pending, remap, Metadata(http));
-        await vm.LoadAsync(); var item = Assert.Single(vm.Pending); var before = await SnapshotAsync();
-        Assert.False(await vm.ApplyAsync(item, 2, false, false, default));
+        await RunProductionMigrationAsync();
+        await SeedAsync(-1);
+        await SeedAsync(2, "目标");
+        await AddLegacyAsync(1);
+        var remap = Remap();
+        var vm = new PendingReviewViewModel(new PendingReviewService(DbFactory, remap), remap);
+        await vm.LoadAsync();
+        var item = Assert.Single(vm.Pending);
+        var before = await SnapshotAsync();
+
+        var proposal = await vm.PrepareAsync(item, new(2, "目标"), default);
+        Assert.True(proposal.Merges);
+        Assert.Equal("合并到《目标》？", proposal.Title);
         await Assert.ThrowsAsync<InvalidOperationException>(() => remap.RebindAsync(-1, 2, false));
-        Assert.Equal(before, await SnapshotAsync()); Assert.Empty(handler.Paths);
-        await vm.SetKeptAsync(item, true, default); await vm.LoadAsync();
-        Assert.Empty(vm.Pending); Assert.NotNull(Assert.Single(vm.Kept).KeptAt);
+        Assert.Equal(before, await SnapshotAsync());
+
+        await vm.SetKeptAsync(item, true, default);
+        await vm.LoadAsync();
+        Assert.Empty(vm.Pending);
+        Assert.NotNull(Assert.Single(vm.Kept).KeptAt);
         Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM tracking WHERE AnimeId=-1"));
-        await vm.SetKeptAsync(item, false, default); await vm.LoadAsync();
-        Assert.Single(vm.Pending); Assert.Empty(vm.Kept);
+        await vm.SetKeptAsync(item, false, default);
+        await vm.LoadAsync();
+        Assert.Single(vm.Pending);
+        Assert.Empty(vm.Kept);
+    }
+
+    [Fact]
+    public async Task ConfirmedMoveCannotBecomeAMergeWhenTargetDataArrivesDuringConfirmation()
+    {
+        await RunProductionMigrationAsync();
+        await SeedAsync(-1);
+        await AddLegacyAsync(1);
+        var remap = Remap();
+        var vm = new PendingReviewViewModel(new PendingReviewService(DbFactory, remap), remap);
+        await vm.LoadAsync();
+        var item = Assert.Single(vm.Pending);
+        var target = new LocalAnimeTarget(2, "目标");
+
+        var move = await vm.PrepareAsync(item, target, default);
+        Assert.False(move.Merges);
+        Assert.Equal("移过去", move.Action);
+        await SeedAsync(2, "目标");
+        var before = await SnapshotAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => vm.ApplyAsync(move, default));
+        Assert.Equal(before, await SnapshotAsync());
+
+        var merge = await vm.PrepareAsync(item, target, default);
+        Assert.True(merge.Merges);
+        Assert.Equal("合并", merge.Action);
+        await vm.ApplyAsync(merge, default);
+        await vm.LoadAsync();
+        Assert.Empty(vm.Pending);
+        Assert.Equal(0L, await ScalarAsync("SELECT COUNT(*) FROM tracking WHERE AnimeId=-1"));
+        Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM tracking WHERE AnimeId=2"));
     }
 
     [Fact]

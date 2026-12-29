@@ -28,7 +28,11 @@ internal static class DesktopTestPages
     internal static void InvokeScreenshotMenu(ArchivePage page, string text)
     {
         var menu = Assert.IsType<MenuFlyout>(page.Resources["ScreenshotMoreActionsFlyout"]);
-        var item = menu.Items.OfType<MenuFlyoutItem>().Single(entry => entry.Text == text);
+        Invoke(menu.Items.OfType<MenuFlyoutItem>().Single(entry => entry.Text == text));
+    }
+
+    internal static void Invoke(MenuFlyoutItem item)
+    {
         var peer = new MenuFlyoutItemAutomationPeer(item);
         Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke)).Invoke();
     }

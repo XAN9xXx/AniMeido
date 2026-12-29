@@ -1,5 +1,5 @@
-﻿using AniMeido.Contracts.Models;
-using AniMeido.Plugin.Base.Models;
+﻿using AniMeido.Plugin.Base.Models;
+using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
@@ -58,12 +58,9 @@ public sealed partial class ArchivePage
                 ? new LocalAnimeTarget(item.MergedInto!.Value, item.MergedIntoTitle ?? "另一部作品")
                 : await SelectPendingTargetAsync(item, token, anchor);
             if (target is null || token.IsCancellationRequested) return;
-            var targets = await _pendingReview.GetTargetsAsync(item.AnimeId, token);
-            var merging = targets.Any(a => a.AnimeId == target.AnimeId);
-            if (await ConfirmAsync(merging ? $"合并到《{target.Title}》？" : $"把记录移到《{target.Title}》？",
-                merging ? "观看记录、截图、感想和标签都会保留。笔记会接在一起。追番状态和计划保留最近更新的一份，观看进度按集合并。"
-                    : $"《{item.Title}》的记录将移到《{target.Title}》下。", merging ? "合并" : "移过去", token, item.HasKnownTarget ? anchor : null))
-                await SaveAsync(() => _pendingReview.ApplyAsync(item, target.AnimeId, true, merging, CancellationToken.None));
+            var proposal = await _pendingReview.PrepareAsync(item, target, token);
+            if (await ConfirmAsync(proposal.Title, proposal.Message, proposal.Action, token, item.HasKnownTarget ? anchor : null))
+                await SaveAsync(() => _pendingReview.ApplyAsync(proposal, CancellationToken.None));
         });
     }
 
@@ -98,8 +95,8 @@ public sealed partial class ArchivePage
             PrimaryButtonText = "选择", CloseButtonText = "取消", IsPrimaryButtonEnabled = false };
         anchor?.Bind(dialog);
         results.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = results.SelectedItem is LocalAnimeTarget;
-        var items = new List<Anime>();
-        var offset = 0; var query = ""; var busy = false;
+        ArchiveTargetSearch? lookup = null;
+        var busy = false;
         async Task SearchAsync(bool next)
         {
             if (busy || searchToken.IsCancellationRequested) return;
@@ -107,17 +104,23 @@ public sealed partial class ArchivePage
             try
             {
                 if (localOnly)
-                { results.ItemsSource = local.Where(a => a.Title.Contains(input.Text.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToArray(); return; }
-                if (!next) { query = input.Text.Trim(); offset = 0; items.Clear(); results.ItemsSource = null; }
-                if (query.Length == 0) return;
-                var page = await _pendingReview.SearchAsync(query, offset, searchToken);
+                {
+                    var filter = input.Text.Trim();
+                    results.ItemsSource = local.Where(a => a.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+                    return;
+                }
+
+                if (!next)
+                {
+                    lookup = new ArchiveTargetSearch(_animeDataSource, input.Text, item.AnimeId);
+                    results.ItemsSource = null;
+                }
+                if (lookup is null || lookup.Query.Length == 0) return;
+                await lookup.ReadNextAsync(searchToken);
                 if (searchToken.IsCancellationRequested) return;
-                var previous = offset;
-                offset = page.NextOffset;
-                items.AddRange(page.Results.Where(a => a.ID > 0 && a.ID != item.AnimeId));
-                results.ItemsSource = items.DistinctBy(a => a.ID).Select(a => new LocalAnimeTarget(a.ID, a.Title)).ToArray();
-                more.IsEnabled = offset > previous && offset < page.Total;
-                message.Text = items.Count == 0 ? "没有找到，换个名称试试。" : $"找到 {items.DistinctBy(a => a.ID).Count()} 部";
+                results.ItemsSource = lookup.Items;
+                more.IsEnabled = lookup.CanLoadMore;
+                message.Text = lookup.Items.Count == 0 ? "没有找到，换个名称试试。" : $"找到 {lookup.Items.Count} 部";
             }
             catch (OperationCanceledException) when (searchToken.IsCancellationRequested) { }
             catch (Exception error) when (error is HttpRequestException or IOException or Exceptions.MetadataServiceException)

@@ -465,6 +465,55 @@ public sealed class DesktopSettingsAdmissionTests
             finally { read.TrySetResult(Settings(fixture)); await DetachAsync(root, page); await page.PendingRead; }
         });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ScreenshotSettingsOnlyPublishAnAcceptedValidEdit(bool cancel)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var archive = new ArchiveService(fixture.Factory);
+            var original = Settings(fixture) with { Enabled = true };
+            await archive.SaveScreenshotSettingsAsync(original);
+            var page = fixture.Archives(new Source());
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.PendingRead;
+                OpenScreenshotSettings(page);
+                var dialog = await WaitForDialogAsync(page);
+                Find<ToggleSwitch>(dialog, toggle => Equals(toggle.Header, "F12 全局截图")).IsOn = false;
+                var directory = Find<TextBox>(dialog, box => Equals(box.Header, "新截图保存目录"));
+                directory.Text = " ";
+                var save = Find<Button>(dialog, b => b.Name == "PrimaryButton");
+                Invoke(save);
+                await page.PendingOperation;
+                Assert.Same(dialog, OpenDialog(root));
+                Assert.True(dialog.IsPrimaryButtonEnabled);
+                Assert.True(fixture.ScreenshotShortcut!.IsEnabled);
+                Assert.Equal(original, await archive.GetScreenshotSettingsAsync());
+
+                OpenScreenshotSettings(page);
+                Assert.Same(dialog, OpenDialog(root));
+                var path = Path.Combine(original.RootDirectory, "other");
+                directory.Text = path;
+                Invoke(cancel ? Find<Button>(dialog, b => b.Name == "CloseButton") : save);
+                await page.PendingRead;
+                await page.PendingOperation;
+                Assert.Null(OpenDialog(root));
+                Assert.Equal(cancel ? original : original with { Enabled = false, RootDirectory = path },
+                    await archive.GetScreenshotSettingsAsync());
+                Assert.Equal(cancel, fixture.ScreenshotShortcut.IsEnabled);
+            }
+            finally
+            {
+                await DetachAsync(root, page);
+                await page.PendingOperation;
+                await page.PendingRead;
+            }
+        });
+
     [Fact]
     public Task ScreenshotGateStaysHeldUntilTheAcceptedSaveFinishes()
         => UnoHeadlessTestHost.RunAsync(async root =>

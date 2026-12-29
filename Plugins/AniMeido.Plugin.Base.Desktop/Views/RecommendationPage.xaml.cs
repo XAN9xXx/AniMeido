@@ -22,7 +22,6 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     private readonly HashSet<AnimeCard> _candidates = [];
     private readonly DesktopImageHandoff _coverFrame = new();
     private CancellationTokenSource? _visit;
-    private ContentDialog? _dialog;
     private bool _restoring;
     private bool _restorePending;
     private bool _prefetching;
@@ -31,6 +30,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
 
     public RecommendationViewModel ViewModel { get; }
     public DesktopPageLoadSurface LoadSurface { get; }
+    internal DesktopPageDialogs Dialogs { get; }
     internal Task PendingActivation { get; private set; } = Task.CompletedTask;
     internal Task PendingOperation { get => _operations.Pending; private set => _operations.Track(value); }
     internal Task PendingTags { get; private set; } = Task.CompletedTask;
@@ -43,6 +43,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         _logger = logger;
         ViewModel = new(recommendations, browse, logger);
         InitializeComponent();
+        Dialogs = new(this, () => _visit?.Token);
         LoadSurface = new(SectionBody, LoadingOverlay, LoadingRing);
         CandidateScroll.AddHandler(PointerPressedEvent, new PointerEventHandler(OnCandidateInput), true);
         CandidateScroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnCandidateInput), true);
@@ -70,7 +71,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         StopCandidateMotion();
         SaveScroll();
         _visit = null;
-        _dialog?.Hide();
+        Dialogs.Hide();
         visit.Cancel();
         visit.Dispose();
         ViewModel.Suspend();
@@ -337,7 +338,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
 
     public bool TryRefreshFromKeyboard(Action<string> showSuccess)
     {
-        if (_visit is null || _dialog is not null) return false;
+        if (_visit is null || Dialogs.IsOpen) return false;
         _ = RefreshAsync(showSuccess);
         return true;
     }
@@ -368,7 +369,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
         if (ViewModel.SelectedItem is { } item) _ = RunRemovalAsync(item, async token =>
         {
             var dialog = Confirmation("标记为不感兴趣", $"《{item.Anime.Title}》之后会移出推荐。可以在“我的番剧”里撤销。", "确认");
-            if (await ShowDialogAsync(dialog, token) == ContentDialogResult.Primary) await ViewModel.MarkNotInterestedAsync(item, token);
+            if (await Dialogs.ShowAsync(dialog, token) == ContentDialogResult.Primary) await ViewModel.MarkNotInterestedAsync(item, token);
         });
     }
 
@@ -379,7 +380,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
             var adjustment = ViewModel.Profile.FirstOrDefault(item => item.Feature.Kind == feature.Kind && item.Feature.Key == feature.Key)?.Adjustment;
             var choices = new DesktopChoice { SelectedIndex = DesktopRecommendationPreference.SelectionIndex(adjustment == RecommendationAdjustment.Like, adjustment == RecommendationAdjustment.Reduce) };
             choices.Items.Add("喜欢"); choices.Items.Add("未设置"); choices.Items.Add("减少");
-            if (await ShowDialogAsync(Confirmation(feature.DisplayName, choices, "应用"), token) == ContentDialogResult.Primary)
+            if (await Dialogs.ShowAsync(Confirmation(feature.DisplayName, choices, "应用"), token) == ContentDialogResult.Primary)
                 await ViewModel.SetPreferenceAsync(feature, Adjustment(choices.SelectedIndex), token);
         });
     }
@@ -390,7 +391,7 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     private void OnClearHiddenClick(object sender, RoutedEventArgs args)
         => _ = RunActionAsync(async token =>
         {
-            if (ViewModel.HiddenAnime.Count > 0 && await ShowDialogAsync(Confirmation("恢复全部隐藏作品", "刷新后，这些作品可能再次出现。", "全部恢复"), token) == ContentDialogResult.Primary)
+            if (ViewModel.HiddenAnime.Count > 0 && await Dialogs.ShowAsync(Confirmation("恢复全部隐藏作品", "刷新后，这些作品可能再次出现。", "全部恢复"), token) == ContentDialogResult.Primary)
                 await ViewModel.ClearHiddenAsync(token);
         });
     private void OnPreferenceHabitsClick(object sender, RoutedEventArgs args)
@@ -404,14 +405,14 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
                 Style = (Style)Application.Current.Resources[typeof(ContentDialog)],
             };
             anchor?.Bind(dialog);
-            if (await ShowDialogAsync(dialog, token) == ContentDialogResult.Primary)
+            if (await Dialogs.ShowAsync(dialog, token) == ContentDialogResult.Primary)
                 await ViewModel.SetHabitsAsync(dialog.Value, token);
         });
 
     private void OnClearPreferencesClick(object sender, RoutedEventArgs args)
         => _ = RunActionAsync(async token =>
         {
-            if (await ShowDialogAsync(Confirmation("清除特征偏好", "清除手动设置的标签、制作方和声优偏好。看番习惯和单部作品的选择会保留。", "清除并刷新"), token) == ContentDialogResult.Primary)
+            if (await Dialogs.ShowAsync(Confirmation("清除特征偏好", "清除手动设置的标签、制作方和声优偏好。看番习惯和单部作品的选择会保留。", "清除并刷新"), token) == ContentDialogResult.Primary)
                 await ViewModel.ClearPreferencesAsync(token);
         }, transient: false);
 
@@ -456,18 +457,6 @@ public sealed partial class RecommendationPage : Page, INavigationAware, IDeskto
     {
         Title = title, Content = content, PrimaryButtonText = primary, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close,
     };
-    internal async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog, CancellationToken token)
-    {
-        if (token.IsCancellationRequested || _visit is not { } visit || XamlRoot is null || _dialog is not null) return ContentDialogResult.None;
-        _dialog = dialog;
-        dialog.XamlRoot = XamlRoot;
-        try
-        {
-            var result = await dialog.ShowAsync();
-            return token.IsCancellationRequested || !ReferenceEquals(visit, _visit) ? ContentDialogResult.None : result;
-        }
-        finally { if (ReferenceEquals(_dialog, dialog)) _dialog = null; }
-    }
     private Task RunActionAsync(Func<CancellationToken, Task> action, bool serialize = true, bool transient = true,
         Action<string>? showManualRefresh = null)
     {

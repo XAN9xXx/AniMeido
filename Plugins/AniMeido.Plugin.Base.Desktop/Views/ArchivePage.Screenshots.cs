@@ -1,5 +1,6 @@
 ﻿using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
+using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -34,75 +35,106 @@ public sealed partial class ArchivePage
 
     private async void OnEditScreenshotClick(object sender, RoutedEventArgs e)
     {
-        if (GetDetailScreenshot() is not { } item || _pageLifetime is not { } lifetime || _dialog is not null || _editingScreenshot) return;
-        _editingScreenshot = true;
+        if (GetDetailScreenshot() is { } item)
+            await RunScreenshotEditorAsync(lifetime => EditScreenshotAsync(item, lifetime));
+    }
+
+    private async void OnScreenshotSettingsClick(object sender, RoutedEventArgs e)
+        => await RunScreenshotEditorAsync(EditScreenshotSettingsAsync);
+
+    private readonly PageActionGate _screenshotEditor = new();
+
+    private Task RunScreenshotEditorAsync(Func<CancellationTokenSource, Task> edit)
+        => _pageLifetime is { } lifetime && _dialog is null
+            ? _screenshotEditor.RunAsync(() => ReadAsync(() => edit(lifetime)))
+            : Task.CompletedTask;
+
+    private async Task ShowScreenshotEditorAsync(string title, object content, Func<Task> persist)
+    {
+        // 离页可以先关掉弹窗，但已接纳的写入仍持有编辑资格，另一种编辑器也不能抢先打开。
+        Task<bool>? saving = null;
+        await ShowEditorAsync(title, content, () => saving = SaveAsync(persist));
+        if (saving is not null) await saving;
+    }
+
+    private async Task EditScreenshotAsync(AnimeScreenshot item, CancellationTokenSource lifetime)
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var targets = (await ReadScreenshotTargetsAsync(request.Token)).ToList();
+        if (!ReferenceEquals(lifetime, _pageLifetime)) return;
+        if (item.AnimeId is { } current && targets.All(a => a.AnimeId != current)) targets.Add(new(current, item.ReviewTitle));
+        var assigned = new CheckBox { Content = "关联作品", IsChecked = item.AnimeId is not null };
+        var choices = new ComboBox { Header = "关联作品", ItemsSource = targets, DisplayMemberPath = "Title",
+            HorizontalAlignment = HorizontalAlignment.Stretch, SelectedItem = targets.FirstOrDefault(a => a.AnimeId == item.AnimeId) };
+        var query = new TextBox { PlaceholderText = "输入名称搜索其他作品" };
+        var search = new Button { Content = "搜索作品" };
+        var noMatches = new TextBlock { Text = "没有找到作品，换个名称试试。", Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
+        search.Click += async (_, _) =>
+        {
+            search.IsEnabled = false;
+            noMatches.Visibility = Visibility.Collapsed;
+            try
+            {
+                var lookup = new ArchiveTargetSearch(_animeDataSource, query.Text);
+                await lookup.ReadNextAsync(request.Token);
+                if (request.IsCancellationRequested) return;
+                var matches = lookup.Items;
+                if (matches.Count == 0)
+                {
+                    noMatches.Visibility = Visibility.Visible;
+                    return;
+                }
+                var selectedId = assigned.IsChecked == true && choices.SelectedItem is LocalAnimeTarget selected
+                    ? selected.AnimeId : matches[0].AnimeId;
+                targets = targets.Concat(matches).DistinctBy(a => a.AnimeId).ToList();
+                choices.ItemsSource = targets;
+                choices.SelectedItem = targets.First(a => a.AnimeId == selectedId);
+                assigned.IsChecked = true;
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (Exception error) when (error is HttpRequestException or Exceptions.MetadataServiceException or IOException)
+            { if (!request.IsCancellationRequested) ReportReadFailure(error); }
+            finally { search.IsEnabled = true; }
+        };
+        var title = new TextBox { Header = "显示标题", Text = item.AnimeTitle ?? "" };
+        var episode = new NumberBox { Header = "集数（可选）", Minimum = 1, Value = item.EpisodeNumber ?? double.NaN };
+        var note = new TextBox
+        {
+            Header = "截图备注",
+            Text = new ArchiveScreenshotDisplay(item).EditorNote,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+        };
         try
         {
-            await ReadAsync(async () =>
+            await ShowScreenshotEditorAsync("编辑截图", Fields(assigned, choices, query, search, noMatches, title, episode, note), () =>
             {
-                using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                var targets = (await ReadScreenshotTargetsAsync(request.Token)).ToList();
-                if (!ReferenceEquals(lifetime, _pageLifetime)) return;
-                if (item.AnimeId is { } current && targets.All(a => a.AnimeId != current)) targets.Add(new(current, item.ReviewTitle));
-                var assigned = new CheckBox { Content = "关联作品", IsChecked = item.AnimeId is not null };
-                var choices = new ComboBox { Header = "关联作品", ItemsSource = targets, DisplayMemberPath = "Title",
-                    HorizontalAlignment = HorizontalAlignment.Stretch, SelectedItem = targets.FirstOrDefault(a => a.AnimeId == item.AnimeId) };
-                var query = new TextBox { PlaceholderText = "输入名称搜索其他作品" };
-                var search = new Button { Content = "搜索作品" };
-                var noMatches = new TextBlock { Text = "没有找到作品，换个名称试试。", Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
-                search.Click += async (_, _) =>
-                {
-                    search.IsEnabled = false;
-                    noMatches.Visibility = Visibility.Collapsed;
-                    try
-                    {
-                        var page = await _pendingReview.SearchAsync(query.Text.Trim(), 0, request.Token);
-                        if (request.IsCancellationRequested) return;
-                        var matches = page.Results.Where(a => a.ID > 0)
-                            .Select(a => new LocalAnimeTarget(a.ID, a.Title)).ToArray();
-                        if (matches.Length == 0)
-                        {
-                            noMatches.Visibility = Visibility.Visible;
-                            return;
-                        }
-                        var selectedId = assigned.IsChecked == true && choices.SelectedItem is LocalAnimeTarget selected
-                            ? selected.AnimeId : matches[0].AnimeId;
-                        targets = targets.Concat(matches).DistinctBy(a => a.AnimeId).ToList();
-                        choices.ItemsSource = targets;
-                        choices.SelectedItem = targets.First(a => a.AnimeId == selectedId);
-                        assigned.IsChecked = true;
-                    }
-                    catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-                    catch (Exception error) when (error is HttpRequestException or Exceptions.MetadataServiceException or IOException)
-                    { if (!request.IsCancellationRequested) ReportReadFailure(error); }
-                    finally { search.IsEnabled = true; }
-                };
-                var title = new TextBox { Header = "显示标题", Text = item.AnimeTitle ?? "" };
-                var episode = new NumberBox { Header = "集数（可选）", Minimum = 1, Value = item.EpisodeNumber ?? double.NaN };
-                var note = new TextBox
-                {
-                    Header = "截图备注",
-                    Text = new ArchiveScreenshotDisplay(item).EditorNote,
-                    AcceptsReturn = true,
-                    TextWrapping = TextWrapping.Wrap,
-                };
-                try
-                {
-                    Task<bool>? saving = null;
-                    await ShowEditorAsync("编辑截图", Fields(assigned, choices, query, search, noMatches, title, episode, note), () => saving = SaveAsync(() =>
-                    {
-                        var target = assigned.IsChecked == true ? choices.SelectedItem as LocalAnimeTarget : null;
-                        if (assigned.IsChecked == true && target is null) throw new ArgumentException("请选择关联作品。");
-                        return _archive.UpdateScreenshotMetadataAsync(item.ScreenshotId, target?.AnimeId,
-                            string.IsNullOrWhiteSpace(title.Text) ? target?.Title : title.Text,
-                            double.IsNaN(episode.Value) ? null : (int)episode.Value, note.Text);
-                    }));
-                    if (saving is not null) await saving;
-                }
-                finally { request.Cancel(); }
+                var target = assigned.IsChecked == true ? choices.SelectedItem as LocalAnimeTarget : null;
+                if (assigned.IsChecked == true && target is null) throw new ArgumentException("请选择关联作品。");
+                return _archive.UpdateScreenshotMetadataAsync(item.ScreenshotId, target?.AnimeId,
+                    string.IsNullOrWhiteSpace(title.Text) ? target?.Title : title.Text,
+                    double.IsNaN(episode.Value) ? null : (int)episode.Value, note.Text);
             });
         }
-        finally { _editingScreenshot = false; }
+        finally { request.Cancel(); }
+    }
+
+    private async Task EditScreenshotSettingsAsync(CancellationTokenSource lifetime)
+    {
+        var settings = await ReadScreenshotSettingsAsync(lifetime.Token);
+        if (!ReferenceEquals(lifetime, _pageLifetime)) return;
+        var enabled = new ToggleSwitch { Header = "F12 全局截图", IsOn = settings.Enabled };
+        var sound = new ToggleSwitch { Header = "截图音效", IsOn = settings.SoundEnabled };
+        var popup = new ToggleSwitch { Header = "缩略图弹窗", IsOn = settings.PopupEnabled };
+        var path = new TextBox { Header = "新截图保存目录", Text = settings.RootDirectory };
+        await ShowScreenshotEditorAsync("截图设置", Fields(enabled, sound, popup, path), async () =>
+        {
+            if (string.IsNullOrWhiteSpace(path.Text)) throw new ArgumentException("请填写截图保存目录。");
+            var saved = new ScreenshotSettings(enabled.IsOn,
+                Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Text.Trim())), sound.IsOn, popup.IsOn);
+            await _archive.SaveScreenshotSettingsAsync(saved, CancellationToken.None);
+            _shortcut.SetEnabled(saved.Enabled);
+        });
     }
 
     private async Task AddScreenshotTagsAsync(IReadOnlyList<string> ids)
@@ -206,36 +238,5 @@ public sealed partial class ArchivePage
         if (!_windowHandleProvider.TryGetWindowHandle(out var handle))
         { ShowStatus("文件选择窗口暂时无法打开，请稍后重试。", InfoBarSeverity.Warning); return false; }
         InitializeWithWindow.Initialize(picker, handle); return true;
-    }
-
-    private bool _editingScreenshot;
-
-    private async void OnScreenshotSettingsClick(object sender, RoutedEventArgs e)
-    {
-        if (_pageLifetime is not { } lifetime || _dialog is not null || _editingScreenshot) return;
-        _editingScreenshot = true;
-        try
-        {
-            await ReadAsync(async () =>
-            {
-                var settings = await ReadScreenshotSettingsAsync(lifetime.Token);
-                if (!ReferenceEquals(lifetime, _pageLifetime)) return;
-                var enabled = new ToggleSwitch { Header = "F12 全局截图", IsOn = settings.Enabled };
-                var sound = new ToggleSwitch { Header = "截图音效", IsOn = settings.SoundEnabled };
-                var popup = new ToggleSwitch { Header = "缩略图弹窗", IsOn = settings.PopupEnabled };
-                var path = new TextBox { Header = "新截图保存目录", Text = settings.RootDirectory };
-                Task<bool>? saving = null;
-                await ShowEditorAsync("截图设置", Fields(enabled, sound, popup, path), () => saving = SaveAsync(async () =>
-                {
-                    if (string.IsNullOrWhiteSpace(path.Text)) throw new ArgumentException("请填写截图保存目录。");
-                    var saved = new ScreenshotSettings(enabled.IsOn,
-                        Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Text.Trim())), sound.IsOn, popup.IsOn);
-                    await _archive.SaveScreenshotSettingsAsync(saved, CancellationToken.None);
-                    _shortcut.SetEnabled(saved.Enabled);
-                }));
-                if (saving is not null) await saving;
-            });
-        }
-        finally { _editingScreenshot = false; }
     }
 }

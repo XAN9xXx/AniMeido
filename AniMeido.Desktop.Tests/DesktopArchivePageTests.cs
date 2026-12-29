@@ -4,7 +4,7 @@ using AniMeido.Plugin.Base.Views;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using System.Reflection;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
@@ -56,12 +56,13 @@ public sealed class DesktopArchivePageTests
             var page = fixture.Archives(new Source());
             page.Width = 1120;
             page.Height = 720;
+            var mouse = new DesktopTestMouse(root);
             var host = (Grid)page.FindName("SectionBody");
             string[] LoadedPanels() => host.Children.OfType<FrameworkElement>()
                 .Where(child => child is Grid or ScrollViewer).Select(child => child.Name).ToArray();
             async Task Select(string section)
             {
-                Invoke(ButtonBase(page, section + "SectionButton"));
+                SelectSection(mouse, page, section);
                 await page.PendingRead;
                 root.UpdateLayout();
                 await UnoVisualEvidence.WaitForAsync(() => host.IsHitTestVisible && host.RenderTransform is null);
@@ -106,16 +107,16 @@ public sealed class DesktopArchivePageTests
                 await AttachAsync(root, page);
                 await page.PendingActivation;
                 var host = (FrameworkElement)VisualTreeHelper.GetParent((ScrollViewer)page.FindName("StatisticsPanel"));
-                var button = ButtonBase(page, "StatisticsSectionButton");
-                Invoke(button);
+                var mouse = new DesktopTestMouse(root);
+                SelectSection(mouse, page, "Statistics");
                 await page.PendingRead;
                 Assert.Equal(Visibility.Visible, ((ScrollViewer)page.FindName("StatisticsPanel")).Visibility);
                 var motion = Assert.IsType<CompositeTransform>(host.RenderTransform);
                 Assert.True(motion.TranslateX > 0);
-                Invoke(button);
+                SelectSection(mouse, page, "Statistics");
                 Assert.Same(motion, host.RenderTransform);
                 await UnoVisualEvidence.WaitForAsync(() => host.RenderTransform is null);
-                Invoke(ButtonBase(page, "ArchivesSectionButton"));
+                SelectSection(mouse, page, "Archives");
                 Assert.True(((CompositeTransform)host.RenderTransform).TranslateX < 0);
                 await page.PendingRead;
             }
@@ -538,7 +539,8 @@ public sealed class DesktopArchivePageTests
             {
                 await AttachAsync(root, page);
                 await page.PendingActivation;
-                Invoke(ButtonBase(page, "StatisticsSectionButton"));
+                var mouse = new DesktopTestMouse(root);
+                SelectSection(mouse, page, "Statistics");
                 await page.PendingRead;
 
                 Assert.Equal("33%", ((TextBlock)page.FindName("StatisticsCoveragePercentText")).Text);
@@ -567,13 +569,14 @@ public sealed class DesktopArchivePageTests
             try
             {
                 await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-                Invoke(ButtonBase(page, "StatisticsSectionButton"));
+                var mouse = new DesktopTestMouse(root);
+                SelectSection(mouse, page, "Statistics");
                 await page.PendingRead;
                 Assert.Equal("1 部", ((TextBlock)page.FindName("StatisticsArchiveCountText")).Text);
                 Assert.Equal("100%", ((TextBlock)page.FindName("StatisticsCoveragePercentText")).Text);
                 Assert.Equal(Visibility.Visible, ((Border)page.FindName("StatisticsWatchCard")).Visibility);
                 Assert.Equal("2 小时 5 分钟", ((TextBlock)page.FindName("StatisticsDurationText")).Text);
-                Invoke(ButtonBase(page, "ReviewSectionButton"));
+                SelectSection(mouse, page, "Review");
                 await page.PendingRead;
                 Assert.Equal("2 小时 5 分钟", ((TextBlock)page.FindName("ReviewWatchDuration")).Text);
                 Assert.Equal("1 条", ((TextBlock)page.FindName("ReviewEntryCount")).Text);
@@ -592,8 +595,11 @@ public sealed class DesktopArchivePageTests
             finally { await DetachAsync(root, page); await page.PendingRead; }
         });
 
-    private static Microsoft.UI.Xaml.Controls.Primitives.ButtonBase ButtonBase(ArchivePage page, string name)
-        => (Microsoft.UI.Xaml.Controls.Primitives.ButtonBase)page.FindName(name);
+    private static void SelectSection(DesktopTestMouse mouse, ArchivePage page, string section)
+    {
+        page.UpdateLayout();
+        mouse.Click(Assert.IsType<ToggleButton>(page.FindName(section + "SectionButton")));
+    }
 
     [Fact]
     public Task PendingKeepSurvivesLeavingAndReturnsInTheKeptGroup()
@@ -608,12 +614,19 @@ public sealed class DesktopArchivePageTests
             }
             var page = fixture.Archives(new Source());
             await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-            Invoke((Button)page.FindName("PendingReviewBanner")); await Task.Delay(20); root.UpdateLayout();
-            var keep = Find<Button>(page, b => b.Content as string == "暂不处理");
+            Invoke((Button)page.FindName("PendingReviewBanner"));
+            Button? keep = null;
+            await UnoVisualEvidence.WaitForAsync(() => (keep = UnoVisualEvidence.Descendants(page)
+                .OfType<Button>().SingleOrDefault(b => b.Content as string == "暂不处理")) is { IsLoaded: true });
+            Assert.NotNull(keep);
             using (var blocker = await LockDatabaseAsync(fixture))
             {
-                Invoke(keep); Invoke(keep);
-                Assert.False(page.PendingOperation.IsCompleted);
+                Invoke(keep);
+                var pending = page.PendingOperation;
+                Assert.False(pending.IsCompleted);
+                Assert.False(keep.IsEnabled);
+                new DesktopTestMouse(root).Click(keep);
+                Assert.Same(pending, page.PendingOperation);
                 await DetachAsync(root, page); await AttachAsync(root, page);
                 Assert.False(page.PendingActivation.IsCompleted);
             }
@@ -659,8 +672,7 @@ public sealed class DesktopArchivePageTests
                 await AttachAsync(root, page);
                 await page.PendingActivation;
                 await page.PendingRead;
-                typeof(ArchivePage).GetMethod("OnCleanupScreenshotsClick", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(page, [page, new RoutedEventArgs()]);
+                InvokeScreenshotMenu(page, "清理缺失记录");
                 var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
                 var prompt = Assert.IsType<TextBlock>(dialog.Content).Text;
                 Assert.Contains("2 张", prompt);
@@ -682,7 +694,7 @@ public sealed class DesktopArchivePageTests
             await using var fixture = await Fixture.CreateAsync();
             var page = fixture.Archives(new Source());
             await AttachAsync(root, page); await page.PendingActivation; await page.PendingRead;
-            typeof(ArchivePage).GetMethod("OnScreenshotSettingsClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [page, new RoutedEventArgs()]);
+            InvokeScreenshotMenu(page, "截图设置");
             var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
             var fields = Assert.IsType<StackPanel>(dialog.Content);
             fields.Children.OfType<ToggleSwitch>().First().IsOn = false;
@@ -690,8 +702,8 @@ public sealed class DesktopArchivePageTests
             fields.Children.OfType<TextBox>().Single().Text = path;
             using (var blocker = await LockDatabaseAsync(fixture))
             {
-                Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton")); await Task.Delay(20);
-                Assert.False(page.PendingOperation.IsCompleted);
+                Invoke(Find<Button>(dialog, b => b.Name == "PrimaryButton"));
+                await UnoVisualEvidence.WaitForAsync(() => !page.PendingOperation.IsCompleted);
                 await DetachAsync(root, page); await AttachAsync(root, page);
                 Assert.False(page.PendingActivation.IsCompleted);
             }
@@ -704,9 +716,6 @@ public sealed class DesktopArchivePageTests
             }
             finally { await DetachAsync(root, page); await page.PendingRead; }
         });
-
-    private static void Invoke(Microsoft.UI.Xaml.Controls.Primitives.ButtonBase button)
-        => typeof(Microsoft.UI.Xaml.Controls.Primitives.ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(button, null);
 
     private static AnimeScreenshot Shot(Fixture fixture, int id) => new($"shot{id}", Path.Combine(Path.GetDirectoryName(fixture.DatabasePath)!, $"missing{id}.png"),
         "synthetic", DateTimeOffset.Now.AddMinutes(-id), "合成窗口", "test", 800, 450, null, null, null, null, "合成备注", false);

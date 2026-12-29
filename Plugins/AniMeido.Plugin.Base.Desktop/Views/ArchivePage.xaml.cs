@@ -63,7 +63,7 @@ public sealed partial class ArchivePage : Page, INavigationAware, IDesktopManual
         _windowHandleProvider = windowHandleProvider;
         _logger = logger;
         _idRemap = idRemap;
-        _pendingReview = new(pendingReview, idRemap, animeDataSource);
+        _pendingReview = new(pendingReview, idRemap);
         ReadScreenshotTargetsAsync = token => _pendingReview.GetTargetsAsync(0, token);
         _panels = new(queries);
         _details = new(queries);

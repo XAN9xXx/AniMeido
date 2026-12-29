@@ -146,21 +146,6 @@ public sealed class DesktopUiLifetimeTests
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });
 
-    [Fact]
-    public Task NotesRenderHeadingsEntitiesAndImageLabelsAsLocalText()
-        => UnoHeadlessTestHost.RunAsync(async _ =>
-        {
-            var preview = new RichTextBlock();
-            ArchiveMarkdownRenderer.Render(preview, "# 作品笔记\n\n正文 &amp; [网站](https://example.invalid) ![封面](https://example.invalid/image.png)");
-            var paragraphs = preview.Blocks.OfType<Microsoft.UI.Xaml.Documents.Paragraph>().ToArray();
-            Assert.Equal(2, paragraphs.Length);
-            Assert.Equal(25, paragraphs[0].FontSize);
-            var text = string.Concat(paragraphs.SelectMany(p => p.Inlines).OfType<Microsoft.UI.Xaml.Documents.Run>().Select(run => run.Text));
-            Assert.Contains("正文 & 网站 [图片] 封面", text);
-            Assert.DoesNotContain(paragraphs.SelectMany(p => p.Inlines), inline => inline is Microsoft.UI.Xaml.Documents.Hyperlink);
-            await Task.CompletedTask;
-        });
-
     private sealed class DisposalProbe : IPlugin, IAsyncDisposable
     {
         internal bool Disposed { get; private set; }

@@ -26,10 +26,9 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
     private readonly DesktopDeckOverlay _plans;
     private readonly DesktopImageHandoff _themeFrame = new();
     private readonly DesktopPageOperations _operations = new();
+    private readonly PageActionGate _actionGate = new();
     private TodayPlanStackPanel? _planPanel;
     private CancellationTokenSource? _visit;
-    private ContentDialog? _dialog;
-    private bool _dialogOperation;
     private bool _showReminders;
     private int? _requestedPlan;
     private double _width;
@@ -37,6 +36,7 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
 
     public TodayViewModel ViewModel { get; }
     public DesktopPageLoadSurface LoadSurface { get; }
+    internal DesktopPageDialogs Dialogs { get; }
     internal Task PendingActivation { get; private set; } = Task.CompletedTask;
     internal Task PendingOperation { get => _operations.Pending; private set => _operations.Track(value); }
     internal bool IsPlanDeckOpen => _plans.IsOpen;
@@ -56,6 +56,7 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
         LoadSurface = new(ActivityGrid);
         _plans = new(PlanCard, PlanVisual, PlanScroll, PlanStackPopup, PlanDismissCanvas,
             () => _planPanel, DesktopPlanMoreButton, PlanFooter, PageScroll);
+        Dialogs = new(this, () => _visit?.Token, _plans.Close);
         _plans.Closed += (_, _) =>
         {
             _ = ViewModel.SetPlanDeckExpandedAsync(false);
@@ -103,7 +104,7 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
         _visit = null;
         _scrollOffset = PageScroll.VerticalOffset;
         _plans.Close();
-        _dialog?.Hide();
+        Dialogs.Hide();
         visit.Cancel();
         visit.Dispose();
         ViewModel.Theme.CancelLoad();
@@ -420,9 +421,8 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
 
     private Task RunOperationAsync(Func<CancellationToken, Task> action)
     {
-        if (_visit is not { } visit || _dialogOperation) return Task.CompletedTask;
-        _dialogOperation = true;
-        var operation = ExecuteOperationAsync(action, visit.Token);
+        if (_visit is not { } visit) return Task.CompletedTask;
+        var operation = _actionGate.RunAsync(() => ExecuteOperationAsync(action, visit.Token));
         _operations.Track(operation);
         return operation;
     }
@@ -431,27 +431,12 @@ public sealed partial class TodayPage : Page, INavigationAware, IDesktopLoadingP
     {
         try { await action(token); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-#pragma warning disable CA1031 // 事件边界报告失败，保留操作门直到已接纳写入收尾。
+#pragma warning disable CA1031 // 事件边界报告失败，离页后不再弹出提示。
         catch (Exception error)
         {
             _logger.LogError(error, "今天页操作失败。");
             if (!token.IsCancellationRequested) Notify($"操作失败：{error.Message}", error: true);
         }
 #pragma warning restore CA1031
-        finally { _dialogOperation = false; }
-    }
-
-    internal async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog, CancellationToken token)
-    {
-        if (token.IsCancellationRequested || _visit is not { } visit || XamlRoot is null || _dialog is not null) return ContentDialogResult.None;
-        _plans.Close();
-        _dialog = dialog;
-        dialog.XamlRoot = XamlRoot;
-        try
-        {
-            var result = await dialog.ShowAsync();
-            return token.IsCancellationRequested || !ReferenceEquals(visit, _visit) ? ContentDialogResult.None : result;
-        }
-        finally { if (ReferenceEquals(_dialog, dialog)) _dialog = null; }
     }
 }
