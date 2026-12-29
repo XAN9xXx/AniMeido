@@ -5,9 +5,6 @@ using AniMeido.Contracts;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Views;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -19,6 +16,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Media.Imaging;
 using AniMeido.Plugin.Base.Views.Controls;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.DesktopTestShell;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -1190,127 +1188,5 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
                 await page.PendingActivation;
             }
         }, source);
-    }
-
-    private static Task InShellAsync(DesktopVisualStyle style, bool motion, Func<Scene, Task> check, Source? details = null, string appearance = "System")
-        => UnoHeadlessTestHost.RunAsync(root => RunShellAsync(root, style, motion, check, details, appearance));
-
-    private static async Task RunShellAsync(Grid root, DesktopVisualStyle style, bool motion, Func<Scene, Task> check, Source? details, string appearance)
-        {
-            await using var fixture = await Fixture.CreateAsync();
-            var settings = new DesktopSettingsStore(fixture);
-            await settings.SaveAsync(new DesktopSettings { VisualStyle = style.ToString(), ThemeSetting = appearance, PrivacyAccepted = true, AnnouncementShown = true });
-            var scene = new Scene { SystemMotion = motion };
-            await using var theme = new ThemeService(settings, null, () => scene.SystemMotion);
-            var services = new ServiceCollection();
-            NavigationService? navigation = null;
-            if (details is not null)
-            {
-                await new AniMeido.Plugin.Base.BasePlugin().InitializeAsync(services);
-                services.AddSingleton(fixture.Factory);
-                services.AddSingleton<AniMeido.Contracts.Desktop.IWindowHandleProvider, HeadlessWindow>();
-                services.AddSingleton<AniMeido.Contracts.Desktop.IAppWindowActivationService, HeadlessWindow>();
-                services.AddSingleton(sp => new HeadlessScreenshots().CreateService(sp.GetRequiredService<ArchiveService>()));
-                services.AddSingleton<IAnimeDataSource>(details);
-                services.AddSingleton(new TrackingService(fixture.Factory));
-                services.AddSingleton(new SavedTagService(fixture.Factory));
-                services.AddSingleton(new BrowseHistoryService(fixture.Factory));
-                services.AddSingleton(new ArchiveService(fixture.Factory));
-                services.AddSingleton<IPluginNavigator>(_ => navigation!);
-                services.AddSingleton(fixture.CreateRatingSource());
-                services.AddSingleton<ILogger<AnimeDetailPage>>(NullLogger<AnimeDetailPage>.Instance);
-                services.AddSingleton(new CacheService(fixture.Factory));
-                services.AddSingleton(new DragDropService(new TrackingService(fixture.Factory), new PersonalFeatureStateStore(fixture.Factory), NullLogger<DragDropService>.Instance));
-                services.AddSingleton<ILogger<PastSeasonPage>>(NullLogger<PastSeasonPage>.Instance);
-                services.AddSingleton(new PersonalFeatureStateStore(fixture.Factory));
-                services.AddSingleton<ILogger<CurrentSeasonPage>>(NullLogger<CurrentSeasonPage>.Instance);
-                services.AddSingleton<ILogger<TodayPage>>(NullLogger<TodayPage>.Instance);
-                services.AddSingleton<AniMeido.Contracts.Playback.IAnimePlaybackLauncher, Playback>();
-                services.AddSingleton<AniMeido.Contracts.Notifications.IAppNotificationService, Notifications>();
-            }
-            await using var provider = services.BuildServiceProvider();
-            navigation = new NavigationService(new PageFactory(provider), NullLogger<NavigationService>.Instance);
-            var items = new PluginContributionRegistry();
-            items.SetBuiltInItems([
-                PluginNavigationItem.CreatePage("首页", "", "Home", typeof(DetailStatePage)),
-                PluginNavigationItem.CreatePage("列表", "", "List", typeof(SearchStatePage)),
-                PluginNavigationItem.CreatePage("番剧库", "", "Catalog", typeof(PastSeasonPage)),
-                PluginNavigationItem.CreatePage("放送日历", "", "Calendar", typeof(CurrentSeasonPage)),
-            ]);
-            var drag = new DragDropService(new TrackingService(fixture.Factory), new PersonalFeatureStateStore(fixture.Factory),
-                NullLogger<DragDropService>.Instance);
-            var window = new MainWindow(items, navigation, theme, new StartupDialogCoordinator(new PrivacyService(settings), settings),
-                new MainWindowDragDropAdapter(drag));
-            var shell = Assert.IsType<Grid>(window.Content);
-            await theme.InitializeThemeAsync(shell, window.FeedbackSurface);
-            scene.Shell = shell;
-            scene.Navigation = navigation;
-            scene.Theme = theme;
-            root.Children.Add(shell);
-            try
-            {
-                await UnoVisualEvidence.WaitForAsync(() => scene.Frame.IsLoaded && navigation.IsFirstNavigationCompleted);
-                await window.WaitForStartupAsync();
-                root.UpdateLayout();
-                await check(scene);
-            }
-            finally { window.BeginShutdown(); root.Children.Remove(shell); window.Close(); }
-        }
-
-    private static bool IsAtRest(FrameworkElement element) => element.Opacity == 1 && (element.RenderTransform is null
-        or CompositeTransform { ScaleX: 1, ScaleY: 1, TranslateX: 0, TranslateY: 0 });
-
-    private sealed class Scene
-    {
-        internal bool SystemMotion { get; set; }
-        private DesktopTestMouse? _mouse;
-        internal Grid Shell { get; set; } = null!;
-        internal DesktopTestMouse Mouse => _mouse ??= new(Shell);
-        internal NavigationService Navigation { get; set; } = null!;
-        internal ThemeService Theme { get; set; } = null!;
-        internal Frame Frame => Navigation.ActiveFrame!;
-        internal bool AtRest => Frame.Clip is null && Frame.IsHitTestVisible && IsAtRest(Frame);
-
-        internal void ClickSidebar(int index)
-        {
-            var buttons = (StackPanel)Shell.FindName("NavigationItems");
-            var button = Assert.IsType<DesktopShellNavigationItem>(buttons.Children[index]);
-            Shell.UpdateLayout();
-            Mouse.Click(button);
-        }
-
-        internal async Task BackToAsync(Page previous)
-        {
-            var button = (Button)Shell.FindName("BackButton");
-            Assert.True(button.IsEnabled);
-            Invoke(button);
-            await UnoVisualEvidence.WaitForAsync(() => ReferenceEquals(previous, Frame.Content));
-        }
-
-        internal Point ContentCenter()
-        {
-            Assert.True(Frame.ActualWidth > 0 && Frame.ActualHeight > 0);
-            return Frame.TransformToVisual((Border)Shell.FindName("Workspace"))
-                .TransformPoint(new Point(Frame.ActualWidth / 2, Frame.ActualHeight / 2));
-        }
-
-        internal Task UntilRestAsync() => UnoVisualEvidence.WaitForAsync(() => AtRest);
-
-        internal async Task UntilPaperRevealAsync()
-        {
-            await UnoVisualEvidence.WaitForAsync(() => Frame.Clip is { } clip && Frame.ActualWidth > 0
-                && clip.Rect.Width / Frame.ActualWidth is > .2 and < .7);
-            Assert.Equal(1, Frame.Opacity);
-            Assert.Null(Frame.RenderTransform);
-        }
-
-        internal async Task UntilMovingAsync(Func<CompositeTransform, bool> direction)
-        {
-            await UnoVisualEvidence.WaitForAsync(() => Frame.Opacity is > 0 and < 1
-                && Frame.RenderTransform is CompositeTransform t && direction(t));
-            Assert.Equal(1, ((Grid)Shell.FindName("NavigationPane")).Opacity);
-            Assert.Null(((Grid)Shell.FindName("ShellBody")).RenderTransform);
-            Assert.Null(((Grid)Shell.FindName("TitleBarHost")).RenderTransform);
-        }
     }
 }

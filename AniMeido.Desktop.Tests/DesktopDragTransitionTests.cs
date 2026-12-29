@@ -5,9 +5,9 @@ using AniMeido.Plugin.Base.Views;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using System.Reflection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.DesktopTestShell;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -33,7 +33,7 @@ public sealed class DesktopDragTransitionTests
             async Task CheckDragAsync(int x)
             {
                 var args = new DesktopTestDrag(mouse, first).At(x);
-                drag.HandleStandardDragOver(args, first);
+                drag.HandleStandardDragOver(args);
                 // 一次移动就进入左上角并松手，首个 DragOver 和 Drop 之间没有布局帧。
                 Assert.Equal(Visibility.Visible, canvas.Visibility);
                 // 默认只有上方两个落区启用；原宿主排除右上角的“追番”。
@@ -69,7 +69,7 @@ public sealed class DesktopDragTransitionTests
                     (host.ActualWidth - 20, "释放以标记为追番"),
                 })
                 {
-                    drag.HandleStandardDragOver(gesture.At(x), host);
+                    drag.HandleStandardDragOver(gesture.At(x));
                     var panel = Assert.Single(overlay.Children.OfType<Grid>());
                     var pill = Assert.IsType<Border>(Assert.Single(panel.Children));
                     var hint = Assert.IsType<TextBlock>(pill.Child);
@@ -110,7 +110,36 @@ public sealed class DesktopDragTransitionTests
             one.Dispose();
             AssertHost(drag, second, b, DragAction.Dropped);
             latest.Dispose();
-            AssertHost(drag, null, null);
+            Assert.Null(drag.ActiveHost);
+        });
+
+    [Fact]
+    public Task ReturningPastAnUnavailableHostRestoresTheMostRecentInteractiveCanvas()
+        => WithDragAsync(async (root, drag) =>
+        {
+            var (first, canvas) = await MountAsync(root);
+            var (middle, hidden) = await MountAsync(root);
+            var (top, overlay) = await MountAsync(root);
+            using var retained = drag.AttachStandardDragHost(first, canvas, DragAction.Completed);
+            using var paused = drag.AttachStandardDragHost(middle, hidden, DragAction.Blocked);
+            using var incoming = drag.AttachStandardDragHost(top, overlay, DragAction.Dropped);
+            middle.IsHitTestVisible = false;
+
+            incoming.Dispose();
+            root.Children.Remove(top);
+            root.UpdateLayout();
+
+            AssertHost(drag, first, canvas, DragAction.Completed);
+            var gesture = new DesktopTestDrag(new DesktopTestMouse(root), first);
+            drag.HandleStandardDragOver(gesture.At(20));
+            Assert.Equal(Visibility.Visible, canvas.Visibility);
+            Assert.Empty(hidden.Children);
+            Assert.Empty(overlay.Children);
+            paused.Dispose();
+            Assert.Equal(Visibility.Visible, canvas.Visibility);
+            retained.Dispose();
+            Assert.Empty(canvas.Children);
+            Assert.Null(drag.ActiveHost);
         });
 
     [Fact]
@@ -128,20 +157,20 @@ public sealed class DesktopDragTransitionTests
             var (other, overlay) = await MountAsync(root);
             using var incoming = drag.AttachStandardDragHost(other, overlay);
             drag.PrepareForWindowClose();
-            AssertHost(drag, null, null);
-            Assert.Equal(0, HostCount(drag));
+            Assert.Null(drag.ActiveHost);
+            Assert.Empty(drag.RegisteredHosts);
             using var reopened = drag.AttachStandardDragHost(host, old, DragAction.PlanToWatch);
             current.Dispose();
             incoming.Dispose();
             AssertHost(drag, host, old, DragAction.PlanToWatch);
             reopened.Dispose();
-            AssertHost(drag, null, null);
+            Assert.Null(drag.ActiveHost);
             using var superseded = drag.AttachStandardDragHost(host, old);
             using var newest = drag.AttachStandardDragHost(host, replacement);
-            Assert.Equal(1, HostCount(drag));
+            Assert.Single(drag.RegisteredHosts);
             newest.Dispose();
-            AssertHost(drag, null, null);
-            Assert.Equal(0, HostCount(drag));
+            Assert.Null(drag.ActiveHost);
+            Assert.Empty(drag.RegisteredHosts);
         });
 
     [Theory]
@@ -152,9 +181,8 @@ public sealed class DesktopDragTransitionTests
         {
             var (first, old) = await MountAsync(root);
             using var original = drag.AttachStandardDragHost(first, old);
-            old.Visibility = Visibility.Visible;
-            root.UpdateLayout();
-            drag.BuildAndShowZones(old);
+            drag.HandleStandardDragOver(new DesktopTestDrag(new DesktopTestMouse(root), first).At(10));
+            Assert.Equal(Visibility.Visible, old.Visibility);
             Assert.NotEmpty(old.Children);
             var (other, overlay) = await MountAsync(root);
             using var incoming = drag.AttachStandardDragHost(other, overlay);
@@ -163,7 +191,7 @@ public sealed class DesktopDragTransitionTests
             if (detached) root.Children.Remove(first);
             else first.IsHitTestVisible = false;
             incoming.Dispose();
-            AssertHost(drag, null, null);
+            Assert.Null(drag.ActiveHost);
         });
 
     private static Task WithDragAsync(Func<Grid, DragDropService, Task> run)
@@ -186,21 +214,15 @@ public sealed class DesktopDragTransitionTests
         return (host, overlay);
     }
 
-    internal static int HostCount(DragDropService drag)
-        => ((System.Collections.ICollection)typeof(DragDropService)
-            .GetField("_pageDragHosts", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(drag)!).Count;
-
-    internal static void AssertHost(DragDropService drag, UIElement? root, Panel? overlay, params DragAction[] excluded)
+    private static void AssertHost(DragDropService drag, UIElement root, Panel overlay, params DragAction[] excluded)
     {
-        object? Field(string name) => typeof(DragDropService).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(drag);
-        Assert.Same(root, Field("_standardPageRoot"));
-        Assert.Same(overlay, Field("_standardOverlay"));
-        Assert.Equal(excluded, Assert.IsType<DragAction[]>(Field("_standardExcludeActions")));
+        var host = Assert.IsType<DragDropService.DragHost>(drag.ActiveHost);
+        Assert.Contains(host, drag.RegisteredHosts);
+        Assert.Same(root, host.Root);
+        Assert.Same(overlay, host.Overlay);
+        Assert.Equal(excluded, host.Excluded);
     }
-}
 
-public sealed partial class DesktopFluentPageTransitionTests
-{
     [Theory]
     [InlineData(DesktopVisualStyle.Fluent10)]
     [InlineData(DesktopVisualStyle.Fluent11)]
@@ -210,8 +232,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         {
             await OpenCatalogAsync(scene);
             var library = Assert.IsType<PastSeasonPage>(scene.Frame.Content);
-            var drag = Assert.IsType<DragDropService>(typeof(PastSeasonPage)
-                .GetField("_dragDrop", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(library));
+            var drag = scene.Drag;
             Check(library);
             scene.ClickSidebar(3);
             if (style == DesktopVisualStyle.Paper) await scene.UntilPaperRevealAsync();
@@ -230,7 +251,7 @@ public sealed partial class DesktopFluentPageTransitionTests
             await scene.UntilRestAsync();
             Assert.Same(library, scene.Frame.Content);
             Check(library);
-            Assert.Equal(1, DesktopDragTransitionTests.HostCount(drag));
+            Assert.Single(drag.RegisteredHosts);
 
             scene.ClickSidebar(3);
             await scene.UntilRestAsync();
@@ -255,15 +276,15 @@ public sealed partial class DesktopFluentPageTransitionTests
             await scene.UntilRestAsync();
             Assert.Same(search, scene.Frame.Content);
             Check(search);
-            Assert.Equal(1, DesktopDragTransitionTests.HostCount(drag));
+            Assert.Single(drag.RegisteredHosts);
             await Task.WhenAll(tag.PendingActivation, tag.PendingFavorite);
 
             scene.ClickSidebar(0);
             await scene.UntilRestAsync();
-            DesktopDragTransitionTests.AssertHost(drag, null, null);
-            Assert.Equal(0, DesktopDragTransitionTests.HostCount(drag));
+            Assert.Null(drag.ActiveHost);
+            Assert.Empty(drag.RegisteredHosts);
 
-            void Check(Page page) => DesktopDragTransitionTests.AssertHost(drag, (Grid)page.FindName("RootGrid"),
+            void Check(Page page) => AssertHost(drag, (Grid)page.FindName("RootGrid"),
                 (Canvas)page.FindName("DragOverlay"), DragAction.PlanToWatch);
         }, CatalogSource());
 }

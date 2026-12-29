@@ -82,11 +82,6 @@ public sealed partial class MainWindow
     private static bool PageMotionEnabled
         => Application.Current.Resources.TryGetValue("DesktopMotionEnabled", out var enabled) && enabled is true;
 
-    // 只在这些内置业务页之间延后卸载，不改变设置页和外部插件的生命周期。
-    private static bool IsBusinessPage(object? page) => page is TodayPage or CurrentSeasonPage or PastSeasonPage
-        or SeasonGuidePage or GlobalSearchPage or TagSearchResultPage or PersonSearchResultPage
-        or ManagementPage or RecommendationPage or AnimeDetailPage or ArchivePage;
-
     private Page? RetainedTopLevel()
         => _sidebarFromTopLevel && (_arranging != null || _sidebarLayer != null)
             && _outgoing is { IsLoaded: true, Content: Page { IsLoaded: true } page } ? page : null;
@@ -111,10 +106,23 @@ public sealed partial class MainWindow
         }
     }
 
+    private bool IsCovered(Frame active)
+    {
+        if (_sidebarLayer is not { } layer)
+            return _outgoing != null && (active.Opacity < .5 || _expanding != null && ReferenceEquals(active.Content, _expanding));
+
+        // 收回途中活动页在下层。Fluent 按透明度、纸面按裁剪宽度比较。
+        var coversMost = _fluentTransform != null
+            ? layer.Opacity >= .5
+            : layer.Clip.Rect.Width >= layer.ActualWidth / 2;
+        return layer == active ? !coversMost : coversMost;
+    }
+
     private Frame MountPage(Frame active, Page page, DesktopNavigationKind kind)
     {
         var other = ReferenceEquals(active, ContentFrame) ? AlternateFrame : ContentFrame;
-        if (kind == DesktopNavigationKind.Back && page is PastSeasonPage && ReferenceEquals(other.Content, page)
+        var layers = new DesktopPageLayers(active, other, page);
+        if (kind == DesktopNavigationKind.Back && page is PastSeasonPage && layers.ReturnsToOther
             && _expanding is { } detail && ReferenceEquals(active.Content, detail) && detail.TryFoldOpeningCard())
         {
             // 返回栈已经选中原列表。只让正在展开的纸面原路折回，不重挂列表或重建整张详情。
@@ -124,9 +132,8 @@ public sealed partial class MainWindow
             SetDeadline(650, FinishRetainedPage);
             return other;
         }
-        var businessPair = IsBusinessPage(active.Content) && IsBusinessPage(page);
         var foldPage = kind == DesktopNavigationKind.Back && _fluentTransform != null
-            && businessPair && ReferenceEquals(other.Content, page);
+            && layers.BusinessPair && layers.ReturnsToOther;
         if (_sidebarLayer is { } layer && (foldPage ||
             kind == DesktopNavigationKind.TopLevel && ReferenceEquals(RetainedTopLevel(), page)))
         {
@@ -141,24 +148,10 @@ public sealed partial class MainWindow
             SetDeadline(400, FinishSidebar);
             return other;
         }
-        var stillCovered = _outgoing is not null && (active.Opacity < .5 || _expanding != null && ReferenceEquals(active.Content, _expanding));
-        if (_sidebarLayer is { } sheet)
-        {
-            // 改去第三页时保留占画面较多的那层；收回途中活动页在下层。
-            var coversMost = _fluentTransform != null ? sheet.Opacity >= .5 : sheet.Clip.Rect.Width >= sheet.ActualWidth / 2;
-            stillCovered = sheet == active ? !coversMost : coversMost;
-        }
-        // 快速连跳时，仍占据画面的可能是两跳前的页面；它也要在业务页范围内。
-        var source = stillCovered && !ReferenceEquals(other.Content, page) ? other : active;
-        var businessHandoff = businessPair && (source == active || IsBusinessPage(source.Content));
         var animate = PageMotionEnabled;
-        bool retain = active.Content is Page && active.IsLoaded
-            && (animate
-                ? _theme.CurrentAppearance.VisualStyle == DesktopVisualStyle.Paper || kind == DesktopNavigationKind.TopLevel || businessHandoff
-                : businessHandoff && source.Content is Page { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 });
-        // 快速返回尚在下层的实例时，直接恢复它，不卸载、重挂。
-        _alreadyVisible = ReferenceEquals(other.Content, page) && stillCovered;
-        if (_alreadyVisible) retain = false;
+        var (next, lower, handoff) = layers.Select(kind, _theme.CurrentAppearance.VisualStyle, animate, IsCovered(active));
+        var retain = handoff == PageHandoff.Retain;
+        _alreadyVisible = handoff == PageHandoff.Restore;
         // 第三页打断展开时，下一帧仍应是眼前两页的合成画面。只接住像素，
         // 不增加 Frame，也不改变由哪一页承接返回、输入或卸载。
         var still = retain && kind == DesktopNavigationKind.TopLevel && _layerKind == DesktopNavigationKind.TopLevel
@@ -166,13 +159,9 @@ public sealed partial class MainWindow
         CancelSignals();
         StopAnimation();
         _outgoing = null;
-        var sourceIsTopLevel = source == active
-            ? _lastTopLevel.TryGetTarget(out var top) && ReferenceEquals(source.Content, top)
-            : _sidebarFromTopLevel;
-        _sidebarFromTopLevel = retain && sourceIsTopLevel && kind == DesktopNavigationKind.TopLevel;
-        var next = retain ? (ReferenceEquals(source, active) ? other : active)
-            : ReferenceEquals(other.Content, page) ? other : active;
-        var lower = ReferenceEquals(next, active) ? other : active;
+        _sidebarFromTopLevel = retain && kind == DesktopNavigationKind.TopLevel && (lower == active
+            ? _lastTopLevel.TryGetTarget(out var top) && ReferenceEquals(lower.Content, top)
+            : _sidebarFromTopLevel);
         if (retain && animate && kind == DesktopNavigationKind.Back && page is PastSeasonPage catalog && lower.Content is AnimeDetailPage)
             catalog.DeferPaperReturn(true);
         if (!ReferenceEquals(next.Content, page)) next.Content = page;

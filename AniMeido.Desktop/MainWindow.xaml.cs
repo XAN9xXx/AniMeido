@@ -154,13 +154,13 @@ public sealed partial class MainWindow : Window
 
     private async Task InitializePlanRemindersSafelyAsync()
     {
-        try { await _theme.InitializePlanRemindersAsync(_closing.Token); }
+        try { await _theme.PlanReminders.InitializeAsync(_closing.Token); }
         catch (OperationCanceledException) when (_isClosing) { }
 #pragma warning disable CA1031 // 提醒失败保留记录并提供重试，主窗口继续启动。
         catch (Exception error)
         {
             Serilog.Log.Error(error, "补番提醒初始化失败");
-            if (!_isClosing) _theme.ReportPlanReminderFailure();
+            if (!_isClosing) _theme.PlanReminders.ReportFailure();
         }
 #pragma warning restore CA1031
     }

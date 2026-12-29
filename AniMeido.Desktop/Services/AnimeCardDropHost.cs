@@ -11,7 +11,7 @@ namespace AniMeido.App.Services;
 /// 避免页面内部未覆盖的区域显示禁止图标。不处理业务逻辑，仅路由到 DragDropService。
 ///
 /// == 拖拽系统分层 ==
-/// Shell 层（AnimeCardDropHost） → 页面层（RegisterStandardDragHost / DragDropService） → Zone 层（BuildAndShowZones）
+/// Shell 层（AnimeCardDropHost） → 页面层（DragDropService 的活动租约） → Zone 层（BuildAndShowZones）
 ///
 /// == 设计说明 ==
 /// - 使用 AddHandler(handledEventsToo=true) 注册 DragOver/Drop，确保事件不被子控件拦截。

@@ -135,15 +135,15 @@ public sealed class DesktopSettingsAdmissionTests
             var settingsChanges = 0;
             var preferenceChanges = 0;
             theme.ThemeChanged += (_, _) => themeChanges++;
-            theme.AppearanceChanged += (_, _) => settingsChanges++;
+            theme.PreferencesChanged += (_, _) => settingsChanges++;
             EventHandler onVisualChanged = (_, _) => visualChanges++;
             EventHandler onPreferenceChanged = (_, _) => preferenceChanges++;
             DesktopPresentationPreferences.AppearanceChanged += onVisualChanged;
             DesktopPresentationPreferences.Changed += onPreferenceChanged;
             try
             {
-                await theme.SetPlanRemindersAsync(true);
-                Assert.True(theme.CurrentAppearance.ShowPlanReminders);
+                await theme.PlanReminders.SetEnabledAsync(true);
+                Assert.True(theme.Preferences.ShowPlanReminders);
                 Assert.True(DesktopPresentationPreferences.ShowPlanReminders);
                 Assert.True((await store.LoadAsync()).ShowPlanReminders);
                 Assert.Equal(1, settingsChanges);
@@ -160,7 +160,7 @@ public sealed class DesktopSettingsAdmissionTests
             {
                 DesktopPresentationPreferences.AppearanceChanged -= onVisualChanged;
                 DesktopPresentationPreferences.Changed -= onPreferenceChanged;
-                await theme.SetPlanRemindersAsync(false);
+                await theme.PlanReminders.SetEnabledAsync(false);
                 await theme.SetFontStyleAsync(DesktopFontStyle.System);
             }
         });
@@ -179,7 +179,7 @@ public sealed class DesktopSettingsAdmissionTests
             var store = new DesktopSettingsStore(fixture);
             await using var theme = new ThemeService(store, reminders);
             await theme.InitializeThemeAsync(root);
-            await theme.InitializePlanRemindersAsync();
+            await theme.PlanReminders.InitializeAsync();
             Assert.Contains("anime-plan-90", notifications.Cancelled);
             var page = fixture.AppSettings(store, theme);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -219,7 +219,7 @@ public sealed class DesktopSettingsAdmissionTests
             var store = new DesktopSettingsStore(fixture);
             await store.SaveAsync(new DesktopSettings { ShowPlanReminders = enabled });
             await using var theme = new ThemeService(store, reminders);
-            await theme.InitializePlanRemindersAsync();
+            await theme.PlanReminders.InitializeAsync();
             Assert.Equal(enabled, reminders.NotificationsAvailable);
             Assert.Equal(enabled, (await store.LoadAsync()).ShowPlanReminders);
         });

@@ -8,8 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml.Controls;
 using AniMeido.App.Views;
 using AniMeido.PluginProtocol;
-using System.Reflection;
-using Microsoft.UI.Xaml;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using Xunit;
 
@@ -70,13 +68,30 @@ public sealed class DesktopUiLifetimeTests
     public Task WorkAddedWhileDrainingIsAlsoAwaited()
         => UnoHeadlessTestHost.RunAsync(async _ =>
         {
-            var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // 首批在当前 UI 线程直接完成，让排空循环继续接纳下一批，不靠毫秒延迟猜进度。
+            var first = new TaskCompletionSource();
             var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             DesktopUiWork.Track(first.Task);
-            var draining = DesktopUiWork.DrainAsync(); Assert.False(draining.IsCompleted);
-            DesktopUiWork.Track(second.Task); first.SetResult(); await Task.Delay(20);
-            Assert.False(draining.IsCompleted);
-            second.SetResult(); await draining;
+            var draining = DesktopUiWork.DrainAsync();
+            try
+            {
+                Assert.False(draining.IsCompleted);
+                DesktopUiWork.Track(second.Task);
+                first.SetResult();
+                await Task.Yield();
+                Assert.False(draining.IsCompleted);
+
+                var failure = new IOException("第二批保存失败");
+                second.SetException(failure);
+                var error = await Assert.ThrowsAsync<AggregateException>(() => draining);
+                Assert.Same(failure, Assert.Single(error.InnerExceptions));
+            }
+            finally
+            {
+                first.TrySetResult();
+                second.TrySetResult();
+                await draining.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+            }
         });
 
     [Fact]
@@ -119,13 +134,33 @@ public sealed class DesktopUiLifetimeTests
             try
             {
                 await AttachAsync(root, page);
-                var open = (Button)page.FindName("OpenButton"); Invoke(open);
-                typeof(HostedPluginSettingsPage).GetMethod("OnOpenClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [open, new RoutedEventArgs()]);
-                Assert.Equal(1, calls); Assert.False(open.IsEnabled);
-                await DetachAsync(root, page); await AttachAsync(root, page);
-                pending.SetResult(); await page.PendingOperation;
-                Assert.False(((InfoBar)page.FindName("StatusBar")).IsOpen);
+                var open = (Button)page.FindName("OpenButton");
+                Invoke(open);
+                var accepted = page.PendingOperation;
+                Assert.False(open.IsEnabled);
+                // 模拟第二次点击已经进入队列。即使绕过按钮禁用，页面也不能再开一个请求。
+                open.IsEnabled = true;
+                Invoke(open);
+                Assert.Equal(1, calls);
+                Assert.Same(accepted, page.PendingOperation);
+                open.IsEnabled = false;
+
+                await DetachAsync(root, page);
+                await AttachAsync(root, page);
+                var draining = DesktopUiWork.DrainAsync();
+                Assert.False(draining.IsCompleted);
+                pending.SetResult();
+                await draining;
+                Assert.True(accepted.IsCompletedSuccessfully);
+                var status = (InfoBar)page.FindName("StatusBar");
+                Assert.False(status.IsOpen);
                 Assert.True(open.IsEnabled);
+
+                Invoke(open);
+                await page.PendingOperation;
+                Assert.Equal(2, calls);
+                Assert.True(status.IsOpen);
+                Assert.Equal(InfoBarSeverity.Success, status.Severity);
             }
             finally { pending.TrySetResult(); await DetachAsync(root, page); await page.PendingOperation; }
         });

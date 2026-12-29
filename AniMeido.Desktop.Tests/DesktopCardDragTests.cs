@@ -67,7 +67,7 @@ public sealed class DesktopCardDragTests
             StartDrag(card, mouse);
             try
             {
-                drag.UnregisterStandardDragHost(root);
+                Assert.IsType<DragDropService.DragHost>(drag.ActiveHost).Lease.Dispose();
                 Assert.True(Assert.IsType<DragStartingEventArgs>(started).Cancel);
             }
             finally
@@ -205,7 +205,7 @@ public sealed class DesktopCardDragTests
 
             void Move(double x, double y)
             {
-                drag.HandleStandardDragOver(gesture.At(x, y), root);
+                drag.HandleStandardDragOver(gesture.At(x, y));
                 root.UpdateLayout();
             }
         });
@@ -219,7 +219,7 @@ public sealed class DesktopCardDragTests
             var settings = new DesktopSettingsStore(fixture);
             await using var theme = new ThemeService(settings, null, () => enabled);
             await theme.InitializeThemeAsync(root);
-            drag.HandleStandardDragOver(new DesktopTestDrag(mouse, root).At(20, 8), root);
+            drag.HandleStandardDragOver(new DesktopTestDrag(mouse, root).At(20, 8));
             var panel = Assert.Single(overlay.Children.OfType<Grid>());
             var pill = Assert.IsType<Border>(Assert.Single(panel.Children));
             var surface = ElementCompositionPreview.GetElementVisual(pill);
@@ -241,15 +241,15 @@ public sealed class DesktopCardDragTests
             await using var theme = new ThemeService(new DesktopSettingsStore(fixture), null, () => false);
             await theme.InitializeThemeAsync(root);
             var gesture = new DesktopTestDrag(mouse, root);
-            drag.HandleStandardDragOver(gesture.At(20), root);
+            drag.HandleStandardDragOver(gesture.At(20));
             var panel = Assert.Single(overlay.Children.OfType<Grid>());
             var hint = Assert.IsType<TextBlock>(Assert.IsType<Border>(Assert.Single(panel.Children)).Child);
             Assert.Equal("释放以设为不感兴趣", hint.Text);
 
-            drag.HandleStandardDragOver(gesture.At(root.ActualWidth / 2, root.ActualHeight / 2), root);
+            drag.HandleStandardDragOver(gesture.At(root.ActualWidth / 2, root.ActualHeight / 2));
             Assert.Equal(Visibility.Collapsed, panel.Visibility);
 
-            drag.HandleStandardDragOver(gesture.At(root.ActualWidth - 20), root);
+            drag.HandleStandardDragOver(gesture.At(root.ActualWidth - 20));
             Assert.Same(panel, Assert.Single(overlay.Children.OfType<Grid>()));
             Assert.Equal(Visibility.Visible, panel.Visibility);
             Assert.Equal("释放以标记为追番", hint.Text);
@@ -257,7 +257,7 @@ public sealed class DesktopCardDragTests
 
             drag.CancelStandardDrag();
             Assert.Empty(overlay.Children);
-            drag.HandleStandardDragOver(new DesktopTestDrag(mouse, root).At(15), root);
+            drag.HandleStandardDragOver(new DesktopTestDrag(mouse, root).At(15));
             Assert.NotSame(panel, Assert.Single(overlay.Children.OfType<Grid>()));
         });
 

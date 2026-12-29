@@ -65,7 +65,7 @@ internal sealed class MainWindowDragDropAdapter : IDisposable
         _dropHost.Register(mainNavigationView);
         _dropHost.Register(pageHost);
         _dropHost.SetHandlers(
-            dragOver: e => _dragDropService.Value.HandleStandardDragOver(e, rootGrid),
+            dragOver: e => _dragDropService.Value.HandleStandardDragOver(e),
             dropAsync: e => _dragDropService.Value.HandleStandardDropAsync(e, rootGrid));
 
         System.Diagnostics.Debug.WriteLine(

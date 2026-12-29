@@ -10,12 +10,11 @@ namespace AniMeido.App.Services;
 public sealed class ThemeService : IAsyncDisposable
 {
     private readonly DesktopSettingsStore _settings;
-    private readonly DesktopPlanReminderSettings _planReminders;
     private readonly SemaphoreSlim _changes = new(1, 1);
     private readonly DesktopThemeLayer _themeLayer;
     private readonly Func<bool> _readAnimationsEnabled;
     private bool _systemAnimationsEnabled;
-    private DesktopAppearanceEditor _appearance;
+    private DesktopPreferenceEditor _preferences;
     private FrameworkElement? _root;
     private DesktopToastPresenter? _toasts;
     private ElementTheme _theme = ElementTheme.Default;
@@ -36,18 +35,22 @@ public sealed class ThemeService : IAsyncDisposable
     internal ThemeService(DesktopSettingsStore settings, PlanReminderCoordinator? reminders, Func<bool> readAnimationsEnabled)
     {
         _settings = settings;
-        _planReminders = new DesktopPlanReminderSettings(reminders, settings, _changes,
-            () => _root is null ? null : CurrentAppearance.ShowPlanReminders, PresentPlanReminderFailure);
         _readAnimationsEnabled = readAnimationsEnabled;
-        _appearance = CreateEditor(new());
+        _preferences = CreateEditor(new());
+        PlanReminders = new DesktopPlanReminderSettings(reminders, settings, _changes,
+            () => _root is null ? null : Preferences.ShowPlanReminders,
+            enabled => ObserveSettingsSaveAsync(_preferences.SetPlanRemindersAsync(enabled)),
+            PresentPlanReminderFailure);
         _themeLayer = new DesktopThemeLayer(Application.Current.Resources);
     }
 
     public event EventHandler<ElementTheme>? ThemeChanged;
-    public event EventHandler<DesktopAppearance>? AppearanceChanged;
+    internal event EventHandler? PreferencesChanged;
     internal event EventHandler? SettingsSaveStateChanged;
     internal bool HasSettingsSaveFailure => _settingsSaveFailed;
-    public DesktopAppearance CurrentAppearance => _appearance.Current;
+    internal DesktopPlanReminderSettings PlanReminders { get; }
+    internal DesktopPreferences Preferences => _preferences.Current;
+    public DesktopAppearance CurrentAppearance => Preferences.Appearance;
 
     public async Task InitializeThemeAsync(FrameworkElement rootElement, Grid? feedbackHost = null)
     {
@@ -56,12 +59,8 @@ public sealed class ThemeService : IAsyncDisposable
         try
         {
             var saved = await _settings.LoadAsync();
-            _appearance.Changed -= OnAppearanceChanged;
-            _appearance = CreateEditor(new(
-                Parse(saved.VisualStyle, DesktopVisualStyle.Fluent11),
-                Parse(saved.FontStyle, DesktopFontStyle.System),
-                Parse(saved.CatalogCardStyle, DesktopCatalogCardStyle.Cover),
-                saved.ShowPlanReminders));
+            _preferences.Changed -= OnPreferencesChanged;
+            _preferences = CreateEditor(DesktopPreferences.From(saved));
             if (_root != null)
             {
                 _root.ActualThemeChanged -= OnActualThemeChanged;
@@ -81,7 +80,7 @@ public sealed class ThemeService : IAsyncDisposable
             };
             _savedTheme = _theme;
             Apply();
-            if (_planReminders.HasFailure)
+            if (PlanReminders.HasFailure)
                 PresentPlanReminderFailure(true);
         }
         finally
@@ -118,29 +117,18 @@ public sealed class ThemeService : IAsyncDisposable
         => _toasts?.Show(message, error, CurrentAppearance.VisualStyle, _themeLayer.Resources);
 
     public Task SetVisualStyleAsync(DesktopVisualStyle style)
-        => ObserveSettingsSaveAsync(_appearance.UpdateAsync(value => value with { VisualStyle = style }));
+        => ObserveSettingsSaveAsync(_preferences.UpdateAppearanceAsync(value => value with { VisualStyle = style }));
 
     public Task SetFontStyleAsync(DesktopFontStyle style)
-        => ObserveSettingsSaveAsync(_appearance.UpdateAsync(value => value with { FontStyle = style }));
+        => ObserveSettingsSaveAsync(_preferences.UpdateAppearanceAsync(value => value with { FontStyle = style }));
 
     public Task SetCatalogCardStyleAsync(DesktopCatalogCardStyle style)
-        => ObserveSettingsSaveAsync(_appearance.UpdateAsync(value => value with { CatalogCards = style }));
-
-    public async Task SetPlanRemindersAsync(bool enabled)
-    {
-        var save = ObserveSettingsSaveAsync(_appearance.UpdateAsync(value => value with { ShowPlanReminders = enabled }));
-        await _planReminders.SetEnabledAsync(enabled, save);
-    }
-
-    internal Task InitializePlanRemindersAsync(CancellationToken cancellationToken = default)
-        => _planReminders.InitializeAsync(cancellationToken);
-
-    internal void ReportPlanReminderFailure() => _planReminders.SetFailure(true);
+        => ObserveSettingsSaveAsync(_preferences.UpdateAppearanceAsync(value => value with { CatalogCards = style }));
 
     private void PresentPlanReminderFailure(bool failed)
     {
         if (failed)
-            _toasts?.Show(PlanReminderFailureMessage, true, CurrentAppearance.VisualStyle, _themeLayer.Resources, _planReminders.RetryAsync);
+            _toasts?.Show(PlanReminderFailureMessage, true, CurrentAppearance.VisualStyle, _themeLayer.Resources, PlanReminders.RetryAsync);
         else
             _toasts?.Dismiss(PlanReminderFailureMessage, error: true);
     }
@@ -149,17 +137,17 @@ public sealed class ThemeService : IAsyncDisposable
     {
         try
         {
-            var appearance = _appearance.RetrySaveAsync();
+            var preferences = _preferences.RetrySaveAsync();
             var theme = SaveThemeAsync(_theme);
-            await Task.WhenAll(appearance, theme);
-            if (!_appearance.HasUnsavedChanges && _savedTheme == _theme)
+            await Task.WhenAll(preferences, theme);
+            if (!_preferences.HasUnsavedChanges && _savedTheme == _theme)
                 SetSettingsSaveFailure(false);
             return !_settingsSaveFailed;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             Serilog.Log.Error(ex, "重试保存桌面设置失败");
-            SetSettingsSaveFailure(_appearance.HasUnsavedChanges || _savedTheme != _theme);
+            SetSettingsSaveFailure(_preferences.HasUnsavedChanges || _savedTheme != _theme);
             return false;
         }
     }
@@ -169,12 +157,12 @@ public sealed class ThemeService : IAsyncDisposable
         try
         {
             await save;
-            if (!_appearance.HasUnsavedChanges && _savedTheme == _theme)
+            if (!_preferences.HasUnsavedChanges && _savedTheme == _theme)
                 SetSettingsSaveFailure(false);
         }
         catch
         {
-            SetSettingsSaveFailure(_appearance.HasUnsavedChanges || _savedTheme != _theme);
+            SetSettingsSaveFailure(_preferences.HasUnsavedChanges || _savedTheme != _theme);
             throw;
         }
     }
@@ -191,25 +179,16 @@ public sealed class ThemeService : IAsyncDisposable
 
     public ValueTask DisposeAsync() => new(_disposeTask ??= DetachAsync());
 
-    private DesktopAppearanceEditor CreateEditor(DesktopAppearance initial)
+    private DesktopPreferenceEditor CreateEditor(DesktopPreferences initial)
     {
-        var editor = new DesktopAppearanceEditor(initial, async (value, token) =>
-        {
-            await _settings.UpdateAsync(settings => settings with
-            {
-                VisualStyle = value.VisualStyle.ToString(),
-                FontStyle = value.FontStyle.ToString(),
-                CatalogCardStyle = value.CatalogCards.ToString(),
-                ShowPlanReminders = value.ShowPlanReminders,
-            }, token);
-        });
-        editor.Changed += OnAppearanceChanged;
+        var editor = new DesktopPreferenceEditor(initial, (value, token) => _settings.UpdateAsync(value.ApplyTo, token));
+        editor.Changed += OnPreferencesChanged;
         return editor;
     }
 
     private async Task DetachAsync()
     {
-        await _appearance.StopAsync();
+        await _preferences.StopAsync();
         await _changes.WaitAsync();
         try
         {
@@ -222,9 +201,9 @@ public sealed class ThemeService : IAsyncDisposable
             _toasts?.Dispose();
             _toasts = null;
             _root = null;
-            _appearance.Changed -= OnAppearanceChanged;
+            _preferences.Changed -= OnPreferencesChanged;
             ThemeChanged = null;
-            AppearanceChanged = null;
+            PreferencesChanged = null;
             SettingsSaveStateChanged = null;
         }
         finally
@@ -239,23 +218,22 @@ public sealed class ThemeService : IAsyncDisposable
             Apply();
     }
 
-    private void OnAppearanceChanged(object? sender, DesktopAppearance appearance)
+    private void OnPreferencesChanged(object? sender, DesktopPreferences preferences)
     {
-        // 提醒与外观共用保存队列，单独切换提醒不需要重建全局主题资源。
-        if (_appliedAppearance is { } previous && (previous with { ShowPlanReminders = appearance.ShowPlanReminders }) == appearance)
-            ApplyPresentationPreferences(appearance);
+        if (_appliedAppearance == preferences.Appearance)
+            ApplyPresentationPreferences(preferences);
         else
             Apply();
         SetSettingsSaveFailure(_settingsSaveFailed);
-        AppearanceChanged?.Invoke(this, appearance);
+        PreferencesChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void ApplyPresentationPreferences(DesktopAppearance appearance)
+    private void ApplyPresentationPreferences(DesktopPreferences preferences)
     {
-        _appliedAppearance = appearance;
+        _appliedAppearance = preferences.Appearance;
         DesktopPresentationPreferences.Apply(
-            appearance.CatalogCards == DesktopCatalogCardStyle.Detailed,
-            appearance.ShowPlanReminders);
+            preferences.Appearance.CatalogCards == DesktopCatalogCardStyle.Detailed,
+            preferences.ShowPlanReminders);
     }
 
     internal void RefreshSystemMotionPreference()
@@ -288,11 +266,11 @@ public sealed class ThemeService : IAsyncDisposable
             _root.RequestedTheme = _theme;
             var dark = _root.ActualTheme == ElementTheme.Dark;
             _appliedDark = dark;
-            var appearance = CurrentAppearance;
-            _themeLayer.Apply(appearance, dark, _systemAnimationsEnabled);
-            ApplyPresentationPreferences(appearance);
+            var preferences = Preferences;
+            _themeLayer.Apply(preferences.Appearance, dark, _systemAnimationsEnabled);
+            ApplyPresentationPreferences(preferences);
             DesktopFeedback.Requested -= ShowDesktopFeedback;
-            if (appearance.VisualStyle == DesktopVisualStyle.Paper)
+            if (preferences.Appearance.VisualStyle == DesktopVisualStyle.Paper)
                 DesktopFeedback.Requested += ShowDesktopFeedback;
             DesktopPresentationPreferences.NotifyAppearanceChanged();
             ThemeChanged?.Invoke(this, _theme);
@@ -304,7 +282,4 @@ public sealed class ThemeService : IAsyncDisposable
     }
 
     private void ShowDesktopFeedback(string message, bool error) => ShowFeedback(message, error);
-
-    private static T Parse<T>(string value, T fallback) where T : struct, Enum
-        => Enum.TryParse<T>(value, out var parsed) && Enum.IsDefined(parsed) ? parsed : fallback;
 }

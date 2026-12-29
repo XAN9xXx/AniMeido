@@ -24,7 +24,7 @@ public sealed partial class AppSettingsPage
     {
         if (!_appearanceSubscribed)
         {
-            _themeService.AppearanceChanged += OnAppearanceChanged;
+            _themeService.PreferencesChanged += OnPreferencesChanged;
             _themeService.SettingsSaveStateChanged += OnSettingsSaveStateChanged;
             _appearanceSubscribed = true;
         }
@@ -35,13 +35,13 @@ public sealed partial class AppSettingsPage
     {
         if (_appearanceSubscribed)
         {
-            _themeService.AppearanceChanged -= OnAppearanceChanged;
+            _themeService.PreferencesChanged -= OnPreferencesChanged;
             _themeService.SettingsSaveStateChanged -= OnSettingsSaveStateChanged;
             _appearanceSubscribed = false;
         }
     }
 
-    private void OnAppearanceChanged(object? sender, DesktopAppearance appearance)
+    private void OnPreferencesChanged(object? sender, EventArgs args)
     {
         if (_pendingAppearanceChanges == 0)
             SynchronizeAppearance();
@@ -79,7 +79,7 @@ public sealed partial class AppSettingsPage
             VisualStyleChoice.SelectedIndex = (int)appearance.VisualStyle;
             FontStyleChoice.SelectedIndex = DesktopAppearanceFont.ToChoiceIndex(appearance.FontStyle);
             CatalogCardsChoice.SelectedIndex = (int)appearance.CatalogCards;
-            PlanRemindersToggle.IsOn = appearance.ShowPlanReminders;
+            PlanRemindersToggle.IsOn = _themeService.Preferences.ShowPlanReminders;
         }
         finally
         {
@@ -142,7 +142,7 @@ public sealed partial class AppSettingsPage
         if (_syncingAppearance || !IsLoaded)
             return;
         var visible = PlanRemindersToggle.IsOn;
-        await ChangeAppearanceAsync(() => _themeService.SetPlanRemindersAsync(visible), "补番提醒");
+        await ChangeAppearanceAsync(() => _themeService.PlanReminders.SetEnabledAsync(visible), "补番提醒");
     }
 
     private async Task ChangeAppearanceAsync(Func<Task> change, string setting = "桌面外观")

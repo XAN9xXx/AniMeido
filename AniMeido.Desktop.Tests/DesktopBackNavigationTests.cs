@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using System.Reflection;
+using static AniMeido.Desktop.Tests.DesktopTestShell;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
@@ -58,49 +58,32 @@ public sealed class DesktopBackNavigationTests
     [InlineData(DesktopVisualStyle.Fluent11)]
     [InlineData(DesktopVisualStyle.Paper)]
     public Task ActualShellBackButtonRestoresThePreviousPageInstanceAndItsState(DesktopVisualStyle visual)
-        => UnoHeadlessTestHost.RunAsync(async root =>
+        => InShellAsync(visual, motion: true, async scene =>
         {
-            await using var fixture = await Fixture.CreateAsync();
-            var store = new DesktopSettingsStore(fixture);
-            await store.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Dark" });
-            await using var theme = new ThemeService(store);
-            await theme.InitializeThemeAsync(root);
-            using var provider = new ServiceCollection().BuildServiceProvider();
-            var navigation = new NavigationService(new PageFactory(provider), NullLogger<NavigationService>.Instance);
-            var window = new MainWindow(new PluginContributionRegistry(), navigation, theme, null!,
-                new MainWindowDragDropAdapter(() => null!));
-            var shell = Assert.IsType<Grid>(window.Content);
-            var loaded = (RoutedEventHandler)Delegate.CreateDelegate(typeof(RoutedEventHandler), window,
-                typeof(MainWindow).GetMethod("OnShellLoaded", BindingFlags.Instance | BindingFlags.NonPublic)!);
-            shell.Loaded -= loaded;
-            root.Children.Add(shell);
-            try
-            {
-                var button = (Button)shell.FindName("BackButton");
-                var frame = (Frame)shell.FindName("ContentFrame");
-                navigation.NavigateTopLevel(typeof(SearchStatePage));
-                await Task.Delay(20);
-                var first = Assert.IsType<SearchStatePage>(frame.Content);
-                first.Query.Text = "保留的搜索";
-                first.Scroll.ChangeView(null, 180, null, true);
-                await Task.Delay(20);
-                var offset = first.Scroll.VerticalOffset;
-                Assert.True(offset > 0);
-                navigation.Navigate(typeof(DetailStatePage), 42);
-                await Task.Delay(20);
-                Assert.True(navigation.CanGoBack);
-                Assert.True(button.IsEnabled);
-                Invoke(button);
-                await Task.Delay(20);
-                Assert.Same(first, frame.Content);
-                Assert.Equal("保留的搜索", first.Query.Text);
-                Assert.Equal(offset, first.Scroll.VerticalOffset);
-                Assert.False(navigation.CanGoBack);
-                Assert.False(button.IsEnabled);
-                Assert.Equal(typeof(SearchStatePage), navigation.CurrentPageType);
-            }
-            finally { window.BeginShutdown(); root.Children.Remove(shell); window.Close(); }
-        });
+            var navigation = scene.Navigation;
+            var button = (Button)scene.Shell.FindName("BackButton");
+            navigation.NavigateTopLevel(typeof(SearchStatePage));
+            var first = Assert.IsType<SearchStatePage>(scene.Frame.Content);
+            await scene.UntilRestAsync();
+            first.Query.Text = "保留的搜索";
+            first.Scroll.ChangeView(null, 180, null, true);
+            await UnoVisualEvidence.WaitForAsync(() => first.Scroll.VerticalOffset > 0);
+            var offset = first.Scroll.VerticalOffset;
+            navigation.Navigate(typeof(DetailStatePage), 42);
+            await scene.UntilRestAsync();
+            Assert.True(navigation.CanGoBack);
+            Assert.True(button.IsEnabled);
+
+            await scene.BackToAsync(first);
+            await scene.UntilRestAsync();
+
+            Assert.Same(first, scene.Frame.Content);
+            Assert.Equal("保留的搜索", first.Query.Text);
+            Assert.Equal(offset, first.Scroll.VerticalOffset);
+            Assert.False(navigation.CanGoBack);
+            Assert.False(button.IsEnabled);
+            Assert.Equal(typeof(SearchStatePage), navigation.CurrentPageType);
+        }, appearance: "Dark");
 
     [Fact]
     public Task CancelledTitleBarCloseKeepsTheActivePageAndNavigationUsable()
@@ -111,19 +94,22 @@ public sealed class DesktopBackNavigationTests
             using var provider = new ServiceCollection().BuildServiceProvider();
             var navigation = new NavigationService(new PageFactory(provider), NullLogger<NavigationService>.Instance);
             bool keepInTray = true;
+            int requests = 0;
             var window = new MainWindow(new PluginContributionRegistry(), navigation, theme, null!,
-                new MainWindowDragDropAdapter(() => null!), closeRequested: args => args.Handled = keepInTray);
+                new MainWindowDragDropAdapter(() => null!), closeRequested: args =>
+                {
+                    requests++;
+                    args.Handled = keepInTray;
+                });
             try
             {
                 navigation.NavigateTopLevel(typeof(SearchStatePage));
                 var frame = Assert.IsType<Frame>(Assert.IsType<Grid>(window.Content).FindName("ContentFrame"));
                 var page = Assert.IsType<SearchStatePage>(frame.Content);
-                var args = (WindowEventArgs)Activator.CreateInstance(typeof(WindowEventArgs), nonPublic: true)!;
-                typeof(MainWindow).GetMethod("OnClosed", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(window, [window, args]);
+                window.Close();
 
-                Assert.True(args.Handled);
-                Assert.Same(page, frame.Content);
+            Assert.Equal(1, requests);
+            Assert.Same(page, frame.Content);
                 navigation.Navigate(typeof(DetailStatePage));
                 Assert.IsType<DetailStatePage>(frame.Content);
             }

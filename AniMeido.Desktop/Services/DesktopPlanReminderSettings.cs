@@ -7,12 +7,14 @@ internal sealed class DesktopPlanReminderSettings(
     DesktopSettingsStore settings,
     SemaphoreSlim changes,
     Func<bool?> currentChoice,
+    Func<bool, Task> saveChoice,
     Action<bool> presentFailure)
 {
     internal bool HasFailure { get; private set; }
 
-    internal async Task SetEnabledAsync(bool enabled, Task save)
+    internal async Task SetEnabledAsync(bool enabled)
     {
+        var save = saveChoice(enabled);
         var scheduling = coordinator?.SetEnabledAsync(enabled) ?? Task.CompletedTask;
         try
         {
@@ -46,7 +48,9 @@ internal sealed class DesktopPlanReminderSettings(
         }
     }
 
-    internal void SetFailure(bool failed)
+    internal void ReportFailure() => SetFailure(true);
+
+    private void SetFailure(bool failed)
     {
         HasFailure = failed;
         presentFailure(failed);

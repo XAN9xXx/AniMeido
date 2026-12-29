@@ -137,6 +137,44 @@ public sealed class DesktopSettingsSaveFailureWiringTests
             }
         });
 
+    [Fact]
+    public Task FailedReminderAndFontWritesKeepBothChoicesForSchedulingAndOneRetry()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            using var reminders = new PlanReminderCoordinator(
+                new ActionCenterService(fixture.Factory), new Notifications(), fixture.Navigation, initiallyEnabled: false);
+            var store = new DesktopSettingsStore(fixture);
+            await store.SaveAsync(new DesktopSettings { PrivacyAccepted = true });
+            await using var theme = new ThemeService(store, reminders);
+            await theme.InitializeThemeAsync(root);
+            try
+            {
+                using (BlockWrites(fixture))
+                {
+                    await Assert.ThrowsAsync<IOException>(() => theme.PlanReminders.SetEnabledAsync(true));
+                    await Assert.ThrowsAsync<IOException>(() => theme.SetFontStyleAsync(DesktopFontStyle.Serif));
+                    Assert.True(theme.HasSettingsSaveFailure);
+                    Assert.True(reminders.NotificationsAvailable);
+                    Assert.False((await store.LoadAsync()).ShowPlanReminders);
+
+                    // 已经选了开关，重试排期不能再从磁盘读回旧值。
+                    await reminders.SetEnabledAsync(false);
+                    await theme.PlanReminders.InitializeAsync();
+                    Assert.True(reminders.NotificationsAvailable);
+                    Assert.True(theme.HasSettingsSaveFailure);
+                }
+
+                Assert.True(await theme.RetrySettingsSaveAsync());
+                Assert.False(theme.HasSettingsSaveFailure);
+                var saved = await store.LoadAsync();
+                Assert.True(saved.ShowPlanReminders);
+                Assert.Equal("Serif", saved.FontStyle);
+                Assert.True(saved.PrivacyAccepted);
+            }
+            finally { await theme.PlanReminders.SetEnabledAsync(false); }
+        });
+
     private static InfoBar ErrorBar(AppSettingsPage page)
         => Assert.IsType<InfoBar>(page.FindName("DesktopSettingsSaveFailure"));
 

@@ -11,6 +11,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Foundation;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.DesktopTestShell;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -524,22 +525,5 @@ public sealed partial class DesktopFluentPageTransitionTests
             }
             finally { data.TrySetResult(Item(42)); await detail.PendingActivation; }
         }, CatalogSource(data.Task));
-    }
-
-    private static Source CatalogSource(Task<Anime?>? details = null) => new()
-    {
-        Seasonal = _ => Task.FromResult(new List<Anime> { Item(42) }),
-        Schedule = (_, _) => Task.FromResult(new List<Anime> { Item(42) }),
-        Detail = (_, _) => details ?? Task.FromResult<Anime?>(Item(42)),
-    };
-
-    private static async Task<AnimeCard> OpenCatalogAsync(Scene scene, int id = 42)
-    {
-        scene.Navigation.NavigateTopLevel(typeof(PastSeasonPage));
-        var catalog = Assert.IsType<PastSeasonPage>(scene.Frame.Content);
-        AnimeCard? Card() => UnoVisualEvidence.Descendants(catalog).OfType<AnimeCard>()
-            .FirstOrDefault(c => c.IsLoaded && c.ActualWidth > 0 && c.Anime?.ID == id);
-        await UnoVisualEvidence.WaitForAsync(() => Card() != null && scene.AtRest);
-        return Card()!;
     }
 }

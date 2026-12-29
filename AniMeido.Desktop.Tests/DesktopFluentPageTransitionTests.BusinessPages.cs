@@ -1,5 +1,4 @@
 ﻿using AniMeido.App.Services;
-using AniMeido.Contracts.Desktop;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.UI.Xaml;
@@ -7,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.DesktopTestShell;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -322,11 +322,5 @@ public sealed partial class DesktopFluentPageTransitionTests
         Assert.Null(lower.Content);
         Assert.Equal(Visibility.Collapsed, ((Border)scene.Shell.FindName("PageVeil")).Visibility);
         return incoming;
-    }
-
-    private sealed class HeadlessWindow : IWindowHandleProvider, IAppWindowActivationService
-    {
-        public bool TryGetWindowHandle(out nint handle) { handle = 0; return false; }
-        public void ActivateMainWindow() { }
     }
 }
