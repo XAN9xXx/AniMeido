@@ -50,7 +50,7 @@ internal sealed class PluginHostSession : IPluginHostSession
     {
         _descriptor = descriptor;
         _hostPath = hostPath;
-        _progressPump = new PlaybackProgressPump(PluginId, playbackProgressSink, logger, TimeProvider.System);
+        _progressPump = new PlaybackProgressPump(descriptor.Manifest, playbackProgressSink, logger, TimeProvider.System);
         _personalAnimeDataGateway = personalAnimeDataGateway;
         _logger = logger;
     }

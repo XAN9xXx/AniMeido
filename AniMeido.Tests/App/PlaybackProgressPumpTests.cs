@@ -107,7 +107,12 @@ public sealed class PlaybackProgressPumpTests
             var server = new JsonPipeRpcServer(pipes.Server, Dispatch,
                 shouldStopAfterResponse: () => closed || stopWhileIdle || Acknowledgements.Count != 0).RunAsync(budget.Token);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
-            var pump = new PlaybackProgressPump("fixture.plugin", this, Logger, clock).RunAsync(rpc, stop.Token);
+            var startup = new PluginManifest
+            {
+                PluginId = "fixture.plugin",
+                ActivationEvents = [PluginHostProtocol.StartupFinishedActivationEvent],
+            };
+            var pump = new PlaybackProgressPump(startup, this, Logger, clock).RunAsync(rpc, stop.Token);
 
             // 让真实管道跑完这一轮，再推进虚拟时钟。墙上时间只用于限制整个测试的等待。
             for (var round = 1; round <= successfulFetches; round++)
