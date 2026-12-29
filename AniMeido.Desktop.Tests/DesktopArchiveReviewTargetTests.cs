@@ -195,9 +195,16 @@ public sealed class DesktopArchiveReviewTargetTests
                 await AttachAsync(root, page);
                 await page.PendingActivation;
                 Invoke((Button)page.FindName("PendingReviewBanner"));
+                var action = reason switch
+                {
+                    "conflict" => "选择要合并到的作品…",
+                    "merged_conflict" => "合并到《Target》",
+                    _ => "选择对应的番剧…",
+                };
                 Button? primary = null;
                 await WaitForAsync(() => (primary = Descendants(page).OfType<Button>().SingleOrDefault(
-                    b => b.Tag is PendingReviewItem item && Equals(b.Content, item.PrimaryActionText))) is { IsLoaded: true });
+                    b => b.Tag is PendingReviewItem && Equals(b.Content, action))) is { IsLoaded: true });
+                Assert.Contains(Descendants(page).OfType<TextBlock>(), text => text.Text == "你的记录：档案");
                 Invoke(primary!);
                 await check(page, archive, await WaitForDialogAsync(page));
             }

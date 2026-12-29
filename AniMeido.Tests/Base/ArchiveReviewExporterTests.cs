@@ -24,6 +24,7 @@ public sealed class ArchiveReviewExporterTests : DbTestBase
         var html = await File.ReadAllTextAsync(path);
         Assert.Contains("<!doctype html>", html);
         Assert.Contains("新增档案", html);
+        Assert.Contains($"{occurredAt.ToLocalTime():M月d日} · 作品", html);
         Assert.Contains("&lt;script&gt;", html);
         Assert.DoesNotContain("<script>", html);
         Assert.Contains("data:image/png;base64," + Convert.ToBase64String(image), html);

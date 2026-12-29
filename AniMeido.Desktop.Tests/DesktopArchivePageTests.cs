@@ -1,4 +1,5 @@
-﻿using AniMeido.Plugin.Base.Services;
+﻿using AniMeido.Contracts.Models;
+using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Views;
 using Microsoft.UI.Xaml;
@@ -90,6 +91,80 @@ public sealed class DesktopArchivePageTests
                 await Select("Review");
                 Assert.Same(year, page.FindName("ReviewYear"));
                 Assert.Equal(DateTime.Today.Year - 1, year.Value);
+            }
+            finally { await DetachAsync(root, page); }
+        });
+
+    [Theory]
+    [InlineData("Review", 680, 720, "ReviewScreenshotStat", "ReviewWatchStat", "ReviewScreenshotsCard")]
+    [InlineData("Statistics", 720, 760, "DesktopStatisticsEntryMetric", "DesktopStatisticsScreenshotMetric", "StatisticsWatchCard")]
+    public Task MetricsAndDetailsWrapIndependentlyAsAvailableWidthChanges(
+        string section, int metricsAt, int detailsAt, string third, string fourth, string detail)
+        => WithSectionAsync(section, async page =>
+        {
+            await SetContentWidthAsync(page, metricsAt - 1);
+            Assert.Equal((1, 0, 1), Cell(page, third));
+            Assert.Equal((1, 1, 1), Cell(page, fourth));
+            Assert.Equal((1, 0, 2), Cell(page, detail));
+
+            await SetContentWidthAsync(page, metricsAt);
+            Assert.Equal((0, 2, 1), Cell(page, third));
+            Assert.Equal((0, 3, 1), Cell(page, fourth));
+            await SetContentWidthAsync(page, detailsAt - 1);
+            Assert.Equal((1, 0, 2), Cell(page, detail));
+            await SetContentWidthAsync(page, detailsAt);
+            Assert.Equal((0, 1, 1), Cell(page, detail));
+
+            await SetContentWidthAsync(page, metricsAt - 1);
+            Assert.Equal((1, 1, 1), Cell(page, fourth));
+            Assert.Equal((1, 0, 2), Cell(page, detail));
+        });
+
+    [Fact]
+    public Task ScreenshotActionsUseOneRowOnlyWhenThePreviewMovesBelowTheGallery()
+        => WithSectionAsync("Screenshots", async page =>
+        {
+            var panel = (Grid)page.FindName("ScreenshotsPanel");
+            var preview = (Border)page.FindName("DesktopScreenshotPreview");
+            foreach (var (width, sidebar, height) in new[] { (679, 0, 88), (680, 260, 156), (999, 260, 156), (1000, 360, 220), (679, 0, 88) })
+            {
+                await SetContentWidthAsync(page, width);
+                Assert.Equal(sidebar, panel.ColumnDefinitions[1].Width.Value);
+                Assert.Equal(height, preview.Height);
+                Assert.Equal(sidebar == 0 ? (0, 1, 1) : (1, 0, 2), Cell(page, "DesktopScreenshotMetadata"));
+                Assert.Equal(sidebar == 0 ? (1, 0, 1) : (0, 1, 1), Cell(page, "DesktopScreenshotDetailPane"));
+                Assert.Equal(sidebar == 0 ? (0, 2, 1) : (1, 0, 1), Cell(page, "ScreenshotExportButton"));
+                Assert.Equal(sidebar == 0 ? (0, 3, 1) : (1, 1, 1), Cell(page, "ScreenshotDetailMoreButton"));
+            }
+        });
+
+    private static (int Row, int Column, int Span) Cell(ArchivePage page, string name)
+    {
+        var item = Assert.IsAssignableFrom<FrameworkElement>(page.FindName(name));
+        return (Grid.GetRow(item), Grid.GetColumn(item), Grid.GetColumnSpan(item));
+    }
+
+    private static Task SetContentWidthAsync(ArchivePage page, int width)
+    {
+        var padding = ((Grid)page.FindName("DesktopArchiveRoot")).Padding;
+        page.Width = width + padding.Left + padding.Right;
+        return WaitForLayoutAsync(page);
+    }
+
+    private static Task WithSectionAsync(string section, Func<ArchivePage, Task> check)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var page = fixture.Archives(new Source());
+            page.Width = 1120;
+            page.Height = 720;
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                SelectSection(new DesktopTestMouse(root), page, section);
+                await page.PendingRead;
+                await check(page);
             }
             finally { await DetachAsync(root, page); }
         });
@@ -351,6 +426,42 @@ public sealed class DesktopArchivePageTests
     }
 
     [Fact]
+    public Task TimelineFilterSelectsEntriesWatchingAndStatusWithoutMixingTheirHeadings()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var archive = new ArchiveService(fixture.Factory);
+            var date = new DateTimeOffset(2026, 1, 2, 12, 0, 0, TimeSpan.Zero);
+            await archive.SaveArchiveWithTagsAsync(1, "作品", null, "", ["旅行", "校园"]);
+            await archive.AddEntryAsync(1, date, null, "整部感想");
+            await archive.AddManualWatchEventAsync(new("manual", 1, "作品", date, 2, 4, 60, "", date));
+            await new TrackingService(fixture.Factory).SetStatusAsync(1, AnimeTrackingStatus.Completed);
+            var page = fixture.Archives(new Source());
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                await page.PendingRead;
+                Assert.Equal("尚未评分", ((TextBlock)page.FindName("ArchiveRatingText")).Text);
+                Assert.Equal("已看完", ((TextBlock)page.FindName("ArchiveStatusText")).Text);
+                Assert.Equal("旅行 · 校园", ((TextBlock)page.FindName("ArchiveTagsText")).Text);
+                var list = (ListView)page.FindName("EntryList");
+                var filter = (ComboBox)page.FindName("ArchiveTimelineFilter");
+                filter.SelectedIndex = 1;
+                var entry = Assert.Single(list.Items.Cast<ArchiveTimelineItem>());
+                Assert.Equal("观看感想", entry.Heading);
+                Assert.Equal("整部感想", entry.Entry?.Body);
+                filter.SelectedIndex = 2;
+                Assert.Equal("第 2–4 集 · 手工补录", Assert.Single(list.Items.Cast<ArchiveTimelineItem>()).Heading);
+                filter.SelectedIndex = 3;
+                Assert.Equal("标记为已看完", Assert.Single(list.Items.Cast<ArchiveTimelineItem>()).Heading);
+                filter.SelectedIndex = 0;
+                Assert.Equal(3, list.Items.Count);
+            }
+            finally { await DetachAsync(root, page); await page.PendingRead; }
+        });
+
+    [Fact]
     public Task ConfirmedArchiveSaveFinishesBeforeReturningRead()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
@@ -553,6 +664,42 @@ public sealed class DesktopArchivePageTests
                 Assert.Equal(200d / 3, bars[1].Percent, 6);
             }
             finally { await DetachAsync(root, page); await page.PendingRead; }
+        });
+
+    [Fact]
+    public Task AnnualReviewTemplatesShowLocalDatesSingleLinePreviewsAndScreenshotFallbacks()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            await using var cover = new CachedImage(false, 32, 32);
+            var archive = new ArchiveService(fixture.Factory);
+            var local = new DateTimeOffset(DateTime.Now.Year, 3, 1, 0, 15, 0, TimeSpan.Zero).ToLocalTime();
+            var captured = local.ToOffset(TimeSpan.FromHours(-4));
+            await archive.UpsertArchiveAsync(1, "回顾作品", null, "");
+            await archive.AddEntryAsync(1, captured, 3, "第一行\r\n第二行");
+            await archive.InsertScreenshotAsync(Shot(fixture, 1) with
+            {
+                FilePath = cover.Path, CapturedAt = captured, ContextNote = " ", AnimeTitle = null,
+            });
+            var page = fixture.Archives(new Source());
+            try
+            {
+                await AttachAsync(root, page);
+                await page.PendingActivation;
+                SelectSection(new DesktopTestMouse(root), page, "Review");
+                await page.PendingRead;
+                var moments = (ItemsControl)page.FindName("ReviewMoments");
+                var screenshots = (ItemsControl)page.FindName("ReviewScreenshots");
+                await UnoVisualEvidence.WaitForAsync(() => Texts(screenshots).Contains("未关联作品"));
+                Assert.Contains(local.ToString("M月d日"), Texts(moments));
+                Assert.Contains("回顾作品", Texts(moments));
+                Assert.Contains("第一行  第二行", Texts(moments));
+                Assert.Contains(local.ToString("yyyy/MM/dd HH:mm"), Texts(screenshots));
+            }
+            finally { await DetachAsync(root, page); await page.PendingRead; }
+
+            static IEnumerable<string> Texts(ItemsControl items)
+                => UnoVisualEvidence.Descendants(items).OfType<TextBlock>().Select(text => text.Text);
         });
 
     [Fact]

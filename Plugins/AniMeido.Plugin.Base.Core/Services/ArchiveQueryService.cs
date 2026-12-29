@@ -15,6 +15,13 @@ public sealed class ArchiveQueryService(ArchiveService archive)
     public Task<ArchiveStatistics> LoadStatisticsAsync(CancellationToken ct = default)
         => ReadAsync(() => archive.GetStatisticsAsync(cancellationToken: ct), ct);
 
+    // 手机档案不显示完整时间线，图片列表也不需要额外读取全部标签。
+    public Task<IReadOnlyList<ArchiveEntry>> LoadEntriesAsync(int animeId, CancellationToken ct = default)
+        => ReadAsync(() => archive.GetEntriesAsync(animeId, ct), ct);
+
+    public Task<IReadOnlyList<AnimeScreenshot>> LoadPicturesAsync(int? animeId = null, CancellationToken ct = default)
+        => ReadAsync(() => archive.GetScreenshotsAsync(animeId, ct), ct);
+
     public Task<ArchiveReviewData> LoadReviewAsync(int year, CancellationToken ct = default)
         => ReadAsync(async () => new ArchiveReviewData(
             year,
@@ -27,10 +34,6 @@ public sealed class ArchiveQueryService(ArchiveService archive)
         => ReadAsync(async () => new ArchiveScreenshotData(
             await archive.GetScreenshotsAsync(cancellationToken: ct).ConfigureAwait(false),
             await archive.GetAllScreenshotTagsAsync(ct).ConfigureAwait(false)), ct);
-
-    public Task<ArchiveTimelineData> LoadTimelineAsync(
-        int animeId, CancellationToken ct = default)
-        => ReadAsync(() => ReadTimelineAsync(animeId, ct), ct);
 
     public Task<ArchiveDetailData> LoadDetailAsync(
         int animeId, CancellationToken ct = default)
@@ -45,6 +48,6 @@ public sealed class ArchiveQueryService(ArchiveService archive)
             await archive.GetWatchHistoryAsync(animeId, ct).ConfigureAwait(false),
             await archive.GetTrackingChangesAsync(animeId, ct).ConfigureAwait(false));
 
-    internal static Task<T> ReadAsync<T>(Func<Task<T>> read, CancellationToken ct)
+    private static Task<T> ReadAsync<T>(Func<Task<T>> read, CancellationToken ct)
         => Task.Run(read, ct);
 }

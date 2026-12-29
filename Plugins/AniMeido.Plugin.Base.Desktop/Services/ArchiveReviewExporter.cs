@@ -44,7 +44,7 @@ public sealed class ArchiveReviewExporter(ArchiveService archive)
         var momentCards = new StringBuilder();
         foreach (var moment in moments)
         {
-            var date = WebUtility.HtmlEncode(moment.DateText);
+            var date = WebUtility.HtmlEncode(ArchiveMomentText.Date(moment.Entry.OccurredAt));
             var anime = WebUtility.HtmlEncode(moment.AnimeTitle);
             var body = WebUtility.HtmlEncode(moment.Entry.Body);
             momentCards.Append(

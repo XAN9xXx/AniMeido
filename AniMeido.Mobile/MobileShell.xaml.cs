@@ -21,10 +21,9 @@ public sealed partial class MobileShell : UserControl
     private MetadataDataSource? _catalog;
     private readonly HttpClient _http = new();
     private CancellationTokenSource? _listLoad, _detailLoad;
-    private string _page = "今天", _keyword = "";
-    private readonly PosterItems _hits = new();
+    private MobileTab _page = MobileTab.Today;
+    private MobileSearchPages _search = new("");
     private readonly PosterItems _shelf = new();
-    private int _next, _total;
     private Dictionary<int, AnimeTrackingStatus> _marks = [];
     private Anime? _work;
     private DateOnly? _todayShown;
@@ -76,13 +75,12 @@ public sealed partial class MobileShell : UserControl
 
     internal async void OnForeground()
     {
-        var shown = _page switch { "今天" => _todayShown, "放送日历" => _calendarStart, _ => null };
-        if (shown is not {} day || day == DateOnly.FromDateTime(DateTime.Now)) return;
+        if (!_page.NeedsDateRefresh(DateOnly.FromDateTime(DateTime.Now), _todayShown, _calendarStart)) return;
         if (_work != null) _dirty = true; // 先保留用户正在看的详情，返回再更新首页。
         else await RenderAsync();
     }
 
-    private async Task GoAsync(string page)
+    private async Task GoAsync(MobileTab page)
     {
         if (_library == null || _catalog == null || _work != null) return;
         if (_page == page) return;
@@ -101,9 +99,7 @@ public sealed partial class MobileShell : UserControl
     private async Task SearchAsync(string query)
     {
         _grid.ScrollToPositionWithOffset(0, 0);
-        _keyword = query.Trim();
-        _next = _total = 0;
-        _hits.Clear();
+        _search = new MobileSearchPages(query);
         ListScroll.ChangeView(null, 0, null, true);
         await RenderAsync();
     }
@@ -116,24 +112,8 @@ public sealed partial class MobileShell : UserControl
         bool retryMore = false, shelfVisible = false;
         try
         {
-            ShelfTools.Visibility = DeviceSyncButton.Visibility = _page == "我的番剧" ? Visibility.Visible : Visibility.Collapsed;
-            Heading.Text = _page;
-            PageTopBar.Visibility = _page == "搜索" ? Visibility.Collapsed : Visibility.Visible;
-            var today = DateOnly.FromDateTime(DateTime.Now);
-            if (_page == "今天") _todayShown = today;
-            EmptySearch.Visibility = Visibility.Collapsed;
-            SearchBar.Visibility = _page == "搜索" ? Visibility.Visible : Visibility.Collapsed;
-            SetNavigationSelection();
-            if (!more)
-            {
-                TodayPlans.Visibility = Visibility.Collapsed;
-                CalendarTools.Visibility = ShelfSearchBar.Visibility = ShelfFilters.Visibility = Visibility.Collapsed;
-                ShowCatalog(false);
-                Results.Children.Clear();
-                SetBusy(PageBusy, true);
-            }
-            else _posters.SetFooter(true);
-            if (_page == "我的番剧")
+            var today = PrepareList(more);
+            if (_page == MobileTab.Shelf)
             {
                 List<int> missing = [];
                 var shelf = await _library!.ReadAsync(ct, missing);
@@ -146,70 +126,29 @@ public sealed partial class MobileShell : UserControl
                 SetBusy(PageBusy, false);
                 EnterBody();
                 shelfVisible = true;
-                if (missing.Count != 0)
-                {
-                    var works = await _library.LoadMissingAsync(missing, _catalog!, ct);
-                    ct.ThrowIfCancellationRequested();
-                    var byId = works.ToDictionary(w => w.ID);
-                    for (int i = 0; i < _shelf.Count; i++)
-                        if (byId.TryGetValue(_shelf[i].ID, out var work)) _shelf[i] = work;
-                    if (string.IsNullOrWhiteSpace(_shelfQuery)) _posters.UpdateShelfRows(byId);
-                    else if (byId.Count != 0) ApplyShelfFilter();
-                }
+                if (missing.Count != 0) await FillShelfAsync(missing, ct);
                 return;
             }
             var statuses = await _library!.Tracking.GetAllTrackingAsync();
             ct.ThrowIfCancellationRequested();
             _marks = statuses.ToDictionary(x => x.AnimeId, x => x.Status);
-            if (_page == "放送日历")
+            if (_page == MobileTab.Calendar)
             {
                 var season = await _catalog!.GetCurrentBroadcastScheduleAsync(ct);
                 ct.ThrowIfCancellationRequested();
                 ShowCalendar(today, season);
                 return;
             }
-            if (_page == "搜索")
+            if (_page == MobileTab.Search)
             {
-                if (_keyword.Length == 0) { Message("输入作品名称来搜索。"); return; }
-                if (more || _next == 0)
-                {
-                    var batch = await _catalog!.SearchByKeywordAsync(_keyword, _next, ct);
-                    ct.ThrowIfCancellationRequested();
-                    _hits.Append(batch.Results);
-                    _next = batch.NextOffset;
-                    _total = batch.Total;
-                }
-                Results.Children.Clear();
-                // 保留未过滤的服务端分页，整页都被屏蔽时仍可加载下一页。
-                var visible = PosterItems.ForDiscovery(_hits, _marks);
-                if (visible.Count == 0 && _next >= _total) Message("没有找到作品。");
-                else BindPosters(visible, _next < _total, more);
+                await ShowSearchAsync(more, ct);
+                return;
             }
-            else
-            {
-                await ShowTodayPlansAsync(ct);
-                ct.ThrowIfCancellationRequested();
-                var tracking = statuses.Where(x => x.Status == AnimeTrackingStatus.Watching).Select(x => x.AnimeId).ToHashSet();
-                if (tracking.Count == 0)
-                {
-                    Results.Children.Clear();
-                    DateSection(today, "还没有追番");
-                    EmptySearch.Visibility = Visibility.Visible;
-                    return;
-                }
-                var season = await _catalog!.GetCurrentBroadcastScheduleAsync(ct);
-                ct.ThrowIfCancellationRequested();
-                var days = MobileLibrary.Schedule(season, tracking, today);
-                Results.Children.Clear();
-                var now = days.Where(x => x.Date == today).Select(x => x.Work).ToArray();
-                if (now.Length > 0) BroadcastStrip(today, "今日放送", now);
-                else
-                {
-                    DateSection(today, "今天没有放送");
-                }
-                var next = days.Where(x => x.Date > today).GroupBy(x => x.Date).FirstOrDefault();
-                if (next != null) BroadcastStrip(next.Key, "下次放送", next.Select(x => x.Work).ToArray());
-            }
+
+            await ShowTodayPlansAsync(ct);
+            ct.ThrowIfCancellationRequested();
+            var tracking = statuses.Where(x => x.Status == AnimeTrackingStatus.Watching).Select(x => x.AnimeId).ToHashSet();
+            await ShowBroadcastsAsync(today, tracking, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) when (CanRetry(ex) && !ct.IsCancellationRequested)
@@ -232,6 +171,77 @@ public sealed partial class MobileShell : UserControl
         }
     }
 
+    private DateOnly PrepareList(bool more)
+    {
+        ShelfTools.Visibility = DeviceSyncButton.Visibility = _page == MobileTab.Shelf ? Visibility.Visible : Visibility.Collapsed;
+        Heading.Text = _page.Title();
+        PageTopBar.Visibility = _page == MobileTab.Search ? Visibility.Collapsed : Visibility.Visible;
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        if (_page == MobileTab.Today) _todayShown = today;
+        EmptySearch.Visibility = Visibility.Collapsed;
+        SearchBar.Visibility = _page == MobileTab.Search ? Visibility.Visible : Visibility.Collapsed;
+        SetNavigationSelection();
+        if (!more)
+        {
+            TodayPlans.Visibility = Visibility.Collapsed;
+            CalendarTools.Visibility = ShelfSearchBar.Visibility = ShelfFilters.Visibility = Visibility.Collapsed;
+            ShowCatalog(false);
+            Results.Children.Clear();
+            SetBusy(PageBusy, true);
+        }
+        else _posters.SetFooter(true);
+        return today;
+    }
+
+    private async Task FillShelfAsync(List<int> missing, CancellationToken ct)
+    {
+        var works = await _library!.LoadMissingAsync(missing, _catalog!, ct);
+        ct.ThrowIfCancellationRequested();
+        var byId = works.ToDictionary(w => w.ID);
+        for (int i = 0; i < _shelf.Count; i++)
+            if (byId.TryGetValue(_shelf[i].ID, out var work)) _shelf[i] = work;
+        if (string.IsNullOrWhiteSpace(_shelfQuery)) _posters.UpdateShelfRows(byId);
+        else if (byId.Count != 0) ApplyShelfFilter();
+    }
+
+    private async Task ShowSearchAsync(bool more, CancellationToken ct)
+    {
+        await _search.LoadAsync(_catalog!, more, ct);
+        ct.ThrowIfCancellationRequested();
+        if (_search.Keyword.Length == 0)
+        {
+            Message("输入作品名称来搜索。");
+            return;
+        }
+        Results.Children.Clear();
+        var visible = _search.Visible(_marks);
+        if (visible.Count == 0 && !_search.HasMore) Message("没有找到作品。");
+        else BindPosters(visible, _search.HasMore, more);
+    }
+
+    private async Task ShowBroadcastsAsync(DateOnly today, HashSet<int> tracking, CancellationToken ct)
+    {
+        if (tracking.Count == 0)
+        {
+            Results.Children.Clear();
+            DateSection(today, "还没有追番");
+            EmptySearch.Visibility = Visibility.Visible;
+            return;
+        }
+        var season = await _catalog!.GetCurrentBroadcastScheduleAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        var days = MobileLibrary.Schedule(season, tracking, today);
+        Results.Children.Clear();
+        var now = days.Where(x => x.Date == today).Select(x => x.Work).ToArray();
+        if (now.Length > 0) BroadcastStrip(today, "今日放送", now);
+        else
+        {
+            DateSection(today, "今天没有放送");
+        }
+        var next = days.Where(x => x.Date > today).GroupBy(x => x.Date).FirstOrDefault();
+        if (next != null) BroadcastStrip(next.Key, "下次放送", next.Select(x => x.Work).ToArray());
+    }
+
     private async void OpenDeviceSync(object sender, RoutedEventArgs e)
     {
         if (_library == null || _markOpen || XamlRoot is not {} xamlRoot) return;
@@ -251,7 +261,7 @@ public sealed partial class MobileShell : UserControl
         }
         finally { _markOpen = false; }
     }
-    private async void EmptySearchClick(object sender, RoutedEventArgs e) => await GoAsync("搜索");
+    private async void EmptySearchClick(object sender, RoutedEventArgs e) => await GoAsync(MobileTab.Search);
 
     private static bool CanRetry(Exception ex) => ex is IOException or SqliteException or UnauthorizedAccessException
         or InvalidOperationException or HttpRequestException or MetadataServiceException or JsonException or OperationCanceledException;

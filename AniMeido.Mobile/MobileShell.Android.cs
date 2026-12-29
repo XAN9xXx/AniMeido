@@ -13,7 +13,6 @@ namespace AniMeido.Mobile;
 
 public sealed partial class MobileShell
 {
-    private static readonly string[] Tabs = ["放送日历", "今天", "我的番剧", "搜索"];
     private RecyclerView _posterView = null!;
     private NativePosters _posters = null!;
     private GridLayoutManager _grid = null!;
@@ -44,16 +43,19 @@ public sealed partial class MobileShell
         // The Uno safe-area grid already ends above Android's navigation buttons.
         _nav.SetOnApplyWindowInsetsListener(new HostOwnsInsets());
         _nav.SetPadding(0, 0, 0, 0);
-        int[] icons = [Android.Resource.Drawable.IcMenuMonth, Android.Resource.Drawable.IcMenuToday, Android.Resource.Drawable.IcMenuAgenda,
-            Android.Resource.Drawable.IcMenuSearch];
-        for (var i = 0; i < Tabs.Length; i++)
-            _nav.Menu.Add(0, i + 1, i, Tabs[i])!.SetIcon(icons[i]);
+        var menu = _nav.Menu;
+        void AddTab(MobileTab tab, int icon)
+            => menu.Add(0, (int)tab, (int)tab - 1, tab.Title())!.SetIcon(icon);
+
+        AddTab(MobileTab.Calendar, Android.Resource.Drawable.IcMenuMonth);
+        AddTab(MobileTab.Today, Android.Resource.Drawable.IcMenuToday);
+        AddTab(MobileTab.Shelf, Android.Resource.Drawable.IcMenuAgenda);
+        AddTab(MobileTab.Search, Android.Resource.Drawable.IcMenuSearch);
         SetNavigationSelection();
         _nav.ItemSelected += async (_, e) =>
         {
             e.Handled = true;
-            var page = Tabs[e.Item.ItemId - 1];
-            if (_page != page) await GoAsync(page);
+            await GoAsync((MobileTab)e.Item.ItemId);
         };
         NavigationBar.Content = _nav;
 
@@ -61,7 +63,7 @@ public sealed partial class MobileShell
         shelfSearch.QueryTextChange += (_, e) =>
         {
             _shelfQuery = e.NewText ?? "";
-            if (_page != "我的番剧" || _shelf.Count == 0 || _work != null) return;
+            if (_page != MobileTab.Shelf || _shelf.Count == 0 || _work != null) return;
             ApplyShelfFilter();
             _grid.ScrollToPositionWithOffset(0, 0);
         };
@@ -76,7 +78,7 @@ public sealed partial class MobileShell
         };
         search.QueryTextChange += async (_, e) =>
         {
-            if (string.IsNullOrEmpty(e.NewText) && _keyword.Length > 0 && _page == "搜索")
+            if (string.IsNullOrEmpty(e.NewText) && _search.Keyword.Length > 0 && _page == MobileTab.Search)
                 await SearchAsync("");
         };
         SearchBar.Content = search;
@@ -122,7 +124,7 @@ public sealed partial class MobileShell
     }
 
     private void SetNavigationSelection() =>
-        _nav?.Menu.FindItem(Array.IndexOf(Tabs, _page) + 1)?.SetChecked(true);
+        _nav?.Menu.FindItem((int)_page)?.SetChecked(true);
 
     private void HideNativeBars(bool hide)
     {

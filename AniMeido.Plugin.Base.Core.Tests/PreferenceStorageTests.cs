@@ -174,7 +174,8 @@ public sealed class PreferenceStorageTests : IAsyncLifetime
         await service.SetWorkAsync(-7, new(WorkAttitude.Like, true));
         var remap = new PersonalIdRemapService(Factory, NullLogger<PersonalIdRemapService>.Instance);
         var pending = Assert.Single(await new PendingReviewService(Factory, remap).GetItemsAsync());
-        Assert.Equal("你的记录：作品偏好", pending.RecordsText);
+        Assert.Equal(1, pending.RecordCounts["work_preferences"]);
+        Assert.True(pending.Records.HasWorkPreferences);
         if (merge)
         {
             await service.SetWorkAsync(42, new(WorkAttitude.Neutral));

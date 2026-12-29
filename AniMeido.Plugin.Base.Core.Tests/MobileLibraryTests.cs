@@ -48,7 +48,7 @@ public sealed class MobileLibraryTests
         await to.RestorePortableAsync(archive);
         Assert.Equal("备份笔记", (await to.Archive.GetArchiveAsync(8))!.SummaryNote);
         Assert.Equal(2, (await to.ReadAsync(default)).Count);
-        var image = Assert.Single(await to.Archive.GetScreenshotsAsync());
+        var image = Assert.Single(await to.ArchiveQueries.LoadPicturesAsync());
         Assert.True(to.IsPrivatePicture(image.FilePath));
         Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(image.FilePath));
     }
@@ -100,13 +100,15 @@ public sealed class MobileLibraryTests
         var mobile = await MobileLibrary.OpenAsync(paths);
         var bytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+rR7sAAAAASUVORK5CYII=");
         await mobile.SaveSharedPngAsync(new MemoryStream(bytes), 1, 1);
-        var pic = Assert.Single(await mobile.Archive.GetScreenshotsAsync());
+        var pic = Assert.Single(await mobile.ArchiveQueries.LoadPicturesAsync());
         Assert.Null(pic.AnimeId);
         Assert.Equal(bytes, await File.ReadAllBytesAsync(pic.FilePath));
         Assert.True(mobile.IsPrivatePicture(pic.FilePath));
         Assert.False(mobile.IsPrivatePicture(paths.DatabasePath));
         await mobile.Archive.LinkSharedPictureAsync(pic.ScreenshotId, 1, "作品 1");
-        Assert.Equal(1, Assert.Single(await mobile.Archive.GetArchiveListAsync()).ScreenshotCount);
+        Assert.Equal(1, Assert.Single(await mobile.ArchiveQueries.LoadArchivesAsync()).ScreenshotCount);
+        Assert.Equal(pic.ScreenshotId, Assert.Single(await mobile.ArchiveQueries.LoadPicturesAsync(1)).ScreenshotId);
+        Assert.Empty(await mobile.ArchiveQueries.LoadPicturesAsync(2));
         await mobile.Archive.SetSummaryNoteAsync(1, "作品 1", "笔记");
         await mobile.Archive.LinkSharedPictureAsync(pic.ScreenshotId, 1, "作品 1");
         Assert.Equal("笔记", (await mobile.Archive.GetArchiveAsync(1))!.SummaryNote);
@@ -296,8 +298,8 @@ public sealed class MobileLibraryTests
         Assert.Equal(("新正文", 7.5), (existing!.SummaryNote, existing.PersonalRating));
         Assert.Equal(["保留标签"], await reopened.Archive.GetAnimeTagsAsync(41));
         Assert.Equal(AnimeTrackingStatus.Watching, await reopened.Tracking.GetStatusAsync(41));
-        Assert.Equal(3, Assert.Single(await reopened.Archive.GetEntriesAsync(41)).EpisodeNumber);
-        var stats = await reopened.Archive.GetStatisticsAsync();
+        Assert.Equal(3, Assert.Single(await reopened.ArchiveQueries.LoadEntriesAsync(41)).EpisodeNumber);
+        var stats = await reopened.ArchiveQueries.LoadStatisticsAsync();
         Assert.Equal((2, 2), (stats.ArchiveCount, stats.EntryCount));
     }
 

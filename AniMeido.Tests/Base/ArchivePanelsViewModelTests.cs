@@ -62,10 +62,14 @@ public sealed class ArchivePanelsViewModelTests : DbTestBase
         await vm.EnsureActiveAsync(year, CancellationToken.None);
         Assert.Equal(screenshot, Assert.Single(vm.Screenshots));
         Assert.Equal(["截图标签"], vm.ScreenshotTags["shot"]);
-        vm.ReplaceScreenshotTags("shot", ["新标签"]);
-        Assert.Equal(["新标签"], vm.ScreenshotTags["shot"]);
+
+        await archive.AddScreenshotTagsAsync(["shot"], ["新标签"]);
+        vm.InvalidateAll();
+        Assert.True(await vm.EnsureActiveAsync(year, CancellationToken.None));
+        Assert.Equal(["截图标签", "新标签"], vm.ScreenshotTags["shot"]);
         Assert.Equal(
-            new[] { ArchivePanelKind.Archives, ArchivePanelKind.Statistics, ArchivePanelKind.Review, ArchivePanelKind.Screenshots },
+            [ArchivePanelKind.Archives, ArchivePanelKind.Statistics, ArchivePanelKind.Review,
+                ArchivePanelKind.Screenshots, ArchivePanelKind.Screenshots],
             published);
         Assert.Equal(published, completed.Select(item => item.Panel));
         Assert.All(completed, item => Assert.Null(item.Error));

@@ -231,8 +231,9 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
         Assert.Equal(count, handler.Paths.Count);
         Assert.Contains("资料不可用", new TodayBrowseEntry(anime, "刚刚").DisplaySubtitle);
         Assert.Contains("资料不可用", new TodayAnimeEntry(anime, "最近播放").DisplaySubtitle);
-        Assert.Contains("资料不可用", new ArchiveListItem(new AnimeArchive(-9, anime.Title, null, "", DateTimeOffset.UtcNow,
-            DateTimeOffset.UtcNow), [], 0, 0, null).Metadata);
+        var archive = new AnimeArchive(-9, anime.Title, null, "", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+        var item = new ArchiveListItem(archive, [], 0, 0, null);
+        Assert.Equal("资料不可用", new ArchiveListDisplay(item).InitialMetadata);
     }
 
     [Fact]

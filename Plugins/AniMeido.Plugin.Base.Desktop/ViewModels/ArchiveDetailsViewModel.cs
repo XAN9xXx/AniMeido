@@ -5,10 +5,8 @@ using Microsoft.Data.Sqlite;
 namespace AniMeido.Plugin.Base.ViewModels;
 
 /// <summary>拥有档案详情的选择、查询和发布，不持有控件或页面封面任务。</summary>
-internal sealed class ArchiveDetailsViewModel
+internal sealed class ArchiveDetailsViewModel(Func<int, CancellationToken, Task<ArchiveDetailData>> loadDetail)
 {
-    private readonly Func<int, CancellationToken, Task<ArchiveDetailData>> _loadDetail;
-    private readonly Func<int, CancellationToken, Task<ArchiveTimelineData>> _loadTimeline;
     private readonly object _retirementSync = new();
     private readonly List<Task> _retiredStops = [];
     private SelectionRequest? _selection;
@@ -25,16 +23,8 @@ internal sealed class ArchiveDetailsViewModel
     public event Action<Exception>? LoadFailed;
 
     public ArchiveDetailsViewModel(ArchiveQueryService queries)
-        : this(queries.LoadDetailAsync, queries.LoadTimelineAsync)
+        : this(queries.LoadDetailAsync)
     {
-    }
-
-    internal ArchiveDetailsViewModel(
-        Func<int, CancellationToken, Task<ArchiveDetailData>> loadDetail,
-        Func<int, CancellationToken, Task<ArchiveTimelineData>> loadTimeline)
-    {
-        _loadDetail = loadDetail;
-        _loadTimeline = loadTimeline;
     }
 
     public Task SelectAsync(ArchiveListItem? selected)
@@ -65,26 +55,6 @@ internal sealed class ArchiveDetailsViewModel
 
     public bool IsCurrentSelection(int version)
         => _selection?.Version == version;
-
-    public async Task RefreshTimelineAsync(int animeId)
-    {
-        var selection = _selection;
-        if (selection is null || SelectedArchive?.Archive.AnimeId != animeId)
-            return;
-
-        using var operation = selection.Operations.Begin();
-        try
-        {
-            var timeline = await _loadTimeline(animeId, operation.Token);
-            if (!IsCurrentSelection(selection.Version))
-                return;
-
-            PublishTimeline(timeline);
-        }
-        catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
-        {
-        }
-    }
 
     public Task CancelInflightAsync()
     {
@@ -123,12 +93,14 @@ internal sealed class ArchiveDetailsViewModel
 
         try
         {
-            var detail = await _loadDetail(
-                selected.Archive.AnimeId, operation.Token);
+            var detail = await loadDetail(selected.Archive.AnimeId, operation.Token);
             if (!IsCurrentSelection(selection.Version))
                 return;
 
-            PublishTimeline(detail.Timeline);
+            var timeline = detail.Timeline;
+            TimelineItems = ArchiveBrowse.BuildTimeline(
+                timeline.Entries, timeline.WatchHistory, timeline.TrackingChanges);
+            TimelinePublished?.Invoke();
             if (!IsCurrentSelection(selection.Version))
                 return;
 
@@ -143,13 +115,6 @@ internal sealed class ArchiveDetailsViewModel
             if (IsCurrentSelection(selection.Version))
                 LoadFailed?.Invoke(ex);
         }
-    }
-
-    private void PublishTimeline(ArchiveTimelineData timeline)
-    {
-        TimelineItems = ArchiveBrowse.BuildTimeline(
-            timeline.Entries, timeline.WatchHistory, timeline.TrackingChanges);
-        TimelinePublished?.Invoke();
     }
 
     private void Retire(SelectionRequest? selection)

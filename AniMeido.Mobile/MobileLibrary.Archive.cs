@@ -50,7 +50,7 @@ internal sealed partial class MobileLibrary
         int WorkPreferences, bool HasHabits);
 
     private ArchiveBundleService PortableBundle() => new(new ExportService(Database), Archive,
-        new BackupService(Database, paths), NullLogger<ArchiveBundleService>.Instance, PictureRoot);
+        new BackupService(Database, _paths), NullLogger<ArchiveBundleService>.Instance, PictureRoot);
 
     internal Task ExportPortableAsync(string file) => Task.Run(async () =>
     {

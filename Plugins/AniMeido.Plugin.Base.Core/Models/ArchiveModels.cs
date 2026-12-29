@@ -17,23 +17,11 @@ public sealed record ArchiveEntry(
     int? EpisodeNumber,
     string Body,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt)
-{
-    public string DisplayTime =>
-        OccurredAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-
-    public string EpisodeText => EpisodeNumber is null
-        ? string.Empty
-        : $"第 {EpisodeNumber} 集";
-}
+    DateTimeOffset UpdatedAt);
 
 public sealed record AnnualReviewMoment(ArchiveEntry Entry, string AnimeTitle)
 {
     public int AnimeId => Entry.AnimeId;
-
-    public string DateText => Entry.OccurredAt.ToLocalTime().ToString("M月d日");
-
-    public string Preview => Entry.Body.Replace('\r', ' ').Replace('\n', ' ').Trim();
 }
 
 public sealed record ManualWatchEvent(
@@ -56,14 +44,7 @@ public sealed record WatchHistoryItem(
     int EpisodeTo,
     int? EstimatedMinutes,
     string Note,
-    bool IsManual)
-{
-    public string EpisodeText => EpisodeFrom == EpisodeTo
-        ? $"第 {EpisodeFrom} 集"
-        : $"第 {EpisodeFrom}–{EpisodeTo} 集";
-
-    public string SourceText => IsManual ? "手工补录" : "播放器记录";
-}
+    bool IsManual);
 
 public sealed record AnimeScreenshot(
     string ScreenshotId,
@@ -79,17 +60,7 @@ public sealed record AnimeScreenshot(
     int? EpisodeNumber,
     double? PlaybackPositionSeconds,
     string ContextNote,
-    bool FileExists)
-{
-    public string ReviewTitle => string.IsNullOrWhiteSpace(AnimeTitle)
-        ? "未关联作品" : AnimeTitle;
-
-    public string ReviewCaption => string.IsNullOrWhiteSpace(ContextNote)
-        ? CapturedAt.ToLocalTime().ToString("yyyy/MM/dd HH:mm")
-        : ContextNote;
-
-    public string CaptureClockText => CapturedAt.ToLocalTime().ToString("HH:mm");
-}
+    bool FileExists);
 
 public sealed record ArchiveListItem(
     AnimeArchive Archive,
@@ -100,39 +71,9 @@ public sealed record ArchiveListItem(
     bool Unavailable = false)
 {
     public string Title => Archive.TitleSnapshot;
-
-    public string Metadata
-        => $"{(Archive.PersonalRating is null ? "未评分" : $"{Archive.PersonalRating:0.0} 分")}"
-            + $" · {EntryCount} 条感想 · {ScreenshotCount} 张截图"
-            + (Archive.AnimeId < 0 || Unavailable ? " · 资料不可用" : "");
-
-    public string TagSummary => string.Join("、", Tags);
-
-    public string RatingText => Archive.PersonalRating is { } rating
-        ? $"我的评分 {rating:0.0}"
-        : "尚未评分";
-
-    public string EntryCountText => $"感想 {EntryCount}";
-
-    public string StatusText => ArchiveTrackingChange.LabelFor(TrackingStatus) ?? "未标记状态";
 }
 
-public sealed record ArchiveTrackingChange(DateTimeOffset ChangedAt, AnimeTrackingStatus NewStatus)
-{
-    internal string StatusText => LabelFor(NewStatus) ?? "无标记";
-
-    internal static string? LabelFor(AnimeTrackingStatus? status) => status switch
-    {
-        AnimeTrackingStatus.Watching => "追番中",
-        AnimeTrackingStatus.PlanToWatch => "补番中",
-        AnimeTrackingStatus.NotInterested => "不感兴趣",
-        AnimeTrackingStatus.Following => "关注",
-        AnimeTrackingStatus.Completed => "已看完",
-        AnimeTrackingStatus.Dropped => "弃坑",
-        AnimeTrackingStatus.Blocked => "屏蔽",
-        _ => null,
-    };
-}
+public sealed record ArchiveTrackingChange(DateTimeOffset ChangedAt, AnimeTrackingStatus NewStatus);
 
 public sealed record ArchiveStatistics(
     DateTimeOffset? RecordingStartedAt,

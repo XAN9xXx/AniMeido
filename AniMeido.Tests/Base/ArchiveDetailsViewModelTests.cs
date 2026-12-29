@@ -41,7 +41,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
             Assert.Same(selected, model.SelectedArchive);
             Assert.Equal("完整笔记", model.SelectedArchive?.Archive.SummaryNote);
             Assert.Equal(["个人标签"], model.SelectedArchive?.Tags);
-            Assert.Equal(["观看记录", "感想"], model.TimelineItems.Select(item => item.Kind));
+            Assert.Equal([ArchiveTimelineKind.Watch, ArchiveTimelineKind.Entry], model.TimelineItems.Select(item => item.Kind));
             Assert.Equal("第三集感想", model.TimelineItems[1].Body);
             Assert.Equal(3, model.DetailScreenshots.Count);
             Assert.All(model.DetailScreenshots, item => Assert.True(item.FileExists));
@@ -63,7 +63,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
         var selectionVersion = 0;
         var first = Detail(1);
         var next = Detail(2);
-        var model = CreateModel((id, _) => id == 1 ? Task.FromResult(first) : pendingDetail.Task);
+        var model = new ArchiveDetailsViewModel((id, _) => id == 1 ? Task.FromResult(first) : pendingDetail.Task);
         Task selecting = Task.CompletedTask;
         Task cover = Task.CompletedTask;
         model.SelectionChanged += (item, version) =>
@@ -125,7 +125,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
         var pending = NewCompletion<ArchiveDetailData>();
         var failure = new IOException("替换详情读取失败");
         var failures = new List<Exception>();
-        var model = CreateModel((id, _) => id == 1 ? Task.FromResult(Detail(1)) : pending.Task);
+        var model = new ArchiveDetailsViewModel((id, _) => id == 1 ? Task.FromResult(Detail(1)) : pending.Task);
         model.LoadFailed += failures.Add;
         Task selecting = Task.CompletedTask;
 
@@ -156,7 +156,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
     {
         var second = NewCompletion<ArchiveDetailData>();
         var third = NewCompletion<ArchiveDetailData>();
-        var model = CreateModel((id, _) => id switch
+        var model = new ArchiveDetailsViewModel((id, _) => id switch
         {
             2 => second.Task,
             3 => third.Task,
@@ -190,22 +190,30 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OldDetailResultOrFailureCannotReplaceTheNewSelection(bool failOldRequest)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task OldDetailResultOrFailureCannotReplaceTheNewSelection(bool refresh, bool failOldRequest)
     {
         var pending = NewCompletion<ArchiveDetailData>();
         var oldToken = CancellationToken.None;
         var failures = new List<Exception>();
-        var model = CreateModel((id, token) =>
+        var initialSelection = refresh;
+        var model = new ArchiveDetailsViewModel((id, token) =>
         {
-            if (id != 1)
+            if (id != 1 || initialSelection)
+            {
+                initialSelection = false;
                 return Task.FromResult(Detail(id));
+            }
             oldToken = token;
             return pending.Task;
         });
         model.LoadFailed += failures.Add;
-        var oldLoad = model.SelectAsync(Archive(1));
+        if (refresh)
+            await model.SelectAsync(Archive(1)).WaitAsync(Budget);
+        var oldLoad = refresh ? model.RefreshSelectionAsync(Archive(1)) : model.SelectAsync(Archive(1));
 
         try
         {
@@ -238,7 +246,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
         var version = 0;
         var oldToken = CancellationToken.None;
         var failures = new List<Exception>();
-        var model = CreateModel((_, token) =>
+        var model = new ArchiveDetailsViewModel((_, token) =>
         {
             if (++calls != 1)
                 return Task.FromResult(Detail(1, "返回后的感想"));
@@ -292,7 +300,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
         var error = KnownFailure(kind);
         var calls = 0;
         var failures = new List<Exception>();
-        var model = CreateModel((_, _) => ++calls == 1
+        var model = new ArchiveDetailsViewModel((_, _) => ++calls == 1
             ? Task.FromException<ArchiveDetailData>(error)
             : Task.FromResult(Detail(1)));
         model.LoadFailed += failures.Add;
@@ -317,30 +325,32 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
     }
 
     [Fact]
-    public async Task UnknownDetailFailureAndTimelineRefreshFailureStillReachTheirOriginalWaiter()
+    public async Task UnexpectedDetailFailuresReachTheWaiterButKnownRefreshFailuresKeepPublishedDetails()
     {
         var unknown = new FormatException("未处理的详情格式错误");
-        var refreshFailure = new IOException("时间线读取失败");
-        var calls = 0;
+        var refreshFailure = new IOException("详情刷新失败");
         var failures = new List<Exception>();
-        var model = CreateModel(
-            (_, _) => ++calls == 1
-                ? Task.FromException<ArchiveDetailData>(unknown)
-                : Task.FromResult(Detail(1)),
-            (_, _) => Task.FromException<ArchiveTimelineData>(refreshFailure));
+        var result = Task.FromException<ArchiveDetailData>(unknown);
+        var model = new ArchiveDetailsViewModel((_, _) => result);
         model.LoadFailed += failures.Add;
 
         try
         {
-            var detailError = await Assert.ThrowsAsync<FormatException>(
-                () => model.SelectAsync(Archive(1)).WaitAsync(Budget));
-            Assert.Same(unknown, detailError);
+            Assert.Same(unknown, await Assert.ThrowsAsync<FormatException>(
+                () => model.SelectAsync(Archive(1)).WaitAsync(Budget)));
+
+            result = Task.FromResult(Detail(1));
             await model.SelectAsync(Archive(1)).WaitAsync(Budget);
-            var timelineError = await Assert.ThrowsAsync<IOException>(
-                () => model.RefreshTimelineAsync(1).WaitAsync(Budget));
-            Assert.Same(refreshFailure, timelineError);
-            Assert.Empty(failures);
+            result = Task.FromException<ArchiveDetailData>(refreshFailure);
+            await model.RefreshSelectionAsync(Archive(1)).WaitAsync(Budget);
+            Assert.Same(refreshFailure, Assert.Single(failures));
             Assert.Equal("感想1", Assert.Single(model.TimelineItems).Body);
+            Assert.Equal("shot-1", Assert.Single(model.DetailScreenshots).ScreenshotId);
+
+            result = Task.FromException<ArchiveDetailData>(unknown);
+            Assert.Same(unknown, await Assert.ThrowsAsync<FormatException>(
+                () => model.RefreshSelectionAsync(Archive(1)).WaitAsync(Budget)));
+            Assert.Single(failures);
         }
         finally
         {
@@ -348,100 +358,84 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
         }
     }
 
-    [Fact]
-    public async Task RefreshOnlyTouchesTheSelectedTimelineAndRejectsALatePreviousSelectionsRefresh()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RefreshKeepsDetailsOnlyForTheSameWorkThenPublishesBothParts(int id)
     {
-        var pending = NewCompletion<ArchiveTimelineData>();
+        var pending = NewCompletion<ArchiveDetailData>();
         var calls = 0;
-        var oldToken = CancellationToken.None;
-        var model = CreateModel(
-            (id, _) => Task.FromResult(Detail(id)),
-            (id, token) =>
-            {
-                Assert.Equal(1, id);
-                calls++;
-                if (calls == 1)
-                    return Task.FromResult(Timeline(1, "刷新后的感想"));
-                oldToken = token;
-                return pending.Task;
-            });
-        Task oldRefresh = Task.CompletedTask;
+        var model = new ArchiveDetailsViewModel((requested, _) =>
+        {
+            if (++calls == 1)
+                return Task.FromResult(Detail(1, includePlayback: true));
+            Assert.Equal(id, requested);
+            return pending.Task;
+        });
+        await model.SelectAsync(Archive(1)).WaitAsync(Budget);
+        var selected = Archive(id);
+        var refreshing = model.RefreshSelectionAsync(selected);
 
         try
         {
-            await model.SelectAsync(Archive(1)).WaitAsync(Budget);
-            var screenshots = model.DetailScreenshots;
-            await model.RefreshTimelineAsync(99).WaitAsync(Budget);
-            Assert.Equal(0, calls);
-            await model.RefreshTimelineAsync(1).WaitAsync(Budget);
-            Assert.Equal("刷新后的感想", Assert.Single(model.TimelineItems).Body);
-            Assert.Same(screenshots, model.DetailScreenshots);
+            Assert.Same(selected, model.SelectedArchive);
+            if (id == 1)
+            {
+                Assert.Contains(model.TimelineItems, item => item.Kind == ArchiveTimelineKind.Watch);
+                Assert.Contains(model.TimelineItems, item => item.Body == "感想1");
+                Assert.Equal("shot-1", Assert.Single(model.DetailScreenshots).ScreenshotId);
+            }
+            else
+            {
+                Assert.Empty(model.TimelineItems);
+                Assert.Empty(model.DetailScreenshots);
+            }
 
-            oldRefresh = model.RefreshTimelineAsync(1);
-            await model.SelectAsync(Archive(2)).WaitAsync(Budget);
-            await WaitForCancellationAsync(oldToken);
-            pending.TrySetResult(Timeline(1, "旧刷新迟到"));
-            await oldRefresh.WaitAsync(Budget);
-            Assert.Equal("感想2", Assert.Single(model.TimelineItems).Body);
-            Assert.Equal("shot-2", Assert.Single(model.DetailScreenshots).ScreenshotId);
+            pending.SetResult(new(Timeline(id, "刷新后的感想", includePlayback: true),
+                [Screenshot("新截图", id, true), Screenshot("已丢失", id, false)]));
+            await refreshing.WaitAsync(Budget);
+            Assert.Equal("刷新后的感想", Assert.Single(model.TimelineItems, item => item.Kind == ArchiveTimelineKind.Entry).Body);
+            Assert.Contains(model.TimelineItems, item => item.Kind == ArchiveTimelineKind.Watch);
+            Assert.Equal("新截图", Assert.Single(model.DetailScreenshots).ScreenshotId);
         }
         finally
         {
-            pending.TrySetResult(Timeline(1));
-            await ObserveAsync(oldRefresh).WaitAsync(Budget);
+            pending.TrySetResult(Detail(id));
+            await ObserveAsync(refreshing).WaitAsync(Budget);
             await model.CancelInflightAsync().WaitAsync(Budget);
         }
-    }
-
-    [Fact]
-    public async Task RefreshKeepsLocalWatchHistory()
-    {
-        var model = CreateModel((id, _) => Task.FromResult(Detail(id, includePlayback: true)),
-            (id, _) => Task.FromResult(Timeline(id, includePlayback: true)));
-        await model.SelectAsync(Archive(1));
-        Assert.Contains(model.TimelineItems, item => item.Kind == "观看记录");
-        await model.RefreshTimelineAsync(1);
-        Assert.Contains(model.TimelineItems, item => item.Kind == "观看记录");
-        await model.CancelInflightAsync();
     }
 
     [Fact]
     [Trait("Category", "Mechanism")]
-    public async Task CancellingASelectionKeepsEachQuerysTokenAliveUntilThatQueryActuallyFinishes()
+    public async Task LeavingDuringRefreshDrainsBothSelectionsAndKeepsTheirTokensAliveUntilEachQueryFinishes()
     {
         var detail = NewCompletion<ArchiveDetailData>();
-        var timeline = NewCompletion<ArchiveTimelineData>();
-        var detailToken = CancellationToken.None;
-        var timelineToken = CancellationToken.None;
-        var model = CreateModel(
-            (_, token) =>
-            {
-                detailToken = token;
-                return detail.Task;
-            },
-            (_, token) =>
-            {
-                timelineToken = token;
-                return timeline.Task;
-            });
+        var refresh = NewCompletion<ArchiveDetailData>();
+        var tokens = new List<CancellationToken>();
+        var model = new ArchiveDetailsViewModel((_, token) =>
+        {
+            tokens.Add(token);
+            return tokens.Count == 1 ? detail.Task : refresh.Task;
+        });
         var selecting = model.SelectAsync(Archive(1));
-        var refreshing = model.RefreshTimelineAsync(1);
+        var refreshing = model.RefreshSelectionAsync(Archive(1));
         Task stopping = Task.CompletedTask;
 
         try
         {
             stopping = model.CancelInflightAsync();
             Assert.False(stopping.IsCompleted);
-            await Task.WhenAll(WaitForCancellationAsync(detailToken), WaitForCancellationAsync(timelineToken));
-            Assert.NotNull(detailToken.WaitHandle);
-            Assert.NotNull(timelineToken.WaitHandle);
+            await Task.WhenAll(WaitForCancellationAsync(tokens[0]), WaitForCancellationAsync(tokens[1]));
+            Assert.NotNull(tokens[0].WaitHandle);
+            Assert.NotNull(tokens[1].WaitHandle);
 
             detail.TrySetResult(Detail(1));
             await selecting.WaitAsync(Budget);
             Assert.False(stopping.IsCompleted);
-            Assert.NotNull(timelineToken.WaitHandle);
+            Assert.NotNull(tokens[1].WaitHandle);
 
-            timeline.TrySetResult(Timeline(1));
+            refresh.TrySetResult(Detail(1));
             await Task.WhenAll(refreshing, stopping).WaitAsync(Budget);
             Assert.Empty(model.TimelineItems);
             Assert.Empty(model.DetailScreenshots);
@@ -449,7 +443,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
         finally
         {
             detail.TrySetResult(Detail(1));
-            timeline.TrySetResult(Timeline(1));
+            refresh.TrySetResult(Detail(1));
             await ObserveAsync(selecting, refreshing, stopping).WaitAsync(Budget);
             await model.CancelInflightAsync().WaitAsync(Budget);
         }
@@ -459,7 +453,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
     public async Task SelectionCallbackCanReplaceTheSelectionBeforeTheOldQueryStarts()
     {
         var queriedIds = new List<int>();
-        var model = CreateModel((id, _) =>
+        var model = new ArchiveDetailsViewModel((id, _) =>
         {
             queriedIds.Add(id);
             return Task.FromResult(Detail(id));
@@ -490,7 +484,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
     [Fact]
     public async Task TimelineCallbackCannotLetOldScreenshotsOverwriteItsReplacementSelection()
     {
-        var model = CreateModel((id, _) => Task.FromResult(Detail(id)));
+        var model = new ArchiveDetailsViewModel((id, _) => Task.FromResult(Detail(id)));
         var detailPublications = new List<int?>();
         Task replacement = Task.CompletedTask;
         model.TimelinePublished += () =>
@@ -523,7 +517,7 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
         var callbackStarted = NewCompletion();
         var failure = new InvalidOperationException("取消回调失败");
         var token = CancellationToken.None;
-        var model = CreateModel((id, cancellationToken) =>
+        var model = new ArchiveDetailsViewModel((id, cancellationToken) =>
         {
             if (id != 1)
                 return Task.FromResult(Detail(id));
@@ -560,13 +554,6 @@ public sealed class ArchiveDetailsViewModelTests : DbTestBase
             await model.CancelInflightAsync().WaitAsync(Budget);
         }
     }
-
-    private static ArchiveDetailsViewModel CreateModel(
-        Func<int, CancellationToken, Task<ArchiveDetailData>> loadDetail,
-        Func<int, CancellationToken, Task<ArchiveTimelineData>>? loadTimeline = null)
-        => new(
-            loadDetail,
-            loadTimeline ?? ((id, _) => Task.FromResult(Timeline(id))));
 
     private static ArchiveListItem Archive(int id)
         => new(new AnimeArchive(id, $"作品{id}", 8, "笔记", RecordedAt, RecordedAt), ["标签"], 1, 1, null);

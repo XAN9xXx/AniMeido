@@ -62,7 +62,7 @@ public sealed partial class MobileShell
             if (choice == ContentDialogResult.Secondary)
                 await ManagePlanRemindersAsync(id, day.Date?.DateTime.Date ?? DateTime.Today);
             if (_work != null) _dirty = true;
-            else if (_page == "今天") await RenderAsync();
+            else if (_page == MobileTab.Today) await RenderAsync();
         }
         catch (Exception ex) when (CanRetry(ex))
         {

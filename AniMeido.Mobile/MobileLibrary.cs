@@ -8,13 +8,26 @@ namespace AniMeido.Mobile;
 
 internal sealed record MobilePlan(int Id, string Title, AnimePlanPriority Priority, DateOnly? Date);
 
-internal sealed partial class MobileLibrary(SqliteConnectionFactory db, IAppDataPaths paths)
+internal sealed partial class MobileLibrary
 {
-    internal SqliteConnectionFactory Database => db;
-    internal CacheService Cache { get; } = new(db);
-    internal ActionCenterService Plans { get; } = new(db);
-    internal ArchiveService Archive { get; } = new(db);
-    internal TrackingService Tracking { get; } = new(db);
+    private readonly IAppDataPaths _paths;
+    internal SqliteConnectionFactory Database { get; }
+    internal CacheService Cache { get; }
+    internal ActionCenterService Plans { get; }
+    internal ArchiveService Archive { get; }
+    internal ArchiveQueryService ArchiveQueries { get; }
+    internal TrackingService Tracking { get; }
+
+    private MobileLibrary(SqliteConnectionFactory db, IAppDataPaths paths)
+    {
+        _paths = paths;
+        Database = db;
+        Cache = new(db);
+        Plans = new(db);
+        Archive = new(db);
+        ArchiveQueries = new(Archive);
+        Tracking = new(db);
+    }
 
     internal static async Task<MobileLibrary> OpenAsync(IAppDataPaths paths)
     {

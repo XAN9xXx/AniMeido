@@ -5,12 +5,12 @@ namespace AniMeido.Plugin.Base.Views;
 
 public sealed partial class ArchivePage
 {
+    private static readonly GridLength Star = new(1, GridUnitType.Star);
     private bool? _desktopArchiveStacked;
     private int? _desktopScreenshotDetailWidth;
     private bool? _desktopScreenshotToolsStacked;
     private double _desktopArchiveContentWidth;
 
-    public static string DesktopSidebarRating(double? rating) => rating is { } value ? $"{value:0.0} 分" : "";
     public static Visibility DesktopSidebarRatingVisibility(double? rating) => rating.HasValue ? Visibility.Visible : Visibility.Collapsed;
 
     private void OnDesktopArchiveSizeChanged(object sender, SizeChangedEventArgs args)
@@ -27,13 +27,10 @@ public sealed partial class ArchivePage
         _desktopArchiveStacked = stacked;
         ArchivesPanel.RowSpacing = stacked ? 16 : 0;
 
-        ArchivesPanel.ColumnDefinitions[0].Width = stacked
-            ? new GridLength(1, GridUnitType.Star) : new GridLength(268);
-        ArchivesPanel.ColumnDefinitions[1].Width = stacked
-            ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        ArchivesPanel.ColumnDefinitions[0].Width = stacked ? Star : new GridLength(268);
+        ArchivesPanel.ColumnDefinitions[1].Width = stacked ? new GridLength(0) : Star;
         UpdateArchiveListPaneHeight();
-        ArchivesPanel.RowDefinitions[1].Height = stacked
-            ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        ArchivesPanel.RowDefinitions[1].Height = stacked ? Star : new GridLength(0);
         Grid.SetRow(DesktopArchiveDetailPane, stacked ? 1 : 0);
         Grid.SetColumn(DesktopArchiveDetailPane, stacked ? 0 : 1);
     }
@@ -41,46 +38,38 @@ public sealed partial class ArchivePage
     private void UpdateArchiveListPaneHeight()
     {
         ArchivesPanel.RowDefinitions[0].Height = _desktopArchiveStacked != true
-            ? new GridLength(1, GridUnitType.Star)
+            ? Star
             : ArchiveListEmptyState.Visibility == Visibility.Visible ? GridLength.Auto : new GridLength(220);
     }
 
     private void ApplyDesktopScreenshotLayout()
     {
         if (ScreenshotsPanel is null || _desktopArchiveContentWidth <= 0) return;
-        var detailWidth = _desktopArchiveContentWidth >= 1000 ? 360
-            : _desktopArchiveContentWidth >= 680 ? 260 : 0;
+        var (detailWidth, previewHeight) = _desktopArchiveContentWidth switch
+        {
+            >= 1000 => (360, 220),
+            >= 680 => (260, 156),
+            _ => (0, 88),
+        };
         if (_desktopScreenshotDetailWidth == detailWidth) return;
         _desktopScreenshotDetailWidth = detailWidth;
         var stacked = detailWidth == 0;
         ScreenshotsPanel.RowSpacing = stacked ? 16 : 0;
-        ScreenshotsPanel.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+        ScreenshotsPanel.ColumnDefinitions[0].Width = Star;
         ScreenshotsPanel.ColumnDefinitions[1].Width = new GridLength(detailWidth);
-        ScreenshotsPanel.RowDefinitions[0].Height = new GridLength(1, GridUnitType.Star);
+        ScreenshotsPanel.RowDefinitions[0].Height = Star;
         ScreenshotsPanel.RowDefinitions[1].Height = new GridLength(stacked ? 188 : 0);
         Grid.SetRow(DesktopScreenshotDetailPane, stacked ? 1 : 0);
         Grid.SetColumn(DesktopScreenshotDetailPane, stacked ? 0 : 1);
         DesktopScreenshotDetailPane.Padding = new Thickness(stacked ? 12 : 16);
         ScreenshotDetailsPanel.RowSpacing = stacked ? 8 : 12;
-        DesktopScreenshotDetailContent.ColumnDefinitions[0].Width = stacked
-            ? new GridLength(156) : new GridLength(1, GridUnitType.Star);
-        DesktopScreenshotDetailContent.ColumnDefinitions[1].Width = stacked
-            ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        DesktopScreenshotDetailContent.RowSpacing = stacked ? 0 : 14;
-        Grid.SetColumnSpan(DesktopScreenshotPreview, stacked ? 1 : 2);
-        Grid.SetRow(DesktopScreenshotMetadata, stacked ? 0 : 1);
-        Grid.SetColumn(DesktopScreenshotMetadata, stacked ? 1 : 0);
-        Grid.SetColumnSpan(DesktopScreenshotMetadata, stacked ? 1 : 2);
-        DesktopScreenshotPreview.Height = stacked ? 88 : detailWidth == 260 ? 156 : 220;
-        DesktopScreenshotDetailActions.ColumnDefinitions[2].Width = stacked
-            ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        DesktopScreenshotDetailActions.ColumnDefinitions[3].Width = stacked
-            ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        DesktopScreenshotDetailActions.RowSpacing = stacked ? 0 : 8;
-        Grid.SetRow(ScreenshotExportButton, stacked ? 0 : 1);
-        Grid.SetColumn(ScreenshotExportButton, stacked ? 2 : 0);
-        Grid.SetRow(ScreenshotDetailMoreButton, stacked ? 0 : 1);
-        Grid.SetColumn(ScreenshotDetailMoreButton, stacked ? 3 : 1);
+        // 详情移到底部时，预览与信息反而能并排，四个操作也可放在同一行。
+        DesktopScreenshotDetailContent.ColumnDefinitions[0].Width = stacked ? new GridLength(156) : Star;
+        ArrangePair(DesktopScreenshotDetailContent, DesktopScreenshotPreview, DesktopScreenshotMetadata,
+            sideBySide: stacked, rowGap: 14);
+        DesktopScreenshotPreview.Height = previewHeight;
+        ArrangeFour(DesktopScreenshotDetailActions, ScreenshotExportButton, ScreenshotDetailMoreButton,
+            singleRow: stacked, rowGap: 8);
     }
 
     private void OnDesktopScreenshotToolbarSizeChanged(object sender, SizeChangedEventArgs args)
@@ -107,23 +96,10 @@ public sealed partial class ArchivePage
         var width = _desktopArchiveContentWidth;
         if (StatisticsPanel is null || width <= 0) return;
         var split = width >= 760;
-        var fourMetrics = width >= 720;
-        DesktopStatisticsMetrics.ColumnDefinitions[2].Width = fourMetrics ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        DesktopStatisticsMetrics.ColumnDefinitions[3].Width = fourMetrics ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        DesktopStatisticsMetrics.RowDefinitions[1].Height = fourMetrics ? new GridLength(0) : GridLength.Auto;
-        DesktopStatisticsMetrics.RowSpacing = fourMetrics ? 0 : 24;
-        Grid.SetRow(DesktopStatisticsEntryMetric, fourMetrics ? 0 : 1);
-        Grid.SetColumn(DesktopStatisticsEntryMetric, fourMetrics ? 2 : 0);
-        Grid.SetRow(DesktopStatisticsScreenshotMetric, fourMetrics ? 0 : 1);
-        Grid.SetColumn(DesktopStatisticsScreenshotMetric, fourMetrics ? 3 : 1);
-
-        DesktopStatisticsDetails.ColumnDefinitions[1].Width = split
-            ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        DesktopStatisticsDetails.RowSpacing = !split ? 20 : 0;
-        Grid.SetColumnSpan(StatisticsTagsCard, split ? 1 : 2);
-        Grid.SetRow(StatisticsWatchCard, split ? 0 : 1);
-        Grid.SetColumn(StatisticsWatchCard, split ? 1 : 0);
-        Grid.SetColumnSpan(StatisticsWatchCard, split ? 1 : 2);
+        ArrangeMetrics(DesktopStatisticsMetrics, DesktopStatisticsEntryMetric, DesktopStatisticsScreenshotMetric,
+            singleRow: width >= 720, rowGap: 24);
+        ArrangePair(DesktopStatisticsDetails, StatisticsTagsCard, StatisticsWatchCard,
+            sideBySide: split, rowGap: 20);
 
         DesktopStatisticsCoverage.ColumnDefinitions[1].Width = new GridLength(split ? 220 : 0);
         DesktopStatisticsCoverage.RowSpacing = split ? 0 : 20;
@@ -143,22 +119,41 @@ public sealed partial class ArchivePage
         Grid.SetColumn(DesktopReviewExportButton, reviewToolbarStacked ? 0 : 1);
         DesktopReviewExportButton.HorizontalAlignment = reviewToolbarStacked ? HorizontalAlignment.Left : HorizontalAlignment.Right;
 
-        var fourReviewMetrics = reviewWidth >= 680;
-        ReviewStatsGrid.ColumnDefinitions[2].Width = fourReviewMetrics ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        ReviewStatsGrid.ColumnDefinitions[3].Width = fourReviewMetrics ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        ReviewStatsGrid.RowDefinitions[1].Height = !fourReviewMetrics ? GridLength.Auto : new GridLength(0);
-        ReviewStatsGrid.RowSpacing = !fourReviewMetrics ? 20 : 0;
-        Grid.SetRow(ReviewScreenshotStat, fourReviewMetrics ? 0 : 1);
-        Grid.SetColumn(ReviewScreenshotStat, fourReviewMetrics ? 2 : 0);
-        Grid.SetRow(ReviewWatchStat, fourReviewMetrics ? 0 : 1);
-        Grid.SetColumn(ReviewWatchStat, fourReviewMetrics ? 3 : 1);
+        ArrangeMetrics(ReviewStatsGrid, ReviewScreenshotStat, ReviewWatchStat,
+            singleRow: reviewWidth >= 680, rowGap: 20);
+        ArrangePair(DesktopReviewDetails, ReviewMomentsCard, ReviewScreenshotsCard,
+            sideBySide: reviewWidth >= 720, rowGap: 24);
+    }
 
-        var splitReview = reviewWidth >= 720;
-        DesktopReviewDetails.ColumnDefinitions[1].Width = splitReview ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        DesktopReviewDetails.RowSpacing = !splitReview ? 24 : 0;
-        Grid.SetColumnSpan(ReviewMomentsCard, splitReview ? 1 : 2);
-        Grid.SetRow(ReviewScreenshotsCard, splitReview ? 0 : 1);
-        Grid.SetColumn(ReviewScreenshotsCard, splitReview ? 1 : 0);
-        Grid.SetColumnSpan(ReviewScreenshotsCard, splitReview ? 1 : 2);
+    private static void ArrangePair(Grid panel, FrameworkElement first, FrameworkElement second,
+        bool sideBySide, double rowGap)
+    {
+        panel.ColumnDefinitions[1].Width = sideBySide ? Star : new GridLength(0);
+        panel.RowSpacing = sideBySide ? 0 : rowGap;
+        Grid.SetColumnSpan(first, sideBySide ? 1 : 2);
+        Grid.SetRow(second, sideBySide ? 0 : 1);
+        Grid.SetColumn(second, sideBySide ? 1 : 0);
+        Grid.SetColumnSpan(second, sideBySide ? 1 : 2);
+    }
+
+    private static void ArrangeMetrics(Grid panel, FrameworkElement third, FrameworkElement fourth,
+        bool singleRow, double rowGap)
+    {
+        panel.RowDefinitions[1].Height = singleRow ? new GridLength(0) : GridLength.Auto;
+        ArrangeFour(panel, third, fourth, singleRow, rowGap);
+    }
+
+    // 前两项固定在首行。窄时只把后两项移到第二行。
+    private static void ArrangeFour(Grid panel, FrameworkElement third, FrameworkElement fourth,
+        bool singleRow, double rowGap)
+    {
+        var width = singleRow ? Star : new GridLength(0);
+        panel.ColumnDefinitions[2].Width = width;
+        panel.ColumnDefinitions[3].Width = width;
+        panel.RowSpacing = singleRow ? 0 : rowGap;
+        Grid.SetRow(third, singleRow ? 0 : 1);
+        Grid.SetColumn(third, singleRow ? 2 : 0);
+        Grid.SetRow(fourth, singleRow ? 0 : 1);
+        Grid.SetColumn(fourth, singleRow ? 3 : 1);
     }
 }

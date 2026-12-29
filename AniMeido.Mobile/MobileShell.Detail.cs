@@ -38,7 +38,7 @@ public sealed partial class MobileShell
         if (_work != null || _openingThumb || _tabExiting) return;
         _openingThumb = true;
         var page = _page;
-        var query = _keyword;
+        var query = _search.Keyword;
         Microsoft.UI.Xaml.Media.Imaging.BitmapImage? preview = null;
         try
         {
@@ -53,7 +53,7 @@ public sealed partial class MobileShell
         catch (Exception ex) when (ex is IOException or ArgumentException or InvalidOperationException)
         { Android.Util.Log.Debug("AniMeido", "封面预览不可用"); }
         finally { _openingThumb = false; }
-        if (_work != null || page != _page || query != _keyword || !_posters.IsShowing(work.ID, image)) return;
+        if (_work != null || page != _page || query != _search.Keyword || !_posters.IsShowing(work.ID, image)) return;
         _nativeArt = image;
         await OpenDetailAsync(work, null, preview);
     }
@@ -343,7 +343,7 @@ public sealed partial class MobileShell
         _markOpen = true;
         var preferences = _library.Archive.Preferences;
         bool IsCurrent() => IsLoaded && !_closing && XamlRoot == root && _work?.ID == work?.ID
-            && (work is not null || _page == "我的番剧");
+            && (work is not null || _page == MobileTab.Shelf);
         try
         {
             if (work is null)
@@ -415,12 +415,11 @@ public sealed partial class MobileShell
             var current = _marks.GetValueOrDefault(work.ID);
             var selected = await PickNativeAsync(work.Title, current);
             if (selected is not { } mark || current == mark) return;
-            // 书架可能正在离线显示编号；改标记不能把临时标题写回展示缓存。
-            if (_page == "我的番剧" && current != AnimeTrackingStatus.None && mark != AnimeTrackingStatus.None)
+            if (_page.KeepCachedTitle(current, mark))
                 await _library!.Tracking.SetStatusAsync(work.ID, mark);
             else await _library!.MarkAsync(work, mark);
             if (mark == AnimeTrackingStatus.None) _marks.Remove(work.ID); else _marks[work.ID] = mark;
-            bool refreshMarkOnly = _page == "搜索" && current != AnimeTrackingStatus.Blocked && mark != AnimeTrackingStatus.Blocked;
+            bool refreshMarkOnly = _page.RefreshMarkOnly(current, mark);
             if (_work != null)
             {
                 DetailMark.Content = MarkName(work.ID);

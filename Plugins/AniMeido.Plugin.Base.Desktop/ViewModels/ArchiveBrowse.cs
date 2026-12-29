@@ -68,24 +68,29 @@ internal static class ArchiveBrowse
     {
         return entries.Select(entry => new ArchiveTimelineItem(
                 entry.OccurredAt,
-                "感想",
-                string.IsNullOrWhiteSpace(entry.EpisodeText)
-                    ? "观看感想"
-                    : entry.EpisodeText,
+                ArchiveTimelineKind.Entry,
+                entry.EpisodeNumber is { } episode ? $"第 {episode} 集" : "观看感想",
                 entry.Body,
                 entry))
-            .Concat(history
-                .Select(item => new ArchiveTimelineItem(
+            .Concat(history.Select(item => new ArchiveTimelineItem(
                 item.OccurredAt,
-                "观看记录",
-                $"{item.EpisodeText} · {item.SourceText}",
+                ArchiveTimelineKind.Watch,
+                WatchHeading(item),
                 item.Note)))
             .Concat(changes.Select(change => new ArchiveTimelineItem(
                 change.ChangedAt,
-                "状态变更",
-                $"标记为{change.StatusText}",
+                ArchiveTimelineKind.Tracking,
+                $"标记为{ArchiveListDisplay.TrackingLabel(change.NewStatus) ?? "无标记"}",
                 string.Empty)))
             .OrderByDescending(item => item.OccurredAt)
             .ToArray();
+    }
+
+    private static string WatchHeading(WatchHistoryItem item)
+    {
+        var episodes = item.EpisodeFrom == item.EpisodeTo
+            ? $"第 {item.EpisodeFrom} 集"
+            : $"第 {item.EpisodeFrom}–{item.EpisodeTo} 集";
+        return $"{episodes} · {(item.IsManual ? "手工补录" : "播放器记录")}";
     }
 }

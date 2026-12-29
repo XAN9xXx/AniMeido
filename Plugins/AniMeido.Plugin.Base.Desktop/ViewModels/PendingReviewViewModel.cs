@@ -6,16 +6,16 @@ namespace AniMeido.Plugin.Base.ViewModels;
 public sealed class PendingReviewViewModel(PendingReviewService pending, PersonalIdRemapService remap)
 {
     private int _loadGeneration;
-    public IReadOnlyList<PendingReviewItem> Pending { get; private set; } = [];
-    public IReadOnlyList<PendingReviewItem> Kept { get; private set; } = [];
+    internal IReadOnlyList<PendingReviewRow> Pending { get; private set; } = [];
+    internal IReadOnlyList<PendingReviewRow> Kept { get; private set; } = [];
 
     public async Task LoadAsync(CancellationToken ct = default)
     {
         var generation = Interlocked.Increment(ref _loadGeneration);
         var items = await pending.GetItemsAsync(ct).ConfigureAwait(false);
         if (generation != _loadGeneration || ct.IsCancellationRequested) return;
-        Pending = items.Where(i => i.KeptAt is null).ToList();
-        Kept = items.Where(i => i.KeptAt is not null).ToList();
+        Pending = items.Where(i => i.KeptAt is null).Select(i => new PendingReviewRow(i)).ToList();
+        Kept = items.Where(i => i.KeptAt is not null).Select(i => new PendingReviewRow(i)).ToList();
     }
 
     public async Task<IReadOnlyList<LocalAnimeTarget>> GetTargetsAsync(int from, CancellationToken ct) =>

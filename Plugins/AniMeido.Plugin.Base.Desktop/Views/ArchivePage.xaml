@@ -16,29 +16,29 @@
             <Setter Property="BorderThickness" Value="0,1,0,0"/>
             <Setter Property="Padding" Value="0,18,0,0"/>
         </Style>
-        <DataTemplate x:Key="PendingReviewTemplate" x:DataType="models:PendingReviewItem">
+        <DataTemplate x:Key="PendingReviewTemplate" x:DataType="models:PendingReviewRow">
             <Border Style="{StaticResource DesktopArchiveSectionStyle}" Margin="0,0,0,18" HorizontalAlignment="Stretch">
                 <StackPanel Spacing="6">
-                    <TextBlock Style="{StaticResource DesktopEmphasisTextStyle}" Text="{x:Bind Title}" TextWrapping="Wrap"/>
+                    <TextBlock Style="{StaticResource DesktopEmphasisTextStyle}" Text="{x:Bind Item.Title}" TextWrapping="Wrap"/>
                     <TextBlock Style="{StaticResource DesktopControlTextStyle}" Text="{x:Bind ExplanationText}" TextWrapping="Wrap"/>
                     <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind RecordsText}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <Grid ColumnDefinitions="Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6" Margin="0,4,0,0">
-                        <Button Content="{x:Bind PrimaryActionText}" Tag="{x:Bind}" Click="OnPendingPrimaryClick" Style="{StaticResource AccentButtonStyle}"/>
-                        <Button Grid.Column="1" Content="暂不处理" Tag="{x:Bind}" Click="OnPendingKeepClick"/>
-                        <HyperlinkButton Grid.Row="1" Grid.ColumnSpan="2" Content="在 Bangumi 查看原条目" HorizontalAlignment="Left" NavigateUri="{x:Bind BangumiUri}" Visibility="{x:Bind HasBangumiUri}"/>
+                        <Button Content="{x:Bind PrimaryActionText}" Tag="{x:Bind Item}" Click="OnPendingPrimaryClick" Style="{StaticResource AccentButtonStyle}"/>
+                        <Button Grid.Column="1" Content="暂不处理" Tag="{x:Bind Item}" Click="OnPendingKeepClick"/>
+                        <HyperlinkButton Grid.Row="1" Grid.ColumnSpan="2" Content="在 Bangumi 查看原条目" HorizontalAlignment="Left" NavigateUri="{x:Bind Item.BangumiUri}" Visibility="{x:Bind Item.HasBangumiUri}"/>
                     </Grid>
                 </StackPanel>
             </Border>
         </DataTemplate>
-        <DataTemplate x:Key="KeptReviewTemplate" x:DataType="models:PendingReviewItem">
+        <DataTemplate x:Key="KeptReviewTemplate" x:DataType="models:PendingReviewRow">
             <Border Style="{StaticResource DesktopArchiveSectionStyle}" Margin="0,0,0,18" HorizontalAlignment="Stretch">
                 <StackPanel Spacing="6">
-                    <TextBlock Style="{StaticResource DesktopEmphasisTextStyle}" Text="{x:Bind Title}" TextWrapping="Wrap"/>
+                    <TextBlock Style="{StaticResource DesktopEmphasisTextStyle}" Text="{x:Bind Item.Title}" TextWrapping="Wrap"/>
                     <TextBlock Style="{StaticResource DesktopControlTextStyle}" Text="{x:Bind ExplanationText}" TextWrapping="Wrap"/>
                     <TextBlock Style="{StaticResource DesktopDataTextStyle}" Text="{x:Bind RecordsText}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <StackPanel Spacing="6" Margin="0,4,0,0" HorizontalAlignment="Left">
-                        <Button Content="重新处理" Tag="{x:Bind}" Click="OnPendingUnkeepClick"/>
-                        <HyperlinkButton Content="在 Bangumi 查看原条目" NavigateUri="{x:Bind BangumiUri}" Visibility="{x:Bind HasBangumiUri}"/>
+                        <Button Content="重新处理" Tag="{x:Bind Item}" Click="OnPendingUnkeepClick"/>
+                        <HyperlinkButton Content="在 Bangumi 查看原条目" NavigateUri="{x:Bind Item.BangumiUri}" Visibility="{x:Bind Item.HasBangumiUri}"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -164,9 +164,9 @@
                                             <TextBlock x:Name="ArchiveRowTitle" FontWeight="SemiBold" Text="{x:Bind Title, Mode=OneWay}"
                                                        TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                                             <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                <TextBlock x:Name="ArchiveRowCount" FontSize="12" Text="{x:Bind EntryCountText, Mode=OneWay}"/>
+                                                <TextBlock x:Name="ArchiveRowCount" FontSize="12" Text="{x:Bind models:ArchiveListDisplay.EntryCount(EntryCount), Mode=OneWay}"/>
                                                 <TextBlock x:Name="ArchiveRowRating" Grid.Column="1" FontSize="12"
-                                                           Text="{x:Bind views:ArchivePage.DesktopSidebarRating(Archive.PersonalRating), Mode=OneWay}"
+                                                           Text="{x:Bind models:ArchiveListDisplay.SidebarRating(Archive.PersonalRating), Mode=OneWay}"
                                                            Visibility="{x:Bind views:ArchivePage.DesktopSidebarRatingVisibility(Archive.PersonalRating), Mode=OneWay}"/>
                                             </Grid>
                                         </Grid>
@@ -288,7 +288,7 @@
                                                 </Style>
                                             </ListView.ItemContainerStyle>
                                             <ListView.ItemTemplate>
-                                                <DataTemplate>
+                                                <DataTemplate x:DataType="models:ArchiveTimelineItem">
                                                     <Grid Padding="4,0" ColumnDefinitions="14,*" ColumnSpacing="12"
                                                           MinHeight="90">
                                                         <Border Width="2" HorizontalAlignment="Center"
@@ -300,12 +300,12 @@
                                                         <StackPanel Grid.Column="1" Spacing="4"
                                                                     Margin="0,10,0,12">
                                                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                                                                <TextBlock FontSize="{ThemeResource DesktopDataTextSize}" Text="{Binding DisplayTime}"/>
+                                                                <TextBlock FontSize="{ThemeResource DesktopDataTextSize}" Text="{x:Bind DisplayTime, Mode=OneWay}"/>
                                                                 <TextBlock Grid.Column="1" FontSize="{ThemeResource DesktopDataTextSize}"
-                                                                           Text="{Binding Kind}" TextWrapping="Wrap"/>
+                                                                           Text="{x:Bind KindText, Mode=OneWay}" TextWrapping="Wrap"/>
                                                             </Grid>
-                                                            <TextBlock FontWeight="{ThemeResource DesktopEmphasisWeight}" Text="{Binding Heading}" TextWrapping="Wrap"/>
-                                                            <TextBlock Style="{StaticResource DesktopListReadingTextStyle}" Text="{Binding Body}"/>
+                                                            <TextBlock FontWeight="{ThemeResource DesktopEmphasisWeight}" Text="{x:Bind Heading, Mode=OneWay}" TextWrapping="Wrap"/>
+                                                            <TextBlock Style="{StaticResource DesktopListReadingTextStyle}" Text="{x:Bind Body, Mode=OneWay}"/>
                                                         </StackPanel>
                                                     </Grid>
                                                 </DataTemplate>
@@ -463,12 +463,12 @@
                                 <TextBlock x:Name="ReviewMomentsEmpty" Text="这一年还没有写下感想" Visibility="Collapsed" Style="{StaticResource DesktopDataTextStyle}"/>
                                 <ItemsControl x:Name="ReviewMoments">
                                     <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
+                                        <DataTemplate x:DataType="models:AnnualReviewMoment">
                                             <Border Style="{StaticResource DesktopArchiveSectionStyle}" Margin="0,0,0,22">
                                                 <StackPanel Spacing="8">
-                                                    <TextBlock Text="{Binding DateText}" Style="{StaticResource DesktopDataTextStyle}"/>
-                                                    <TextBlock Text="{Binding AnimeTitle}" Style="{StaticResource DesktopEmphasisTextStyle}" TextWrapping="Wrap"/>
-                                                    <TextBlock Text="{Binding Preview}" Style="{StaticResource DesktopReadingTextStyle}"/>
+                                                    <TextBlock Text="{x:Bind models:ArchiveMomentText.Date(Entry.OccurredAt), Mode=OneWay}" Style="{StaticResource DesktopDataTextStyle}"/>
+                                                    <TextBlock Text="{x:Bind AnimeTitle, Mode=OneWay}" Style="{StaticResource DesktopEmphasisTextStyle}" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{x:Bind models:ArchiveMomentText.Preview(Entry.Body), Mode=OneWay}" Style="{StaticResource DesktopReadingTextStyle}"/>
                                                 </StackPanel>
                                             </Border>
                                         </DataTemplate>
@@ -486,13 +486,13 @@
                                 <ItemsControl x:Name="ReviewScreenshots">
                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="14"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
+                                        <DataTemplate x:DataType="models:AnimeScreenshot">
                                             <StackPanel Spacing="4">
                                                 <Border Height="150" CornerRadius="{ThemeResource DesktopCoverRadius}" Background="{ThemeResource DesktopCardBrush}">
                                                     <Image Stretch="Uniform" Loaded="OnScreenshotImageLoaded" Unloaded="OnArchiveImageUnloaded" DataContextChanged="OnScreenshotImageDataContextChanged"/>
                                                 </Border>
-                                                <TextBlock Text="{Binding ReviewTitle}" Style="{StaticResource DesktopEmphasisTextStyle}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="{Binding ReviewCaption}" Style="{StaticResource DesktopDataTextStyle}" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{x:Bind models:ArchiveScreenshotText.Title(AnimeTitle), Mode=OneWay}" Style="{StaticResource DesktopEmphasisTextStyle}" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{x:Bind models:ArchiveScreenshotText.Caption(ContextNote, CapturedAt), Mode=OneWay}" Style="{StaticResource DesktopDataTextStyle}" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>

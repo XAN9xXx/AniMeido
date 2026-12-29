@@ -36,6 +36,15 @@ public sealed class ArchiveBrowseTests
         Assert.Empty(ArchiveBrowse.FilterArchives(all, "", null, null, 2025));
     }
 
+    [Fact]
+    public void ScreenshotCaptionPreservesUserTextAndOnlyFallsBackForBlankValues()
+    {
+        Assert.Equal("未关联作品", ArchiveScreenshotText.Title("  "));
+        Assert.Equal("作品", ArchiveScreenshotText.Title("作品"));
+        Assert.Equal("  备注原文  ", ArchiveScreenshotText.Caption("  备注原文  ", Date));
+        Assert.Equal(Date.ToLocalTime().ToString("yyyy/MM/dd HH:mm"), ArchiveScreenshotText.Caption("", Date));
+    }
+
     [Theory]
     [InlineData("作品")]
     [InlineData("备注")]
@@ -64,8 +73,22 @@ public sealed class ArchiveBrowseTests
         var item = Archive(1, "作品", status, []);
         var timeline = ArchiveBrowse.BuildTimeline([], [], [new ArchiveTrackingChange(Date, status)]);
 
-        Assert.Equal(label ?? "未标记状态", item.StatusText);
+        Assert.Equal(label ?? "未标记状态", new ArchiveListDisplay(item).StatusText);
         Assert.Equal($"标记为{label ?? "无标记"}", Assert.Single(timeline).Heading);
+    }
+
+    [Fact]
+    public void Timeline_KeepsSourceOrderForSimultaneousRecordsAndDistinguishesPlayerEntries()
+    {
+        var entry = new ArchiveEntry("entry", 1, Date, 4, "感想", Date, Date);
+        var history = new WatchHistoryItem("watch", 1, "作品", Date, 4, 4, 24, "备注", false);
+        var change = new ArchiveTrackingChange(Date, AnimeTrackingStatus.Following);
+
+        var timeline = ArchiveBrowse.BuildTimeline([entry], [history], [change]);
+
+        Assert.Equal(["第 4 集", "第 4 集 · 播放器记录", "标记为关注"], timeline.Select(item => item.Heading));
+        Assert.Equal(["感想", "备注", ""], timeline.Select(item => item.Body));
+        Assert.All(timeline, row => Assert.Equal(Date.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), row.DisplayTime));
     }
 
     [Fact]
@@ -76,7 +99,7 @@ public sealed class ArchiveBrowseTests
         var change = new ArchiveTrackingChange(Date.AddDays(2), AnimeTrackingStatus.Completed);
 
         var timeline = ArchiveBrowse.BuildTimeline([entry], [history], [change]);
-        Assert.Equal(["状态变更", "观看记录", "感想"], timeline.Select(item => item.Kind));
+        Assert.Equal(["状态变更", "观看记录", "感想"], timeline.Select(item => item.KindText));
         Assert.Equal("标记为已看完", timeline[0].Heading);
         Assert.Equal(entry, timeline[2].Entry);
     }

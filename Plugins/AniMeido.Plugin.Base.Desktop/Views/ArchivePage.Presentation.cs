@@ -249,7 +249,7 @@ public sealed partial class ArchivePage
         if (item is null)
             return;
 
-        ScreenshotDetailAnime.Text = item.ReviewTitle;
+        ScreenshotDetailAnime.Text = ArchiveScreenshotText.Title(item.AnimeTitle);
         ScreenshotDetailTime.Text = ScreenshotLocalTime(item.CapturedAt);
         var display = new ArchiveScreenshotDisplay(item);
         ScreenshotDetailEpisode.Text = display.EpisodeText;
@@ -353,14 +353,13 @@ public sealed partial class ArchivePage
 
         ArchiveSelectionEmptyState.Visibility = Visibility.Collapsed;
         ArchiveDetailPanel.Visibility = Visibility.Visible;
-        ArchiveTitle.Text = selectedArchive.Archive.TitleSnapshot;
+        var display = new ArchiveListDisplay(selectedArchive);
+        ArchiveTitle.Text = selectedArchive.Title;
         if (changed || previous?.Unavailable != selectedArchive.Unavailable)
-            ArchiveAnimeMetadata.Text = selectedArchive.Archive.AnimeId < 0 || selectedArchive.Unavailable ? "资料不可用" : "";
-        ArchiveRatingText.Text = selectedArchive.RatingText;
-        ArchiveStatusText.Text = selectedArchive.StatusText;
-        ArchiveTagsText.Text = selectedArchive.Tags.Count == 0
-            ? "尚无个人标签"
-            : string.Join(" · ", selectedArchive.Tags);
+            ArchiveAnimeMetadata.Text = display.InitialMetadata;
+        ArchiveRatingText.Text = display.RatingText;
+        ArchiveStatusText.Text = display.StatusText;
+        ArchiveTagsText.Text = display.TagsText;
         if (changed || previous?.Archive.SummaryNote != selectedArchive.Archive.SummaryNote)
             ArchiveMarkdownRenderer.Render(ArchiveNotePreview, selectedArchive.Archive.SummaryNote);
         if (changed)
@@ -444,11 +443,11 @@ public sealed partial class ArchivePage
         if (EntryList is null || ArchiveTimelineFilter is null)
             return;
 
-        var kind = ArchiveTimelineFilter.SelectedIndex switch
+        ArchiveTimelineKind? kind = ArchiveTimelineFilter.SelectedIndex switch
         {
-            1 => "感想",
-            2 => "观看记录",
-            3 => "状态变更",
+            1 => ArchiveTimelineKind.Entry,
+            2 => ArchiveTimelineKind.Watch,
+            3 => ArchiveTimelineKind.Tracking,
             _ => null,
         };
         var items = kind is null

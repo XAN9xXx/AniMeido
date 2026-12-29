@@ -55,7 +55,7 @@ public sealed partial class ArchivePage
         await RunPendingActionAsync(async token =>
         {
             var target = item.HasKnownTarget
-                ? new LocalAnimeTarget(item.MergedInto!.Value, item.MergedIntoTitle ?? "另一部作品")
+                ? new LocalAnimeTarget(item.MergedInto!.Value, PendingReviewRow.TargetTitle(item))
                 : await SelectPendingTargetAsync(item, token, anchor);
             if (target is null || token.IsCancellationRequested) return;
             var proposal = await _pendingReview.PrepareAsync(item, target, token);

@@ -45,7 +45,7 @@ public sealed partial class MobileShell
     }
     private void DrawCalendarDay()
     {
-        if (_page != "放送日历" || _calendarStart is not {} start) return;
+        if (_page != MobileTab.Calendar || _calendarStart is not {} start) return;
         var tracking = CalendarTracked.IsChecked == true
             ? _marks.Where(pair => pair.Value == AnimeTrackingStatus.Watching).Select(pair => pair.Key).ToHashSet() : null;
         var day = MobileLibrary.CalendarDay(_calendarSeason, start.AddDays(_calendarOffset), tracking);

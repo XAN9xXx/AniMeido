@@ -10,22 +10,20 @@ public sealed class ArchiveQuerySchedulingTests : IAsyncLifetime
     {
         Archives,
         Statistics,
+        Entries,
+        Pictures,
         Review,
         Screenshots,
-        Timeline,
         Detail,
     }
+
+    public static TheoryData<QueryKind> Queries => new(Enum.GetValues<QueryKind>());
 
     public Task InitializeAsync() => _database.InitializeAsync();
     public Task DisposeAsync() => _database.DisposeAsync();
 
     [Theory]
-    [InlineData(QueryKind.Archives)]
-    [InlineData(QueryKind.Statistics)]
-    [InlineData(QueryKind.Review)]
-    [InlineData(QueryKind.Screenshots)]
-    [InlineData(QueryKind.Timeline)]
-    [InlineData(QueryKind.Detail)]
+    [MemberData(nameof(Queries))]
     [Trait("Category", "Mechanism")]
     public async Task PublicQueryReturnsWhileSqliteIsLockedAndFinishesWithoutTheCallingContext(QueryKind kind)
     {
@@ -34,12 +32,7 @@ public sealed class ArchiveQuerySchedulingTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(QueryKind.Archives)]
-    [InlineData(QueryKind.Statistics)]
-    [InlineData(QueryKind.Review)]
-    [InlineData(QueryKind.Screenshots)]
-    [InlineData(QueryKind.Timeline)]
-    [InlineData(QueryKind.Detail)]
+    [MemberData(nameof(Queries))]
     public async Task PublicQueryPreservesCancellation(QueryKind kind)
     {
         var queries = new ArchiveQueryService(new ArchiveService(_database.Factory));
@@ -55,9 +48,10 @@ public sealed class ArchiveQuerySchedulingTests : IAsyncLifetime
         {
             QueryKind.Archives => queries.LoadArchivesAsync(ct),
             QueryKind.Statistics => queries.LoadStatisticsAsync(ct),
+            QueryKind.Entries => queries.LoadEntriesAsync(42, ct),
+            QueryKind.Pictures => queries.LoadPicturesAsync(42, ct),
             QueryKind.Review => queries.LoadReviewAsync(2026, ct),
             QueryKind.Screenshots => queries.LoadScreenshotsAsync(ct),
-            QueryKind.Timeline => queries.LoadTimelineAsync(42, ct),
             QueryKind.Detail => queries.LoadDetailAsync(42, ct),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };

@@ -24,9 +24,8 @@ public sealed partial class MobileShell
                 if (start is {} workId) id = workId;
                 else
                 {
-                    var archive = _library.Archive;
-                    var rows = await archive.GetArchiveListAsync();
-                    var stats = await archive.GetStatisticsAsync();
+                    var rows = await _library.ArchiveQueries.LoadArchivesAsync();
+                    var stats = await _library.ArchiveQueries.LoadStatisticsAsync();
                     var search = new TextBox { PlaceholderText = "搜索作品档案" };
                     var list = new ListView { ItemsSource = rows, DisplayMemberPath = nameof(ArchiveListItem.Title),
                         SelectionMode = ListViewSelectionMode.Single, MaxHeight = Math.Max(120, XamlRoot!.Size.Height * .35) };
@@ -60,7 +59,7 @@ public sealed partial class MobileShell
         while (true)
         {
             var record = await archive.GetArchiveAsync(id);
-            var entries = await archive.GetEntriesAsync(id);
+            var entries = await _library.ArchiveQueries.LoadEntriesAsync(id);
             var body = new StackPanel { Spacing = 10 };
             body.Children.Add(Label("作品笔记", 18));
             body.Children.Add(Label(string.IsNullOrWhiteSpace(record?.SummaryNote) ? "暂无笔记" : record.SummaryNote));
@@ -108,9 +107,13 @@ public sealed partial class MobileShell
         var library = _library!;
         while (true)
         {
-            var images = await library.Archive.GetScreenshotsAsync(work);
-            var list = new ListView { ItemsSource = images.Select(p => $"{p.ReviewTitle}　{p.ReviewCaption}").ToArray(),
-                MaxHeight = XamlRoot!.Size.Height * .45 };
+            var images = await library.ArchiveQueries.LoadPicturesAsync(work);
+            var list = new ListView
+            {
+                ItemsSource = images.Select(p =>
+                    $"{ArchiveScreenshotText.Title(p.AnimeTitle)}　{ArchiveScreenshotText.Caption(p.ContextNote, p.CapturedAt)}").ToArray(),
+                MaxHeight = XamlRoot!.Size.Height * .45,
+            };
             var gallery = new ContentDialog { XamlRoot = XamlRoot, Title = work == null ? "档案图片" : title,
                 Content = images.Count == 0 ? Label("暂无图片。可从手机相册分享图片到 AniMeido。") : list,
                 PrimaryButtonText = images.Count > 0 ? "查看图片" : "", IsPrimaryButtonEnabled = false, CloseButtonText = "返回" };
@@ -126,11 +129,11 @@ public sealed partial class MobileShell
                 await bitmap.SetSourceAsync(stream);
                 picture.Source = bitmap;
             }
-            var view = new ContentDialog { XamlRoot = XamlRoot, Title = selected.ReviewTitle,
+            var view = new ContentDialog { XamlRoot = XamlRoot, Title = ArchiveScreenshotText.Title(selected.AnimeTitle),
                 Content = picture.Source == null ? Label("找不到此图片文件") : picture, PrimaryButtonText = "关联作品", CloseButtonText = "返回" };
             if (await view.ShowAsync() != ContentDialogResult.Primary) continue;
             var options = (await library.ReadAsync(default)).Select(r => (r.Work.ID, r.Work.Title))
-                .Concat((await library.Archive.GetArchiveListAsync()).Select(r => (r.Archive.AnimeId, r.Title)))
+                .Concat((await library.ArchiveQueries.LoadArchivesAsync()).Select(r => (r.Archive.AnimeId, r.Title)))
                 .DistinctBy(r => r.Item1).OrderBy(r => r.Title).ToArray();
             var choices = new ListView { ItemsSource = options.Select(o => o.Title).ToArray(), MaxHeight = XamlRoot!.Size.Height * .46 };
             var link = new ContentDialog { XamlRoot = XamlRoot, Title = "关联到作品",

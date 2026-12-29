@@ -61,7 +61,7 @@ public sealed class ArchiveQueryServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task DetailAndTimeline_ReturnValidChangesNewestFirstForTheRequestedWorkOnly()
+    public async Task DetailTimeline_ReturnsValidChangesNewestFirstForTheRequestedWorkOnly()
     {
         var queries = new ArchiveQueryService(new ArchiveService(DbFactory));
         using (var connection = await DbFactory.OpenAsync())
@@ -87,7 +87,6 @@ public sealed class ArchiveQueryServiceTests : IAsyncLifetime
             new(new(2026, 6, 3, 5, 0, 0, TimeSpan.Zero), AnimeTrackingStatus.Watching),
             new(new(2026, 6, 2, 12, 0, 0, TimeSpan.Zero), AnimeTrackingStatus.PlanToWatch),
         ];
-        Assert.Equal(expected, (await queries.LoadTimelineAsync(42)).TrackingChanges);
         Assert.Equal(expected, (await queries.LoadDetailAsync(42)).Timeline.TrackingChanges);
     }
 

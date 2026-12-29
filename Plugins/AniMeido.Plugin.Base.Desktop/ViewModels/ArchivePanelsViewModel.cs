@@ -67,9 +67,6 @@ internal sealed class ArchivePanelsViewModel
             state.CancelInflight();
     }
 
-    public void ReplaceScreenshotTags(string screenshotId, IReadOnlyList<string> tags)
-        => _screenshotTags[screenshotId] = tags;
-
     public async Task<bool> EnsureActiveAsync(int reviewYear, CancellationToken lifetimeCancellation)
     {
         var panel = ActivePanel;

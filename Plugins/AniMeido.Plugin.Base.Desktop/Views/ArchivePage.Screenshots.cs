@@ -62,7 +62,7 @@ public sealed partial class ArchivePage
         using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var targets = (await ReadScreenshotTargetsAsync(request.Token)).ToList();
         if (!ReferenceEquals(lifetime, _pageLifetime)) return;
-        if (item.AnimeId is { } current && targets.All(a => a.AnimeId != current)) targets.Add(new(current, item.ReviewTitle));
+        if (item.AnimeId is { } current && targets.All(a => a.AnimeId != current)) targets.Add(new(current, ArchiveScreenshotText.Title(item.AnimeTitle)));
         var assigned = new CheckBox { Content = "关联作品", IsChecked = item.AnimeId is not null };
         var choices = new ComboBox { Header = "关联作品", ItemsSource = targets, DisplayMemberPath = "Title",
             HorizontalAlignment = HorizontalAlignment.Stretch, SelectedItem = targets.FirstOrDefault(a => a.AnimeId == item.AnimeId) };
