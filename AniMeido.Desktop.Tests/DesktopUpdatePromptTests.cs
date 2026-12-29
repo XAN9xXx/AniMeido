@@ -137,6 +137,41 @@ public sealed class DesktopUpdatePromptTests
         });
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task QueuedInstalledResultCannotOfferTheOldChannelAfterAnotherDialogCloses(bool manual)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            using var lifetime = new CancellationTokenSource(Budget);
+            var first = ShowAsync(root, store, false, UpdatePromptTrigger.Manual, lifetime.Token);
+            Task? queued = null;
+            try
+            {
+                var active = await WaitForDialogAsync(root);
+                queued = ShowAsync(root, store, true,
+                    manual ? UpdatePromptTrigger.Manual : UpdatePromptTrigger.Startup, lifetime.Token);
+                Assert.False(queued.IsCompleted);
+                await store.UpdateAsync(settings => settings with { UpdateChannel = "preview", SkippedUpdateVersion = "9.0.0" });
+                active.Hide();
+                await first.WaitAsync(Budget);
+
+                await WaitForAsync(() => queued.IsCompleted || OpenDialog(root) is { IsLoaded: true });
+                Assert.Null(OpenDialog(root));
+                await queued.WaitAsync(Budget);
+                Assert.Equal("9.0.0", (await store.LoadAsync()).SkippedUpdateVersion);
+            }
+            finally
+            {
+                lifetime.Cancel();
+                OpenDialog(root)?.Hide();
+                try { await Task.WhenAll(first, queued ?? Task.CompletedTask).WaitAsync(Budget); }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            }
+        });
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public Task CancelledWaiterCannotDismissTheActiveUpdateOrBlockTheOtherMode(bool installed)

@@ -598,6 +598,48 @@ public sealed class DesktopSettingsAdmissionTests
             finally { await DetachAsync(root, page); }
         });
 
+    [Fact]
+    public Task AManualCheckFromAnObsoleteChannelCannotReplaceTheCurrentChannelsVersion()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var store = new DesktopSettingsStore(fixture);
+            await using var theme = new ThemeService(store);
+            await using var rollback = new RollbackDataStore(fixture);
+            using var http = new PausedUpdateCheck();
+            var context = Installed(fixture);
+            var installed = new InstalledUpdateService(http, context);
+            var checks = new AppUpdateCheckService(context, store, installed, new UpdateService(http, "https://example.invalid/updates"));
+            checks.Accept(new AppUpdateCheckResult.Installed(
+                new(InstalledUpdateStatus.PendingReady, PendingVersion: "2.5.0"), "preview"));
+            var page = new AppSettingsPage(checks, fixture.PluginManager(), store, theme, installed, context, rollback);
+            try
+            {
+                await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
+                var version = (TextBlock)page.FindName("VersionInfoText");
+                Assert.EndsWith("最新版本 —", version.Text);
+                var button = (Button)page.FindName("UpdateCheckButton");
+                Invoke(button);
+                Assert.Equal("/updates/win-x64/stable/release.json", await http.RequestPath);
+                await store.UpdateAsync(settings => settings with { UpdateChannel = "preview" });
+                http.Release();
+                await WaitForAsync(() => button.IsEnabled || OpenDialog(root) is { IsLoaded: true });
+                Assert.Null(OpenDialog(root));
+                await DetachAsync(root, page);
+                await AttachAsync(root, page);
+                await WaitForSettingsAsync(page);
+                Assert.EndsWith("最新版本 2.5.0", version.Text);
+            }
+            finally
+            {
+                http.Release();
+                OpenDialog(root)?.Hide();
+                await DetachAsync(root, page);
+                await DesktopUiWork.DrainAsync();
+            }
+        });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

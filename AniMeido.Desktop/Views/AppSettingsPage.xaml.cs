@@ -43,7 +43,7 @@ public sealed partial class AppSettingsPage : Page
         PluginList.ItemsSource = App.Plugins;
         UpdateChannelPanel.Visibility = installedApp.IsInstalled ? Visibility.Visible : Visibility.Collapsed;
         LegacyUpdateText.Visibility = installedApp.IsInstalled ? Visibility.Collapsed : Visibility.Visible;
-        RefreshVersionText();
+        RefreshVersionText(null);
     }
 
     private async void OnPageLoaded(object sender, RoutedEventArgs args)
@@ -71,6 +71,7 @@ public sealed partial class AppSettingsPage : Page
             KeepInTrayToggle.IsOn = settings.KeepInTrayOnClose;
             _updateChannelIndex = settings.UpdateChannel == "preview" ? 1 : 0;
             UpdateChannelCombo.SelectedIndex = _updateChannelIndex;
+            RefreshVersionText(settings.UpdateChannel);
             UpdateChannelCombo.IsEnabled = true;
             PluginCommands.IsEnabled = true;
             await RefreshInstalledPluginsAsync();
@@ -177,7 +178,7 @@ public sealed partial class AppSettingsPage : Page
 
     private IReadOnlyList<AniMeido.Updates.CatalogPlugin>? _catalogEntries;
     private string? _catalogChannel;
-    private string CatalogChannel => _updateChannelIndex == 1 ? "preview" : "stable";
+    private string SelectedUpdateChannel => _updateChannelIndex == 1 ? "preview" : "stable";
 
     private void ClearCatalog()
     {
@@ -189,7 +190,7 @@ public sealed partial class AppSettingsPage : Page
 
     private void PresentCatalog(IReadOnlyList<AniMeido.App.Models.InstalledPluginInfo> installed)
     {
-        if (_catalogEntries is null || _catalogChannel != CatalogChannel || _plugins.Catalog is not { } client)
+        if (_catalogEntries is null || _catalogChannel != SelectedUpdateChannel || _plugins.Catalog is not { } client)
         { ClearCatalog(); return; }
         CatalogList.ItemsSource = _catalogEntries.Select(p => client.Describe(p, installed)).ToArray();
         CatalogStatus.Text = _catalogEntries.Count == 0 ? "当前通道暂无可用插件" : "在线插件";
@@ -200,9 +201,9 @@ public sealed partial class AppSettingsPage : Page
         => await RunOperationAsync("插件目录加载失败", async (visit, token) =>
         {
             ClearCatalog();
-            var channel = CatalogChannel;
+            var channel = SelectedUpdateChannel;
             var entries = await _plugins.Catalog!.ReadAsync(channel, token);
-            if (!IsCurrent(visit) || channel != CatalogChannel) return;
+            if (!IsCurrent(visit) || channel != SelectedUpdateChannel) return;
             _catalogEntries = entries;
             _catalogChannel = channel;
             await RefreshInstalledPluginsAsync();
@@ -210,7 +211,7 @@ public sealed partial class AppSettingsPage : Page
 
     private async void OnInstallCatalogPlugin(object sender, RoutedEventArgs args)
     {
-        if (sender is not Button { Tag: CatalogPluginRow { CanInstall: true } row } || _catalogChannel != CatalogChannel) return;
+        if (sender is not Button { Tag: CatalogPluginRow { CanInstall: true } row } || _catalogChannel != SelectedUpdateChannel) return;
         await RunOperationAsync("安装插件失败", async (visit, token) =>
         {
             if (!await ConfirmAsync(row.Action + "插件", $"{row.Plugin.Name} {row.Plugin.Version}", row.Action, visit)) return;

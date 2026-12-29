@@ -29,12 +29,12 @@ public sealed class AppUpdateCheckServiceTests : DbTestBase
 
         Assert.Equal(UpdateCheckStatus.UpdateAvailable, result.Result.Status);
         Assert.Equal("2.3.0", result.LatestVersion);
-        Assert.Null(service.LatestVersion);
+        Assert.Null(service.LatestVersionFor(null));
 
         service.Accept(result);
 
-        Assert.Equal("2.3.0", service.LatestVersion);
-        Assert.Null(CreateService(new InstalledAppContext(null), handler).LatestVersion);
+        Assert.Equal("2.3.0", service.LatestVersionFor(null));
+        Assert.Null(CreateService(new InstalledAppContext(null), handler).LatestVersionFor(null));
     }
 
     [Theory]

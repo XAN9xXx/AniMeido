@@ -17,14 +17,14 @@ internal static class UpdatePromptDialog
         XamlRoot xamlRoot,
         CancellationToken cancellationToken)
     {
-        // 两种更新模式共用窗口。轮到本次检查后，再读取可能刚被上一条提示改过的跳过设置。
+        // 两种更新模式共用窗口。排队时可能切换了通道或跳过了某个版本。
         await DialogGate.WaitAsync(cancellationToken);
         try
         {
             await (check switch
             {
-                AppUpdateCheckResult.Installed(var result, _) =>
-                    ShowInstalledAsync(result, service, settingsStore, trigger, xamlRoot, cancellationToken),
+                AppUpdateCheckResult.Installed installed =>
+                    ShowInstalledAsync(installed, service, settingsStore, trigger, xamlRoot, cancellationToken),
                 AppUpdateCheckResult.Legacy(var result) =>
                     ShowLegacyAsync(result, settingsStore, trigger, xamlRoot, cancellationToken),
                 _ => throw new ArgumentOutOfRangeException(nameof(check)),
@@ -87,7 +87,7 @@ internal static class UpdatePromptDialog
     }
 
     private static async Task ShowInstalledAsync(
-        InstalledUpdateResult result,
+        AppUpdateCheckResult.Installed check,
         InstalledUpdateService service,
         DesktopSettingsStore settingsStore,
         UpdatePromptTrigger trigger,
@@ -95,6 +95,8 @@ internal static class UpdatePromptDialog
         CancellationToken cancellationToken)
     {
         var settings = await settingsStore.LoadAsync(cancellationToken);
+        if (settings.UpdateChannel != check.Channel) return;
+        var result = check.Result;
         var decision = UpdatePromptPolicy.Decide(result, settings.SkippedUpdateVersion, trigger);
         if (trigger == UpdatePromptTrigger.Manual && decision.LogWarning)
             Log.Error(result.Failure, "安装更新检查失败：{Status}，{Reason}", result.Status, result.FailureReason);

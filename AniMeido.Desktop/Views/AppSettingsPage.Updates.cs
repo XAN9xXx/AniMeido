@@ -21,9 +21,12 @@ public sealed partial class AppSettingsPage
         try
         {
             var result = await _updateChecks.CheckAsync(token);
+            if (result is AppUpdateCheckResult.Installed installed &&
+                (await _desktopSettings.LoadAsync(token)).UpdateChannel != installed.Channel)
+                return;
             if (!IsCurrent(visit) || token.IsCancellationRequested) return;
             _updateChecks.Accept(result);
-            RefreshVersionText();
+            RefreshVersionText(SelectedUpdateChannel);
             await UpdatePromptDialog.ShowAsync(result, _installedUpdates, _desktopSettings,
                 UpdatePromptTrigger.Manual, XamlRoot!, token);
         }
@@ -38,11 +41,12 @@ public sealed partial class AppSettingsPage
         }
     }
 
-    private void RefreshVersionText()
+    private void RefreshVersionText(string? channel)
     {
         var version = _installedApp.IsInstalled ? _installedApp.Version
             : typeof(AppSettingsPage).Assembly.GetName().Version?.ToString(3);
-        VersionInfoText.Text = $"当前版本 v{version ?? "未知"}    最新版本 {_updateChecks.LatestVersion ?? "—"}";
+        var latest = _updateChecks.LatestVersionFor(_installedApp.IsInstalled ? channel : null);
+        VersionInfoText.Text = $"当前版本 v{version ?? "未知"}    最新版本 {latest ?? "—"}";
     }
 
     private int _updateChannelIndex;
@@ -57,7 +61,8 @@ public sealed partial class AppSettingsPage
         }
         var previousIndex = _updateChannelIndex;
         _updateChannelIndex = UpdateChannelCombo.SelectedIndex;
-        var channel = _updateChannelIndex == 1 ? "preview" : "stable";
+        var channel = SelectedUpdateChannel;
+        RefreshVersionText(channel);
         await RunOperationAsync("更新通道未能更改", async (visit, token) =>
         {
             DesktopSettings? saved = null;
@@ -72,6 +77,7 @@ public sealed partial class AppSettingsPage
                 {
                     _updateChannelIndex = saved is null ? previousIndex : saved.UpdateChannel == "preview" ? 1 : 0;
                     RestoreChannelSelection(_updateChannelIndex);
+                    RefreshVersionText(SelectedUpdateChannel);
                 }
                 throw;
             }

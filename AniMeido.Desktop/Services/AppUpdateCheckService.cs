@@ -17,9 +17,13 @@ public sealed class AppUpdateCheckService(
     UpdateService legacyUpdates)
 {
     // 检查结束时通道或页面可能已变，只有调用方确认结果仍然适用时才发布。
-    internal string? LatestVersion { get; private set; }
+    private (string? Channel, string? Version) _accepted;
 
-    internal void Accept(AppUpdateCheckResult result) => LatestVersion = result.LatestVersion;
+    internal string? LatestVersionFor(string? channel)
+        => _accepted.Channel == channel ? _accepted.Version : null;
+
+    internal void Accept(AppUpdateCheckResult result)
+        => _accepted = ((result as AppUpdateCheckResult.Installed)?.Channel, result.LatestVersion);
 
     internal Task<AppUpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default)
         // 设置和安装状态读取可能同步访问磁盘，整次检查从后台开始。

@@ -160,7 +160,7 @@ public sealed class InstalledUpdateLoggingTests
         var entry = Assert.Single(logs.Events);
         Assert.Equal(LogEventLevel.Warning, entry.Level);
         Assert.Same(original, entry.Exception);
-        Assert.Null(provider.GetRequiredService<AppUpdateCheckService>().LatestVersion);
+        Assert.Null(provider.GetRequiredService<AppUpdateCheckService>().LatestVersionFor("stable"));
     }
 
     [Fact]
@@ -192,7 +192,7 @@ public sealed class InstalledUpdateLoggingTests
             await check.WaitAsync(Budget);
 
             Assert.EndsWith("/stable/release.json", Assert.Single(fixture.Requests).Uri);
-            Assert.Equal("2.1.0", updates.LatestVersion);
+            Assert.Equal("2.1.0", updates.LatestVersionFor("stable"));
             Assert.Empty(logs.Events);
         }
         finally
@@ -217,7 +217,7 @@ public sealed class InstalledUpdateLoggingTests
         {
             await UpdateStartupTask.CheckForUpdateSilentlyAsync(provider, null!, notices.Task).WaitAsync(Budget);
 
-            Assert.Equal("2.3.0", updates.LatestVersion);
+            Assert.Equal("2.3.0", updates.LatestVersionFor("preview"));
             Assert.All(fixture.Requests, request => Assert.Contains("/preview/", request.Uri));
             Assert.Empty(logs.Events);
         }
@@ -252,8 +252,8 @@ public sealed class InstalledUpdateLoggingTests
             try
             {
                 // 版本已发布，说明请求和第一次通道复核都已结束，此时才切换通道。
-                while (updates.LatestVersion is null && !check.IsCompleted) await Task.Delay(10, timeout.Token);
-                Assert.Equal("2.3.0", updates.LatestVersion);
+                while (updates.LatestVersionFor("stable") is null && !check.IsCompleted) await Task.Delay(10, timeout.Token);
+                Assert.Equal("2.3.0", updates.LatestVersionFor("stable"));
                 Assert.False(check.IsCompleted);
                 Assert.Null(Prompt());
                 if (switchChannel)
