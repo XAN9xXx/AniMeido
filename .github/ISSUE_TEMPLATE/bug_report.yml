@@ -6,26 +6,22 @@ body:
     id: version
     attributes:
       label: 应用版本
-      description: 可以在设置页查看
-      placeholder: 例如 2.1.1
+      description: 可在设置页查看
+      placeholder: 例如 Windows 3.0.1 或 Android 0.1.1
     validations:
       required: true
   - type: input
     id: os
     attributes:
-      label: Windows 版本
-      placeholder: 例如 Windows 11 23H2
+      label: 操作系统与版本
+      placeholder: 例如 Windows 11 24H2 / Android 15
     validations:
       required: true
-  - type: dropdown
-    id: player
+  - type: input
+    id: plugin
     attributes:
-      label: 是否安装了 Player 插件
-      options:
-        - 没有
-        - 有
-    validations:
-      required: true
+      label: 相关插件及版本（如有）
+      placeholder: 例如 Bangumi 插件 0.3.0
   - type: textarea
     id: steps
     attributes:
@@ -51,4 +47,4 @@ body:
     id: extra
     attributes:
       label: 截图或日志
-      description: 日志位置可以在设置的"数据管理"页查看。上传前请遮掉个人信息。
+      description: Windows 端日志位置可在「设置 → 数据管理」查看。上传前请遮掉个人信息。

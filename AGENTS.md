@@ -43,7 +43,7 @@ dotnet test AniMeido.slnx
 
 手动试桌面改动时一定设置 `ANIMEIDO_DATA_ROOT`。不设置时，应用直接使用真实的 `%APPDATA%\AniMeido`，启动时还会就地升级数据库结构，可能改掉你自己的追番记录。
 
-Android 使用应用私有目录。即使设置了独立数据根，设备同步默认仍连接公网。需要本地联调时，按 [Tools](Tools/README.md#双端个人同步本地联调) 配置两端。
+Android 使用应用私有目录。即使设置了独立数据根，设备同步默认仍连接公网。需要本地联调时，按 [Tools](Tools/README.md#个人同步服务personalsync) 配置两端。
 
 CI（`.github/workflows/ci.yml`）在 `windows-latest` 上做 Release 构建并运行解决方案测试；在 `ubuntu-latest` 上运行核心测试、官网版本交接测试和发布工具定向测试，并用 CA1416 检查业务核心的平台兼容性。
 
@@ -82,13 +82,16 @@ AniMeido.Launcher/                  # Native AOT 启动器：选择版本、失�
 Plugins/AniMeido.Plugin.Base.Desktop/ # 默认 Uno 业务界面
 Plugins/AniMeido.Plugin.Base.Core/  # Base 的业务核心（纯 net10.0）：番剧资料、追番、计划、档案、推荐、个人数据库
 Plugins/AniMeido.Plugin.Bangumi/    # 可选外站账号插件，不随基础版预装
-Plugins/AniMeido.Plugin.Player/     # 已下线播放器保留的源码，由 Player.Desktop 工程编译
+Plugins/AniMeido.Plugin.Player/     # 已下线播放器保留的源码
+Plugins/AniMeido.Plugin.Player.Desktop/ # 播放器 Uno 工程（默认解决方案不构建）
 Plugins/AniMeido.Plugin.AI/         # 实验源码，未启用
 Shared/                             # 多个项目链接的共享源码，如数据目录 AppDataRoots
+TestSupport/                        # 多个测试项目共用的测试夹具与辅助代码
 AniMeido.Tests/                     # 应用与插件测试（Windows 专用）
 AniMeido.Desktop.Tests/             # Uno 桌面外壳与界面测试
 AniMeido.Plugin.Bangumi.Tests/      # 账号插件与中转测试
 AniMeido.Plugin.Base.Core.Tests/    # 业务核心测试（不依赖 Windows）
+AniMeido.Plugin.Player.Desktop.Tests/ # 播放器专用测试（默认解决方案不运行）
 AniMeido.PluginProtocol.Tests/      # 插件协议测试
 AniMeido.Updates.Tests/             # 更新核心测试
 Installer/                          # Inno Setup 安装脚本

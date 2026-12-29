@@ -1,22 +1,39 @@
 # Bangumi 授权中转
 
-中转是独立的 ASP.NET Core 10 服务，无需 Python、数据库、资料 API 或反馈收件箱。**只运行一个实例。** 进行中的授权保存在内存里，服务重启后需要重新发起。已经登录的设备可以继续使用。
+Bangumi 授权中转是一个独立的 ASP.NET Core 10 服务，只负责中转 OAuth 授权流程。服务按单实例运行，进行中的授权会话保存在内存中；重启后未完成的登录需重新发起，已登录设备不受影响。
 
-## 部署（Linux x64，维护者执行）
+## 部署步骤（Linux x64）
 
-1. 用 .NET 10 SDK 执行下面的发布命令。将输出放在服务器的 `/opt/animeido-bangumi-relay/`。服务器需要 ASP.NET Core 10 运行时，`dotnet --list-runtimes` 应能看到 `Microsoft.AspNetCore.App 10.*`。服务文件默认 dotnet 在 `/usr/bin/dotnet`。
+1. 使用 .NET 10 SDK 发布服务（目标机器需安装 `Microsoft.AspNetCore.App 10.*` 运行时）：
+
    ```sh
    dotnet publish Tools/BangumiRelay/BangumiRelay.csproj -c Release --no-self-contained -p:UseAppHost=false -o ./artifacts/bangumi-relay
    ```
-2. 建立仅 root 可读的目录 `/etc/animeido-bangumi-relay`（0700）。其中 `client.env` 只写 `BANGUMI_CLIENT_ID=你的应用ID`；`worker-key` 只存调用 Worker 的随机 64 位小写十六进制字符串（两个文件均 0600）。用安全编辑器录入，不把值写在命令行。示例 unit 通过 systemd 的 LoadCredential 把调用凭据交给服务；中转服务不保存 Bangumi App Secret。
-3. 将本目录的 `animeido-bangumi-relay.service` 安装到 `/etc/systemd/system/`，执行 `systemctl daemon-reload` 和 `systemctl enable --now animeido-bangumi-relay`。服务只监听 `127.0.0.1:18766`，不开放防火墙端口。
-4. 将本目录的 `nginx.conf` 作为独立 server 加入 Nginx，检查 `nginx -t` 后重载。HTTPS 隧道添加单独的 hostname `auth.animeido.com`，转发至 `http://127.0.0.1:18767`，DNS 指向该隧道。不要改用资料或反馈的 hostname。边缘配置绕过缓存，勿启用请求查询串和正文采集，也不要启用会拦截桌面请求的质询页面。
-5. 部署同目录的 `egress.mjs` 为模块 Worker，仅绑定精确路由 `https://auth.animeido.com/_egress/bangumi/token`。关闭 workers.dev、预览 URL 和调用日志。配置 RELAY_IP（中转服务器固定出站 IPv4）、RELAY_KEY_SHA256（worker-key 的 64 个 ASCII 字符，不含换行的 SHA-256 十六进制摘要）、BANGUMI_CLIENT_ID；将 BANGUMI_CLIENT_SECRET 作为加密 Secret 录入。Worker 仅向 Bangumi 的令牌端点发请求，拒绝重定向、其他目标与未知表单字段。
-6. 在 Bangumi 应用设置把回调改为 **https://auth.animeido.com/bangumi/callback**。这一步会影响同一个 App ID 的旧本机预览，建议新入口可达后再改。在独立实例安装新插件，走一次真实浏览器授权、重开窗口和断开连接。未完成这些步骤前不要签发插件目录。
 
-## 上线检查
+   将输出文件放到 `/opt/animeido-bangumi-relay/`。
 
-- 检查路由时只看状态码，保持详细日志关闭。未触发限流时，`GET /bangumi/callback` 不带参数应返回 400，未配置的路径（如 `GET /`）应由 Nginx 返回 404。`/bangumi/start`、`/bangumi/redeem` 和 `/bangumi/refresh` 只接受 POST。
-- 用测试账号发起连接。只在 Bangumi 官方站授权。成功后浏览器带着本次登录的校验值和一次性票据回到本机。插件凭票据和本次登录的一次性校验向中转领取令牌。切勿外泄授权码、票据或令牌。
-- 中转等待授权回调最多 5 分钟；成功回调后，票据有效期重新计为 55 秒，只能领取一次。插件从发起登录到换取令牌的总超时为 5 分钟。内存中同时最多 256 次授权；四个中转接口共用令牌桶，突发最多 120 次、每 10 秒补充 30 次，超限返回 429。
-- Worker 离线测试：`node --test Tools/BangumiRelay/egress.test.mjs`。本地模拟联调：`dotnet test AniMeido.Plugin.Bangumi.Tests`。测试开临时回环端口，模拟 Bangumi 上游，不需要真实应用密钥，也不会访问用户数据。
+2. 创建仅 root 可访问的目录 `/etc/animeido-bangumi-relay`（权限 `0700`），放入两个权限为 `0600` 的文件：
+   - `client.env`：写入 `BANGUMI_CLIENT_ID=<你的应用 ID>`；
+   - `worker-key`：写入用于调用出站 Worker 的 64 位小写十六进制随机密钥。
+
+   中转服务本身不保存 Bangumi App Secret，通过 systemd 的 `LoadCredential` 读取 `worker-key`。
+
+3. 将同目录的 `animeido-bangumi-relay.service` 安装到 `/etc/systemd/system/`，执行 `systemctl daemon-reload` 与 `systemctl enable --now animeido-bangumi-relay`。服务仅监听 `127.0.0.1:18766`。
+
+4. 将同目录的 `nginx.conf` 加入 Nginx 配置并重载，把公网 HTTPS 入口 `auth.animeido.com` 转发到 `http://127.0.0.1:18767`。边缘节点需关闭缓存，不要记录查询串或请求体，也不要对桌面 API 路径开启会拦截非浏览器请求的质询页面。
+
+5. 将同目录的 `egress.mjs` 部署为 Cloudflare Worker，绑定精确路由 `https://auth.animeido.com/_egress/bangumi/token`（关闭 `workers.dev`、预览 URL 和调用日志），配置以下变量：
+   - `RELAY_IP`：中转服务器的固定出站 IPv4；
+   - `RELAY_KEY_SHA256`：`worker-key`（64 个 ASCII 字符，不含换行）的 SHA-256 十六进制摘要；
+   - `BANGUMI_CLIENT_ID`：Bangumi 应用 ID；
+   - `BANGUMI_CLIENT_SECRET`（加密 Secret）：Bangumi 应用密钥。
+
+6. 在 Bangumi 开放平台将应用回调地址配置为 `https://auth.animeido.com/bangumi/callback`。
+
+## 验证与运行参数
+
+- **接口检查**：`GET /bangumi/callback` 不带参数应返回 `400`，未定义路径返回 `404`；`/bangumi/start`、`/bangumi/redeem`、`/bangumi/refresh` 仅接受 `POST`。
+- **超时与限流**：等待授权回调最长 5 分钟；回调成功后一次性票据有效期为 55 秒且仅可使用一次。内存最多同时保留 256 个授权会话；四个中转接口共享令牌桶限流（突发 120 次，每 10 秒补充 30 次，超限返回 `429`）。
+- **本地测试**：
+  - Worker 单元测试：`node --test Tools/BangumiRelay/egress.test.mjs`
+  - 插件与中转联调测试：`dotnet test AniMeido.Plugin.Bangumi.Tests`（测试使用临时回环端口模拟上游，无需真实密钥）。

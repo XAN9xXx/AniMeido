@@ -3,46 +3,51 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-0078D6)](https://animeido.com/)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE.txt)
 
-AniMeido 帮你整理正在追的番、安排补番计划，也能把评分、随手写下的感想和截图收进每部作品的档案。个人记录默认保存在本机。
+AniMeido 是一款本地优先的个人追番管理应用，用来整理正在追的番、安排补番计划，并把评分、感想和截图收进每部作品的档案。个人记录默认保存在本机。
 
 [官网下载](https://animeido.com/) · [GitHub Releases](https://github.com/XAN9xXx/AniMeido/releases) · [开发路线](ROADMAP.md) · [反馈问题](https://github.com/XAN9xXx/AniMeido/issues/new/choose) · [数据与隐私](docs-public/data-and-privacy.md)
 
-## Windows 稳定版功能
+## 功能
 
-- **今天与计划**：查看今天和未来七天的放送安排，回到最近浏览的作品，给补番计划设个提醒。
-- **放送日历与番剧库**：按星期查看本季放送，或在番剧库按季度、作品形式筛选和排序。
-- **我的番剧**：把作品标成追番中、补番中、关注、已看完、弃番或不感兴趣，也可以屏蔽作品。列表里能直接修改，也能批量操作。
-- **档案馆**：用 Markdown 写长笔记，随时记一条感想、存一张截图。沿着时间线回看自己的观看记录，还能查看统计、导出年度回顾。
-- **本地推荐**：AniMeido 在本机根据你的评分、追番状态和浏览记录推荐作品。推荐不合口味时，可以手动调整。
-- **搜索**：按名称查找番剧，或从作品详情点开标签、声优，看看还有哪些相关作品。
+### Windows 桌面版（3.0.1）
 
-在线播放已暂停，原有观看记录仍保存在本机。
+- **今天与计划**：查看今天和未来七天的放送安排，快速回到最近浏览的作品，为补番计划设置提醒。
+- **新番导视与番剧库**：浏览当季新番并直接关注，按星期查看本季放送日历，或在番剧库按季度和作品形式筛选、排序。
+- **作品详情、系列与音乐**：逐层展开前作、续作和番外关系树，查看片头曲、片尾曲与原声带的发行和署名信息，以及多平台综合评分。
+- **我的番剧**：把作品标成追番中、补番中、关注、已看完、弃番或不感兴趣，也可屏蔽作品；列表内支持直接修改和批量操作。
+- **档案馆**：用 Markdown 写长笔记，随时记录感想、保存截图，按时间线回看观看记录，查看统计并导出年度回顾。
+- **本地推荐与搜索**：在本地根据评分、追番状态和浏览记录生成推荐；支持按番剧名称、标签、人物与制作方检索参与作品和专辑。
+- **同步、插件与外观**：与 Android 端通过 6 位配对码手动同步标记和评分；支持在线插件目录和应用内反馈；提供 Fluent 11、Fluent 10 与暖纸三套视觉风格。
+
+### Android 客户端（0.1.1）
+
+- 包含「今天」、七日放送日历、搜索、离线书架筛选、补番计划与提醒、作品档案和相册分享存图。
+- 支持通过系统文件选择器导出和恢复完整档案 ZIP，以及与 Windows 端手动同步标记和评分。
+
+### 可选插件
+
+- **[Bangumi 插件 0.3.0](Plugins/AniMeido.Plugin.Bangumi/README.md)**（待发布，需 Windows 3.0.1 及以上）：浏览和编辑 Bangumi 收藏与分集，逐项确认后手动导入或推送标记和评分。
+
+> 在线播放目前暂停，原有观看记录仍保存在本机。
 
 ## 下载
 
-**Windows x64**　[3.0.1 安装包](https://dl.animeido.com/AniMeido_setup_3.0.1.exe) · [更新说明](docs-public/release-notes-3.0.1.md)
+- **Windows x64**：[3.0.1 安装包](https://dl.animeido.com/AniMeido_setup_3.0.1.exe) · [更新说明](docs-public/release-notes-3.0.1.md)
+- **Android**：[官网下载](https://animeido.com/)（支持 arm64 和 x86_64）
 
-**Android**　[官网下载](https://animeido.com/) · 支持 arm64 和 x86_64，APK 由[独立工作流](.github/workflows/release-android-to-r2.yml)签名发布。
+已安装 Windows 3.0.0 的用户可在「设置 → 关于」检查更新。从 2.x 升级时请先完全退出旧版，首次打开新版时保持联网，让应用完成旧记录匹配。
 
-从 2.x 升级时，先退出旧版。第一次打开新版时保持联网，让 AniMeido 把已有的追番记录与作品匹配起来。已安装 Windows 3.0.0 的用户可在「设置 → 关于」检查更新。
+## 开发进展
 
-## 开发路线
+当前源码主干（`main`）正在准备下一版本，已完成的主要改动包括：双端观看习惯与单部作品偏好编辑和同步、基于个人偏好的新版推荐与推荐依据展示，以及桌面端拖放、过渡动画和书架加载优化。详细进度见 [开发路线](ROADMAP.md)。
 
-- **[Windows 3.0.1](docs-public/release-notes-3.0.1.md)**：新增新番导视、系列关系树、人物与制作方搜索、参与专辑、公网设备同步、在线插件目录和应用内反馈。作品详情已展示音乐发行和署名；新版资料上线后，还会列出曲目和收听链接。
-- **[Bangumi 插件 0.3.0](Plugins/AniMeido.Plugin.Bangumi/README.md)**：可管理收藏和分集，手动导入或推送标记和评分。插件单独发布，需要 Windows 3.0.1 或更高版本。
-- **Android 0.1.1**：打开应用先看到「今天」，底栏最左侧是放送日历。在「我的番剧」里可离线按名称、别名和状态筛选，也能进入档案馆和数据管理。你可以设置补番提醒，把相册分享的图片关联到作品，并通过系统文件选择器导出和恢复完整档案 ZIP。
+## 参与与源码构建
 
-[9 月问卷](docs-public/user-feedback-2026-09.md)里，大家最想要的功能是电脑和手机同步。Windows 3.0.1 和 Android 0.1.1 可用 6 位配对码连接，预览差异后手动同步标记和评分，并通过 HTTPS 传输。
+欢迎报告问题、提建议或提交 PR，请先阅读 [贡献指南](CONTRIBUTING.md)。打包与发布脚本说明见 [Tools](Tools/README.md)。
 
-如果手机上装过签名不同的测试版，请先在「数据管理」中导出完整档案。正式 APK 不能直接覆盖这些测试包。
+### Windows 桌面端
 
-## 参与
-
-欢迎报告问题、提建议和提交 PR，请先看 [贡献指南](CONTRIBUTING.md)。
-
-### 从源码构建
-
-Windows 桌面用 `AniMeido.Desktop` 启动（Uno Skia，Win32 宿主）。页面和控件在 `Plugins/AniMeido.Plugin.Base.Desktop`，截图与通知由 `AniMeido.Platform.Windows` 适配。调试时请指定独立数据目录，避免改动日常使用的追番记录：
+桌面端入口为 `AniMeido.Desktop`（Uno Skia，Win32 宿主），业务页面在 `Plugins/AniMeido.Plugin.Base.Desktop`，Windows 截图和通知适配在 `AniMeido.Platform.Windows`。调试时请指定独立数据目录，避免改动日常追番记录：
 
 ```powershell
 dotnet build AniMeido.slnx -c Release
@@ -50,15 +55,15 @@ $env:ANIMEIDO_DATA_ROOT = 'C:\AniMeidoDev\sandbox'
 dotnet run --project AniMeido.Desktop/AniMeido.Desktop.csproj -c Release --no-build
 ```
 
-打包与发布工具见 [Tools](Tools/README.md)。
+### Android 客户端
 
-Android 工程独立于 Windows 解决方案。使用 .NET 10 Android 工作负载、JDK 21 和 Android SDK 36 构建：
+Android 工程独立于 Windows 解决方案，需要 .NET 10 Android 工作负载、JDK 21 和 Android SDK 36：
 
 ```powershell
 dotnet build AniMeido.Mobile -c Debug -p:Platform=AnyCPU
 ```
 
-如本机装有多套 SDK，在命令后追加 `"-p:JavaSdkDirectory=$env:JAVA_HOME" "-p:AndroidSdkDirectory=$env:ANDROID_HOME"`，并确保这两个变量指向目标目录。生成的安装包是 `AniMeido.Mobile/bin/Debug/net10.0-android/com.animeido.mobile.debug-Signed.apk`，支持 arm64 和 x86_64。
+如本机装有多套 SDK，可追加 `"-p:JavaSdkDirectory=$env:JAVA_HOME" "-p:AndroidSdkDirectory=$env:ANDROID_HOME"`。生成的调试包位于 `AniMeido.Mobile/bin/Debug/net10.0-android/com.animeido.mobile.debug-Signed.apk`。
 
 ## 许可证
 
