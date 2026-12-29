@@ -1256,6 +1256,49 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
             finally { await DetachAsync(root, page); await page.PendingOperation; }
         });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task OpeningTheArchiveFromAnEmptyEditorOnlyCreatesMissingRecords(bool savedWhileOpen)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var archives = new ArchiveService(fixture.Factory);
+            var page = fixture.Details(new Source());
+            await page.OnNavigatedToAsync(1);
+            await AttachAsync(root, page);
+            try
+            {
+                await page.PendingActivation;
+                Invoke((Button)page.FindName("PersonalArchiveButton"));
+                var dialog = await UnoVisualEvidence.WaitForDialogAsync(page);
+                Assert.Null(await archives.GetArchiveAsync(1));
+
+                if (savedWhileOpen)
+                    await archives.SaveArchiveWithTagsAsync(1, "另一端保存的标题", 8.5, "不要覆盖这篇笔记", ["日常"]);
+                var before = await archives.GetArchiveAsync(1);
+                Invoke(Find<Button>(dialog, button => button.Name == "SecondaryButton"));
+                await page.PendingOperation;
+
+                Assert.Equal(typeof(ArchivePage), fixture.Navigation.Page);
+                Assert.Equal(1, fixture.Navigation.Parameter);
+                var saved = await archives.GetArchiveAsync(1);
+                Assert.NotNull(saved);
+                if (savedWhileOpen)
+                {
+                    Assert.Equal(before, saved);
+                    Assert.Equal("日常", Assert.Single(await archives.GetAnimeTagsAsync(1)));
+                }
+                else
+                {
+                    Assert.Equal(page.ViewModel.AnimeDetail!.Title, saved.TitleSnapshot);
+                    Assert.Null(saved.PersonalRating);
+                    Assert.Empty(saved.SummaryNote);
+                }
+            }
+            finally { await DetachAsync(root, page); await page.PendingOperation; }
+        });
+
     [Fact]
     [Trait("Category", "Mechanism")]
     public Task PersonalArchiveCommitsRatingNoteAndTagsAfterConfirmedSaveAndLeave()

@@ -12,6 +12,10 @@ public sealed class ArchiveRatingTests
     [InlineData(0.4)]
     [InlineData(10.5)]
     [InlineData(8.25)]
+    [InlineData(0.5000000000000001)]
+    [InlineData(7.49999)]
+    [InlineData(7.50001)]
+    [InlineData(9.999999999999998)]
     public void RatingMustBeAFiniteHalfPointInTheExistingRange(double rating)
         => Assert.Throws<ArgumentOutOfRangeException>(() => ArchiveService.ValidateRating(rating));
 

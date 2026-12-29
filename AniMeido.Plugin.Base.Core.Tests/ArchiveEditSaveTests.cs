@@ -156,6 +156,7 @@ public sealed class ArchiveEditSaveTests : IAsyncLifetime
 
     [Theory]
     [InlineData(8.25)]
+    [InlineData(7.50001)]
     [InlineData(double.NaN)]
     public async Task InvalidRatingDoesNotChangeTheArchiveOrTags(double rating)
     {

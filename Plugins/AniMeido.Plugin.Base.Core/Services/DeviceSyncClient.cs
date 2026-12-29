@@ -96,7 +96,8 @@ public static class DeviceSyncClient
         {
             if (id <= 0 || work == default || work.Mark is < 1 or > 7)
                 throw new InvalidDataException("同步作品数据无效。");
-            ArchiveService.ValidateRating(work.Rating);
+            if (work.Rating is { } score && !PersonalRatingScale.IsHalfPoint(score))
+                throw new InvalidDataException("同步记录中的个人评分无效。");
         }
         foreach (var (id, preference) in state.Profile.Works)
         {

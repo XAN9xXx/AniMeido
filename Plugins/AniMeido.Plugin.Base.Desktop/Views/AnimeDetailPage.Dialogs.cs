@@ -100,7 +100,7 @@ public sealed partial class AnimeDetailPage
             if (!IsCurrent()) return;
             if (result == ContentDialogResult.Secondary)
             {
-                if (existing is null) await _archive.UpsertArchiveAsync(anime.ID, anime.Title, null, "");
+                if (existing is null) await _archive.CreateArchiveIfMissingAsync(anime.ID, anime.Title);
                 if (!token.IsCancellationRequested && IsCurrentNavigation(version, anime.ID)) _navigator.Navigate(typeof(ArchivePage), anime.ID);
             }
             else if (result == ContentDialogResult.Primary)

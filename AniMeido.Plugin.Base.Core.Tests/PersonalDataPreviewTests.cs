@@ -61,6 +61,22 @@ public sealed class PersonalDataPreviewTests : IAsyncLifetime
         Assert.Empty(Directory.GetFiles(_previewPaths.BackupDirectory));
     }
 
+    [Theory]
+    [InlineData("7.50001")]
+    [InlineData("not-a-score")]
+    public async Task InvalidPersonalRatingRejectsTheBackupBeforeAnyRowsAreImported(string score)
+    {
+        var archive = new ArchiveService(Factory);
+        await archive.SetPersonalRatingAsync(42, "本机", 7.5);
+        var json = Document(6).Replace("8.5", score, StringComparison.Ordinal);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => new ExportService(Factory).ImportAsync(json));
+        Assert.Contains("个人评分", error.Message);
+        Assert.Null(ExportService.Preview(json));
+        Assert.Equal(7.5, (await archive.GetArchiveAsync(42))!.PersonalRating);
+        Assert.Empty(await ReadTrackingAsync());
+    }
+
     [Fact]
     public async Task PreCancelledPreviewDoesNotCreateADatabaseOrBackup()
     {

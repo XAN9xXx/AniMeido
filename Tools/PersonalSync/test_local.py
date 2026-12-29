@@ -67,8 +67,9 @@ def exercise(dll, directory):
         state = {"space":space, "revision":0, "works":{"12":{"mark":1,"rating":7.5}}}
         assert call("/state", state, token)[0] == 200
         assert call("/state", state, b["token"])[0] == 409
-        bad = {"space":space, "revision":1, "works":{"12":{"rating":7.4}}}
-        assert call("/state", bad, token)[0] == 400
+        for score in (7.4, 7.50001):
+            bad = {"space":space, "revision":1, "works":{"12":{"rating":score}}}
+            assert call("/state", bad, token)[0] == 400
         proc.terminate()
         proc.wait()
         proc = start()

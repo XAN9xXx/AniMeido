@@ -45,6 +45,22 @@ public class DeviceSyncTests
     }
 
     [Fact]
+    public async Task NearlyHalfPointRemoteRatingIsRejectedBeforeConfirmation()
+    {
+        using var paths = new MockAppDataPaths();
+        var db = (await Mobile.MobileLibrary.OpenAsync(paths)).Database;
+        var handler = new Receiver(new
+        {
+            space = Guid.NewGuid().ToString("N"), revision = 1, protocol = 2,
+            works = new Dictionary<int, SyncWork> { [7] = new(null, 7.50001) },
+            profile = new PreferenceSnapshot(default, new Dictionary<int, WorkPreference>())
+        });
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1/") };
+        await Assert.ThrowsAsync<InvalidDataException>(() => DeviceSyncClient.PreviewAsync(client, db, paths.RootDirectory));
+        Assert.Equal([HttpMethod.Get], handler.Requests);
+    }
+
+    [Fact]
     public async Task MissingEitherWorkChoiceCannotMeanResetTheOtherDevice()
     {
         using var paths = new MockAppDataPaths();

@@ -74,6 +74,13 @@ internal static class PersonalBackupFormat
         ValidateLegacyReferences(export);
         ValidateRecordCounts(export);
         ValidatePreferences(export);
+        foreach (var archive in export.P4Tables?.GetValueOrDefault("anime_archives") ?? [])
+        {
+            if (archive.GetValueOrDefault("PersonalRating") is not { } value) continue;
+            if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var score)
+                || !PersonalRatingScale.IsHalfPoint(score))
+                throw new InvalidDataException("备份中的个人评分无效。");
+        }
     }
 
     private static void ValidateLegacyReferences(ExportData export)

@@ -317,13 +317,9 @@ public partial class TodayViewModel : ObservableObject
                 .ToDictionary(anime => anime.ID);
             foreach (var row in rows)
             {
-                await _actionCenter.UpsertPlanAsync(
+                await _actionCenter.CreateMissingPlanAsync(
                     row.AnimeId,
-                    resolved.GetValueOrDefault(row.AnimeId)?.Title
-                        ?? AnimeTitleFallback.Untitled,
-                    AnimePlanPriority.Normal,
-                    targetStartDate: null,
-                    sortOrder: 0,
+                    resolved.GetValueOrDefault(row.AnimeId)?.Title ?? AnimeTitleFallback.Untitled,
                     load.Token);
             }
         }

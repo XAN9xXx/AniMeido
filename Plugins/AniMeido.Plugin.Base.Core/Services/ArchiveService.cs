@@ -97,6 +97,14 @@ public sealed class ArchiveService
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    internal async Task CreateArchiveIfMissingAsync(int animeId, string title, CancellationToken cancellationToken = default)
+    {
+        using var operation = _dbFactory.Access.BeginWrite();
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        await WriteInBackgroundAsync(writer => writer.CreateIfMissingAsync(animeId, title, now),
+            cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task UpsertArchiveAsync(
         int animeId,
         string title,
@@ -694,15 +702,7 @@ public sealed class ArchiveService
 
     internal static void ValidateRating(double? rating)
     {
-        if (rating is null)
-        {
-            return;
-        }
-
-        if (!double.IsFinite(rating.Value)
-            || rating is < 0.5 or > 10
-            || Math.Abs(rating.Value * 2 - Math.Round(rating.Value * 2))
-                > 0.0001)
+        if (rating is { } score && !PersonalRatingScale.IsHalfPoint(score))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(rating),

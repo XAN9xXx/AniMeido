@@ -1,4 +1,5 @@
-﻿using AniMeido.Contracts.Playback;
+﻿using AniMeido.Contracts.Models;
+using AniMeido.Contracts.Playback;
 using AniMeido.Plugin.Base.Models;
 using Microsoft.Data.Sqlite;
 using System.Globalization;
@@ -23,6 +24,31 @@ public sealed class ActionCenterService : IAnimePlaybackProgressSink
     {
         _dbFactory = dbFactory;
         _playbackProgress = new PlaybackProgressService(dbFactory);
+    }
+
+    internal async Task CreateMissingPlanAsync(int animeId, string title, CancellationToken cancellationToken)
+    {
+        using var operation = _dbFactory.Access.BeginWrite();
+        if (animeId == 0) throw new ArgumentOutOfRangeException(nameof(animeId));
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        await Task.Run(async () =>
+        {
+            using var connection = await _dbFactory.OpenAsync(cancellationToken);
+            using var command = connection.CreateCommand();
+            // 等待标题期间可能已改标记或另存计划。复核与补建必须在同一条语句中完成。
+            command.CommandText = """
+                INSERT INTO anime_plans(AnimeId, TitleSnapshot, Priority, SortOrder, CreatedAt, UpdatedAt)
+                SELECT AnimeId, @title, @priority, 0, @now, @now FROM tracking
+                WHERE AnimeId = @animeId AND Status = @planned
+                ON CONFLICT(AnimeId) DO NOTHING
+                """;
+            command.Parameters.AddWithValue("@animeId", animeId);
+            command.Parameters.AddWithValue("@planned", (int)AnimeTrackingStatus.PlanToWatch);
+            command.Parameters.AddWithValue("@title", title.Trim());
+            command.Parameters.AddWithValue("@priority", (int)AnimePlanPriority.Normal);
+            command.Parameters.AddWithValue("@now", FormatTimestamp(DateTimeOffset.UtcNow));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task UpsertPlanAsync(

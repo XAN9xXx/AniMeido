@@ -86,6 +86,42 @@ public sealed partial class TodayViewModelLoadTests : DbTestBase
         Assert.Equal(2, (await page.ActionCenter.GetPlansAsync()).Count);
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task MissingPlanTitleArrivingLateCannotOverrideANewerPlanOrStatus(bool edit, bool complete)
+    {
+        await RunProductionMigrationAsync();
+        var entered = NewCompletion();
+        var reply = NewCompletion<Anime?>();
+        using var page = new TodayPageFixture<OfflineSource>(DbFactory, new OfflineSource
+        {
+            DetailRequest = (_, _) => { entered.TrySetResult(); return reply.Task; },
+        });
+        await page.Tracking.SetStatusAsync(81, AnimeTrackingStatus.PlanToWatch);
+        var loading = page.ViewModel.RefreshAfterStatusChangeAsync();
+        try
+        {
+            await entered.Task.WaitAsync(Budget);
+            if (edit)
+                await page.ActionCenter.UpsertPlanAsync(81, "周末看", AnimePlanPriority.High, new DateOnly(2027, 1, 2), 7);
+            if (complete)
+                await page.Tracking.SetStatusAsync(81, AnimeTrackingStatus.Completed);
+            var expected = await page.ActionCenter.GetPlansAsync(includeArchived: true);
+
+            reply.SetResult(Broadcast(81));
+            await loading.WaitAsync(Budget);
+            Assert.Equal(expected, await page.ActionCenter.GetPlansAsync(includeArchived: true));
+            Assert.Equal(expected.Where(p => p.ArchivedAt is null), page.ViewModel.Plans.Select(entry => entry.Plan));
+        }
+        finally
+        {
+            reply.TrySetResult(null);
+            await loading.WaitAsync(Budget);
+        }
+    }
+
     [Fact]
     public async Task Reload_KeepsPlanCollectionWhenNothingChanged()
     {

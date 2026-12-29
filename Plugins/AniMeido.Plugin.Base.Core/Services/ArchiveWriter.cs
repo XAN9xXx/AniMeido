@@ -18,6 +18,22 @@ internal readonly struct ArchiveWriter(
     internal Task EnsureAsync(int animeId, string title, string now)
         => UpsertAsync(animeId, title, null, "", now, preserveRating: true, preserveSummary: true);
 
+    // 打开档案不是编辑：即使另一入口刚刚建档，也不能改动标题和更新时间。
+    internal async Task CreateIfMissingAsync(int animeId, string title, string now)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO anime_archives(AnimeId, TitleSnapshot, PersonalRating, SummaryNote, CreatedAt, UpdatedAt)
+            VALUES(@animeId, @title, NULL, '', @now, @now)
+            ON CONFLICT(AnimeId) DO NOTHING
+            """;
+        command.Parameters.AddWithValue("@animeId", animeId);
+        command.Parameters.AddWithValue("@title", title.Trim());
+        command.Parameters.AddWithValue("@now", now);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     private async Task UpsertAsync(
         int animeId, string title, double? rating, string summary, string now, bool preserveRating, bool preserveSummary)
     {

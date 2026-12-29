@@ -375,7 +375,7 @@ namespace AniMeido.Plugin.Base.ViewModels
         {
             var anime = item.Anime;
             if (await _archive.GetArchiveAsync(anime.ID) is null)
-                await _archive.UpsertArchiveAsync(anime.ID, anime.Title, null, string.Empty);
+                await _archive.CreateArchiveIfMissingAsync(anime.ID, anime.Title);
         }
 
         /// <summary>
