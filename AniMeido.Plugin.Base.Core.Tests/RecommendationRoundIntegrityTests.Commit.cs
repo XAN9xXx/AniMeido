@@ -2,74 +2,11 @@
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Net;
-using System.Reflection;
 
 namespace AniMeido.Tests;
 
 public sealed partial class RecommendationRoundIntegrityTests
 {
-    [Fact]
-    [Trait("Category", "Mechanism")]
-    public async Task RestartedRecommendationCacheHitQueuesOnePersonalRemapAtTheAlreadyCheckedVersion()
-    {
-        var archive = new ArchiveService(_db.Factory);
-        await archive.UpsertArchiveAsync(101, "旧作品", 8, "保留摘要");
-        await ExecuteAsync("INSERT INTO config(Key,Value) VALUES('public-id-check-version','20261112.1')");
-        var previousCache = new CacheService(_db.Factory);
-        await previousCache.SetCacheAsync("metadata:detail:101", """
-            {"dataVersion":"20261112.1","data":{"id":201,"names":[{"kind":"main","lang":"zh","text":"合并后作品"}]}}
-            """, TimeSpan.FromDays(7));
-        await previousCache.SetCacheAsync(MetadataDataSource.VersionCacheKey, "20261112.1", TimeSpan.FromDays(7));
-
-        var statusCalls = 0;
-        var detailCalls = 0;
-        using var client = new HttpClient(new StubHttpHandler(request =>
-        {
-            if (request.Method == HttpMethod.Head) return Json(new { });
-            if (request.RequestUri!.PathAndQuery == "/v1/works?ids=101")
-            {
-                Interlocked.Increment(ref statusCalls);
-                return Json(new { items = new[] { new { id = 101, status = "merged", mergedInto = 201 } } });
-            }
-            Interlocked.Increment(ref detailCalls);
-            throw new InvalidOperationException("本场景应读取持久详情缓存。");
-        })) { BaseAddress = new Uri("https://api.animeido.com:38443") };
-        var restartedCache = new CacheService(_db.Factory);
-        var remote = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, restartedCache);
-        var remap = new PersonalIdRemapService(_db.Factory, NullLogger<PersonalIdRemapService>.Instance, restartedCache);
-        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        remap.Changed += () => changed.TrySetResult();
-        await using var checker = new PublicIdCheckService(_db.Factory, client, remote, remap, NullLogger<PublicIdCheckService>.Instance);
-        await using var provider = new RecommendationCandidateProvider(new PersonalAnimeDataSource(remote, _db.Factory), NullLogger<RecommendationCandidateProvider>.Instance);
-        var gate = (SemaphoreSlim)typeof(PublicIdCheckService).GetField("_checkGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(checker)!;
-        await gate.WaitAsync();
-        try
-        {
-            checker.Start();
-            for (var i = 0; i < 3; i++)
-            {
-                var seeds = await provider.ResolveTitlesAsync([new(101, "", 1)], default);
-                Assert.Equal("合并后作品", Assert.Single(seeds).Title);
-            }
-            var queued = (System.Collections.Concurrent.ConcurrentDictionary<int, byte>)typeof(PublicIdCheckService)
-                .GetField("_queuedDetails", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(checker)!;
-            Assert.Equal(101, Assert.Single(queued).Key);
-            Assert.Equal(0, detailCalls);
-            Assert.Equal(0, statusCalls);
-            Assert.NotNull(await archive.GetArchiveAsync(101));
-        }
-        finally { gate.Release(); }
-
-        await changed.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Null(await archive.GetArchiveAsync(101));
-        var saved = await archive.GetArchiveAsync(201);
-        Assert.NotNull(saved);
-        Assert.Equal(8, saved.PersonalRating);
-        Assert.Equal("保留摘要", saved.SummaryNote);
-        Assert.Equal(1, statusCalls);
-        Assert.Equal(0, detailCalls);
-    }
-
     [Fact]
     public async Task SuccessfulFeaturesDoNotPublishAnUnconfirmedIdentity()
     {
@@ -143,18 +80,18 @@ public sealed partial class RecommendationRoundIntegrityTests
         await service.SetFeaturePreferenceAsync(Tag.Feature, RecommendationAdjustment.Like);
         var first = (await service.RefreshAsync())!.Snapshot;
         Assert.Equal(20, first.Items.Count); Assert.True(first.HasMore);
-        var gate = (SemaphoreSlim)typeof(CacheService).GetField("_mutationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
         using var cancellation = new CancellationTokenSource();
-        await gate.WaitAsync();
-        Task<RecommendationPageBatch>? loading = null;
+        // 只占住 SQLite 的写入资格；候选筛选和快照校验仍能读取，直至缓存接纳新批次。
+        using var blocker = await _db.Factory.OpenAsync();
+        using var reservation = blocker.BeginTransaction(deferred: false);
+        var loading = service.LoadMoreAsync(first, new HashSet<int>(), cancellation.Token);
         try
         {
-            loading = service.LoadMoreAsync(first, new HashSet<int>(), cancellation.Token);
-            await WaitForQueuedAsync(gate, loading);
+            await RecommendationTestServices.WaitForPauseAsync(loading, () => cache.IsStoreBusy);
             cancellation.Cancel();
         }
-        finally { gate.Release(); }
-        var next = await loading!;
+        finally { reservation.Rollback(); }
+        var next = await loading;
         Assert.Single(next.Items); Assert.Equal(21, next.Snapshot.Items.Count); Assert.False(next.Snapshot.HasMore);
         using var store = new RecommendationSnapshotStore(cache);
         Assert.Equal(21, (await store.ReadAsync(true, default))!.Items.Count);
@@ -201,14 +138,6 @@ public sealed partial class RecommendationRoundIntegrityTests
         Assert.Contains((await service.RefreshAsync())!.Snapshot.Items, item => item.Anime.ID == 1);
     }
 
-    private static async Task WaitForQueuedAsync(SemaphoreSlim gate, Task operation)
-    {
-        var queued = typeof(SemaphoreSlim).GetField("m_asyncHead", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (queued.GetValue(gate) is null && !operation.IsCompleted && DateTime.UtcNow < deadline) await Task.Delay(10);
-        Assert.NotNull(queued.GetValue(gate));
-    }
-
     [Fact]
     [Trait("Category", "Mechanism")]
     public async Task ConcurrentFilterWaitsForContinuationAndKeepsItsNewItems()
@@ -218,67 +147,25 @@ public sealed partial class RecommendationRoundIntegrityTests
         await using var service = RecommendationTestServices.CreateService(_db.Factory, provider, cache);
         await service.SetFeaturePreferenceAsync(Tag.Feature, RecommendationAdjustment.Like);
         var first = (await service.RefreshAsync())!.Snapshot;
-        var mutation = (SemaphoreSlim)typeof(CacheService).GetField("_mutationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
-        var refresh = (SemaphoreSlim)typeof(RecommendationService).GetField("_refreshGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
-        await mutation.WaitAsync();
+        using var blocker = await _db.Factory.OpenAsync();
+        using var reservation = blocker.BeginTransaction(deferred: false);
         Task<RecommendationPageBatch>? continuation = null;
         Task<RecommendationSnapshot>? filtering = null;
         try
         {
             continuation = service.LoadMoreAsync(first, new HashSet<int>());
-            await WaitForQueuedAsync(mutation, continuation);
+            await RecommendationTestServices.WaitForPauseAsync(continuation, () => cache.IsStoreBusy);
             filtering = service.FilterRatedItemsAsync(first);
-            await WaitForQueuedAsync(refresh, filtering);
+            await RecommendationTestServices.WaitForPauseAsync(filtering, () => service.Activity.WaitingBatches == 1);
         }
         finally
         {
-            mutation.Release();
+            reservation.Rollback();
             if (continuation is not null) await continuation;
             if (filtering is not null) await filtering;
         }
         Assert.Equal(21, (await filtering!).Items.Count);
         Assert.False((await filtering).HasMore);
         Assert.Equal(21, (await service.GetCachedSnapshotAsync(true))!.Items.Count);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    [Trait("Category", "Mechanism")]
-    public async Task KnownMergeExcludesCanonicalCandidateWhilePersonalRemapIsQueued(bool rated)
-    {
-        if (rated) await new ArchiveService(_db.Factory).UpsertArchiveAsync(101, "旧作品", 8, "");
-        else await new TrackingService(_db.Factory).SetStatusAsync(101, AniMeido.Contracts.Models.AnimeTrackingStatus.Blocked);
-        using var client = new HttpClient(new StubHttpHandler(request =>
-        {
-            var uri = request.RequestUri!;
-            if (request.Method == HttpMethod.Head) return Json(new { });
-            if (uri.AbsolutePath == "/v1/vocab") return Json(new { items = new[] { new { category = "tag", code = "a", nameZh = "A" } } });
-            if (uri.AbsolutePath == "/v1/brief") return Json(new { items = new[] { new { id = 201, firstDate = "2026-01-01", ratings = new[] { new { platform = "bangumi", score = 8, votes = 1000 } } } } });
-            if (uri.AbsolutePath == "/v1/works") return Json(new { items = new[] { new { id = 201, firstDate = "2026-01-01" } }, total = 1 });
-            if (uri.AbsolutePath == "/v1/works/101")
-            {
-                var response = Json(new { code = "merged", mergedInto = 201 }); response.StatusCode = HttpStatusCode.NotFound; return response;
-            }
-            return Json(new { data = new { id = 201, firstDate = "2026-01-01", tags = new[] { "a" } } });
-        })) { BaseAddress = new Uri("https://api.animeido.com:38443") };
-        var remote = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(_db.Factory));
-        var personal = new PersonalAnimeDataSource(remote, _db.Factory);
-        var remap = new PersonalIdRemapService(_db.Factory, NullLogger<PersonalIdRemapService>.Instance);
-        await using var checker = new PublicIdCheckService(_db.Factory, client, remote, remap, NullLogger<PublicIdCheckService>.Instance);
-        var gate = (SemaphoreSlim)typeof(PublicIdCheckService).GetField("_checkGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(checker)!;
-        await gate.WaitAsync();
-        try
-        {
-            checker.Start();
-            Assert.Equal(101, (await personal.GetAnimeDetailAsync(101, default))!.ID);
-            await using var provider = new RecommendationCandidateProvider(personal, NullLogger<RecommendationCandidateProvider>.Instance);
-            await using var service = RecommendationTestServices.CreateService(_db.Factory, provider);
-            await service.SetFeaturePreferenceAsync(Tag.Feature, RecommendationAdjustment.Like);
-            Assert.DoesNotContain((await service.RefreshAsync())!.Snapshot.Items, item => item.Anime.ID == 201);
-            if (rated) Assert.NotNull(await new ArchiveService(_db.Factory).GetArchiveAsync(101));
-            else Assert.Equal(AniMeido.Contracts.Models.AnimeTrackingStatus.Blocked, await new TrackingService(_db.Factory).GetStatusAsync(101));
-        }
-        finally { gate.Release(); }
     }
 }

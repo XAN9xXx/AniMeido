@@ -7,7 +7,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
-using System.Reflection;
 
 namespace AniMeido.Tests;
 
@@ -224,28 +223,41 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     {
         var source = new Source { Ids = [1] };
         await using var provider = Provider(source);
-        var cache = new CacheService(_db.Factory);
+        using var cacheDb = new PersonalDatabaseFixture();
+        await cacheDb.InitializeAsync();
+        var cache = new CacheService(cacheDb.Factory);
         await using var service = RecommendationTestServices.CreateService(_db.Factory, provider, cache);
-        var snapshot = new RecommendationSnapshot(RecommendationSnapshot.CurrentSchemaVersion, DateTimeOffset.UtcNow, true, [], [Tag], true);
-        await cache.SetCacheAsync("recommendations:metadata:snapshot:v1", JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }), TimeSpan.FromDays(1));
-        var store = (RecommendationSnapshotStore)typeof(RecommendationService).GetField("_snapshots", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
-        var gate = (SemaphoreSlim)typeof(RecommendationSnapshotStore).GetField("_writeGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(store)!;
-        using var cancellation = new CancellationTokenSource();
-        // 先取走写入资格，只有进入 TryWriteAsync 的等待者才能触发下面的排队检查。
-        await gate.WaitAsync();
-        Task<RecommendationPageBatch>? loading = null;
+        using var store = new RecommendationSnapshotStore(cache);
+        var snapshot = new RecommendationSnapshot(
+            RecommendationSnapshot.CurrentSchemaVersion, DateTimeOffset.UtcNow, true, [], [Tag], true);
+        Assert.True(await store.TryCommitAsync(snapshot, store.CaptureVersion(), default));
+
+        // 过期清理先占住缓存库，让失效操作等候写入。续页仍能从热缓存核对轮次，
+        // 但必须等失效操作结束才能提交。只在这个窗口取消，不打断候选读取。
+        using var hold = await cacheDb.LockExclusiveAsync();
+        var cleanup = cache.CleanExpiredAsync();
+        var invalidating = service.ClearFeaturePreferencesAsync();
         try
         {
-            loading = service.LoadMoreAsync(snapshot, new HashSet<int>(), cancellation.Token);
-            var deadline = DateTime.UtcNow.AddSeconds(10);
-            var queued = typeof(SemaphoreSlim).GetField("m_asyncHead", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            while (queued.GetValue(gate) is null && !loading.IsCompleted && DateTime.UtcNow < deadline) await Task.Delay(10);
-            Assert.NotNull(queued.GetValue(gate));
+            await RecommendationTestServices.WaitForPauseAsync(invalidating, () => service.Activity.WritingSnapshot);
+            using var cancellation = new CancellationTokenSource();
+            var loading = service.LoadMoreAsync(snapshot, new HashSet<int>(), cancellation.Token);
+            await RecommendationTestServices.WaitForPauseAsync(loading, () => service.Activity.WaitingSnapshots == 1);
             cancellation.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loading);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loading.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Equal(0, service.Activity.WaitingSnapshots);
         }
-        finally { gate.Release(); if (loading is not null) await ((Task)loading).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext); }
-        Assert.Single((await service.LoadMoreAsync(snapshot, new HashSet<int>())).Items);
+        finally
+        {
+            hold.Dispose();
+            await Task.WhenAll(cleanup, invalidating);
+        }
+
+        Assert.Null(await store.ReadAsync(true, default));
+        Assert.True(await store.TryCommitAsync(snapshot, store.CaptureVersion(), default));
+        var retry = await service.LoadMoreAsync(snapshot, new HashSet<int>());
+        Assert.Equal(1, Assert.Single(retry.Items).Anime.ID);
+        Assert.Equal(1, Assert.Single((await store.ReadAsync(true, default))!.Items).Anime.ID);
         Assert.Equal(1, source.Calls[(1, "detail")]);
     }
 

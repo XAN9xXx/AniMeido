@@ -1,5 +1,4 @@
 ﻿using AniMeido.Plugin.Base.Services;
-using System.Reflection;
 
 namespace AniMeido.Tests;
 
@@ -72,6 +71,41 @@ public sealed class CacheReadSchedulingTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task CancellingAMixedBatchInTheQueueDoesNotReleaseTheWriteOrStarveTheNextRead()
+    {
+        var cache = new CacheService(Factory);
+        await cache.SetCacheAsync("hot", "offline", TimeSpan.FromDays(-1));
+        await new CacheService(Factory).SetCacheAsync("cold", "old", TimeSpan.FromDays(1));
+
+        using var connection = await Factory.OpenAsync();
+        using var reservation = connection.BeginTransaction(deferred: false);
+        using var cancellation = new CancellationTokenSource();
+        var saving = cache.SetCacheAsync("cold", "new", TimeSpan.FromDays(1));
+        var batch = cache.GetCachesAllowExpiredAsync(["hot", "cold"], cancellation.Token);
+        var next = cache.GetCacheAsync("cold");
+        try
+        {
+            Assert.False(batch.IsCompleted);
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch.WaitAsync(CompletionBudget));
+            Assert.False(saving.IsCompleted);
+            Assert.False(next.IsCompleted);
+            Assert.Equal("offline", await cache.GetCacheAllowExpiredAsync("hot").WaitAsync(CompletionBudget));
+        }
+        finally
+        {
+            reservation.Rollback();
+            await Task.WhenAll(saving, next).WaitAsync(CompletionBudget);
+        }
+
+        Assert.Equal("new", await next);
+        var retry = await cache.GetCachesAllowExpiredAsync(["cold", "hot", "missing", "cold"], default);
+        Assert.Equal(2, retry.Count);
+        Assert.Equal("new", retry["cold"]);
+        Assert.Equal("offline", retry["hot"]);
+    }
+
     public enum CacheMutationKind { Set, Remove, Clear }
 
     [Theory]
@@ -83,33 +117,18 @@ public sealed class CacheReadSchedulingTests : IAsyncLifetime
     {
         await new CacheService(Factory).SetCacheAsync("fixture", "old", TimeSpan.FromDays(1));
         var cache = new CacheService(Factory);
-        var gate = GetMutationGate(cache);
-        await gate.WaitAsync();
-        Task? mutation = null;
         Task<string?>? read = null;
-        try
-        {
-            mutation = kind switch
+        await CacheQueue.RunBehindWriteAsync(Factory, cache,
+            () => kind switch
             {
                 CacheMutationKind.Set => cache.SetCacheAsync("fixture", "new", TimeSpan.FromDays(1)),
                 CacheMutationKind.Remove => cache.RemoveCacheAsync("fixture"),
                 CacheMutationKind.Clear => cache.ClearAllCacheAsync(),
                 _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-            };
-            read = cache.GetCacheAsync("fixture");
+            },
+            () => read = cache.GetCacheAsync("fixture"));
 
-            Assert.False(read.IsCompleted);
-        }
-        finally
-        {
-            gate.Release();
-            var pending = Task.WhenAll(mutation ?? Task.CompletedTask, (Task?)read ?? Task.CompletedTask);
-            await Task.WhenAny(pending).WaitAsync(CompletionBudget);
-            await pending.ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-        }
-
-        await mutation;
+        Assert.NotNull(read);
         var expected = kind == CacheMutationKind.Set ? "new" : null;
         Assert.Equal(expected, await read);
         Assert.Equal(expected, await cache.GetCacheAsync("fixture"));
@@ -120,68 +139,24 @@ public sealed class CacheReadSchedulingTests : IAsyncLifetime
     public async Task ColdRead_CapturesGenerationBeforeQueueing_AndRejectsDataWrittenAfterClear()
     {
         await new CacheService(Factory).SetCacheAsync("fixture", "old", TimeSpan.FromDays(1));
-        var cache = new CacheService(Factory);
-        var gate = GetMutationGate(cache);
-        await gate.WaitAsync();
-        var originalHeld = true;
-        var afterClearEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releasePublication = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task? afterClearHold = null;
-        Task? clearing = null;
+        using var writer = await Factory.OpenAsync();
+        var cache = new CacheService(Factory, clearImages: () =>
+        {
+            // 清空 SQLite 后、清理退出前出现了新值。旧代次的读取不能拿到它。
+            using var command = writer.CreateCommand();
+            command.CommandText = "INSERT INTO cache (CacheKey, Data, ExpiresAt) VALUES('fixture', 'after-clear', '2099-01-01T00:00:00Z')";
+            command.ExecuteNonQuery();
+        });
+
         Task<string?>? read = null;
-        try
-        {
-            clearing = cache.ClearAllCacheAsync();
-            afterClearHold = HoldAfterClearAsync();
-            read = cache.GetCacheAsync("fixture");
-            Assert.False(read.IsCompleted);
+        await CacheQueue.RunBehindWriteAsync(Factory, cache, cache.ClearAllCacheAsync,
+            () => read = cache.GetCacheAsync("fixture"));
 
-            gate.Release();
-            originalHeld = false;
-            await afterClearEntered.Task.WaitAsync(CompletionBudget);
-            await clearing.WaitAsync(CompletionBudget);
-
-            // 另一实例代表清空完成后的新写入；原请求不能因此变成新代次请求。
-            await new CacheService(Factory).SetCacheAsync("fixture", "after-clear", TimeSpan.FromDays(1));
-            releasePublication.TrySetResult();
-            await afterClearHold.WaitAsync(CompletionBudget);
-
-            Assert.Null(await read.WaitAsync(CompletionBudget));
-            Assert.Equal("after-clear", await cache.GetCacheAsync("fixture"));
-        }
-        finally
-        {
-            if (originalHeld)
-            {
-                gate.Release();
-            }
-            releasePublication.TrySetResult();
-            var pending = Task.WhenAll(clearing ?? Task.CompletedTask,
-                afterClearHold ?? Task.CompletedTask, (Task?)read ?? Task.CompletedTask);
-            await Task.WhenAny(pending).WaitAsync(CompletionBudget);
-            await pending.ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-        }
-
-        async Task HoldAfterClearAsync()
-        {
-            await gate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                afterClearEntered.TrySetResult();
-                await releasePublication.Task.ConfigureAwait(false);
-            }
-            finally
-            {
-                gate.Release();
-            }
-        }
+        Assert.NotNull(read);
+        Assert.Null(await read);
+        Assert.Equal("after-clear", await cache.GetCacheAsync("fixture"));
     }
 
     private static Task<string?> Read(CacheService cache, string key, bool allowExpired)
         => allowExpired ? cache.GetCacheAllowExpiredAsync(key) : cache.GetCacheAsync(key);
-
-    private static SemaphoreSlim GetMutationGate(CacheService cache)
-        => (SemaphoreSlim)typeof(CacheService).GetField("_mutationGate", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(cache)!;
 }

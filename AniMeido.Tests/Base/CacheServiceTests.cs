@@ -47,11 +47,8 @@ namespace AniMeido.Tests
 
             await reader.GetCacheAllowExpiredAsync("expired");
 
-            var memory = (System.Collections.IDictionary)typeof(CacheService)
-                .GetField("_memoryCache", System.Reflection.BindingFlags.Instance
-                    | System.Reflection.BindingFlags.NonPublic)!.GetValue(reader)!;
-            Assert.False(memory.Contains("expired"));
-            Assert.True(memory.Contains("fresh"));
+            Assert.False(reader.IsInMemory("expired"));
+            Assert.True(reader.IsInMemory("fresh"));
         }
 
         [Fact]

@@ -2,27 +2,8 @@
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace AniMeido.Plugin.Base.Services;
-
-internal readonly record struct ImageCacheKey(string Category, string Value)
-{
-    public static ImageCacheKey Cover(int animeId) => new("cover", animeId.ToString());
-
-    public static ImageCacheKey Avatar(string url) => new("avatar", NormalizeUrl(url));
-
-    private static string NormalizeUrl(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-            return url.Trim();
-
-        return uri.GetComponents(
-            UriComponents.SchemeAndServer | UriComponents.PathAndQuery,
-            UriFormat.UriEscaped);
-    }
-}
 
 internal enum ImageDownloadStatus
 {
@@ -44,9 +25,9 @@ internal readonly record struct ImageDownloadResult(
 /// </summary>
 internal sealed class ImageDownloadCoordinator : IAsyncDisposable
 {
-    private const long MaxImageBytes = 5 * 1024 * 1024;
-    private readonly string _cacheRoot;
+    private readonly ImageFileCache _files;
     private readonly PublicServiceRequests _requests;
+    private readonly TimeProvider _time;
     private readonly TimeSpan _retryDelay;
     private readonly TimeSpan _failureCooldown;
     private readonly Func<Uri, bool> _uriValidator;
@@ -68,37 +49,18 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
         Func<Uri, bool>? uriValidator = null, TimeProvider? time = null, ILogger? logger = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxConcurrency, 1);
-        _cacheRoot = cacheRoot;
-        _requests = new PublicServiceRequests(httpClient, TimeSpan.FromSeconds(15), time, logger, maxConcurrency);
+        _time = time ?? TimeProvider.System;
+        _requests = new PublicServiceRequests(httpClient, TimeSpan.FromSeconds(15), _time, logger, maxConcurrency);
         _retryDelay = retryDelay ?? TimeSpan.FromSeconds(1);
         _failureCooldown = failureCooldown ?? TimeSpan.FromSeconds(30);
         _uriValidator = uriValidator ?? (_ => true);
-        Directory.CreateDirectory(_cacheRoot);
-        Directory.CreateDirectory(Path.Combine(_cacheRoot, "avatars"));
+        _files = new ImageFileCache(cacheRoot);
     }
 
-    public string GetLocalPath(ImageCacheKey key) => key.Category switch
-    {
-        "cover" => Path.Combine(_cacheRoot, $"{key.Value}.jpg"),
-        "avatar" => Path.Combine(
-            _cacheRoot,
-            "avatars",
-            $"{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key.Value)))}.img"),
-        _ => throw new ArgumentOutOfRangeException(nameof(key)),
-    };
-
-    public bool HasLocalCache(ImageCacheKey key)
-    {
-        var path = GetLocalPath(key);
-        try
-        {
-            return File.Exists(path) && new FileInfo(path).Length > 0;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-    }
+    public string GetLocalPath(ImageCacheKey key) => _files.GetLocalPath(key);
+    public bool HasLocalCache(ImageCacheKey key) => _files.HasLocalCache(key);
+    public (int Count, double SizeMB) GetCacheStats() => _files.GetCacheStats();
+    public Task EvictIfNeededAsync(long maxBytes) => _files.EvictIfNeededAsync(maxBytes);
 
     public async Task<ImageDownloadResult> GetOrDownloadAsync(
         ImageCacheKey key,
@@ -112,7 +74,7 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
 
         if (_failures.TryGetValue(key, out var failedUntil))
         {
-            if (failedUntil > DateTimeOffset.UtcNow)
+            if (failedUntil > _time.GetUtcNow())
                 return new(ImageDownloadStatus.Failed, null);
             _failures.TryRemove(KeyValuePair.Create(key, failedUntil));
         }
@@ -189,7 +151,7 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
     public void Invalidate(ImageCacheKey key)
     {
         _failures.TryRemove(key, out _);
-        TryDelete(GetLocalPath(key));
+        _files.Remove(key);
     }
 
     private void RecordFailure(ImageCacheKey key, int generation)
@@ -200,7 +162,7 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
             if (generation != CacheGeneration)
                 return;
 
-            var until = DateTimeOffset.UtcNow + _failureCooldown;
+            var until = _time.GetUtcNow() + _failureCooldown;
             _failures[key] = until;
             _failureExpirations.Enqueue(key, until);
         }
@@ -210,7 +172,7 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
     {
         lock (_failureGate)
         {
-            var now = DateTimeOffset.UtcNow;
+            var now = _time.GetUtcNow();
             while (_failureExpirations.TryPeek(out _, out var until) && until <= now)
             {
                 var key = _failureExpirations.Dequeue();
@@ -241,11 +203,7 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
                     pair.Value.Cancel();
             }
 
-            if (!Directory.Exists(_cacheRoot))
-                return;
-
-            foreach (var path in EnumerateCacheFiles())
-                TryDelete(path);
+            _files.Clear();
         }
     }
 
@@ -272,52 +230,6 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
         }
     }
 
-    public (int Count, double SizeMB) GetCacheStats()
-    {
-        long bytes = 0;
-        int count = 0;
-        foreach (var path in EnumerateCacheFiles())
-        {
-            try
-            {
-                bytes += new FileInfo(path).Length;
-                count++;
-            }
-            catch (IOException)
-            {
-            }
-        }
-        return (count, bytes / 1024d / 1024d);
-    }
-
-    public async Task EvictIfNeededAsync(long maxBytes)
-    {
-        var files = EnumerateCacheFiles()
-            .Select(path => new FileInfo(path))
-            .Where(info => info.Exists)
-            .OrderBy(info => info.LastWriteTimeUtc)
-            .ToArray();
-        var totalBytes = files.Sum(info => info.Length);
-        if (totalBytes <= maxBytes)
-            return;
-
-        var targetBytes = (long)(maxBytes * 0.8);
-        foreach (var info in files)
-        {
-            if (totalBytes <= targetBytes)
-                break;
-            try
-            {
-                File.Delete(info.FullName);
-                totalBytes -= info.Length;
-            }
-            catch (IOException)
-            {
-            }
-            await Task.Yield();
-        }
-    }
-
     internal int CacheGeneration => Volatile.Read(ref _cacheGeneration);
 
     private async Task<ImageDownloadResult> DownloadWithRetryAsync(
@@ -333,7 +245,7 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
             if (attempt == 1 || result is not (DownloadAttemptResult.TransientFailure or DownloadAttemptResult.RateLimited))
                 return ToResult(result, key);
             if (result == DownloadAttemptResult.TransientFailure)
-                await Task.Delay(_retryDelay, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(_retryDelay, _time, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -376,58 +288,25 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
                 }
 
                 if (contentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true
-                    || response.Content.Headers.ContentLength > MaxImageBytes)
+                    || response.Content.Headers.ContentLength > ImageFileCache.MaxImageBytes)
                 {
                     return DownloadAttemptResult.TerminalFailure;
                 }
 
-                var localPath = GetLocalPath(key);
-                Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
-                var tempPath = $"{localPath}.tmp.{Guid.NewGuid():N}";
-                try
+                using var write = _files.BeginWrite(key);
+                await using (var source = await response.Content.ReadAsStreamAsync(attemptToken).ConfigureAwait(false))
                 {
-                    long totalRead = 0;
-                    {
-                        await using var source = await response.Content
-                            .ReadAsStreamAsync(attemptToken)
-                            .ConfigureAwait(false);
-                        await using var destination = new FileStream(
-                            tempPath,
-                            FileMode.CreateNew,
-                            FileAccess.Write,
-                            FileShare.None,
-                            81920,
-                            FileOptions.Asynchronous | FileOptions.SequentialScan);
-                        var buffer = new byte[81920];
-                        int read;
-                        while ((read = await source.ReadAsync(buffer, attemptToken)
-                            .ConfigureAwait(false)) > 0)
-                        {
-                            totalRead += read;
-                            if (totalRead > MaxImageBytes)
-                                return DownloadAttemptResult.TerminalFailure;
-                            await destination.WriteAsync(
-                                buffer.AsMemory(0, read),
-                                attemptToken).ConfigureAwait(false);
-                        }
-
-                        await destination.FlushAsync(attemptToken).ConfigureAwait(false);
-                    }
-
-                    if (totalRead == 0)
+                    if (!await write.CopyFromAsync(source, attemptToken).ConfigureAwait(false))
                         return DownloadAttemptResult.TerminalFailure;
-                    lock (_lifetimeGate)
-                    {
-                        if (generation != CacheGeneration)
-                            return DownloadAttemptResult.Cancelled;
-                        File.Move(tempPath, localPath, overwrite: true);
-                    }
-                    return DownloadAttemptResult.Success;
                 }
-                finally
+
+                lock (_lifetimeGate)
                 {
-                    TryDelete(tempPath);
+                    if (generation != CacheGeneration)
+                        return DownloadAttemptResult.Cancelled;
+                    write.Publish();
                 }
+                return DownloadAttemptResult.Success;
             }, cancellationToken, budget).ConfigureAwait(false);
         }
         catch (MetadataServiceException ex) when (ex.IsRateLimited)
@@ -465,26 +344,6 @@ internal sealed class ImageDownloadCoordinator : IAsyncDisposable
             DownloadAttemptResult.RateLimited => new(ImageDownloadStatus.RateLimited, null),
             _ => new(ImageDownloadStatus.Failed, null),
         };
-    }
-
-    private IEnumerable<string> EnumerateCacheFiles()
-    {
-        if (!Directory.Exists(_cacheRoot))
-            return [];
-        return Directory.EnumerateFiles(_cacheRoot, "*", SearchOption.AllDirectories)
-            .Where(path => !Path.GetFileName(path).Contains(".tmp.", StringComparison.Ordinal));
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch (IOException)
-        {
-        }
     }
 
     private enum DownloadAttemptResult

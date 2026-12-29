@@ -1,7 +1,5 @@
 ﻿using AniMeido.Plugin.Base.Services;
 using Microsoft.Data.Sqlite;
-using System.Collections;
-using System.Reflection;
 
 namespace AniMeido.Tests;
 
@@ -21,21 +19,19 @@ public sealed class CacheMutationSchedulingTests : IAsyncLifetime
     public async Task LargeJsonEntriesAreEvictedFromMemoryButStillAvailableOffline()
     {
         var cache = new CacheService(Factory);
-        var memory = (IDictionary)typeof(CacheService)
-            .GetField("_memoryCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
         var value = new string('界', 1024 * 1024);
         for (var i = 0; i < 6; i++)
             await cache.SetCacheAsync($"large-{i}", value, TimeSpan.FromHours(-1));
 
-        Assert.False(memory.Contains("large-0"));
-        Assert.True(memory.Contains("large-5"));
+        Assert.False(cache.IsInMemory("large-0"));
+        Assert.True(cache.IsInMemory("large-5"));
         Assert.Null(await cache.GetCacheAsync("large-0"));
         Assert.Equal(value, await cache.GetCacheAllowExpiredAsync("large-0"));
 
         var oversize = new string('大', 5 * 1024 * 1024);
         await cache.SetCacheAsync("large-5", oversize, TimeSpan.FromDays(1));
         Assert.Equal(oversize, await cache.GetCacheAsync("large-5"));
-        Assert.False(memory.Contains("large-5"));
+        Assert.False(cache.IsInMemory("large-5"));
     }
 
     [Fact]
@@ -43,16 +39,14 @@ public sealed class CacheMutationSchedulingTests : IAsyncLifetime
     public async Task ReadingAnOlderEntryKeepsItHotWhenTheBudgetFills()
     {
         var cache = new CacheService(Factory);
-        var memory = (IDictionary)typeof(CacheService)
-            .GetField("_memoryCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
         var data = new string('文', 1024 * 1024);
         foreach (var key in new[] { "first", "second", "third" })
             await cache.SetCacheAsync(key, data, TimeSpan.FromDays(1));
 
         Assert.Equal(data, await cache.GetCacheAsync("first"));
         await cache.SetCacheAsync("fourth", data, TimeSpan.FromDays(1));
-        Assert.True(memory.Contains("first"));
-        Assert.False(memory.Contains("second"));
+        Assert.True(cache.IsInMemory("first"));
+        Assert.False(cache.IsInMemory("second"));
         Assert.Equal(data, await cache.GetCacheAsync("second"));
     }
 
@@ -136,9 +130,7 @@ public sealed class CacheMutationSchedulingTests : IAsyncLifetime
         var failure = await Assert.ThrowsAsync<SqliteException>(() => cache.RemoveCacheAsync("fixture"));
 
         Assert.Contains("fixture cache removal failure", failure.Message);
-        var memory = (IDictionary)typeof(CacheService)
-            .GetField("_memoryCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
-        Assert.False(memory.Contains("fixture"));
+        Assert.False(cache.IsInMemory("fixture"));
         Assert.Equal("old", await new CacheService(Factory).GetCacheAsync("fixture"));
 
         await cache.SetCacheAsync("other", "fresh", TimeSpan.FromDays(1)).WaitAsync(CompletionBudget);
@@ -151,29 +143,8 @@ public sealed class CacheMutationSchedulingTests : IAsyncLifetime
     {
         var cache = new CacheService(Factory);
         await cache.SetCacheAsync("existing", "old", TimeSpan.FromDays(1));
-        var gate = (SemaphoreSlim)typeof(CacheService)
-            .GetField("_mutationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
-        await gate.WaitAsync();
-        Task? clearing = null;
-        Task? saving = null;
-        try
-        {
-            clearing = cache.ClearAllCacheAsync();
-            saving = cache.SetCacheAsync("late", "stale", TimeSpan.FromDays(1));
-            Assert.False(clearing.IsCompleted);
-            Assert.False(saving.IsCompleted);
-        }
-        finally
-        {
-            gate.Release();
-            var pending = Task.WhenAll(clearing ?? Task.CompletedTask, saving ?? Task.CompletedTask);
-            await Task.WhenAny(pending).WaitAsync(CompletionBudget);
-            await pending.ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-        }
-
-        await clearing;
-        await saving;
+        await CacheQueue.RunBehindWriteAsync(Factory, cache, cache.ClearAllCacheAsync,
+            () => cache.SetCacheAsync("late", "stale", TimeSpan.FromDays(1)));
         Assert.Null(await cache.GetCacheAsync("late"));
         Assert.Null(await new CacheService(Factory).GetCacheAllowExpiredAsync("late"));
     }

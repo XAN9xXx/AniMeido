@@ -5,7 +5,6 @@ using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using System.Reflection;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
@@ -330,10 +329,8 @@ public sealed class DesktopRecommendationMotionTests
         => WithPageAsync("Paper", async (root, page, enable, fixture) =>
         {
             var preview = (StackPanel)page.FindName("SelectedPreviewContent");
-            var gate = (SemaphoreSlim)typeof(RecommendationService)
-                .GetField("_personalWriteGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Recommendations)!;
-            await gate.WaitAsync();
-            try
+            using (var blocker = await fixture.Factory.OpenAsync())
+            using (blocker.BeginTransaction(deferred: false))
             {
                 Invoke((Button)page.FindName("HideSelectedButton"));
                 Assert.False(page.PendingOperation.IsCompleted);
@@ -356,7 +353,6 @@ public sealed class DesktopRecommendationMotionTests
                 }
                 else { enable(false); enable(true); }
             }
-            finally { gate.Release(); }
             await page.PendingOperation;
             await page.PendingActivation;
             Assert.DoesNotContain(page.ViewModel.Items, item => item.Anime.ID == 8);

@@ -9,7 +9,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Xunit;
-using System.Reflection;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using Microsoft.UI.Xaml.Media;
@@ -376,12 +375,10 @@ public sealed class DesktopTodayRecommendationPageTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var page = fixture.Recommendation(new Source(), State());
-            var queue = (SemaphoreSlim)typeof(RecommendationService)
-                .GetField("_personalWriteGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Recommendations)!;
             await AttachAsync(root, page);
             await page.PendingActivation;
-            await queue.WaitAsync();
-            try
+            using (var blocker = await fixture.Factory.OpenAsync())
+            using (blocker.BeginTransaction(deferred: false))
             {
                 Invoke((Button)page.FindName("HideSelectedButton"));
                 Assert.False(page.PendingOperation.IsCompleted);
@@ -391,7 +388,6 @@ public sealed class DesktopTodayRecommendationPageTests
                 await AttachAsync(root, page);
                 Assert.False(page.PendingActivation.IsCompleted);
             }
-            finally { queue.Release(); }
             try
             {
                 await page.PendingOperation;
@@ -470,21 +466,20 @@ public sealed class DesktopTodayRecommendationPageTests
             await using var fixture = await Fixture.CreateAsync();
             var log = new PageLog();
             var page = fixture.Recommendation(new Source(), State(), log);
-            var queue = (SemaphoreSlim)typeof(RecommendationService)
-                .GetField("_personalWriteGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Recommendations)!;
             await AttachAsync(root, page);
             await page.PendingActivation;
-            await queue.WaitAsync();
-            try
+            using (var connection = await fixture.Factory.OpenAsync())
+            using (var command = connection.CreateCommand())
             {
-                using var connection = await fixture.Factory.OpenAsync();
-                using var command = connection.CreateCommand();
                 command.CommandText = "CREATE TRIGGER reject_hidden BEFORE INSERT ON recommendation_hidden_anime BEGIN SELECT RAISE(ABORT, 'fixture save rejected'); END";
                 await command.ExecuteNonQueryAsync();
+            }
+            using (var blocker = await fixture.Factory.OpenAsync())
+            using (blocker.BeginTransaction(deferred: false))
+            {
                 Invoke((Button)page.FindName("HideSelectedButton"));
                 await DetachAsync(root, page);
             }
-            finally { queue.Release(); }
             try
             {
                 await page.PendingOperation;
@@ -563,15 +558,13 @@ public sealed class DesktopTodayRecommendationPageTests
         {
             await using var fixture = await Fixture.CreateAsync();
             var page = fixture.Recommendation(new Source(), State());
-            var queue = (SemaphoreSlim)typeof(RecommendationService)
-                .GetField("_personalWriteGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Recommendations)!;
             await AttachAsync(root, page);
             await page.PendingActivation;
             page.ViewModel.SuggestedTags[0].IsSelected = true;
             page.ViewModel.SuggestedTags[1].IsSelected = true;
             var selected = page.ViewModel.SelectedOnboardingTags;
-            await queue.WaitAsync();
-            try
+            using (var blocker = await fixture.Factory.OpenAsync())
+            using (blocker.BeginTransaction(deferred: false))
             {
                 var generate = (Button)page.FindName("GenerateFromTagsButton");
                 generate.IsEnabled = true;
@@ -579,7 +572,6 @@ public sealed class DesktopTodayRecommendationPageTests
                 Assert.False(page.PendingOperation.IsCompleted);
                 await DetachAsync(root, page);
             }
-            finally { queue.Release(); }
             try
             {
                 await page.PendingOperation;
@@ -639,13 +631,15 @@ public sealed class DesktopTodayRecommendationPageTests
             await page.PendingActivation;
             ((Expander)page.FindName("TagPreferencesExpander")).IsExpanded = true;
             root.UpdateLayout();
-            await Task.Delay(20);
-            var choice = Find<DesktopChoice>(page, item => item.Tag is RecommendationTagPreference { Name: "科幻" });
-            var picker = Find<ComboBox>(choice, item => item.Visibility == Visibility.Visible);
-            var queue = (SemaphoreSlim)typeof(RecommendationService)
-                .GetField("_personalWriteGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Recommendations)!;
-            await queue.WaitAsync();
-            try
+            ComboBox? picker = null;
+            await UnoVisualEvidence.WaitForAsync(() => (picker = UnoVisualEvidence.Descendants(page)
+                .OfType<DesktopChoice>()
+                .Where(item => item.Tag is RecommendationTagPreference { Name: "科幻" })
+                .SelectMany(UnoVisualEvidence.Descendants).OfType<ComboBox>()
+                .FirstOrDefault(item => item is { Visibility: Visibility.Visible, IsLoaded: true })) is not null);
+            Assert.NotNull(picker);
+            using (var blocker = await fixture.Factory.OpenAsync())
+            using (blocker.BeginTransaction(deferred: false))
             {
                 picker.SelectedIndex = 0;
                 Assert.False(page.PendingOperation.IsCompleted);
@@ -655,7 +649,6 @@ public sealed class DesktopTodayRecommendationPageTests
                 await AttachAsync(root, page);
                 Assert.False(page.PendingActivation.IsCompleted);
             }
-            finally { queue.Release(); }
             try
             {
                 await page.PendingOperation;

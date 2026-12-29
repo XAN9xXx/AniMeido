@@ -1,6 +1,5 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
-using System.Reflection;
 using AniMeido.Plugin.Base.Services;
 
 namespace AniMeido.Tests;
@@ -12,30 +11,36 @@ public sealed class ImageDownloadCoordinatorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("Category", "Mechanism")]
-    public async Task RequestingAnotherImageReleasesExpiredFailureRecords(bool alreadyCached)
+    public async Task ExpiredFailuresClearedByAnotherImage_DoNotReturnAfterClockCorrection(bool alreadyCached)
     {
         using var temp = new TempDirectory();
+        var time = new ServiceTestTime();
+        var recovered = false;
         using var handler = new DelegateHandler((_, request, _) => Task.FromResult(
-            request.RequestUri!.AbsolutePath == "/current.jpg"
+            recovered || request.RequestUri!.AbsolutePath == "/current.jpg"
                 ? ImageResponse()
                 : new HttpResponseMessage(HttpStatusCode.NotFound)));
         using var http = new HttpClient(handler);
+        var cooldown = TimeSpan.FromSeconds(30);
         await using var coordinator = new ImageDownloadCoordinator(
-            temp.Path, http, retryDelay: TimeSpan.Zero, failureCooldown: TimeSpan.Zero);
-        if (alreadyCached)
-            Assert.True((await coordinator.GetOrDownloadAsync(ImageCacheKey.Cover(21), TestUrl("current"))).IsSuccess);
-        for (var id = 1; id <= 20; id++)
-        {
-            var result = await coordinator.GetOrDownloadAsync(ImageCacheKey.Cover(id), TestUrl(id.ToString()));
-            Assert.Equal(ImageDownloadStatus.Failed, result.Status);
-        }
+            temp.Path, http, retryDelay: TimeSpan.Zero, failureCooldown: cooldown, time: time);
+        Task<ImageDownloadResult> Load(int id) => coordinator.GetOrDownloadAsync(
+            ImageCacheKey.Cover(id), TestUrl(id == 21 ? "current" : id.ToString()));
 
-        Assert.True((await coordinator.GetOrDownloadAsync(ImageCacheKey.Cover(21), TestUrl("current"))).IsSuccess);
-        var failures = (IReadOnlyDictionary<ImageCacheKey, DateTimeOffset>)typeof(ImageDownloadCoordinator)
-            .GetField("_failures", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!;
-        Assert.Empty(failures);
+        if (alreadyCached) Assert.True((await Load(21)).IsSuccess);
+        for (var id = 1; id <= 20; id++)
+            Assert.Equal(ImageDownloadStatus.Failed, (await Load(id)).Status);
+
+        recovered = true;
+        time.Advance(cooldown);
+        Assert.True((await Load(21)).IsSuccess);
         Assert.Equal(21, handler.CallCount);
+
+        // 如果只清理当前键，校时后其他图片仍会命中旧的失败记录。
+        time.AdjustUtc(-cooldown);
+        for (var id = 1; id <= 20; id++)
+            Assert.True((await Load(id)).IsSuccess);
+        Assert.Equal(41, handler.CallCount);
     }
 
     [Theory]
@@ -87,30 +92,111 @@ public sealed class ImageDownloadCoordinatorTests
     }
 
     [Fact]
-    [Trait("Category", "Mechanism")]
-    public async Task ExpiredQueueItemDoesNotRemoveANewerCooldownForTheSameImage()
+    public async Task ExpiringAnOlderFailureDoesNotReleaseTheCooldownAfterAManualRetry()
     {
         using var temp = new TempDirectory();
-        using var handler = new DelegateHandler((_, request, _) => Task.FromResult(
-            request.RequestUri!.AbsolutePath == "/current.jpg"
-                ? ImageResponse()
-                : new HttpResponseMessage(HttpStatusCode.NotFound)));
+        var time = new ServiceTestTime();
+        using var handler = new DelegateHandler((call, _, _) =>
+            Task.FromResult(call <= 2 ? new HttpResponseMessage(HttpStatusCode.NotFound) : ImageResponse()));
         using var http = new HttpClient(handler);
         await using var coordinator = new ImageDownloadCoordinator(
-            temp.Path, http, retryDelay: TimeSpan.Zero, failureCooldown: TimeSpan.Zero);
+            temp.Path, http, failureCooldown: TimeSpan.FromSeconds(10), time: time);
         var key = ImageCacheKey.Cover(1);
-        Assert.Equal(ImageDownloadStatus.Failed, (await coordinator.GetOrDownloadAsync(key, TestUrl("old"))).Status);
+        Task<ImageDownloadResult> RequestAsync() => coordinator.GetOrDownloadAsync(key, TestUrl("1"));
 
-        // 固定“旧到期项尚在队列，但同一作品已写入新失败”的交错，不靠真实计时等待。
-        var failures = (IDictionary<ImageCacheKey, DateTimeOffset>)typeof(ImageDownloadCoordinator)
-            .GetField("_failures", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!;
-        var renewed = DateTimeOffset.UtcNow.AddMinutes(1);
-        failures[key] = renewed;
-        Assert.True((await coordinator.GetOrDownloadAsync(ImageCacheKey.Cover(2), TestUrl("current"))).IsSuccess);
+        Assert.Equal(ImageDownloadStatus.Failed, (await RequestAsync()).Status);
+        time.Advance(TimeSpan.FromSeconds(5));
+        coordinator.Invalidate(key);
+        Assert.Equal(ImageDownloadStatus.Failed, (await RequestAsync()).Status);
 
-        Assert.Equal(renewed, failures[key]);
-        Assert.Equal(ImageDownloadStatus.Failed, (await coordinator.GetOrDownloadAsync(key, TestUrl("old"))).Status);
+        // 第一次失败已过期，手动重试产生的第二次失败仍有五秒冷却。
+        time.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(ImageDownloadStatus.Failed, (await RequestAsync()).Status);
         Assert.Equal(2, handler.CallCount);
+
+        time.Advance(TimeSpan.FromSeconds(5));
+        Assert.True((await RequestAsync()).IsSuccess);
+        Assert.Equal(3, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task DiskBudgetCombinesCoversAndAvatarsAndEvictsOldestFirstToEightyPercent()
+    {
+        using var temp = new TempDirectory();
+        using var http = new HttpClient(new StubHttpHandler(_ => throw new InvalidOperationException("磁盘维护不应联网")));
+        await using var coordinator = new ImageDownloadCoordinator(temp.Path, http);
+        var oldest = coordinator.GetLocalPath(ImageCacheKey.Avatar(TestUrl("avatar")));
+        var middle = coordinator.GetLocalPath(ImageCacheKey.Cover(1));
+        var newest = coordinator.GetLocalPath(ImageCacheKey.Cover(2));
+        var pending = $"{middle}.tmp.in-progress";
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        await WriteAsync(oldest, 10, 1);
+        await WriteAsync(middle, 30, 2);
+        await WriteAsync(newest, 70, 3);
+        await WriteAsync(pending, 200, 0);
+
+        await coordinator.EvictIfNeededAsync(maxBytes: 110);
+        Assert.Equal((3, 110d / 1024 / 1024), coordinator.GetCacheStats());
+        Assert.True(File.Exists(oldest));
+
+        // 仅删最旧的文件就能回到上限，但还没达到目标水位。
+        await coordinator.EvictIfNeededAsync(maxBytes: 100);
+        Assert.False(File.Exists(oldest));
+        Assert.False(File.Exists(middle));
+        Assert.True(File.Exists(newest));
+        Assert.Equal((1, 70d / 1024 / 1024), coordinator.GetCacheStats());
+
+        coordinator.ClearAll();
+        Assert.False(File.Exists(newest));
+        Assert.True(File.Exists(pending));
+        Assert.Equal((0, 0d), coordinator.GetCacheStats());
+
+        async Task WriteAsync(string path, int bytes, int day)
+        {
+            await File.WriteAllBytesAsync(path, new byte[bytes]);
+            File.SetLastWriteTimeUtc(path, start.AddDays(day));
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5 * 1024 * 1024 + 1)]
+    public async Task InvalidStreamedLengthNeverPublishesAPartialFile(int length)
+    {
+        using var temp = new TempDirectory();
+        using var handler = new DelegateHandler((_, _, _) =>
+        {
+            var content = new ByteArrayContent(new byte[length]);
+            content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+            content.Headers.ContentLength = null;
+            Assert.Null(content.Headers.ContentLength);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        await using var coordinator = CreateCoordinator(temp.Path, handler);
+
+        var result = await coordinator.GetOrDownloadAsync(ImageCacheKey.Cover(17), TestUrl("17"));
+
+        Assert.Equal(ImageDownloadStatus.Failed, result.Status);
+        Assert.Equal(1, handler.CallCount);
+        Assert.Empty(Directory.EnumerateFiles(temp.Path, "*", SearchOption.AllDirectories));
+    }
+
+    [Theory]
+    [InlineData("not-an-address")]
+    [InlineData("http://images.test/cover.jpg")]
+    [InlineData("https://other.test/cover.jpg")]
+    public async Task RejectedLocationsNeverReachTheTransport(string url)
+    {
+        using var temp = new TempDirectory();
+        using var handler = new DelegateHandler((_, _, _) => Task.FromResult(ImageResponse()));
+        using var http = new HttpClient(handler);
+        await using var coordinator = new ImageDownloadCoordinator(
+            temp.Path, http, uriValidator: uri => uri.Host == "images.test");
+
+        var result = await coordinator.GetOrDownloadAsync(ImageCacheKey.Cover(18), url);
+
+        Assert.Equal(ImageDownloadStatus.Failed, result.Status);
+        Assert.Equal(0, handler.CallCount);
     }
 
     [Fact]
@@ -235,21 +321,117 @@ public sealed class ImageDownloadCoordinatorTests
     }
 
     [Fact]
-    public async Task TransientFailure_RetriesOnce()
+    public async Task TransientFailure_RetriesOnceAfterTheConfiguredDelay()
     {
         using var temp = new TempDirectory();
-        var handler = new DelegateHandler((call, _, _) => Task.FromResult(
+        using var handler = new DelegateHandler((call, _, _) => Task.FromResult(
             call == 1
                 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
                 : ImageResponse()));
-        await using var coordinator = CreateCoordinator(temp.Path, handler);
+        using var http = new HttpClient(handler);
+        var time = new ServiceTestTime();
+        var delay = TimeSpan.FromSeconds(2);
+        await using var coordinator = new ImageDownloadCoordinator(temp.Path, http, retryDelay: delay, time: time);
 
-        var result = await coordinator.GetOrDownloadAsync(
-            ImageCacheKey.Cover(3),
-            TestUrl("3"));
+        var request = coordinator.GetOrDownloadAsync(ImageCacheKey.Cover(3), TestUrl("3"));
+        await time.WaitForDelayAsync(delay);
+        time.Advance(delay - TimeSpan.FromTicks(1));
+        Assert.Equal(1, handler.CallCount);
+        Assert.False(request.IsCompleted);
 
-        Assert.True(result.IsSuccess);
+        time.Advance(TimeSpan.FromTicks(1));
+        Assert.True((await request.WaitAsync(Budget)).IsSuccess);
         Assert.Equal(2, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task AnotherWriterCanFillTheCacheDuringRetryDelay()
+    {
+        using var temp = new TempDirectory();
+        using var http = new HttpClient(new StubHttpHandler(_ => throw new HttpRequestException("offline")));
+        var time = new ServiceTestTime();
+        var delay = TimeSpan.FromSeconds(2);
+        await using var coordinator = new ImageDownloadCoordinator(temp.Path, http, retryDelay: delay, time: time);
+        var key = ImageCacheKey.Cover(33);
+        var path = coordinator.GetLocalPath(key);
+
+        var pending = coordinator.GetOrDownloadAsync(key, TestUrl("33"));
+        await time.WaitForDelayAsync(delay);
+        await File.WriteAllBytesAsync(path, [3, 4, 5]);
+        time.Advance(delay);
+
+        var result = await pending.WaitAsync(Budget);
+        Assert.Equal(ImageDownloadStatus.Success, result.Status);
+        Assert.Equal(path, result.LocalPath);
+        Assert.Equal(new byte[] { 3, 4, 5 }, await File.ReadAllBytesAsync(path));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InterruptedStreamDropsItsPartialBytesBeforeRetry(bool recovers)
+    {
+        using var temp = new TempDirectory();
+        using var handler = new DelegateHandler((attempt, _, _) =>
+        {
+            if (attempt > 1 && recovers) return Task.FromResult(ImageResponse());
+            return Task.FromResult(StreamResponse(new InterruptedStream()));
+        });
+        await using var coordinator = CreateCoordinator(temp.Path, handler);
+        var key = ImageCacheKey.Avatar(TestUrl("portrait"));
+        var result = await coordinator.GetOrDownloadAsync(key, TestUrl("portrait")).WaitAsync(Budget);
+
+        Assert.Equal(recovers ? ImageDownloadStatus.Success : ImageDownloadStatus.Failed, result.Status);
+        Assert.Equal(2, handler.CallCount);
+        Assert.Empty(Directory.EnumerateFiles(temp.Path, "*.tmp.*", SearchOption.AllDirectories));
+        if (recovers)
+            Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }, await File.ReadAllBytesAsync(result.LocalPath!));
+        else
+            Assert.False(coordinator.HasLocalCache(key));
+    }
+
+    [Fact]
+    public async Task ClearAfterTheLastBytePreventsPublishingAnOldGeneration()
+    {
+        using var temp = new TempDirectory();
+        var body = new ClosingStream();
+        using var handler = new DelegateHandler((_, _, _) => Task.FromResult(StreamResponse(body)));
+        await using var coordinator = CreateCoordinator(temp.Path, handler);
+        var key = ImageCacheKey.Cover(32);
+        var cleared = false;
+        // 输入流关闭时最后一批字节已写完，之后不能仅靠取消读取阻止旧图片重新出现。
+        body.Closing = () =>
+        {
+            coordinator.ClearAll();
+            cleared = true;
+        };
+
+        var result = await coordinator.GetOrDownloadAsync(key, TestUrl("32")).WaitAsync(Budget);
+
+        Assert.True(cleared);
+        Assert.Equal(ImageDownloadStatus.Cancelled, result.Status);
+        Assert.Equal(1, handler.CallCount);
+        Assert.Empty(Directory.EnumerateFiles(temp.Path, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task MissingCacheDirectoryIsEmptyAndRecreatedForTheNextDownload()
+    {
+        using var temp = new TempDirectory();
+        var cache = Path.Combine(temp.Path, "images");
+        using var handler = new DelegateHandler((_, _, _) => Task.FromResult(ImageResponse()));
+        await using var coordinator = CreateCoordinator(cache, handler);
+        Directory.Delete(Path.Combine(cache, "avatars"));
+        Directory.Delete(cache);
+
+        Assert.Equal((0, 0d), coordinator.GetCacheStats());
+        await coordinator.EvictIfNeededAsync(0);
+        coordinator.ClearAll();
+
+        var url = TestUrl("restored");
+        var result = await coordinator.GetOrDownloadAsync(ImageCacheKey.Avatar(url), url);
+        Assert.True(result.IsSuccess);
+        Assert.True(File.Exists(result.LocalPath));
     }
 
     [Fact]
@@ -491,6 +673,34 @@ public sealed class ImageDownloadCoordinatorTests
         var content = new ByteArrayContent([1, 2, 3, 4, 5, 6, 7, 8]);
         content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+    }
+
+    private static HttpResponseMessage StreamResponse(Stream stream)
+    {
+        var content = new StreamContent(stream);
+        content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+    }
+
+    private sealed class InterruptedStream() : MemoryStream([91, 92, 93])
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => Position == 0
+                ? base.ReadAsync(buffer, cancellationToken)
+                : ValueTask.FromException<int>(new IOException("合成传输中断"));
+    }
+
+    private sealed class ClosingStream() : MemoryStream([1, 2, 3])
+    {
+        internal Action? Closing { get; set; }
+
+        protected override void Dispose(bool disposing)
+        {
+            var callback = Closing;
+            Closing = null;
+            base.Dispose(disposing);
+            if (disposing) callback?.Invoke();
+        }
     }
 
     private sealed class DelegateHandler(

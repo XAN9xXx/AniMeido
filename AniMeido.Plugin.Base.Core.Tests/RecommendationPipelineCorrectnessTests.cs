@@ -137,24 +137,38 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
         Assert.Equal(2, source.Calls[(1, "tags")]);
     }
 
-    [Fact]
-    public async Task HidingAnOldItemDuringEnrichmentAlsoFiltersTheReturnedSnapshot()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HidesDuringEnrichmentApplyToThePageAndItsDeltaWithoutResurrectingTheCache(bool hideCandidate)
     {
-        var source = new Source { Count = 2, PauseFirstTag = true };
+        var source = new Source { Count = 3, PauseFirstTag = true };
         await using var provider = Provider(source);
-        await using var service = RecommendationTestServices.CreateService(_database.Factory, provider);
+        var cache = new CacheService(_database.Factory);
+        await using var service = RecommendationTestServices.CreateService(_database.Factory, provider, cache);
         var snapshot = new RecommendationSnapshot(RecommendationSnapshot.CurrentSchemaVersion, DateTimeOffset.UtcNow,
-            true, [new(Source.Anime(1), 2, [], true, true)], [Positive], true);
+            true, [new(Source.Anime(1), 2, [], true, true), new(Source.Anime(99), 2, [], true, true)], [Positive], true);
+        using var store = new RecommendationSnapshotStore(cache);
+        Assert.True(await store.TryCommitAsync(snapshot, store.CaptureVersion(), default));
         var loading = service.LoadMoreAsync(snapshot, new HashSet<int>());
         try
         {
             await source.TagStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await service.HideAnimeAsync(1, "作品1");
+            if (hideCandidate)
+                await service.HideAnimeAsync(2, "作品2");
         }
         finally { source.ReleaseTag.TrySetResult(); }
         var result = await loading;
-        Assert.DoesNotContain(result.Snapshot.Items, item => item.Anime.ID == 1);
-        Assert.Contains(result.Snapshot.Items, item => item.Anime.ID == 2);
+        int[] expected = hideCandidate ? [3] : [2, 3];
+        Assert.Equal(expected, result.Items.Select(item => item.Anime.ID).Order());
+        Assert.Equal(99, result.Snapshot.Items.First().Anime.ID);
+        Assert.Equal(expected, result.Snapshot.Items.Skip(1).Select(item => item.Anime.ID).Order());
+        Assert.False(result.Snapshot.HasMore);
+        Assert.Null(await service.GetCachedSnapshotAsync(allowExpired: true));
+
+        var restored = await service.FilterRatedItemsAsync(snapshot);
+        Assert.Equal(result.Snapshot.Items.Select(item => item.Anime.ID), restored.Items.Select(item => item.Anime.ID));
     }
 
     [Theory]

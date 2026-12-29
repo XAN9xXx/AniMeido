@@ -6,7 +6,6 @@ using AniMeido.App.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using System.Reflection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
@@ -271,20 +270,25 @@ public sealed class DesktopRecommendationReturnTests
             Assert.Equal(20, state.Snapshot.Items.Count);
             await model.LoadAsync();
             state.SelectedAnimeId = 2; state.Section = "profile"; state.VerticalOffset = 73; state.HasPendingPreferences = true;
-            var gate = (SemaphoreSlim)typeof(CacheService).GetField("_mutationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.RecommendationCache)!;
+            var cache = fixture.RecommendationCache!;
             using var cancellation = new CancellationTokenSource();
-            await gate.WaitAsync();
-            Task? loading = null;
+            // 读者可继续，缓存接纳本批之后才会遇到 SQLite 的写锁。
+            using var blocker = await fixture.Factory.OpenAsync();
+            using var reservation = blocker.BeginTransaction(deferred: false);
+            var loading = model.LoadMoreAsync(cancellation.Token);
             try
             {
-                loading = model.LoadMoreAsync(cancellation.Token);
-                var queued = typeof(SemaphoreSlim).GetField("m_asyncHead", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                var deadline = DateTime.UtcNow.AddSeconds(10);
-                while (queued.GetValue(gate) is null && !loading.IsCompleted && DateTime.UtcNow < deadline) await Task.Delay(10);
-                Assert.NotNull(queued.GetValue(gate));
-                cancellation.Cancel(); model.Suspend();
+                await UnoVisualEvidence.WaitForAsync(() => cache.IsStoreBusy || loading.IsCompleted);
+                Assert.True(cache.IsStoreBusy);
+                Assert.False(loading.IsCompleted);
+                cancellation.Cancel();
+                model.Suspend();
             }
-            finally { gate.Release(); if (loading is not null) await loading; }
+            finally
+            {
+                reservation.Rollback();
+                await loading;
+            }
             Assert.Equal(20, state.Snapshot.Items.Count);
             Assert.Equal(21, (await service.GetCachedSnapshotAsync(true))!.Items.Count);
             await model.LoadAsync();

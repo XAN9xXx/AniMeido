@@ -1,7 +1,6 @@
 ﻿using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Data.Sqlite;
-using System.Reflection;
 
 namespace AniMeido.Tests;
 
@@ -192,69 +191,36 @@ public sealed class RecommendationPersonalWriteSchedulingTests : IAsyncLifetime
     [Trait("Category", "Mechanism")]
     public async Task CommittedPersonalWrite_StillOwnsInvalidationWhenCancelledAndStopped()
     {
-        var cache = new CacheService(Factory);
+        // 单独锁住缓存库。个人库的独占等待只能由尚未结束的业务操作引起，不能靠缓存连接撑住。
+        using var cacheDb = new PersonalDatabaseFixture();
+        await cacheDb.InitializeAsync();
+        var cache = new CacheService(cacheDb.Factory);
         await cache.SetCacheAsync(SnapshotKey, "old snapshot", TimeSpan.FromDays(90));
         await using var candidates = RecommendationTestServices.CreateCandidates();
         await using var recommendations = RecommendationTestServices.CreateService(Factory, candidates, cache);
-        var snapshots = (RecommendationSnapshotStore)typeof(RecommendationService)
-            .GetField("_snapshots", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(recommendations)!;
-        var snapshotGate = (SemaphoreSlim)typeof(RecommendationSnapshotStore)
-            .GetField("_writeGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(snapshots)!;
-        await snapshotGate.WaitAsync();
-        var gateHeld = true;
+        using var hold = await cacheDb.LockExclusiveAsync();
         using var cancellation = new CancellationTokenSource();
         var saving = recommendations.SetFeaturePreferenceAsync(Feature,
             RecommendationAdjustment.Like, cancellation.Token);
-        IDisposable? import = null;
-        Task? stopping = null;
-        try
+        await RecommendationTestServices.WaitForPauseAsync(saving, () => cache.IsStoreBusy);
+        Assert.Equal(1, recommendations.Activity.Revision);
+        using (var connection = await Factory.OpenAsync())
+        using (var command = connection.CreateCommand())
         {
-            // SQL 提交后才增加失效版本；此时失效操作正在等待快照锁。
-            Assert.True(await Task.Run(() => SpinWait.SpinUntil(() => snapshots.Revision == 1,
-                CompletionBudget)));
-            using (var connection = await Factory.OpenAsync())
-            using (var command = connection.CreateCommand())
-            {
-                command.CommandText = "SELECT DisplayName FROM recommendation_feature_preferences WHERE FeatureKey='tag:old'";
-                Assert.Equal("changed tag", await command.ExecuteScalarAsync());
-            }
-
-            var exclusive = Factory.Access.BeginExclusive();
-            import = exclusive;
-            var drained = exclusive.WaitForDrainAsync(CancellationToken.None);
-            Assert.False(drained.IsCompleted);
-            cancellation.Cancel();
-            stopping = recommendations.DisposeAsync().AsTask();
-            Assert.False(saving.IsCompleted);
-            Assert.False(stopping.IsCompleted);
-
-            gateHeld = false;
-            snapshotGate.Release();
-            await saving.WaitAsync(CompletionBudget);
-            await drained.WaitAsync(CompletionBudget);
-            await stopping.WaitAsync(CompletionBudget);
-        }
-        finally
-        {
-            if (gateHeld) snapshotGate.Release();
-            try
-            {
-                await Task.WhenAny(saving).WaitAsync(CompletionBudget);
-                await saving.ConfigureAwait(
-                    ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-                if (stopping is not null)
-                {
-                    await Task.WhenAny(stopping).WaitAsync(CompletionBudget);
-                    await stopping.ConfigureAwait(
-                        ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-                }
-            }
-            finally
-            {
-                import?.Dispose();
-            }
+            command.CommandText = "SELECT DisplayName FROM recommendation_feature_preferences WHERE FeatureKey='tag:old'";
+            Assert.Equal("changed tag", await command.ExecuteScalarAsync());
         }
 
+        using var exclusive = Factory.Access.BeginExclusive();
+        var drained = exclusive.WaitForDrainAsync(CancellationToken.None);
+        Assert.False(drained.IsCompleted);
+        cancellation.Cancel();
+        var stopping = recommendations.DisposeAsync().AsTask();
+        Assert.False(saving.IsCompleted);
+        Assert.False(stopping.IsCompleted);
+
+        hold.Dispose();
+        await Task.WhenAll(saving, drained, stopping).WaitAsync(CompletionBudget);
         Assert.Null(await cache.GetCacheAllowExpiredAsync(SnapshotKey));
     }
 
@@ -278,22 +244,20 @@ public sealed class RecommendationPersonalWriteSchedulingTests : IAsyncLifetime
         await cache.SetCacheAsync(SnapshotKey, "old snapshot", TimeSpan.FromDays(90));
         await using var candidates = RecommendationTestServices.CreateCandidates();
         await using var recommendations = RecommendationTestServices.CreateService(Factory, candidates, cache);
-        var snapshots = (RecommendationSnapshotStore)typeof(RecommendationService)
-            .GetField("_snapshots", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(recommendations)!;
         var rejected = new RecommendationFeature(RecommendationFeatureKind.Tag, "tag:reject", "rejected tag");
 
         var failure = await Assert.ThrowsAsync<SqliteException>(() => recommendations
             .SetFeaturePreferenceAsync(rejected, RecommendationAdjustment.Like).WaitAsync(CompletionBudget));
 
         Assert.Contains("fixture preference rejected", failure.Message);
-        Assert.Equal(0, snapshots.Revision);
+        Assert.Equal(0, recommendations.Activity.Revision);
         Assert.Equal("old snapshot", await cache.GetCacheAllowExpiredAsync(SnapshotKey));
         Assert.Empty(await recommendations.GetFeaturePreferencesAsync());
 
         await recommendations.SetFeaturePreferenceAsync(Feature, RecommendationAdjustment.Reduce)
             .WaitAsync(CompletionBudget);
 
-        Assert.Equal(1, snapshots.Revision);
+        Assert.Equal(1, recommendations.Activity.Revision);
         Assert.Null(await cache.GetCacheAllowExpiredAsync(SnapshotKey));
         var saved = Assert.Single(await recommendations.GetFeaturePreferencesAsync());
         Assert.Equal("tag:old", saved.Key);

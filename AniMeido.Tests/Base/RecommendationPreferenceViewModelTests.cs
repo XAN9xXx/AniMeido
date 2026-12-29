@@ -331,7 +331,7 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         var saved = new RecommendationSnapshot(RecommendationSnapshot.CurrentSchemaVersion,
             DateTimeOffset.UtcNow, true, [Item(1)], hasProfile ? [recorded] : []);
         using var store = new RecommendationSnapshotStore(new CacheService(DbFactory));
-        Assert.True(await store.TryWriteAsync(saved, store.CaptureCacheGeneration(), store.Revision, default));
+        Assert.True(await store.TryCommitAsync(saved, store.CaptureVersion(), default));
         var browse = new RecommendationBrowseState();
         var vm = fixture.Open(browse);
 

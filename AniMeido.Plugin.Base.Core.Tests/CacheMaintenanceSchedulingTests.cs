@@ -1,6 +1,4 @@
 ﻿using AniMeido.Plugin.Base.Services;
-using System.Collections;
-using System.Reflection;
 
 namespace AniMeido.Tests;
 
@@ -54,30 +52,9 @@ public sealed class CacheMaintenanceSchedulingTests : IAsyncLifetime
     {
         var cache = new CacheService(Factory);
         await cache.SetCacheAsync("fixture", "expired", TimeSpan.FromDays(-31));
-        var gate = (SemaphoreSlim)typeof(CacheService)
-            .GetField("_mutationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
-        await gate.WaitAsync();
-        Task? saving = null;
-        Task? cleaning = null;
-        try
-        {
-            saving = cache.SetCacheAsync("fixture", "fresh", TimeSpan.FromDays(1));
-            cleaning = cache.CleanExpiredAsync();
-
-            Assert.False(saving.IsCompleted);
-            Assert.False(cleaning.IsCompleted);
-        }
-        finally
-        {
-            gate.Release();
-            var pending = Task.WhenAll(saving ?? Task.CompletedTask, cleaning ?? Task.CompletedTask);
-            await Task.WhenAny(pending).WaitAsync(CompletionBudget);
-            await pending.ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-        }
-
-        await saving;
-        await cleaning;
+        await CacheQueue.RunBehindWriteAsync(Factory, cache,
+            () => cache.SetCacheAsync("fixture", "fresh", TimeSpan.FromDays(1)),
+            cache.CleanExpiredAsync);
         Assert.Equal("fresh", await cache.GetCacheAsync("fixture"));
         Assert.Equal("fresh", await new CacheService(Factory).GetCacheAsync("fixture"));
     }
@@ -95,7 +72,7 @@ public sealed class CacheMaintenanceSchedulingTests : IAsyncLifetime
         await cache.CleanExpiredAsync();
 
         Assert.Equal(retained ? 1L : 0L, await RowCountAsync("fixture"));
-        Assert.Equal(retained, GetMemory(cache).Contains("fixture"));
+        Assert.Equal(retained, cache.IsInMemory("fixture"));
         Assert.Null(await cache.GetCacheAsync("fixture"));
         Assert.Equal(retained ? "cached-data" : null, await cache.GetCacheAllowExpiredAsync("fixture"));
     }
@@ -118,7 +95,7 @@ public sealed class CacheMaintenanceSchedulingTests : IAsyncLifetime
         await cleaning.WaitAsync(CompletionBudget);
 
         Assert.Equal(1L, await RowCountAsync("fixture"));
-        Assert.True(GetMemory(cache).Contains("fixture"));
+        Assert.True(cache.IsInMemory("fixture"));
     }
 
     [Fact]
@@ -136,14 +113,14 @@ public sealed class CacheMaintenanceSchedulingTests : IAsyncLifetime
         await cache.CleanExpiredAsync().WaitAsync(CompletionBudget);
 
         Assert.Equal(1L, await RowCountAsync("expired"));
-        Assert.True(GetMemory(cache).Contains("expired"));
+        Assert.True(cache.IsInMemory("expired"));
         await cache.SetCacheAsync("fresh", "new", TimeSpan.FromDays(1)).WaitAsync(CompletionBudget);
         Assert.Equal("new", await cache.GetCacheAsync("fresh"));
 
         await ExecuteAsync("DROP TRIGGER reject_fixture_cleanup;");
         await cache.CleanExpiredAsync().WaitAsync(CompletionBudget);
         Assert.Equal(0L, await RowCountAsync("expired"));
-        Assert.False(GetMemory(cache).Contains("expired"));
+        Assert.False(cache.IsInMemory("expired"));
         Assert.Equal("new", await cache.GetCacheAsync("fresh"));
     }
 
@@ -163,8 +140,4 @@ public sealed class CacheMaintenanceSchedulingTests : IAsyncLifetime
         command.CommandText = sql;
         await command.ExecuteNonQueryAsync();
     }
-
-    private static IDictionary GetMemory(CacheService cache)
-        => (IDictionary)typeof(CacheService).GetField("_memoryCache", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(cache)!;
 }

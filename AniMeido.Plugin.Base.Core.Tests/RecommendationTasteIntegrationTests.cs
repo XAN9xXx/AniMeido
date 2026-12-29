@@ -65,6 +65,56 @@ public sealed class RecommendationTasteIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task EmptyPersonalizedSourcesKeepTheProfileButDoNotLabelThePopularFallbackAsPersonalized()
+    {
+        await using var provider = Provider();
+        await using var service = RecommendationTestServices.CreateService(_db.Factory, provider);
+        await SeedPairsAsync(service);
+        _source.Add(101, 8, "体育");
+
+        var popular = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+        Assert.Equal(101, Assert.Single(popular.Snapshot.Items).Anime.ID);
+        Assert.False(popular.Snapshot.IsPersonalized);
+        Assert.False(popular.Snapshot.HasMore);
+        Assert.Equal(new RecommendationOverview(0, 0, 0, 0, 16, 16, false), popular.Snapshot.Overview);
+        Assert.Null(popular.Snapshot.RoundTaste);
+        Assert.NotEmpty(popular.Profile);
+        Assert.Equal(popular.Profile, popular.Snapshot.RoundProfile);
+        Assert.Equal(1, _source.PopularReads);
+
+        _source.Add(102, 8, Pairs[0]);
+        var personalized = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync(preferNewBatch: true));
+        Assert.Equal(102, Assert.Single(personalized.Snapshot.Items).Anime.ID);
+        Assert.True(personalized.Snapshot.IsPersonalized);
+        Assert.True(personalized.Snapshot.Overview!.UsesCombinations);
+        Assert.NotNull(personalized.Snapshot.RoundTaste);
+        Assert.Equal(1, _source.PopularReads);
+    }
+
+    [Fact]
+    public async Task ExhaustingTheOnlyPageKeepsItsOriginalRoundAndReasons()
+    {
+        await using var provider = Provider();
+        await using var service = RecommendationTestServices.CreateService(_db.Factory, provider);
+        service.Clock = new Clock();
+        await service.Preferences.SetWorkAsync(1, new(WorkAttitude.Like));
+        _source.Tags[1] = ["科幻"];
+        _source.Add(101, 8, "科幻");
+        var first = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync());
+        var item = Assert.Single(first.Snapshot.Items);
+
+        service.Clock = new Clock(1);
+        var again = Assert.IsType<RecommendationGeneration>(await service.RefreshAsync(preferNewBatch: true));
+        Assert.Equal(first.Snapshot.GeneratedAt, again.Snapshot.GeneratedAt);
+        var retained = Assert.Single(again.Snapshot.Items);
+        Assert.Equal(item.Anime.ID, retained.Anime.ID);
+        Assert.Equal(item.PrimaryReason, retained.PrimaryReason);
+        Assert.True(again.Snapshot.IsPersonalized);
+        var cached = await service.GetCachedSnapshotAsync(allowExpired: true);
+        Assert.Equal(first.Snapshot.GeneratedAt, cached?.GeneratedAt);
+    }
+
+    [Fact]
     public async Task PopularCounterexamplesCannotCrowdKnownPositiveCombinationsOutOfTheFirstWindow()
     {
         await using var provider = Provider();

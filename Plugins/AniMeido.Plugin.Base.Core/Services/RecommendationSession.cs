@@ -23,6 +23,20 @@ internal sealed class RecommendationSession
     internal CandidateRound? FindRound(RecommendationSnapshot snapshot)
         => _active is { } active && active.GeneratedAt == snapshot.GeneratedAt ? active.Round : null;
 
+    internal CandidateRound StartBatch(
+        RecommendationSnapshot? previous, RecommendationBasis basis,
+        RecommendationCandidateProvider candidates, HashSet<int> excluded, DateOnly today)
+    {
+        // 同一天、同一口味下，换一批和下拉共用游标。只排除上一屏会让第三批又回到第一批。
+        if (previous is { IsPersonalized: true, HasMore: true }
+            && FindRound(previous) is { HasMore: true } active && active.Today == today)
+        {
+            active.Exclude(excluded);
+            return active;
+        }
+        return candidates.CreateRound(basis.Profile, excluded, today, basis.Ranking);
+    }
+
     internal CandidateRound Resume(
         RecommendationSnapshot snapshot,
         RecommendationCandidateProvider candidates,

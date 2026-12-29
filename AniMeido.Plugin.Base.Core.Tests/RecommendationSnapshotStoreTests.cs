@@ -38,7 +38,7 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
 
         var snapshot = Snapshot() with { RoundTaste = Basis(6.25) };
         using (var store = new RecommendationSnapshotStore(_cache))
-            Assert.True(await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(), store.Revision, CancellationToken.None));
+            Assert.True(await store.TryCommitAsync(snapshot, store.CaptureVersion(), CancellationToken.None));
         using var restarted = new RecommendationSnapshotStore(_cache);
         var restored = (await restarted.ReadAsync(true, CancellationToken.None))!.RoundTaste;
         Assert.NotNull(restored);
@@ -63,8 +63,7 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
             RoundProfile = [new(new(RecommendationFeatureKind.Tag, "音乐", "音乐"), 1, null, []) { RatingSupport = 2.5 }],
         };
 
-        Assert.True(await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(),
-            store.Revision, CancellationToken.None));
+        Assert.True(await store.TryCommitAsync(snapshot, store.CaptureVersion(), CancellationToken.None));
 
         var json = await _cache.GetCacheAllowExpiredAsync(SnapshotKey);
         Assert.NotNull(json);
@@ -95,7 +94,7 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
     {
         using var store = new RecommendationSnapshotStore(_cache);
         var snapshot = Snapshot() with { SchemaVersion = version };
-        await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(), store.Revision, CancellationToken.None);
+        await store.TryCommitAsync(snapshot, store.CaptureVersion(), CancellationToken.None);
         Assert.Null(await store.ReadAsync(allowExpired: true, CancellationToken.None));
         Assert.False(await store.MatchesRoundAsync(snapshot.GeneratedAt, CancellationToken.None));
         Assert.False(RecommendationSnapshotStore.IsFresh(snapshot, DateTimeOffset.UtcNow));
@@ -118,7 +117,7 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
     {
         using var store = new RecommendationSnapshotStore(_cache);
         var snapshot = Snapshot() with { GeneratedAt = DateTimeOffset.UtcNow.AddDays(-2) };
-        await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(), store.Revision, CancellationToken.None);
+        await store.TryCommitAsync(snapshot, store.CaptureVersion(), CancellationToken.None);
 
         Assert.Null(await store.ReadAsync(allowExpired: false, CancellationToken.None));
         Assert.NotNull(await store.ReadAsync(allowExpired: true, CancellationToken.None));
@@ -128,28 +127,39 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
     public async Task InvalidationRejectsAnOlderWriteAndAllowsANewRound()
     {
         using var store = new RecommendationSnapshotStore(_cache);
-        var revision = store.Revision;
-        var generation = _cache.CaptureGeneration();
-        await store.TryWriteAsync(Snapshot(), generation, revision, CancellationToken.None);
+        var version = store.CaptureVersion();
+        await store.TryCommitAsync(Snapshot(), version, CancellationToken.None);
 
         await store.InvalidateAsync();
 
-        Assert.False(await store.TryWriteAsync(Snapshot(), generation, revision, CancellationToken.None));
+        Assert.False(await store.TryCommitAsync(Snapshot(), version, CancellationToken.None));
         Assert.Null(await store.ReadAsync(allowExpired: true, CancellationToken.None));
-        Assert.True(await store.TryWriteAsync(Snapshot(), generation, store.Revision, CancellationToken.None));
+        Assert.True(await store.TryCommitAsync(Snapshot(), store.CaptureVersion(), CancellationToken.None));
         Assert.NotNull(await store.ReadAsync(allowExpired: false, CancellationToken.None));
     }
 
     [Fact]
-    public async Task ClearingAllCachesDoesNotAllowAnOlderGenerationToRefillTheSnapshot()
+    public async Task CacheClearKeepsThePageUsableButOnlyANewRequestCanRepopulateTheCache()
     {
         using var store = new RecommendationSnapshotStore(_cache);
-        var generation = _cache.CaptureGeneration();
+        var version = store.CaptureVersion();
         await _cache.ClearAllCacheAsync();
 
-        await store.TryWriteAsync(Snapshot(), generation, store.Revision, CancellationToken.None);
+        // 清空缓存不撤销当前轮次，页面可以继续展示本次结果，但不能重新填回磁盘。
+        Assert.True(await store.TryCommitAsync(Snapshot(1), version, default));
+        Assert.Null(await store.ReadAsync(allowExpired: true, default));
+        using var restarted = new RecommendationSnapshotStore(new CacheService(_factory));
+        Assert.Null(await restarted.ReadAsync(allowExpired: true, default));
 
-        Assert.Null(await _cache.GetCacheAllowExpiredAsync(SnapshotKey));
+        var next = Snapshot(2);
+        Assert.True(await store.TryCommitAsync(next, store.CaptureVersion(), default));
+        var restored = await restarted.ReadAsync(allowExpired: true, default);
+        Assert.NotNull(restored);
+        Assert.Equal(next.Items.Select(i => i.Anime.ID), restored.Items.Select(i => i.Anime.ID));
+
+        await store.InvalidateAsync();
+        Assert.False(await store.TryCommitAsync(Snapshot(1), version, default));
+        Assert.Null(await store.ReadAsync(allowExpired: true, default));
     }
 
     [Fact]
@@ -157,7 +167,7 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
     {
         using var store = new RecommendationSnapshotStore(_cache);
         var snapshot = Snapshot() with { RoundTaste = new([null!], 0.5) };
-        await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(), store.Revision, CancellationToken.None);
+        await store.TryCommitAsync(snapshot, store.CaptureVersion(), CancellationToken.None);
         Assert.Null(await store.ReadAsync(allowExpired: true, CancellationToken.None));
     }
 
@@ -178,7 +188,7 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
     public async Task PreCanceledReadDoesNotConsumeTheSnapshot()
     {
         using var store = new RecommendationSnapshotStore(_cache);
-        await store.TryWriteAsync(Snapshot(), _cache.CaptureGeneration(), store.Revision, CancellationToken.None);
+        await store.TryCommitAsync(Snapshot(), store.CaptureVersion(), CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
@@ -192,12 +202,11 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
         using var store = new RecommendationSnapshotStore(_cache);
         var snapshot = Snapshot();
         Assert.False(await store.MatchesRoundAsync(snapshot.GeneratedAt, CancellationToken.None));
-        await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(), store.Revision, CancellationToken.None);
+        await store.TryCommitAsync(snapshot, store.CaptureVersion(), CancellationToken.None);
 
         Assert.True(await store.MatchesRoundAsync(snapshot.GeneratedAt, CancellationToken.None));
         Assert.False(await store.MatchesRoundAsync(snapshot.GeneratedAt.AddTicks(1), CancellationToken.None));
-        await store.TryWriteAsync(snapshot with { SchemaVersion = 1 }, _cache.CaptureGeneration(),
-            store.Revision, CancellationToken.None);
+        await store.TryCommitAsync(snapshot with { SchemaVersion = 1 }, store.CaptureVersion(), CancellationToken.None);
         Assert.False(await store.MatchesRoundAsync(snapshot.GeneratedAt, CancellationToken.None));
     }
 
@@ -206,7 +215,7 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
     {
         using var store = new RecommendationSnapshotStore(_cache);
         var snapshot = Snapshot() with { GeneratedAt = DateTimeOffset.UtcNow.AddDays(-2) };
-        await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(), store.Revision, CancellationToken.None);
+        await store.TryCommitAsync(snapshot, store.CaptureVersion(), CancellationToken.None);
         Assert.True(await store.MatchesRoundAsync(snapshot.GeneratedAt, CancellationToken.None));
 
         await _cache.SetCacheAsync(SnapshotKey, "{", TimeSpan.FromDays(90));
@@ -221,7 +230,7 @@ public sealed partial class RecommendationSnapshotStoreTests(ITestOutputHelper o
     {
         using var store = new RecommendationSnapshotStore(_cache);
         var snapshot = Snapshot(count);
-        await store.TryWriteAsync(snapshot, _cache.CaptureGeneration(), store.Revision, CancellationToken.None);
+        await store.TryCommitAsync(snapshot, store.CaptureVersion(), CancellationToken.None);
         var full = await MeasureAsync(() => store.ReadAsync(true, CancellationToken.None));
         var identity = await MeasureAsync(() => store.MatchesRoundAsync(snapshot.GeneratedAt, CancellationToken.None));
 

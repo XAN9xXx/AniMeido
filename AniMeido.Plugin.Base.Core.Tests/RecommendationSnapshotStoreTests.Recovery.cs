@@ -26,8 +26,7 @@ public sealed partial class RecommendationSnapshotStoreTests
             blocker.Dispose();
             await context.FirstPost.WaitAsync(RecoveryBudget);
             Assert.False(reading.IsCompleted);
-            Assert.True(await store.TryWriteAsync(replacement, coldCache.CaptureGeneration(),
-                store.Revision, CancellationToken.None).WaitAsync(RecoveryBudget));
+            Assert.True(await store.TryCommitAsync(replacement, store.CaptureVersion(), CancellationToken.None).WaitAsync(RecoveryBudget));
             var replacementJson = await coldCache.GetCacheAllowExpiredAsync(SnapshotKey).WaitAsync(RecoveryBudget);
             Assert.NotNull(replacementJson);
 

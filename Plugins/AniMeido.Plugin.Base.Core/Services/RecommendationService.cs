@@ -2,9 +2,11 @@
 using AniMeido.Plugin.Base.Models;
 using Microsoft.Data.Sqlite;
 using System.Globalization;
+using CandidateRound = AniMeido.Plugin.Base.Services.RecommendationCandidateProvider.CandidateRound;
 
 namespace AniMeido.Plugin.Base.Services;
 
+[System.Diagnostics.DebuggerDisplay("{Activity,nq}")]
 public sealed partial class RecommendationService : IAsyncDisposable
 {
     private readonly SqliteConnectionFactory _dbFactory;
@@ -15,11 +17,16 @@ public sealed partial class RecommendationService : IAsyncDisposable
     private readonly ActionCenterService _actionCenter;
     private readonly RecommendationSnapshotStore _snapshots;
     private readonly RecommendationCandidateProvider _candidates;
-    private readonly SemaphoreSlim _refreshGate = new(1);
-    private readonly SemaphoreSlim _personalWriteGate = new(1);
+    private readonly AsyncGate _refreshGate = new();
+    private readonly AsyncGate _personalWriteGate = new();
     private readonly RecommendationSession _session = new();
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
     private readonly ServiceOperationLifetime _lifetime = new();
+
+    // 仅用于诊断。各计数独立读取，不能作为是否接纳下一次操作的依据。
+    internal readonly record struct Workload(long Revision, bool WritingSnapshot, int WaitingSnapshots, int WaitingBatches);
+    internal Workload Activity =>
+        new(_snapshots.Revision, _snapshots.IsWriting, _snapshots.WaitingWriters, _refreshGate.WaitingCount);
 
     public RecommendationService(
         SqliteConnectionFactory dbFactory,
@@ -104,18 +111,14 @@ public sealed partial class RecommendationService : IAsyncDisposable
     private async Task<RecommendationSnapshot> FilterRatedItemsCoreAsync(RecommendationSnapshot snapshot,
         CancellationToken cancellationToken)
     {
-        await _refreshGate.WaitAsync(cancellationToken);
-        try
-        {
-            snapshot = _session.Restore(snapshot);
-            var excluded = await ReadUnavailableIdsAsync(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            var filtered = snapshot with { Items = snapshot.Items.Where(item => !excluded.Contains(item.Anime.ID)).ToArray() };
-            _session.RememberFiltered(filtered);
-            _session.FindRound(snapshot)?.Exclude(excluded);
-            return filtered;
-        }
-        finally { _refreshGate.Release(); }
+        using var lease = await _refreshGate.EnterAsync(cancellationToken);
+        snapshot = _session.Restore(snapshot);
+        var excluded = await ReadUnavailableIdsAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var filtered = snapshot with { Items = snapshot.Items.Where(item => !excluded.Contains(item.Anime.ID)).ToArray() };
+        _session.RememberFiltered(filtered);
+        _session.FindRound(snapshot)?.Exclude(excluded);
+        return filtered;
     }
 
     public async Task<RecommendationGeneration?> RefreshAsync(
@@ -133,13 +136,11 @@ public sealed partial class RecommendationService : IAsyncDisposable
         bool preferNewBatch,
         IReadOnlySet<int>? displayedIds)
     {
-        await _refreshGate.WaitAsync(cancellationToken);
-        try
+        using (await _refreshGate.EnterAsync(cancellationToken))
         {
             var generatedAt = Clock.GetUtcNow();
             var roundDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(generatedAt, Clock.LocalTimeZone).DateTime);
-            var snapshotRevision = _snapshots.Revision;
-            var cacheGeneration = _snapshots.CaptureCacheGeneration();
+            var version = _snapshots.CaptureVersion();
             var previousSnapshot = preferNewBatch
                 ? await _snapshots.ReadAsync(
                     allowExpired: true,
@@ -161,62 +162,19 @@ public sealed partial class RecommendationService : IAsyncDisposable
                 .Concat(rated.Select(item => item.AnimeId))
                 .Concat(choices.Works.Where(pair => pair.Value.Attitude.HasValue).Select(pair => pair.Key))
                 .ToHashSet();
-            var preferences = await ReadFeaturePreferencesAsync(
-                cancellationToken);
-            preferences = preferences.Where(p => !p.Invalid).ToList();
+            var preferences = (await ReadFeaturePreferencesAsync(cancellationToken)).Where(p => !p.Invalid).ToList();
             var savedTags = (await _savedTags.GetSavedTagStatesAsync()).Where(t => !t.Invalid).Select(t => t.Name).ToList();
-            var (profile, taste) = await BuildProfileAsync(tracking, rated, choices, preferences,
-                savedTags, generatedAt, cancellationToken);
-            var ranking = taste.Ranking;
-            var completion = taste.Completion;
-            var overview = new RecommendationOverview(completion.Total, completion.Liked,
-                completion.Labeled - completion.Liked - completion.Disliked, completion.Disliked,
-                taste.Labels, taste.UsableLabels, ranking.HasCombinations);
+            var basis = await BuildBasisAsync(tracking, rated, choices, preferences, savedTags, generatedAt, cancellationToken);
             // 用户刚纠正了口味时，允许按新依据重排同一部作品，不能在没找到新作时恢复旧理由。
-            if (previousSnapshot is not null && (!SameProfile(previousSnapshot.RoundProfile, profile)
-                || previousSnapshot.Overview != overview
-                || (previousSnapshot.IsPersonalized && !TasteBasis.SameSignals(previousSnapshot.RoundTaste, ranking.SnapshotBasis))))
+            if (previousSnapshot is not null && !basis.Matches(previousSnapshot))
                 previousSnapshot = null;
             else if (previousIds is not null)
                 excluded.UnionWith(previousIds);
             excluded = _candidates.ExpandKnownExcludedIds(excluded);
 
-            IReadOnlyList<RecommendationItem> items;
-            RecommendationCandidateProvider.CandidateRound? newRound = null;
-            var personalized = profile.Any(item => item.IsActiveForRecommendation ||
-                (ranking.HasCombinations && item.HasPositiveExample));
-            if (personalized)
-            {
-                // 同一天、同一口味下，换一批和下拉共用游标。只排除上一屏会让第三批又回到第一批。
-                if (previousSnapshot is { IsPersonalized: true, HasMore: true }
-                    && _session.FindRound(previousSnapshot) is { HasMore: true } active
-                    && active.Today == roundDate)
-                {
-                    active.Exclude(excluded);
-                    newRound = active;
-                }
-                else
-                {
-                    newRound = _candidates.CreateRound(profile, excluded, roundDate, ranking);
-                }
-                var completed = tracking.Where(t => t.Status == AnimeTrackingStatus.Completed).Select(t => t.AnimeId);
-                items = await GenerateBatchAsync(newRound, profile, completed, previousSnapshot,
-                    cancellationToken);
-                if (items.Count == 0 && !newRound.HasMore)
-                {
-                    items = await _candidates.GetPopularAsync(
-                        newRound.ExcludedIds,
-                        cancellationToken, profile);
-                    personalized = false;
-                    newRound = null;
-                }
-            }
-            else
-            {
-                items = await _candidates.GetPopularAsync(
-                    excluded,
-                    cancellationToken, profile);
-            }
+            var completed = tracking.Where(t => t.Status == AnimeTrackingStatus.Completed).Select(t => t.AnimeId);
+            var (items, newRound) = await GenerateFirstBatchAsync(
+                basis, previousSnapshot, excluded, completed, roundDate, cancellationToken);
 
             // 详情页、另一端同步等也能修改学习开关，不能只看推荐页自身的写入版本。
             var currentChoices = await Preferences.ReadAsync(cancellationToken);
@@ -238,37 +196,35 @@ public sealed partial class RecommendationService : IAsyncDisposable
                 && previousSnapshot is not null
                 && newRound?.HasMore != true)
             {
-                if (snapshotRevision != _snapshots.Revision)
+                if (_snapshots.IsInvalidated(version))
                     return null;
-                LastProfile = profile;
-                var unavailable = currentUnavailable;
-                return new RecommendationGeneration(
-                    previousSnapshot with { Items = previousSnapshot.Items.Where(item => !unavailable.Contains(item.Anime.ID)).ToArray() },
-                    profile);
+                LastProfile = basis.Profile;
+                var retained = previousSnapshot.Items.Where(item => !currentUnavailable.Contains(item.Anime.ID)).ToArray();
+                return new RecommendationGeneration(previousSnapshot with { Items = retained }, basis.Profile);
             }
 
-            var snapshot = new RecommendationSnapshot(
-                RecommendationSnapshot.CurrentSchemaVersion,
-                generatedAt,
-                personalized,
-                items,
-                profile.Count == 0 ? null : profile,
-                newRound?.HasMoreAfterConsuming(items.Select(item => item.Anime.ID)) == true)
-            {
-                Overview = personalized ? overview : overview with { UsesCombinations = false },
-                RoundTaste = newRound?.Taste?.SnapshotBasis,
-            };
-            if (!await _snapshots.TryWriteAsync(snapshot, cacheGeneration,
-                snapshotRevision, cancellationToken))
+            var snapshot = basis.CreateSnapshot(generatedAt, items, newRound);
+            if (!await _snapshots.TryCommitAsync(snapshot, version, cancellationToken))
                 return null;
-            LastProfile = profile;
+            LastProfile = basis.Profile;
             _session.Commit(snapshot, newRound);
-            return new RecommendationGeneration(snapshot, profile);
+            return new RecommendationGeneration(snapshot, basis.Profile);
         }
-        finally
+    }
+
+    private async Task<(IReadOnlyList<RecommendationItem> Items, CandidateRound? Round)> GenerateFirstBatchAsync(
+        RecommendationBasis basis, RecommendationSnapshot? previous, HashSet<int> excluded,
+        IEnumerable<int> completed, DateOnly roundDate, CancellationToken cancellationToken)
+    {
+        if (basis.CanPersonalize)
         {
-            _refreshGate.Release();
+            var round = _session.StartBatch(previous, basis, _candidates, excluded, roundDate);
+            var items = await GenerateBatchAsync(round, basis.Profile, completed, previous, cancellationToken);
+            if (items.Count > 0 || round.HasMore)
+                return (items, round);
+            excluded = round.ExcludedIds;
         }
+        return (await _candidates.GetPopularAsync(excluded, cancellationToken, basis.Profile), null);
     }
 
     public async Task<RecommendationPageBatch> LoadMoreAsync(
@@ -286,13 +242,11 @@ public sealed partial class RecommendationService : IAsyncDisposable
         IReadOnlySet<int> removedIds,
         CancellationToken cancellationToken)
     {
-        await _refreshGate.WaitAsync(cancellationToken);
-        try
+        using (await _refreshGate.EnterAsync(cancellationToken))
         {
             var suppliedIds = snapshot.Items.Select(item => item.Anime.ID).ToHashSet();
             snapshot = _session.Restore(snapshot);
-            var snapshotRevision = _snapshots.Revision;
-            var cacheGeneration = _snapshots.CaptureCacheGeneration();
+            var version = _snapshots.CaptureVersion();
             var completed = new HashSet<int>();
             var unavailable = await ReadUnavailableIdsAsync(cancellationToken, completed: completed);
             unavailable.UnionWith(_candidates.ExpandKnownExcludedIds(removedIds));
@@ -303,7 +257,7 @@ public sealed partial class RecommendationService : IAsyncDisposable
             if (!snapshot.IsPersonalized || !snapshot.HasMore)
             {
                 _session.RememberFiltered(snapshot);
-                return new RecommendationPageBatch(snapshot, snapshot.Items.Where(item => !suppliedIds.Contains(item.Anime.ID)).ToArray());
+                return PageDelta(snapshot, suppliedIds);
             }
 
             var profile = snapshot.RoundProfile ?? [];
@@ -315,55 +269,45 @@ public sealed partial class RecommendationService : IAsyncDisposable
             var items = await GenerateBatchAsync(round, profile, completed, snapshot, cancellationToken);
             var currentUnavailable = await ReadUnavailableIdsAsync(cancellationToken);
             round.Exclude(currentUnavailable);
-            items = items.Where(item => !currentUnavailable.Contains(item.Anime.ID)).ToArray();
-            snapshot = snapshot with { Items = snapshot.Items.Where(item => !currentUnavailable.Contains(item.Anime.ID)).ToArray() };
-            var updated = snapshot with
+            var updated = AppendVisibleItems(snapshot, items, round, currentUnavailable);
+            if (!await _snapshots.TryCommitContinuationAsync(updated, version, cancellationToken))
             {
-                Items = snapshot.Items.Concat(items)
-                    .DistinctBy(item => item.Anime.ID).ToArray(),
-                HasMore = round.HasMoreAfterConsuming(items.Select(item => item.Anime.ID)),
-            };
-            // An invalidated cache must stay removed, but this page can keep
-            // browsing its existing round (including edits to next-round preferences).
-            if (snapshotRevision == _snapshots.Revision
-                && await _snapshots.MatchesRoundAsync(snapshot.GeneratedAt, cancellationToken))
-            {
-                if (await _snapshots.TryWriteAsync(updated, cacheGeneration, snapshotRevision, cancellationToken))
-                    return CommitBatch(round, updated, suppliedIds);
-            }
-            if (snapshotRevision != _snapshots.Revision)
-            {
-                var currentExcluded = await ReadUnavailableIdsAsync(cancellationToken);
-                currentExcluded.UnionWith(unavailable);
-                round.Exclude(currentExcluded);
-                items = items.Where(item => !currentExcluded.Contains(item.Anime.ID))
-                    .ToArray();
-                updated = updated with
+                // 已失效的快照不能写回，但旧页面仍能接着看。各次复核剔除的作品都不能重新出现。
+                if (_snapshots.IsInvalidated(version))
                 {
-                    Items = snapshot.Items.Concat(items)
-                        .Where(item => !currentExcluded.Contains(item.Anime.ID))
-                        .DistinctBy(item => item.Anime.ID).ToArray(),
-                    HasMore = round.HasMoreAfterConsuming(items.Select(item => item.Anime.ID)),
-                };
+                    var excludedNow = await ReadUnavailableIdsAsync(cancellationToken);
+                    excludedNow.UnionWith(unavailable);
+                    round.Exclude(excludedNow);
+                    excludedNow.UnionWith(currentUnavailable);
+                    updated = AppendVisibleItems(snapshot, items, round, excludedNow);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
             }
-            cancellationToken.ThrowIfCancellationRequested();
-            return CommitBatch(round, updated, suppliedIds);
-        }
-        finally
-        {
-            _refreshGate.Release();
+
+            // 一旦快照已接纳，即使调用方刚刚取消，也必须同步推进内存游标。
+            _session.Commit(updated, round);
+            return PageDelta(updated, suppliedIds);
         }
     }
 
-    private RecommendationPageBatch CommitBatch(RecommendationCandidateProvider.CandidateRound round,
-        RecommendationSnapshot snapshot, IReadOnlySet<int> suppliedIds)
+    private static RecommendationSnapshot AppendVisibleItems(
+        RecommendationSnapshot previous, IReadOnlyList<RecommendationItem> additions,
+        CandidateRound round, IReadOnlySet<int> excluded)
     {
-        _session.Commit(snapshot, round);
-        return new(snapshot, snapshot.Items.Where(item => !suppliedIds.Contains(item.Anime.ID)).ToArray());
+        var visible = additions.Where(item => !excluded.Contains(item.Anime.ID)).ToArray();
+        return previous with
+        {
+            Items = previous.Items.Where(item => !excluded.Contains(item.Anime.ID))
+                .Concat(visible).DistinctBy(item => item.Anime.ID).ToArray(),
+            HasMore = round.HasMoreAfterConsuming(visible.Select(item => item.Anime.ID)),
+        };
     }
+
+    private static RecommendationPageBatch PageDelta(RecommendationSnapshot snapshot, IReadOnlySet<int> suppliedIds)
+        => new(snapshot, snapshot.Items.Where(item => !suppliedIds.Contains(item.Anime.ID)).ToArray());
 
     private async Task<IReadOnlyList<RecommendationItem>> GenerateBatchAsync(
-        RecommendationCandidateProvider.CandidateRound round,
+        CandidateRound round,
         IReadOnlyList<RecommendationFeatureProfile> profile,
         IEnumerable<int> completed,
         RecommendationSnapshot? previous,
@@ -604,15 +548,8 @@ public sealed partial class RecommendationService : IAsyncDisposable
 
     private async Task WritePersonalDataAsync(Func<Task> write, CancellationToken cancellationToken)
     {
-        await _personalWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await Task.Run(write, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _personalWriteGate.Release();
-        }
+        using var lease = await _personalWriteGate.EnterAsync(cancellationToken).ConfigureAwait(false);
+        await Task.Run(write, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task MarkNotInterestedAsync(
@@ -627,23 +564,6 @@ public sealed partial class RecommendationService : IAsyncDisposable
             animeId,
             AnimeTrackingStatus.NotInterested);
         await _snapshots.InvalidateAsync();
-    }
-
-    private static bool SameProfile(IReadOnlyList<RecommendationFeatureProfile>? previous,
-        IReadOnlyList<RecommendationFeatureProfile> current)
-    {
-        if (previous is null) return current.Count == 0;
-        if (previous.Count != current.Count) return false;
-        for (int i = 0; i < previous.Count; i++)
-        {
-            var a = previous[i];
-            var b = current[i];
-            if (a.Feature != b.Feature || a.InferredScore != b.InferredScore || a.RatingSupport != b.RatingSupport ||
-                a.Adjustment != b.Adjustment || a.IsSavedTag != b.IsSavedTag ||
-                !a.Evidence.SequenceEqual(b.Evidence))
-                return false;
-        }
-        return true;
     }
 
     private async Task<HashSet<int>> ReadUnavailableIdsAsync(CancellationToken cancellationToken,

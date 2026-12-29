@@ -5,7 +5,7 @@ namespace AniMeido.Plugin.Base.Services;
 
 public sealed partial class RecommendationService
 {
-    private async Task<(IReadOnlyList<RecommendationFeatureProfile> Profile, PersonalTasteModel Taste)> BuildProfileAsync(
+    private async Task<RecommendationBasis> BuildBasisAsync(
         IReadOnlyList<(int AnimeId, AnimeTrackingStatus Status, string UpdatedAt)> tracking,
         IReadOnlyList<(int AnimeId, string TitleSnapshot, double PersonalRating)> rated,
         PreferenceSnapshot choices, IReadOnlyList<RecommendationFeaturePreference> preferences,
@@ -94,7 +94,7 @@ public sealed partial class RecommendationService
                 features[seed.AnimeId] = work.Features;
             }
         }
-        return (RecommendationScorer.BuildProfile(seeds, features, preferences, savedTags), taste);
+        return new RecommendationBasis(RecommendationScorer.BuildProfile(seeds, features, preferences, savedTags), taste);
     }
 
     private static RecommendationSeed[] SelectReferences(WorkFacts[] works, PreferenceHabits habits,

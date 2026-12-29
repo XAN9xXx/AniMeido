@@ -7,6 +7,7 @@ internal sealed class ServiceTestTime : TimeProvider
     private readonly List<TestTimer> _timers = [];
     private readonly SemaphoreSlim _changed = new(0);
     private long _ticks;
+    private TimeSpan _utcOffset;
     private static readonly DateTimeOffset Origin = new(2026, 10, 30, 0, 0, 0, TimeSpan.Zero);
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -16,7 +17,13 @@ internal sealed class ServiceTestTime : TimeProvider
     }
     public override DateTimeOffset GetUtcNow()
     {
-        lock (_sync) return Origin.AddTicks(_ticks);
+        lock (_sync) return Origin.AddTicks(_ticks) + _utcOffset;
+    }
+
+    // 校准系统时间不应让计时器或单调时间戳一起倒退。
+    internal void AdjustUtc(TimeSpan adjustment)
+    {
+        lock (_sync) _utcOffset += adjustment;
     }
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)

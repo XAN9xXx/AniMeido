@@ -13,11 +13,17 @@ internal sealed class RecommendationSnapshotStore(CacheService cache) : IDisposa
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
-    private readonly SemaphoreSlim _writeGate = new(1);
+    private readonly AsyncGate _writeGate = new();
     private long _revision;
 
+    // 口味编辑会撤销结果；清空缓存只阻止在途请求重新填充磁盘。
+    internal readonly record struct WriteVersion(long Revision, long CacheGeneration);
+
     public long Revision => Interlocked.Read(ref _revision);
-    public long CaptureCacheGeneration() => cache.CaptureGeneration();
+    internal bool IsWriting => _writeGate.IsHeld;
+    internal int WaitingWriters => _writeGate.WaitingCount;
+    public WriteVersion CaptureVersion() => new(Revision, cache.CaptureGeneration());
+    public bool IsInvalidated(WriteVersion version) => version.Revision != Revision;
 
     internal static bool IsFresh(RecommendationSnapshot snapshot, DateTimeOffset now)
         => snapshot.SchemaVersion == RecommendationSnapshot.CurrentSchemaVersion
@@ -66,34 +72,27 @@ internal sealed class RecommendationSnapshotStore(CacheService cache) : IDisposa
     {
         // 立即拒绝在途的旧结果，只有缓存 I/O 等待写入锁。
         Interlocked.Increment(ref _revision);
-        await _writeGate.WaitAsync();
-        try
-        {
-            await cache.RemoveCacheAsync(CacheKey);
-        }
-        finally
-        {
-            _writeGate.Release();
-        }
+        using var lease = await _writeGate.EnterAsync();
+        await cache.RemoveCacheAsync(CacheKey);
     }
 
-    public async Task<bool> TryWriteAsync(RecommendationSnapshot snapshot, long cacheGeneration,
-        long revision, CancellationToken cancellationToken)
+    public async Task<bool> TryCommitContinuationAsync(
+        RecommendationSnapshot snapshot, WriteVersion version, CancellationToken cancellationToken)
+        => !IsInvalidated(version)
+            && await MatchesRoundAsync(snapshot.GeneratedAt, cancellationToken)
+            && await TryCommitAsync(snapshot, version, cancellationToken);
+
+    // 返回值表示本轮结果能否提交给页面，而非磁盘写入凭证。
+    public async Task<bool> TryCommitAsync(
+        RecommendationSnapshot snapshot, WriteVersion version, CancellationToken cancellationToken)
     {
         var json = JsonSerializer.Serialize(snapshot, JsonOptions);
-        await _writeGate.WaitAsync(cancellationToken);
-        try
-        {
-            if (revision != Revision)
-                return false;
+        using var lease = await _writeGate.EnterAsync(cancellationToken);
+        if (IsInvalidated(version))
+            return false;
 
-            await cache.SetCacheAsync(CacheKey, json, Retention, cacheGeneration);
-            return revision == Revision;
-        }
-        finally
-        {
-            _writeGate.Release();
-        }
+        await cache.SetCacheAsync(CacheKey, json, Retention, version.CacheGeneration);
+        return !IsInvalidated(version);
     }
 
     // 推荐服务先排空完整业务操作，再释放这个存储。

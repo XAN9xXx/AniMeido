@@ -13,6 +13,17 @@ internal static class RecommendationTestServices
         new ArchiveService(factory), new BrowseHistoryService(factory),
         new ActionCenterService(factory), cache ?? new CacheService(factory), candidates);
 
+    internal static async Task WaitForPauseAsync(Task operation, Func<bool> paused,
+        [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(paused))] string? condition = null)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (!paused() && !operation.IsCompleted && timer.Elapsed < TimeSpan.FromSeconds(10))
+            await Task.Delay(10);
+        if (operation.IsCompleted) await operation;
+        Assert.False(operation.IsCompleted, $"Operation completed before {condition}");
+        Assert.True(paused(), $"Timed out waiting for {condition}");
+    }
+
     internal static RecommendationCandidateProvider CreateCandidates()
         => new(new NoNetworkSource(), NullLogger<RecommendationCandidateProvider>.Instance);
 

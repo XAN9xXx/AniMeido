@@ -20,56 +20,14 @@ namespace AniMeido.Plugin.Base.Services
         private readonly ILogger<CacheService> _logger;
         private readonly Action? _clearImages;
         private readonly Func<double>? _getImageSizeKB;
-        private readonly SemaphoreSlim _mutationGate = new(1, 1);
+        private readonly AsyncGate _storeGate = new();
         private long _generation;
 
-        private const int MaxHotEntries = 512;
-        private const long MaxHotBytes = 8 * 1024 * 1024;
-        private readonly object _hotLock = new();
-        private readonly Dictionary<string, LinkedListNode<HotEntry>> _memoryCache = new(StringComparer.Ordinal);
-        private readonly LinkedList<HotEntry> _hotOrder = new();
-        private long _hotBytes;
+        private readonly HotCache _hot = new(ExpiredRetention);
 
-        private readonly record struct HotEntry(string Key, string Data, DateTime ExpiresAt)
-        {
-            public long Bytes => ((long)Key.Length + Data.Length) * sizeof(char);
-        }
-
-        private void ForgetHot(LinkedListNode<HotEntry> node)
-        {
-            _memoryCache.Remove(node.Value.Key);
-            _hotOrder.Remove(node);
-            _hotBytes -= node.Value.Bytes;
-        }
-
-        private void RememberHot(string key, string data, DateTime expiresAt)
-        {
-            var entry = new HotEntry(key, data, expiresAt);
-            lock (_hotLock)
-            {
-                if (_memoryCache.TryGetValue(key, out var previous)) ForgetHot(previous);
-                if (entry.Bytes > MaxHotBytes) return;
-                while (_hotOrder.First is { } oldest &&
-                    (_hotOrder.Count >= MaxHotEntries || _hotBytes + entry.Bytes > MaxHotBytes))
-                    ForgetHot(oldest);
-                _memoryCache.Add(key, _hotOrder.AddLast(entry));
-                _hotBytes += entry.Bytes;
-            }
-        }
-
-        private string? ReadHot(string key, bool allowExpired)
-        {
-            lock (_hotLock)
-            {
-                if (!_memoryCache.TryGetValue(key, out var node)) return null;
-                var now = DateTime.UtcNow;
-                if (node.Value.ExpiresAt <= now - ExpiredRetention) { ForgetHot(node); return null; }
-                if (!allowExpired && node.Value.ExpiresAt <= now) return null;
-                _hotOrder.Remove(node);
-                _hotOrder.AddLast(node);
-                return node.Value.Data;
-            }
-        }
+        // 只观察驻留状态，不刷新访问顺序，也不触发 SQLite 回填。
+        internal bool IsInMemory(string key) => _hot.Contains(key);
+        internal bool IsStoreBusy => _storeGate.IsHeld;
 
         public CacheService(
             SqliteConnectionFactory dbFactory,
@@ -108,46 +66,39 @@ namespace AniMeido.Plugin.Base.Services
             long expectedGeneration)
         {
             using var operation = _dbFactory.Access.BeginWrite();
-            await _mutationGate.WaitAsync().ConfigureAwait(false);
-            try
+            using var access = await _storeGate.EnterAsync().ConfigureAwait(false);
+            if (expectedGeneration != CaptureGeneration())
             {
-                if (expectedGeneration != CaptureGeneration())
-                {
-                    return;
-                }
-
-                var expiresAt = DateTime.UtcNow.Add(expiration);
-
-                await Task.Run(async () =>
-                {
-                    using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
-                    using var command = connection.CreateCommand();
-                    command.CommandText = """
-                        INSERT OR REPLACE INTO cache (CacheKey, Data, ExpiresAt)
-                        VALUES (@key, @data, @expiresAt)
-                        """;
-                    command.Parameters.AddWithValue("@key", key);
-                    command.Parameters.AddWithValue("@data", data);
-                    command.Parameters.AddWithValue(
-                        "@expiresAt",
-                        expiresAt.ToString("O"));
-
-                    await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-
-                    // SQLite 写入成功后再写入内存缓存。ClearAllCacheAsync 与本段互斥，
-                    // 因而清空操作返回后不会被旧请求重新填充。
-                    RememberHot(key, data, expiresAt);
-                }).ConfigureAwait(false);
+                return;
             }
-            finally
+
+            var expiresAt = DateTime.UtcNow.Add(expiration);
+
+            await Task.Run(async () =>
             {
-                _mutationGate.Release();
-            }
+                using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    INSERT OR REPLACE INTO cache (CacheKey, Data, ExpiresAt)
+                    VALUES (@key, @data, @expiresAt)
+                    """;
+                command.Parameters.AddWithValue("@key", key);
+                command.Parameters.AddWithValue("@data", data);
+                command.Parameters.AddWithValue(
+                    "@expiresAt",
+                    expiresAt.ToString("O"));
+
+                await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+
+                // SQLite 写入成功后再写入内存缓存。ClearAllCacheAsync 与本段互斥，
+                // 因而清空操作返回后不会被旧请求重新填充。
+                _hot.Store(key, data, expiresAt);
+            }).ConfigureAwait(false);
         }
 
         public Task<string?> GetCacheAsync(string key)
         {
-            if (ReadHot(key, allowExpired: false) is { } data)
+            if (_hot.Read(key, allowExpired: false) is { } data)
                 return Task.FromResult<string?>(data);
 
             return GetFromSqliteAsync(key, onlyValid: true);
@@ -214,7 +165,7 @@ namespace AniMeido.Plugin.Base.Services
         /// </summary>
         public async Task<string?> GetCacheAllowExpiredAsync(string key)
         {
-            if (ReadHot(key, allowExpired: true) is { } data) return data;
+            if (_hot.Read(key, allowExpired: true) is { } data) return data;
 
             return await GetFromSqliteAsync(key, onlyValid: false).ConfigureAwait(false);
         }
@@ -229,28 +180,21 @@ namespace AniMeido.Plugin.Base.Services
             foreach (var key in keys)
             {
                 ct.ThrowIfCancellationRequested();
-                if (ReadHot(key, allowExpired: true) is { } data) result[key] = data;
+                if (_hot.Read(key, allowExpired: true) is { } data) result[key] = data;
                 else cold.Add(key);
             }
             if (cold.Count == 0) return result;
 
-            await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
-            try
+            using var access = await _storeGate.EnterAsync(ct).ConfigureAwait(false);
+            if (generation != CaptureGeneration()) return [];
+            await Task.Run(() => ReadRowsAsync(cold, allowExpired: true, ct, reader =>
             {
-                if (generation != CaptureGeneration()) return [];
-                await Task.Run(() => ReadRowsAsync(cold, allowExpired: true, ct, reader =>
-                {
-                    var key = reader.GetString(0);
-                    var data = reader.GetString(1);
-                    result[key] = data;
-                    RememberFromSqlite(key, data, reader.GetString(2));
-                }), ct).ConfigureAwait(false);
-                return result;
-            }
-            finally
-            {
-                _mutationGate.Release();
-            }
+                var key = reader.GetString(0);
+                var data = reader.GetString(1);
+                result[key] = data;
+                RememberFromSqlite(key, data, reader.GetString(2));
+            }), ct).ConfigureAwait(false);
+            return result;
         }
 
         public Task RemoveCacheAsync(string key)
@@ -262,33 +206,21 @@ namespace AniMeido.Plugin.Base.Services
         private async Task RemoveCacheCoreAsync(string key, string? observedData)
         {
             using var operation = _dbFactory.Access.BeginWrite();
-            await _mutationGate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                lock (_hotLock)
-                {
-                    if (_memoryCache.TryGetValue(key, out var node) &&
-                        (observedData is null || string.Equals(node.Value.Data, observedData, StringComparison.Ordinal)))
-                        ForgetHot(node);
-                }
+            using var access = await _storeGate.EnterAsync().ConfigureAwait(false);
+            _hot.Remove(key, observedData);
 
-                await Task.Run(async () =>
-                {
-                    using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
-                    using var command = connection.CreateCommand();
-                    command.CommandText = observedData is null
-                        ? "DELETE FROM cache WHERE CacheKey = @key"
-                        : "DELETE FROM cache WHERE CacheKey = @key AND Data = @observed";
-                    command.Parameters.AddWithValue("@key", key);
-                    if (observedData is not null)
-                        command.Parameters.AddWithValue("@observed", observedData);
-                    await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-                }).ConfigureAwait(false);
-            }
-            finally
+            await Task.Run(async () =>
             {
-                _mutationGate.Release();
-            }
+                using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
+                using var command = connection.CreateCommand();
+                command.CommandText = observedData is null
+                    ? "DELETE FROM cache WHERE CacheKey = @key"
+                    : "DELETE FROM cache WHERE CacheKey = @key AND Data = @observed";
+                command.Parameters.AddWithValue("@key", key);
+                if (observedData is not null)
+                    command.Parameters.AddWithValue("@observed", observedData);
+                await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -301,32 +233,20 @@ namespace AniMeido.Plugin.Base.Services
         private async Task ClearCacheCoreAsync(bool clearImages)
         {
             using var operation = _dbFactory.Access.BeginWrite();
-            await _mutationGate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                Interlocked.Increment(ref _generation);
-                lock (_hotLock)
-                {
-                    _memoryCache.Clear();
-                    _hotOrder.Clear();
-                    _hotBytes = 0;
-                }
+            using var access = await _storeGate.EnterAsync().ConfigureAwait(false);
+            Interlocked.Increment(ref _generation);
+            _hot.Clear();
 
-                await Task.Run(async () =>
-                {
-                    using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
-                    using var command = connection.CreateCommand();
-                    command.CommandText = "DELETE FROM cache";
-                    await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-
-                    if (clearImages)
-                        _clearImages?.Invoke();
-                }).ConfigureAwait(false);
-            }
-            finally
+            await Task.Run(async () =>
             {
-                _mutationGate.Release();
-            }
+                using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
+                using var command = connection.CreateCommand();
+                command.CommandText = "DELETE FROM cache";
+                await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+
+                if (clearImages)
+                    _clearImages?.Invoke();
+            }).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -359,34 +279,19 @@ namespace AniMeido.Plugin.Base.Services
             try
             {
                 using var operation = _dbFactory.Access.BeginWrite();
-                await _mutationGate.WaitAsync().ConfigureAwait(false);
-                try
+                using var access = await _storeGate.EnterAsync().ConfigureAwait(false);
+                await Task.Run(async () =>
                 {
-                    await Task.Run(async () =>
-                    {
-                        using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
-                        using var command = connection.CreateCommand();
-                        var retentionCutoff = DateTime.UtcNow.Subtract(ExpiredRetention);
-                        command.CommandText = "DELETE FROM cache WHERE ExpiresAt <= @retentionCutoff";
-                        command.Parameters.AddWithValue("@retentionCutoff", retentionCutoff.ToString("O"));
-                        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+                    using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
+                    using var command = connection.CreateCommand();
+                    var retentionCutoff = DateTime.UtcNow.Subtract(ExpiredRetention);
+                    command.CommandText = "DELETE FROM cache WHERE ExpiresAt <= @retentionCutoff";
+                    command.Parameters.AddWithValue("@retentionCutoff", retentionCutoff.ToString("O"));
+                    await command.ExecuteNonQueryAsync().ConfigureAwait(false);
 
-                        // 内存与 SQLite 使用同一截止时间，只移除本次观察到的过期值。
-                        lock (_hotLock)
-                        {
-                            for (var node = _hotOrder.First; node is not null;)
-                            {
-                                var next = node.Next;
-                                if (node.Value.ExpiresAt <= retentionCutoff) ForgetHot(node);
-                                node = next;
-                            }
-                        }
-                    }).ConfigureAwait(false);
-                }
-                finally
-                {
-                    _mutationGate.Release();
-                }
+                    // 内存与 SQLite 使用同一截止时间，只移除本次观察到的过期值。
+                    _hot.Trim(retentionCutoff);
+                }).ConfigureAwait(false);
             }
             catch (PersonalDataBusyException)
             {
@@ -405,56 +310,49 @@ namespace AniMeido.Plugin.Base.Services
             if (DateTime.TryParse(expiration, System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
                 out var expiresAt))
-                RememberHot(key, data, expiresAt);
+                _hot.Store(key, data, expiresAt);
         }
 
         private async Task<string?> GetFromSqliteAsync(string key, bool onlyValid)
         {
             var expectedGeneration = CaptureGeneration();
-            await _mutationGate.WaitAsync().ConfigureAwait(false);
-            try
+            using var access = await _storeGate.EnterAsync().ConfigureAwait(false);
+            if (expectedGeneration != CaptureGeneration())
             {
-                if (expectedGeneration != CaptureGeneration())
+                return null;
+            }
+
+            return await Task.Run(async () =>
+            {
+                using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
+                using var command = connection.CreateCommand();
+                command.CommandText = onlyValid
+                    ? """
+                        SELECT Data, ExpiresAt FROM cache
+                        WHERE CacheKey = @key AND ExpiresAt > @now
+                        """
+                    : """
+                        SELECT Data, ExpiresAt FROM cache
+                        WHERE CacheKey = @key AND ExpiresAt > @retentionCutoff
+                        ORDER BY ExpiresAt DESC
+                        LIMIT 1
+                        """;
+                command.Parameters.AddWithValue("@key", key);
+                if (onlyValid)
+                    command.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("O"));
+                else
+                    command.Parameters.AddWithValue("@retentionCutoff",
+                        DateTime.UtcNow.Subtract(ExpiredRetention).ToString("O"));
+
+                using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+                if (await reader.ReadAsync().ConfigureAwait(false))
                 {
-                    return null;
+                    var data = reader.GetString(0);
+                    RememberFromSqlite(key, data, reader.GetString(1));
+                    return data;
                 }
-
-                return await Task.Run(async () =>
-                {
-                    using var connection = await _dbFactory.OpenAsync().ConfigureAwait(false);
-                    using var command = connection.CreateCommand();
-                    command.CommandText = onlyValid
-                        ? """
-                            SELECT Data, ExpiresAt FROM cache
-                            WHERE CacheKey = @key AND ExpiresAt > @now
-                            """
-                        : """
-                            SELECT Data, ExpiresAt FROM cache
-                            WHERE CacheKey = @key AND ExpiresAt > @retentionCutoff
-                            ORDER BY ExpiresAt DESC
-                            LIMIT 1
-                            """;
-                    command.Parameters.AddWithValue("@key", key);
-                    if (onlyValid)
-                        command.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("O"));
-                    else
-                        command.Parameters.AddWithValue("@retentionCutoff",
-                            DateTime.UtcNow.Subtract(ExpiredRetention).ToString("O"));
-
-                    using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-                    if (await reader.ReadAsync().ConfigureAwait(false))
-                    {
-                        var data = reader.GetString(0);
-                        RememberFromSqlite(key, data, reader.GetString(1));
-                        return data;
-                    }
-                    return null;
-                }).ConfigureAwait(false);
-            }
-            finally
-            {
-                _mutationGate.Release();
-            }
+                return null;
+            }).ConfigureAwait(false);
         }
     }
 }

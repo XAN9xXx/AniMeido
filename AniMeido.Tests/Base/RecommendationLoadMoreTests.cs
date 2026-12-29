@@ -21,20 +21,15 @@ public class RecommendationLoadMoreTests : DbTestBase
         await RunProductionMigrationAsync();
         await new SavedTagService(DbFactory).SaveTagAsync("科幻");
         await using var fixture = new RecommendationFixture(DbFactory, new PagedSource());
-        var gate = (SemaphoreSlim)typeof(RecommendationService)
+        var gate = (AsyncGate)typeof(RecommendationService)
             .GetField("_refreshGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Service)!;
         var ui = new PausedUiContext();
         Task operation;
-        await gate.WaitAsync();
-        try
+        using (await gate.EnterAsync())
         {
             operation = ui.Start<Task>(() => loadMore
                 ? fixture.Service.LoadMoreAsync(InitialSnapshot(), new HashSet<int>())
                 : fixture.Service.RefreshAsync());
-        }
-        finally
-        {
-            gate.Release();
         }
 
         try
