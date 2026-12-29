@@ -4,7 +4,8 @@ namespace AniMeido.Plugin.Base.Models;
 
 internal readonly struct ArchiveListDisplay(ArchiveListItem item)
 {
-    internal string InitialMetadata => item.Archive.AnimeId < 0 || item.Unavailable ? "资料不可用" : "";
+    internal bool Unavailable => item.Archive.AnimeId < 0 || item.Unavailable;
+    internal string InitialMetadata => Unavailable ? "资料不可用" : "";
     internal string RatingText => item.Archive.PersonalRating is { } rating ? $"我的评分 {rating:0.0}" : "尚未评分";
     internal string StatusText => TrackingLabel(item.TrackingStatus) ?? "未标记状态";
     internal string TagsText => item.Tags.Count == 0 ? "尚无个人标签" : string.Join(" · ", item.Tags);

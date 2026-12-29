@@ -12,7 +12,6 @@ internal sealed class TagFavoriteState(
     private enum Operation { None, Read, Write }
 
     private string? _tag;
-    private int _visit;
     private int _version;
     private Operation _active;
     private Operation _failed;
@@ -30,19 +29,20 @@ internal sealed class TagFavoriteState(
         _ => string.Empty,
     };
 
-    internal async Task RefreshAsync(string tag)
+    internal Task RefreshAsync(string tag)
     {
-        if (_tag != tag) ++_visit;
-        _tag = tag;
-        var visit = _visit;
-        await _write;
-        if (visit == _visit) await ReadAsync(tag);
+        if (_tag != tag)
+        {
+            _tag = tag;
+            _saved = false;
+            _failed = Operation.None;
+        }
+        return ReadAsync(tag);
     }
 
     internal void Suspend()
     {
         _tag = null;
-        ++_visit;
         ++_version;
     }
 
@@ -61,6 +61,9 @@ internal sealed class TagFavoriteState(
         Changed?.Invoke();
         try
         {
+            // 等待已接纳的写入，但从切换标签起就由新读取独占按钮。
+            await _write;
+            if (version != _version) return;
             var saved = await read(tag);
             if (version != _version) return;
             _saved = saved;
@@ -76,12 +79,15 @@ internal sealed class TagFavoriteState(
 #pragma warning restore CA1031
         finally
         {
-            if (version == _version)
-            {
-                _active = Operation.None;
-                Changed?.Invoke();
-            }
+            Complete(version);
         }
+    }
+
+    private void Complete(int version)
+    {
+        if (version != _version) return;
+        _active = Operation.None;
+        Changed?.Invoke();
     }
 
     private async Task WriteAsync(string tag, bool next)
@@ -104,8 +110,7 @@ internal sealed class TagFavoriteState(
 #pragma warning restore CA1031
         finally
         {
-            _active = Operation.None;
-            if (version == _version) Changed?.Invoke();
+            Complete(version);
         }
     }
 }

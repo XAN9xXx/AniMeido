@@ -225,6 +225,45 @@ public sealed class CurrentSeasonTimeMachineTests : DbTestBase, IAsyncLifetime
     }
 
     [Fact]
+    public async Task TimeMachine_SwitchingYearDuringStatusPublicationCannotRestoreThePreviousList()
+    {
+        await RunProductionMigrationAsync();
+        var source = new SeasonSource
+        {
+            ResultsForYear = year => year == TestDay.Year - 10
+                ? [Item(101, 8.6), Item(102, 7.9)]
+                : [Item(201, 7.9)],
+        };
+        var vm = CreateViewModel(source, new TrackingService(DbFactory));
+        vm.SetDiscoverCapacity(2);
+        await LoadTimeMachineAsync(vm).WaitAsync(Budget);
+        var first = vm.TimeMachinePicks.Single(entry => entry.Anime.ID == 101);
+        var next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.Gate = next;
+        first.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(first.Status)) SelectYearsAgo(vm, 5);
+        };
+
+        try
+        {
+            // 旧季既有状态变化，也要过滤一部被屏蔽的作品；这份缩短的名单只属于旧季。
+            vm.ApplyStatuses(new Dictionary<int, AnimeTrackingStatus>
+            {
+                [101] = AnimeTrackingStatus.Watching,
+                [102] = AnimeTrackingStatus.Blocked,
+            }, vm.BeginStatusRead());
+            Assert.Equal(5, vm.TimeMachineYearsAgo);
+            Assert.True(vm.IsTimeMachineLoading);
+            Assert.Empty(vm.TimeMachinePicks);
+        }
+        finally { next.TrySetResult(); }
+
+        await vm.PendingTimeMachineLoad.WaitAsync(Budget);
+        Assert.Equal(201, Assert.Single(vm.TimeMachinePicks).Anime.ID);
+    }
+
+    [Fact]
     public async Task TimeMachine_LeavingPageCancelsAndReturningRestarts()
     {
         // 离开页面时取消，不停在“加载中”；回到同一个页面时重新加载。
@@ -509,7 +548,7 @@ public sealed class CurrentSeasonTimeMachineTests : DbTestBase, IAsyncLifetime
         public int RequestCount { get; private set; }
 
         /// <summary>设置后，查询等它完成才返回。</summary>
-        public TaskCompletionSource? Gate { get; init; }
+        public TaskCompletionSource? Gate { get; set; }
 
         public override async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
         {

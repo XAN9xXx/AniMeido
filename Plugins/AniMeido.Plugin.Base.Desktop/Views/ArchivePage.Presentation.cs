@@ -374,7 +374,7 @@ public sealed partial class ArchivePage
         }
         if (_pageLifetime is { } lifetime)
         {
-            _ = ConfigureHeroCoverAsync(selectedArchive.Archive.AnimeId, selectionVersion, lifetime.Token);
+            _ = ConfigureHeroCoverAsync(selectedArchive, selectionVersion, lifetime.Token);
         }
     }
 
@@ -398,19 +398,19 @@ public sealed partial class ArchivePage
     }
 
     private async Task ConfigureHeroCoverAsync(
-        int animeId,
+        ArchiveListItem selected,
         int selectionVersion,
         CancellationToken cancellationToken)
     {
         try
         {
-            var request = _coverRequests.GetOrStart(animeId, cancellationToken);
-            var anime = await request;
+            var anime = await _coverRequests.GetOrStart(selected.Archive.AnimeId, cancellationToken);
             if (_details.IsCurrentSelection(selectionVersion)
                 && !cancellationToken.IsCancellationRequested)
             {
-                // 作品 ID 是内部标识（迁移后已不是 Bangumi 条目号，负数表示资料里没有），不显示给用户。
-                ArchiveAnimeMetadata.Text = anime is null || animeId < 0
+                // 列表可能比封面缓存更新；停用作品的详情也可能是非空占位对象。
+                ArchiveAnimeMetadata.Text = new ArchiveListDisplay(selected).Unavailable
+                    || anime is null || PersonalAnimeDataSource.IsUnavailable(anime)
                     ? "资料不可用"
                     : string.Join("   ", new[]
                     {

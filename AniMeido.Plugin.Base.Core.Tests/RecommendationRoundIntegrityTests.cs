@@ -55,6 +55,36 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         Assert.Equal(Enumerable.Range(31, 30), next.Select(item => item.Anime.ID));
     }
 
+    [Theory]
+    [InlineData(101, true)]
+    [InlineData(301, true)]
+    [InlineData(101, false)]
+    [InlineData(301, false)]
+    public async Task MergedDiscoveryRequiresDirectEvidenceAndUsesTheCanonicalDetails(int alias, bool directDiscovery)
+    {
+        await using var provider = Provider(new Source { Ids = [] });
+        var round = new CandidateRound([Tag], new HashSet<int>(), new(2026, 11, 12), TasteRanking.WithoutHistory());
+        var canonical = Source.Anime(201) with { Score = 7.6 };
+        round.Add(Source.Anime(alias), Tag, discovery: true);
+        round.Add(canonical, Tag, discovery: directDiscovery);
+        // 两个摘要入围后才知道它们是同一部作品；前作信息来自不同时间的详情。
+        round.EnrichmentFor(alias).RecordDetail(new(canonical, []) { RatingCount = 10, PrequelIds = [4, 5] }, []);
+        round.EnrichmentFor(201).RecordDetail(new(canonical, []) { RatingCount = 500, PrequelIds = [5, 6] }, []);
+
+        var candidate = Assert.Single(await provider.GetNextWindowAsync(round, 30, default));
+        Assert.Equal(directDiscovery, candidate.IsDiscovery);
+        Assert.Equal(500, candidate.RatingCount);
+        Assert.Equal([4, 5, 6], candidate.PrequelIds.Order());
+
+        var popular = Enumerable.Range(11, 20).Select(id => new RecommendationCandidate(Source.Anime(id), [Tag.Feature])
+            { RatingCount = 10000 });
+        var page = RecommendationScorer.Personalized(round.Taste).RankPage([Tag], [.. popular, candidate], round.Today);
+        Assert.Equal(20, page.Count);
+        Assert.Equal(directDiscovery, page.Any(item => item.Anime.ID == 201));
+        round.Consume([201]);
+        Assert.False(round.HasMore);
+    }
+
     [Fact]
     public async Task CanonicalIdentityIsDeduplicatedConsumedAndExcluded()
     {

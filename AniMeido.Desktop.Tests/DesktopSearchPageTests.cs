@@ -1180,6 +1180,43 @@ public sealed class DesktopSearchPageTests
         });
 
     [Fact]
+    public Task ChangingTagsClearsTheOldSavedCaptionBeforeItsRemovalCompletes()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await SearchFixture.CreateAsync(new SearchSource());
+            await fixture.SavedTags.SaveTagAsync("科幻");
+            var page = fixture.TagPage(fixture.TagViewModel((_, _, _, _) => Task.FromResult(new List<Anime>())));
+            try
+            {
+                await AttachAsync(root, page);
+                await page.OnNavigatedToAsync("科幻");
+                await page.PendingFavorite;
+                var button = (Button)page.FindName("FavoriteTagButton");
+                Assert.Equal("已收藏", button.Content);
+                using (var connection = await fixture.Factory.OpenAsync())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    DesktopTestPages.Invoke(button);
+                    Assert.False(page.PendingFavorite.IsCompleted);
+                    _ = page.OnNavigatedToAsync("冒险");
+                    Assert.Contains(Descendants(page).OfType<TextBlock>()
+                        .SelectMany(block => block.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>()), run => run.Text == "冒险");
+                    Assert.False(button.IsEnabled);
+                    Assert.Equal("收藏标签", button.Content);
+                }
+                await Task.WhenAll(page.PendingActivation, page.PendingFavorite);
+                Assert.True(button.IsEnabled);
+                Assert.Equal("收藏标签", button.Content);
+                Assert.False(await fixture.SavedTags.IsTagSavedAsync("科幻"));
+            }
+            finally
+            {
+                await Task.WhenAll(page.PendingActivation, page.PendingFavorite);
+                await DetachAsync(root, page);
+            }
+        });
+
+    [Fact]
     public Task TagFavoriteRetryReadsTheStoredValueWithoutTogglingItOrReloadingTheResults()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {

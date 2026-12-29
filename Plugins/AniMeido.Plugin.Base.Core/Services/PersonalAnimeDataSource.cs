@@ -7,7 +7,7 @@ namespace AniMeido.Plugin.Base.Services;
 /// <summary>负数 ID 是本地保留记录，只从迁移登记读标题，不交给远端公共资料服务。</summary>
 internal sealed class PersonalAnimeDataSource(
     MetadataDataSource remote,
-    SqliteConnectionFactory db) : IAnimeDataSource, IMetadataCacheScope
+    SqliteConnectionFactory db) : IAnimeDataSource, IMetadataCacheScope, IKeywordSearchSource
 {
     internal static MetadataDataSource? GetMetadataSource(IAnimeDataSource source) =>
         source is PersonalAnimeDataSource personal ? personal.Remote : source as MetadataDataSource;
@@ -155,6 +155,9 @@ internal sealed class PersonalAnimeDataSource(
 
     public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct)
         => remote.GetPersonWorksAsync(personId, ct);
+
+    Task<KeywordSearchPage> IKeywordSearchSource.SearchPageAsync(KeywordSearchRequest request, CancellationToken ct)
+        => ((IKeywordSearchSource)remote).SearchPageAsync(request, ct);
 
     public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
         string keyword,

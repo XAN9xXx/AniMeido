@@ -213,7 +213,8 @@ public sealed partial class MetadataDataSourceTests
             return Reply(new { total = 20, items = Enumerable.Range(1, 20).Select(id => Work(id)) });
         });
         using var client = Client(handler);
-        var source = Source(client);
+        // 让检索缓存使用与合成响应 asOf 相同的业务日。
+        var source = new PersonalAnimeDataSource(Source(client), DbFactory);
         var tracking = new TrackingService(DbFactory);
         await tracking.SetStatusAsync(33, AnimeTrackingStatus.Watching);
         var model = new GlobalSearchViewModel(source, tracking, FeatureState,
@@ -239,6 +240,11 @@ public sealed partial class MetadataDataSourceTests
         Assert.Equal(SearchSortKey.Score, model.SortKey);
         Assert.True(model.IncludeLowVotes);
         Assert.Same(local, Assert.Single(model.LocalMatches));
+        await model.SelectFormatAsync(AnimeMediaFormat.Television);
+        Assert.False(model.IsError);
+        Assert.Equal(25, model.Results[0].Anime.ID);
+        Assert.Contains(handler.GetPaths, path => path.StartsWith("/v1/search/brief?", StringComparison.Ordinal)
+            && path.Contains("format=tv", StringComparison.Ordinal));
         Assert.Single(handler.GetPaths, path => path == "/v1/works/33");
     }
 
@@ -331,8 +337,8 @@ public sealed partial class MetadataDataSourceTests
             }
             return Reply(new { total = 2, items = new[] { Work(1), Work(2) } });
         });
-        using var client = Client(handler);
-        var vm = CreateFinalBoundarySearch(Source(client), new RecordingLogger());
+        await using var provider = SearchProvider(handler);
+        var vm = RegisteredWorkSearch(provider);
         await vm.SearchAsync("query");
         await vm.LoadMoreAsync();
         Assert.Equal(2, firstPageCalls);
@@ -354,6 +360,7 @@ public sealed partial class MetadataDataSourceTests
             {
                 var offset = int.Parse(Query(request, "offset"));
                 offsets.Add(offset);
+                if (offset != 0) Assert.Equal("one", Query(request, "expectedSearchVersion"));
                 var ids = offset == 0 ? new[] { 1, 2 } : [3];
                 return Reply(new { searchVersion = "one", asOf = "2026-10-19", total = 3,
                     items = ids.Select(id => new { id, matchedName = $"别名{id}" }) });
@@ -361,9 +368,8 @@ public sealed partial class MetadataDataSourceTests
             Assert.Equal("/v1/works", request.RequestUri.AbsolutePath);
             return Reply(new { items = new object[] { Work(1), new { id = 2, status = "deactivated" }, Work(3) } });
         });
-        using var client = Client(handler);
-        var vm = CreateFinalBoundarySearch(Source(client), new RecordingLogger());
-
+        await using var provider = SearchProvider(handler);
+        var vm = RegisteredWorkSearch(provider);
         await vm.SearchAsync("别名");
         Assert.Equal(1, Assert.Single(vm.Results).Anime.ID);
         Assert.True(vm.CanLoadMore);

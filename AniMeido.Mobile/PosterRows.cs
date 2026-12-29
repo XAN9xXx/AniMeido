@@ -78,7 +78,8 @@ internal sealed class PosterRows
 
     internal void Display(PosterItems items, bool more, bool append, IPosterUpdates updates)
     {
-        if (!append)
+        // 翻页会按最新屏蔽状态过滤全部命中，旧行仍是前缀时才能按数量追加。
+        if (!append || !items.Take(_items.Count).SequenceEqual(_items))
         {
             _items.Clear();
             _items.AddRange(items);

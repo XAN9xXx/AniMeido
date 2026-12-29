@@ -373,6 +373,91 @@ public sealed class DesktopArchivePageTests
             finally { await DetachAsync(root, page); await page.PendingRead; }
         });
 
+    public enum ArchiveMetadata { Deactivated, Local, Missing, Available, DeactivatedDuringRead }
+
+    [Theory]
+    [InlineData(ArchiveMetadata.Deactivated)]
+    [InlineData(ArchiveMetadata.Local)]
+    [InlineData(ArchiveMetadata.Missing)]
+    [InlineData(ArchiveMetadata.Available)]
+    [InlineData(ArchiveMetadata.DeactivatedDuringRead)]
+    public Task ArchiveAvailabilitySurvivesLateDetailsAndCachedRefresh(ArchiveMetadata state)
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            var id = state == ArchiveMetadata.Local ? -42 : 42;
+            var expected = state == ArchiveMetadata.Available ? "2025" : "资料不可用";
+            await new ArchiveService(fixture.Factory).UpsertArchiveAsync(id, "本机标题", null, "");
+            if (state == ArchiveMetadata.Deactivated) await DeactivateAsync(fixture, id);
+            var personal = new PersonalAnimeDataSource(fixture.CreateRatingSource(), fixture.Factory);
+            var reply = new TaskCompletionSource<Anime?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var source = new Source { Detail = (_, _) => reply.Task };
+            var page = fixture.Archives(source);
+            var metadata = (TextBlock)page.FindName("ArchiveAnimeMetadata");
+            try
+            {
+                await AttachArchiveAsync(root, page);
+                Assert.Equal(state is ArchiveMetadata.Deactivated or ArchiveMetadata.Local ? "资料不可用" : "", metadata.Text);
+                Assert.Equal(1, source.DetailCalls);
+                if (state == ArchiveMetadata.DeactivatedDuringRead) await DeactivateAsync(fixture, id);
+                var detail = state switch
+                {
+                    ArchiveMetadata.Missing => null,
+                    ArchiveMetadata.Available => Item(id) with { AirDate = new DateOnly(2025, 1, 1) },
+                    _ => await personal.GetAnimeDetailAsync(id, default),
+                };
+                reply.SetResult(detail);
+                await UnoVisualEvidence.NextFrameAsync();
+                Assert.Contains(expected, metadata.Text);
+
+                await RefreshFromKeyboardAsync(page);
+                await DetachAsync(root, page);
+                await AttachArchiveAsync(root, page);
+                Assert.Contains(expected, metadata.Text);
+                Assert.Equal("本机标题", ((TextBlock)page.FindName("ArchiveTitle")).Text);
+                Assert.Equal(1, source.DetailCalls);
+            }
+            finally
+            {
+                reply.TrySetResult(null);
+                await DetachAsync(root, page);
+                await page.PendingRead;
+            }
+        });
+
+    [Fact]
+    public Task DeactivationOnRefreshTakesPrecedenceOverCachedMetadata()
+        => UnoHeadlessTestHost.RunAsync(async root =>
+        {
+            await using var fixture = await Fixture.CreateAsync();
+            await new ArchiveService(fixture.Factory).UpsertArchiveAsync(11, "本机标题", null, "");
+            var source = new Source();
+            var page = fixture.Archives(source);
+            var metadata = (TextBlock)page.FindName("ArchiveAnimeMetadata");
+            try
+            {
+                await AttachArchiveAsync(root, page);
+                Assert.Contains(Item(11).AirDate!.Value.Year.ToString(), metadata.Text);
+                await DeactivateAsync(fixture, 11);
+                await RefreshFromKeyboardAsync(page);
+                Assert.Equal("资料不可用", metadata.Text);
+                Assert.Equal(1, source.DetailCalls);
+            }
+            finally { await DetachAsync(root, page); await page.PendingRead; }
+        });
+
+    private static async Task DeactivateAsync(Fixture fixture, int id)
+    {
+        using var connection = await fixture.Factory.OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO public_id_issues(AnimeId, Kind, TitleSnapshot, DetectedAt)
+            VALUES (@id, 'deactivated', '停用资料', '2026-12-29')
+            """;
+        command.Parameters.AddWithValue("@id", id);
+        await command.ExecuteNonQueryAsync();
+    }
+
     [Fact]
     public Task OldMetadataCannotChangeTheNextArchiveSelection()
         => UnoHeadlessTestHost.RunAsync(async root =>

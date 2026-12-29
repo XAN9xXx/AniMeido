@@ -289,14 +289,18 @@ namespace AniMeido.Plugin.Base.ViewModels
             IReadOnlyDictionary<int, AnimeTrackingStatus> statuses,
             SeasonStatusRead snapshot)
         {
-            var merged = new List<TimeMachineEntry>(_timeMachineEntries.Count);
-            foreach (var entry in _timeMachineEntries)
+            if (_timeMachineEntries is not { Count: > 0 } entries)
+                return;
+
+            var merged = new List<TimeMachineEntry>(entries.Count);
+            foreach (var entry in entries)
             {
                 if (snapshot.ApplyAndKeep(entry, statuses.GetValueOrDefault(entry.Anime.ID)))
                     merged.Add(entry);
             }
 
-            if (merged.Count == _timeMachineEntries.Count)
+            // 标记通知可能触发换季。只能对开始合并时的同一批作品应用屏蔽结果。
+            if (merged.Count == entries.Count || !ReferenceEquals(entries, _timeMachineEntries))
                 return;
 
             _timeMachineEntries = merged;

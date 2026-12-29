@@ -74,6 +74,40 @@ public sealed class MobileSearchPagesTests
         Assert.Null(rows.FooterIndex);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task VisibilityChangesDuringTheNextPageReplaceStaleRowsAndMoveTheFooter(
+        bool revealFirst, bool blockNext)
+    {
+        var source = new Source();
+        source.Page([Work(1), Work(2)], total: 4, nextOffset: 2);
+        var reply = new TaskCompletionSource<(List<Anime>, int, int)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.Pages.Enqueue(reply.Task);
+        var search = new MobileSearchPages("甲");
+        var marks = new Dictionary<int, AnimeTrackingStatus>();
+        if (revealFirst) marks[1] = AnimeTrackingStatus.Blocked;
+        var rows = new PosterRows();
+        var updates = new Updates(rows);
+        await search.LoadAsync(source, false, default);
+        rows.Display(search.Visible(marks), search.HasMore, false, updates);
+        updates.Log.Clear();
+
+        var next = search.LoadAsync(source, true, default);
+        if (revealFirst) marks.Clear();
+        else marks[1] = AnimeTrackingStatus.Blocked;
+        if (blockNext) marks[3] = AnimeTrackingStatus.Blocked;
+        reply.SetResult(([Work(3)], 4, blockNext ? 3 : 4));
+        await next;
+        rows.Display(search.Visible(marks), search.HasMore, true, updates);
+
+        int[] expected = revealFirst ? [1, 2, 3] : blockNext ? [2] : [2, 3];
+        Assert.Equal(expected, Enumerable.Range(0, rows.FooterIndex ?? rows.ItemCount).Select(i => rows[i].ID));
+        Assert.Equal(blockNext ? expected.Length : (int?)null, rows.FooterIndex);
+        Assert.Equal([("reset", 0, 0, expected.Length + (blockNext ? 1 : 0))], updates.Log);
+    }
+
     [Fact]
     public void EmptyFirstPageCanLoadMoreAndReplacingTheListDropsAnyOldFooterAndRows()
     {

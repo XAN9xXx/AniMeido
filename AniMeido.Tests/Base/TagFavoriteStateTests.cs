@@ -110,6 +110,52 @@ public sealed class TagFavoriteStateTests
         Assert.Single(log.Entries);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAcceptedWriteNeverPublishesItsOutcomeBesideTheNextTag(bool fail)
+    {
+        var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var log = new RecordingLogger();
+        var writes = new List<string>();
+        var state = new TagFavoriteState(
+            tag =>
+            {
+                if (tag == "A") return Task.FromResult(false);
+                reading.TrySetResult();
+                return reply.Task;
+            },
+            tag => { writes.Add(tag); return save.Task; }, UnexpectedWrite, log);
+        await state.RefreshAsync("A");
+        var writing = state.InvokeAsync();
+        var changes = new List<(string Caption, string Message, bool Enabled)>();
+        state.Changed += () => changes.Add((state.Caption, state.Message, state.CanInvoke));
+        var refresh = state.RefreshAsync("B");
+
+        var error = new IOException("A");
+        if (fail) save.SetException(error);
+        else save.SetResult();
+        try
+        {
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await state.InvokeAsync();
+            Assert.NotEmpty(changes);
+            Assert.All(changes, value => Assert.Equal(("收藏标签", "", false), value));
+        }
+        finally
+        {
+            reply.TrySetResult(true);
+            await Task.WhenAll(writing, refresh).WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        Assert.Equal(["A"], writes);
+        Assert.Equal(("已收藏", "", true), changes[^1]);
+        if (fail) Assert.Same(error, Assert.Single(log.Entries).Exception);
+        else Assert.Empty(log.Entries);
+    }
+
     [Fact]
     public async Task SwitchingTagsWaitsForTheAcceptedWriteAndReadsOnlyTheLastDestination()
     {

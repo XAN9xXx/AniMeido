@@ -64,7 +64,7 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
         var selected = await SelectWindowAsync(round, count, tagSource, cancellationToken);
         var vocabulary = selected.Any(c => !round.Enriched.TryGetValue(c.Anime.ID, out var prior) || prior.NeedsVocabulary)
             ? await _catalog.TryReadVocabularyAsync(tagSource, cancellationToken) : null;
-        var enriched = new ConcurrentBag<RecommendationCandidate>();
+        var enriched = new ConcurrentBag<(int SourceId, RecommendationCandidate Item)>();
         var exhausted = new ConcurrentBag<int>();
         await Parallel.ForEachAsync(selected,
             new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 4 },
@@ -74,13 +74,17 @@ public sealed class RecommendationCandidateProvider : IAsyncDisposable
                 await _catalog.EnrichAsync(candidate.Anime.ID, state, AllKinds,
                     includeDetail: true, token, vocabulary);
                 var result = state.Resolve(candidate, round.NegativeKinds, round.ExcludedIds);
-                if (result.Item is { } item) enriched.Add(item);
+                if (result.Item is { } item) enriched.Add((candidate.Anime.ID, item));
                 else if (result.Exhausted) exhausted.Add(candidate.Anime.ID);
             });
         round.Exclude(ExpandKnownExcludedIds(round.ExcludedIds.Concat(exhausted)));
         round.TrimEnrichment(selected);
-        return enriched.Where(item => !round.ExcludedIds.Contains(item.Anime.ID))
-            .GroupBy(item => item.Anime.ID).OrderBy(group => group.Key)
+        // 探索资格只来自正式 ID。多个旧 ID 合并时也要固定顺序，不能由并发请求的完成顺序决定底稿。
+        return enriched.Where(hit => !round.ExcludedIds.Contains(hit.Item.Anime.ID))
+            .OrderBy(hit => hit.Item.Anime.ID)
+            .ThenByDescending(hit => hit.SourceId == hit.Item.Anime.ID)
+            .ThenBy(hit => hit.SourceId)
+            .GroupBy(hit => hit.Item.Anime.ID, hit => hit.Item)
             .Select(group => group.First() with
             {
                 Features = group.SelectMany(item => item.Features).DistinctBy(feature => (feature.Kind, feature.Key)).ToArray(),
