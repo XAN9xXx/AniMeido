@@ -319,17 +319,6 @@ public sealed class DesktopFlyoutMotionTests
         return panel!;
     }
 
-    internal static async Task<Windows.Foundation.Point> OpeningPivotAsync(FrameworkElement panel)
-    {
-        var visual = ElementCompositionPreview.GetElementVisual(panel);
-        await WaitForAsync(() => visual.Clip is Microsoft.UI.Composition.InsetClip || panel.Opacity == 1);
-        var aperture = Assert.IsType<Microsoft.UI.Composition.InsetClip>(visual.Clip);
-        Assert.Equal(Vector3.One, visual.Scale);
-        Assert.True(aperture.LeftInset + aperture.RightInset > 0 && aperture.TopInset + aperture.BottomInset > 0);
-        return new(panel.ActualWidth * aperture.LeftInset / (aperture.LeftInset + aperture.RightInset),
-            panel.ActualHeight * aperture.TopInset / (aperture.TopInset + aperture.BottomInset));
-    }
-
     private static async Task AssertTransitionAsync(Grid surface, byte from, byte to)
     {
         var colors = new List<byte>();

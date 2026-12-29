@@ -115,7 +115,7 @@ public sealed class MineBrowseTests
     [Fact]
     public void Sort_ByTitleMixesChinesePinyinAndEnglish()
     {
-        var titles = TitleSortComparerTests.MixedTitles;
+        var titles = TitleSamples.MixedInSortOrder;
         var entries = titles.Select((title, index) => Entry(index + 1, title: title)).Reverse();
 
         var sorted = MineBrowse.Sort(entries, MineSortKey.Title);

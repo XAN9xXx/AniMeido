@@ -76,47 +76,27 @@ public sealed class ActionCenterReadSchedulingTests : IAsyncLifetime
     public async Task Read_ReturnsWhileSqliteIsLocked_AndPublishesCompleteResultsWithoutTheCallingContext(ReadKind kind)
     {
         var service = new ActionCenterService(Factory);
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task>(() => RunAsync(service, kind), context);
-        Task result;
-
-        try
-        {
-            result = await invocation.WaitAsync(TimeSpan.FromSeconds(2));
-            Assert.False(result.IsCompleted);
-            blocker.Dispose();
-            await result.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            var pending = await invocation.WaitAsync(CompletionBudget);
-            await pending.WaitAsync(CompletionBudget);
-        }
 
         switch (kind)
         {
             case ReadKind.Plan:
-                Assert.Equal(ExpectedPlan, await (Task<AnimePlan?>)result);
+                Assert.Equal(ExpectedPlan, await _database.AssertNonBlockingAsync(() => service.GetPlanAsync(42)));
                 Assert.Null(await service.GetPlanAsync(404));
                 break;
             case ReadKind.Reminders:
                 Assert.Equal(
                     new[] { Reminders[0], Reminders[1], Reminders[2], Reminders[6], Reminders[7] },
-                    await (Task<IReadOnlyList<PlanReminder>>)result);
+                    await _database.AssertNonBlockingAsync(() => service.GetRemindersAsync(42, PlanReminderState.Pending)));
                 Assert.Equal(Reminders, await service.GetRemindersAsync());
                 break;
             case ReadKind.RecentUnprocessedReminders:
                 Assert.Equal(new[] { Reminders[1], Reminders[3], Reminders[6] },
-                    await (Task<IReadOnlyList<PlanReminder>>)result);
+                    await _database.AssertNonBlockingAsync(() => service.GetRecentUnprocessedRemindersAsync(At, TimeSpan.FromDays(1))));
                 Assert.Equal(new[] { Reminders[6] },
                     await service.GetRecentUnprocessedRemindersAsync(At, TimeSpan.Zero));
                 break;
             case ReadKind.Progress:
-                var snapshots = await (Task<IReadOnlyDictionary<int, AnimeProgressSnapshot>>)result;
+                var snapshots = await _database.AssertNonBlockingAsync(() => service.GetProgressAsync());
                 Assert.Equal(2, snapshots.Count);
                 Assert.Equal(new AnimeProgressSnapshot(42, 4, 450, 900, At), snapshots[42]);
                 Assert.Equal(new AnimeProgressSnapshot(43, 2, 300, 600, At.AddHours(-1)), snapshots[43]);

@@ -4,7 +4,6 @@ namespace AniMeido.Tests;
 
 public sealed class CacheMaintenanceSchedulingTests : IAsyncLifetime
 {
-    private static readonly TimeSpan ReturnBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(5);
     private readonly PersonalDatabaseFixture _database = new();
     private SqliteConnectionFactory Factory => _database.Factory;
@@ -14,32 +13,13 @@ public sealed class CacheMaintenanceSchedulingTests : IAsyncLifetime
     public Task DisposeAsync() => _database.DisposeAsync();
 
     [Fact]
+    [Trait("Category", "Mechanism")]
     public async Task CleanExpired_ReturnsWhileSqliteIsLocked_AndFinishesWithoutResumingTheCallingContext()
     {
         var cache = new CacheService(Factory);
         await cache.SetCacheAsync("expired", "old", TimeSpan.FromDays(-31));
         await cache.SetCacheAsync("retained", "offline", TimeSpan.FromDays(-1));
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var returned = SchedulingTestThread.InvokeAsync<Task>(cache.CleanExpiredAsync, context);
-        Task operation;
-        try
-        {
-            operation = await returned.WaitAsync(ReturnBudget);
-            Assert.False(operation.IsCompleted);
-            blocker.Dispose();
-            await operation.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            var pending = await returned.WaitAsync(CompletionBudget);
-            await Task.WhenAny(pending).WaitAsync(CompletionBudget);
-            await pending.ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-        }
+        await _database.AssertNonBlockingAsync(cache.CleanExpiredAsync);
 
         Assert.Equal(0L, await RowCountAsync("expired"));
         Assert.Equal(1L, await RowCountAsync("retained"));
@@ -85,12 +65,7 @@ public sealed class CacheMaintenanceSchedulingTests : IAsyncLifetime
         await cache.SetCacheAsync("fixture", "expired", TimeSpan.FromDays(-31));
         using var import = Factory.Access.BeginExclusive();
         await import.WaitForDrainAsync(CancellationToken.None);
-        Task cleaning;
-        using (ExecutionContext.SuppressFlow())
-        {
-            // 模拟导入外的后台维护，不能继承导入自己的嵌套写入资格。
-            cleaning = Task.Run(cache.CleanExpiredAsync);
-        }
+        var cleaning = IndependentDataOperation.RunAsync(cache.CleanExpiredAsync);
 
         await cleaning.WaitAsync(CompletionBudget);
 

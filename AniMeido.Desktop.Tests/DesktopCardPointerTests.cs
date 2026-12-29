@@ -263,7 +263,7 @@ public sealed class DesktopCardPointerTests
     {
         for (var n = 0; n < 60; ++n)
         {
-            if (await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(cover) > cover.ActualWidth * cover.ActualHeight / 2)
+            if (await CachedImage.BluePixelsAsync(cover) > cover.ActualWidth * cover.ActualHeight / 2)
                 return await SampleAsync(cover);
             await Task.Delay(16);
         }
@@ -292,13 +292,13 @@ public sealed class DesktopCardPointerTests
 
     private static Task WithCardAsync(DesktopVisualStyle style, Func<Grid, AnimeCard, DesktopTestMouse, Task> verify,
         AnimeCardDisplayMode mode = AnimeCardDisplayMode.Poster)
-        => DesktopInteractionRenderTests.WithThemeAsync(style, style == DesktopVisualStyle.Fluent10, async root =>
+        => DesktopTestTheme.RunAsync(style, style == DesktopVisualStyle.Fluent10, async root =>
         {
             var resources = Application.Current.Resources;
             var previous = resources["DesktopMotionEnabled"];
             var mouse = new DesktopTestMouse(root, 16);
             mouse.MoveTo(root, 8, 8);
-            using var image = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252);
+            using var image = new CachedImage(false, 176, 252);
             var card = new AnimeCard
             {
                 Anime = Item(image.Id) with { Score = 8.5, CoverURL = image.Url }, DisplayMode = mode,

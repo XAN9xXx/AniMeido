@@ -1,16 +1,31 @@
 ﻿#Requires -Version 7.0
 [CmdletBinding()]
-param()
+param([switch]$IncludeDesktop)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'coverage/SourceCoverage.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $settings = Join-Path $root 'coverage.runsettings'
 $run = Join-Path $root ("TestResults/coverage/{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [guid]::NewGuid().ToString('N'))
-$modules = @('AniMeido.App', 'AniMeido.Contracts', 'AniMeido.PluginProtocol', 'AniMeido.Updates', 'AniMeido.Plugin.Base.Core', 'AniMeido.Plugin.Base')
+$projects = @(
+    'AniMeido.Plugin.Base.Core.Tests', 'AniMeido.PluginProtocol.Tests',
+    'AniMeido.Updates.Tests', 'AniMeido.Plugin.Bangumi.Tests', 'AniMeido.Tests'
+)
+if ($IncludeDesktop) { $projects += 'AniMeido.Desktop.Tests' }
+$modules = @(
+    'AniMeido', 'AniMeido.App', 'AniMeido.Contracts', 'AniMeido.PluginHost', 'AniMeido.PluginProtocol',
+    'AniMeido.Platform.Windows', 'AniMeido.Plugin.AI', 'AniMeido.Plugin.Base.Core.Tests',
+    'AniMeido.Updates', 'AniMeido.UpdateSigner', 'AniMeido.Plugin.Base.Core', 'AniMeido.Plugin.Base',
+    'AniMeido.Plugin.Bangumi.Tests', 'AniMeido.BangumiRelay'
+)
 
 try {
     Push-Location $root
-    foreach ($project in @('AniMeido.Plugin.Base.Core.Tests', 'AniMeido.PluginProtocol.Tests', 'AniMeido.Updates.Tests', 'AniMeido.Tests')) {
+    $tracked = git -c core.quotepath=false ls-files -- '*.cs'
+    if ($LASTEXITCODE -ne 0 -or !$tracked) { throw 'Cannot list tracked C# sources.' }
+    $sources = [SourceCoverage]::new($root, $tracked)
+
+    foreach ($project in $projects) {
         $results = Join-Path $run $project
         $watch = [Diagnostics.Stopwatch]::StartNew()
         # Existing restored packages only: do not contact NuGet or install a collector/tool.
@@ -21,6 +36,7 @@ try {
         if ($reports.Count -ne 1) { throw "Expected one Cobertura report for $project; found $($reports.Count)." }
         [xml]$coverage = Get-Content -LiteralPath $reports[0].FullName -Raw
         if ($null -eq $coverage.coverage.packages) { throw "Invalid Cobertura report: $($reports[0].FullName)" }
+        $sources.Add($coverage)
         $packages = @($coverage.coverage.packages.package)
         $rows = foreach ($module in $modules) {
             $matched = @($packages | Where-Object { $_.name -eq $module -or $_.name -eq "$module.dll" })
@@ -40,6 +56,16 @@ try {
         $rows | Format-Table -AutoSize | Out-Host
         Write-Host "Report: $($reports[0].FullName)"
     }
+
+    $summary = $sources.Summary()
+    $lines = ($summary | Measure-Object Lines -Sum).Sum
+    if (!$lines) { throw 'Coverage reports contain no tracked C# source lines.' }
+    $covered = ($summary | Measure-Object Covered -Sum).Sum
+    Write-Host 'Tracked = all non-test C# files; Reported = files with executable lines in these reports.'
+    Write-Host 'Line % excludes files without line data. n/a means no reported lines, not 0% coverage.'
+    $summary | Format-Table Area, Tracked, Reported, Covered, Lines, 'Line %' -AutoSize | Out-Host
+    Write-Host ('Reported source lines: {0}/{1} ({2:F2}%), union by path and line; not a repository or branch total.' -f `
+        $covered, $lines, (100 * $covered / $lines))
 }
 catch {
     Write-Error $_ -ErrorAction Continue

@@ -90,7 +90,7 @@ public sealed partial class ArchiveBundleRoundTripTests : DbTestBase
         }
         var targetPaths = CreateAdditionalPaths(); var factory = new SqliteConnectionFactory(targetPaths);
         await new DatabaseService(factory, targetPaths).InitializeAsync();
-        using var handler = new PublicIdMigrationTests.MappingHandler();
+        using var handler = new PublicIdMappingHandler();
         using var client = new HttpClient(handler) { BaseAddress = new Uri("https://metadata.example.test") };
         var migration = new PublicIdMigrationService(factory, client, NullLogger<PublicIdMigrationService>.Instance);
         var target = CreateServices(factory, targetPaths, migration: migration);
@@ -329,7 +329,7 @@ public sealed partial class ArchiveBundleRoundTripTests : DbTestBase
             if (unrelatedWrite)
             {
                 Assert.Throws<PersonalDataBusyException>(() =>
-                    PersonalDataAccessTests.OutsideOperation(() =>
+                    IndependentDataOperation.RunAsync(() =>
                         new TrackingService(DbFactory).SetStatusAsync(99, AnimeTrackingStatus.Completed))
                     .GetAwaiter().GetResult());
                 externalWriteRejected = true;

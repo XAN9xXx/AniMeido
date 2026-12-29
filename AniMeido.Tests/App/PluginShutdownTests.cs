@@ -27,7 +27,7 @@ public sealed class PluginShutdownTests
             await finishDisposal.Task;
         });
         var plugins = new ObservedPluginList(plugin);
-        var operation = OutsideOperation(async () =>
+        var operation = IndependentDataOperation.RunAsync(async () =>
         {
             using var write = holdReader ? null : factory.Access.BeginWrite();
             using var reader = holdReader ? await factory.OpenAsync() : null;
@@ -85,14 +85,6 @@ public sealed class PluginShutdownTests
         Assert.Equal(1, plugin.DisposeCount);
         Assert.Throws<ObjectDisposedException>(() => factory.Access.BeginWrite());
         await Assert.ThrowsAsync<ObjectDisposedException>(() => factory.OpenAsync());
-    }
-
-    private static Task OutsideOperation(Func<Task> action)
-    {
-        using (ExecutionContext.SuppressFlow())
-        {
-            return Task.Run(action);
-        }
     }
 
     private sealed class FakePlugin(Func<Task> dispose) : IPlugin, IAsyncDisposable

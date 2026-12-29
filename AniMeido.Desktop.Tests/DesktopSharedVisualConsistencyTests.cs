@@ -23,9 +23,9 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output)
 {
     [Theory]
-    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task PosterLayersStopAtTheSameOuterCorner(DesktopVisualStyle style, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(style, dark, async root =>
+        => DesktopTestTheme.RunAsync(style, dark, async root =>
         {
             var card = new AnimeCard { Anime = Item(1) with { Score = 9.2 }, TrackingStatus = AnimeTrackingStatus.Completed,
                 ShowQuickActions = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -68,7 +68,7 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
     [InlineData(false)]
     [InlineData(true)]
     public Task PaperStatusNavigationKeepsNeutralRoundedSelectionWithoutAnUnderline(bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, dark, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Paper, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var page = fixture.Mine(new Source());
@@ -114,7 +114,7 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
     [InlineData(false, true)]
     [InlineData(true, true)]
     public Task PaperCheckBoxKeepsItsCheckedAndIndeterminatePaletteAcrossPointerStates(bool dark, bool indeterminate)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, dark, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Paper, dark, async root =>
         {
             var checkbox = new CheckBox { Content = "未关联作品", IsThreeState = true, IsChecked = indeterminate ? null : true };
             root.Children.Add(checkbox);
@@ -140,9 +140,9 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
         });
 
     [Theory]
-    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task StandaloneSmallActionsShowAButtonSurfaceBeforeHover(DesktopVisualStyle style, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(style, dark, async root =>
+        => DesktopTestTheme.RunAsync(style, dark, async root =>
         {
             var resources = Application.Current.Resources;
             var action = new Button { Content = "换一批", Style = (Style)resources["DesktopSmallActionButtonStyle"] };
@@ -159,7 +159,7 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
     [InlineData(1.25)]
     [InlineData(1.5)]
     public Task SharedSmallActionsKeepPaddingAndFitShortAndLongLabelsAtDesktopScale(double scale)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, true, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Paper, true, async root =>
         {
             Assert.True(Application.Current.Resources.TryGetValue("DesktopSmallActionButtonStyle", out var value));
             var style = Assert.IsType<Style>(value);
@@ -197,7 +197,7 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
     [InlineData(DesktopVisualStyle.Fluent11, false, 0)]
     [InlineData(DesktopVisualStyle.Fluent11, true, 0)]
     public Task SharedScoreBadgeUsesPaperCornersAndKeepsExistingFluentCorners(DesktopVisualStyle visual, bool dark, int radius)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var card = new AnimeCard { Anime = new Anime(1, "评分测试", null, [], null, null, "", 2026, 1, Score: 7.9) };
             root.Children.Add(card);
@@ -214,7 +214,7 @@ public sealed class DesktopSharedVisualConsistencyTests(ITestOutputHelper output
     [InlineData(DesktopVisualStyle.Fluent11, false)]
     [InlineData(DesktopVisualStyle.Fluent11, true)]
     public Task DailyPickScoreKeepsItsOwnFluentGeometryAndSharesPaperCorners(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var tracking = new TrackingService(fixture.Factory);

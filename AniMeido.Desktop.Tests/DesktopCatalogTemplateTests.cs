@@ -30,9 +30,9 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
 {
     [Theory]
-    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task SeasonFiltersFitTheToolbarAndSelectedCountUsesTheLabelColor(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var source = new SeasonSource((year, _, _) => Task.FromResult(Enumerable.Range(1, 12)
@@ -50,7 +50,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 Assert.Equal(((SolidColorBrush)label.Foreground).Color, ((SolidColorBrush)count.Foreground).Color);
                 var gap = count.TransformToVisual(label).TransformPoint(default).X - label.ActualWidth;
                 Assert.InRange(gap, 4, 13);
-                var shelf = Find<DesktopWheelShelf>(page, s => DesktopAcceptanceInputTests.Descendants(s).Contains(all));
+                var shelf = Find<DesktopWheelShelf>(page, s => UnoVisualEvidence.Descendants(s).Contains(all));
                 Assert.InRange(shelf.ScrollableWidth, 0, 1);
                 var heading = (ContentControl)page.FindName("PageHeading");
                 var picker = (Button)page.FindName("SeasonPickerButton");
@@ -187,8 +187,8 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 var mouse = new DesktopTestMouse(root);
                 var original = Chips();
                 var ova = original.Single(chip => Format(chip) == AnimeMediaFormat.Ova);
-                var shelf = DesktopAcceptanceInputTests.Descendants(page).OfType<DesktopWheelShelf>()
-                    .Single(viewer => DesktopAcceptanceInputTests.Descendants(viewer).Contains(ova));
+                var shelf = UnoVisualEvidence.Descendants(page).OfType<DesktopWheelShelf>()
+                    .Single(viewer => UnoVisualEvidence.Descendants(viewer).Contains(ova));
                 if (selectOva)
                 {
                     await WaitAsync(root, () => shelf.ScrollableWidth > 0);
@@ -265,7 +265,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                     }
                 }
 
-                ToggleButton[] Chips() => DesktopAcceptanceInputTests.Descendants(page).OfType<ToggleButton>()
+                ToggleButton[] Chips() => UnoVisualEvidence.Descendants(page).OfType<ToggleButton>()
                     .Where(chip => chip.Tag is PastSeasonFormatChip || chip.Name.StartsWith("FormatChip", StringComparison.Ordinal)).ToArray();
                 static AnimeMediaFormat? Format(ToggleButton chip) => chip.Tag switch
                 {
@@ -273,7 +273,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                     AnimeMediaFormat format => format,
                     _ => null,
                 };
-                static string Count(ToggleButton chip) => DesktopAcceptanceInputTests.Descendants(chip).OfType<TextBlock>()
+                static string Count(ToggleButton chip) => UnoVisualEvidence.Descendants(chip).OfType<TextBlock>()
                     .First(text => int.TryParse(text.Text, out _)).Text;
             }
             finally { await DetachAsync(root, page); }
@@ -382,7 +382,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             ((ComboBox)page.FindName("SortComboBox")).SelectedIndex = 2;
             await WaitAsync(root, () => VisibleCards(rows).All(card => ((Image)card.FindName("CoverImage")).Source is BitmapSource { PixelWidth: > 0 }));
             await Task.Delay(300);
-            var baseline = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(body);
+            var baseline = await CachedImage.BluePixelsAsync(body);
             Assert.True(baseline > 100_000);
             var first = page.ViewModel.Entries[0];
             var steadyLayers = body.Children.Count;
@@ -392,7 +392,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             for (var i = 0; i < 9; i++)
             {
                 root.UpdateLayout();
-                samples.Add(await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(body));
+                samples.Add(await CachedImage.BluePixelsAsync(body));
                 await Task.Delay(10);
             }
             Assert.True(samples.Min() > baseline / 2, $"原封面面积 {baseline}；排序后逐帧：{string.Join(", ", samples)}");
@@ -444,7 +444,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
             await store.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), CatalogCardStyle = "Cover" });
             await using var theme = new ThemeService(store, null, () => true);
             await theme.InitializeThemeAsync(root);
-            var covers = Enumerable.Range(0, 130).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252)).ToArray();
+            var covers = Enumerable.Range(0, 130).Select(_ => new CachedImage(false, 176, 252)).ToArray();
             var source = new SeasonSource((year, season, _) =>
             {
                 var month = season == Season.Spring ? 4 : 1;
@@ -658,7 +658,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
                 output.WriteLine($"poster-scroll initial={VisibleCards(rows).Length}; viewport={viewer.ViewportWidth:F0}x{viewer.ViewportHeight:F0}; extent={viewer.ExtentHeight:F0}; scrollable={viewer.ScrollableHeight:F0}");
                 var workTimes = new List<double>();
                 var peak = 0;
-                using var work = new DesktopManagedImageLifetimeTests.ImageWorkSample();
+                using var work = new ImageWorkSample();
                 for (var i = 0; i < 30; i++)
                 {
                     var start = Stopwatch.GetTimestamp();
@@ -746,7 +746,7 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            var order = Enumerable.Range(0, 6).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 360, 540)).ToArray();
+            var order = Enumerable.Range(0, 6).Select(_ => new CachedImage(false, 360, 540)).ToArray();
             var removedIndex = crossRow ? 1 : 3;
             var colors = new[] { "#596788", "#396F78", "#8D5262", "#76512F", "#4C7561", "#674E79" };
             for (var i = 0; i < order.Length; i++)

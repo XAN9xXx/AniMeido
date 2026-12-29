@@ -23,7 +23,7 @@ public sealed class PluginHostSupervisorTests : IDisposable
     public async Task Session_ChildInheritsDataRoot_AndHostWritesIsolatedLogs()
     {
         using var environment = new DevDataRootEnvironment(_root);
-        var executable = Path.ChangeExtension(AppDataRootsTests.BuildOutput("AniMeido.PluginHost"), ".exe");
+        var executable = Path.ChangeExtension(TestBuild.Output("AniMeido.PluginHost"), ".exe");
         Assert.True(File.Exists(executable));
         await using var session = new PluginHostSession(
             new HostedPluginDescriptor(Path.Combine(_root, "empty-plugin"), new PluginManifest

@@ -19,7 +19,6 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopRemainingTemplateTests
 {
-    public static TheoryData<DesktopVisualStyle, bool> Modes => DesktopInteractionRenderTests.Modes;
     [Fact]
     public Task SelectionControlsUseOwnedTemplateRoots()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -47,9 +46,9 @@ public sealed class DesktopRemainingTemplateTests
         });
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task ComboKeepsHeaderSelectionPopupAndFocusStates(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var combo = new ComboBox { Header = "排序", Description = "选择排序方式", ItemsSource = new[] { "时间", "评分", "人数" },
                 SelectedIndex = 0, Width = 220, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -72,7 +71,7 @@ public sealed class DesktopRemainingTemplateTests
 
     [Fact]
     public Task SwitchReversesFromItsCurrentPositionAndStopsOnPreferenceChange()
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, false, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Paper, false, async root =>
         {
             var resources = Application.Current.Resources;
             var previous = resources["DesktopMotionEnabled"];
@@ -111,7 +110,7 @@ public sealed class DesktopRemainingTemplateTests
 
     [Fact]
     public Task SwitchUsesTheFinalKnobPositionImmediatelyWithMotionDisabled()
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, false, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Paper, false, async root =>
         {
             var resources = Application.Current.Resources;
             var previous = resources["DesktopMotionEnabled"];
@@ -135,9 +134,9 @@ public sealed class DesktopRemainingTemplateTests
         });
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task SwitchKeepsHeaderAndToggleAutomationWithOwnedTrack(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var toggle = new ToggleSwitch { Header = "启用提醒", HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
             root.Children.Add(toggle); root.UpdateLayout(); await Task.Delay(20);
@@ -153,9 +152,9 @@ public sealed class DesktopRemainingTemplateTests
         });
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task ExpanderHeaderRemainsKeyboardToggleAndOwnsItsContent(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var expander = new Expander { Header = "更多筛选", Content = new TextBox { Text = "保留输入" }, Width = 300,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -170,9 +169,9 @@ public sealed class DesktopRemainingTemplateTests
         });
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task ListContainersKeepSelectionDuringHoverAndDisable(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var list = new ListView { ItemsSource = new[] { new TextBlock { Text = "甲" }, new TextBlock { Text = "乙" } },
                 SelectionMode = ListViewSelectionMode.Multiple, Width = 300, Height = 180,
@@ -189,9 +188,9 @@ public sealed class DesktopRemainingTemplateTests
         });
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task DialogOwnsButtonsAndDeferralCanKeepTheEditorOpen(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var editor = new TextBox { Text = "保留编辑内容" };
             var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "保存", Content = editor,
@@ -217,9 +216,9 @@ public sealed class DesktopRemainingTemplateTests
     private static Color ColorOf(string key) => ((SolidColorBrush)Application.Current.Resources[key]).Color;
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task OwnedControlGalleryRendersAllThemes(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var panel = new StackPanel { Spacing = 20, Padding = new(32), Width = 620, HorizontalAlignment = HorizontalAlignment.Left,
                 Background = (Brush)Application.Current.Resources["DesktopPageBrush"] };

@@ -178,7 +178,7 @@ public sealed class PluginHostLifecycleTests
         }, shouldStopAfterResponse: () => methods.Count == 2).RunAsync(budget.Token);
 
         using var rpc = new JsonPipeRpcClient(peer);
-        var assembly = Assembly.LoadFrom(AppDataRootsTests.BuildOutput("AniMeido.PluginHost"));
+        var assembly = TestBuild.LoadAssembly("AniMeido.PluginHost");
         var type = assembly.GetType("AniMeido.PluginHost.HostedPersonalAnimeDataGateway", throwOnError: true)!;
         var gateway = (IPersonalAnimeDataGateway)Activator.CreateInstance(type, rpc)!;
         var changes = new PersonalAnimeChangeSet("fixture.plugin", []);

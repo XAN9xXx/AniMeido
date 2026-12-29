@@ -431,7 +431,7 @@ public sealed class DesktopChoicePopupMotionTests
                     else mouse.Click(combo, x);
                     var popup = await PopupAsync(root);
                     var visual = ElementCompositionPreview.GetElementVisual(popup);
-                    var pivot = await DesktopFlyoutMotionTests.OpeningPivotAsync(popup);
+                    var pivot = await OpeningPivotAsync(popup);
                     var origin = combo.TransformToVisual(root).TransformPoint(new(x, combo.ActualHeight / 2));
                     var openingTop = popup.TransformToVisual(root).TransformPoint(default);
                     Assert.Equal(Vector3.One, ElementCompositionPreview.GetElementVisual(combo).Scale);

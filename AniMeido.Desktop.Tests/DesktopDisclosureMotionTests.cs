@@ -218,9 +218,9 @@ public sealed class DesktopDisclosureMotionTests
     }
 
     [Theory]
-    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task ChoiceHoverIsVisibleAndFieldFocusKeepsItsOwnEdge(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var combo = new ComboBox { ItemsSource = new[] { "时间", "评分" }, SelectedIndex = 0, Width = 260 };
             var expander = new Expander { Header = "更多筛选", Content = "选项" };

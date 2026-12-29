@@ -13,6 +13,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -23,7 +24,7 @@ public sealed class DesktopAcceptanceInputTests
     [InlineData(DesktopVisualStyle.Fluent10, "DesktopUnderlinedSectionTabStyle")]
     [InlineData(DesktopVisualStyle.Fluent11, "DesktopFilledSectionTabStyle")]
     public Task WindowsSectionHoverUsesTheSameMotionPreference(DesktopVisualStyle visual, string style)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             var resources = Application.Current.Resources;
             var previous = resources["DesktopMotionEnabled"];
@@ -59,7 +60,7 @@ public sealed class DesktopAcceptanceInputTests
     [InlineData(DesktopVisualStyle.Fluent10, false)]
     [InlineData(DesktopVisualStyle.Fluent11, true)]
     public Task FirstCardHoverBlendsBothWaysAndStopsWithSystemMotion(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var resources = Application.Current.Resources;
             var previous = resources["DesktopMotionEnabled"];
@@ -117,7 +118,7 @@ public sealed class DesktopAcceptanceInputTests
     [InlineData(DesktopVisualStyle.Fluent10, true)]
     [InlineData(DesktopVisualStyle.Fluent11, false)]
     public Task CalendarActionsReturnFromTheirCurrentOpacityAndStopOnReuse(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var resources = Application.Current.Resources;
             var previous = resources["DesktopMotionEnabled"];
@@ -200,13 +201,13 @@ public sealed class DesktopAcceptanceInputTests
     [InlineData(DesktopVisualStyle.Fluent11, false)]
     [InlineData(DesktopVisualStyle.Fluent11, true)]
     public Task CalendarPosterClicksStillOpenDetailsUntilTheActionsAreReady(DesktopVisualStyle visual, bool hold)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             var resources = Application.Current.Resources;
             var previous = resources["DesktopMotionEnabled"];
             var mouse = new DesktopTestMouse(root);
             mouse.MoveTo(root, 8, 8);
-            using var cover = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252);
+            using var cover = new CachedImage(false, 176, 252);
             var card = new AnimeCard
             {
                 Anime = DesktopTestPages.Item(cover.Id) with { Score = 9, CoverURL = cover.Url }, ShowQuickActions = true,
@@ -273,13 +274,13 @@ public sealed class DesktopAcceptanceInputTests
     [InlineData(DesktopVisualStyle.Fluent10)]
     [InlineData(DesktopVisualStyle.Fluent11)]
     public Task CalendarStaticActionsCannotTakeThePressThatRevealsThem(DesktopVisualStyle visual)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             var resources = Application.Current.Resources;
             var previous = resources["DesktopMotionEnabled"];
             var mouse = new DesktopTestMouse(root);
             mouse.MoveTo(root, 8, 8);
-            using var replacement = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 252);
+            using var replacement = new CachedImage(false, 176, 252);
             var card = new AnimeCard
             {
                 Anime = DesktopTestPages.Item(1) with { Score = 9 }, ShowQuickActions = true,
@@ -643,8 +644,4 @@ public sealed class DesktopAcceptanceInputTests
         Assert.Contains(pixels, value => value != 0);
         return pixels;
     }
-    internal static IEnumerable<DependencyObject> Descendants(DependencyObject element)
-        => UnoVisualEvidence.Descendants(element);
-
-    private static Task WaitForAsync(Func<bool> condition) => DesktopFinalSettingsVisualTests.WaitForAsync(condition);
 }

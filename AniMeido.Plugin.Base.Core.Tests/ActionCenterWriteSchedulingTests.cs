@@ -40,41 +40,12 @@ public sealed class ActionCenterWriteSchedulingTests : IAsyncLifetime
     public async Task Write_ReturnsWhileSqliteIsLocked_AndKeepsAdmissionUntilTheRealOperationEnds(WriteKind kind)
     {
         var (service, originalPlan) = await SeedAsync();
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
         // 时间戳可以在等待 SQLite 锁前生成，下界覆盖整个业务调用。
         var notBefore = DateTimeOffset.UtcNow;
-        var invocation = SchedulingTestThread.InvokeAsync<Task>(() => RunAsync(service, kind), context);
-        PersonalDataAccess.Operation? import = null;
-
-        try
-        {
-            var pending = await invocation.WaitAsync(TimeSpan.FromSeconds(2));
-            Assert.False(pending.IsCompleted);
-            import = Factory.Access.BeginExclusive();
-            var drained = import.WaitForDrainAsync(CancellationToken.None);
-            Assert.False(drained.IsCompleted);
-
-            blocker.Dispose();
-            await pending.WaitAsync(CompletionBudget);
-            if (kind == WriteKind.HandleReminder)
-                Assert.True(await (Task<bool>)pending);
-            await drained.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            try
-            {
-                await FinishInvocationAsync(invocation);
-            }
-            finally
-            {
-                import?.Dispose();
-            }
-        }
+        if (kind == WriteKind.HandleReminder)
+            Assert.True(await _database.AssertAdmittedWriteAsync(() => service.TryMarkReminderHandledAsync(OriginalReminder.ReminderId)));
+        else
+            await _database.AssertAdmittedWriteAsync(() => RunAsync(service, kind));
 
         await AssertSavedAsync(service, kind, originalPlan, notBefore);
     }
@@ -242,19 +213,6 @@ public sealed class ActionCenterWriteSchedulingTests : IAsyncLifetime
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind));
-        }
-    }
-
-    private static async Task FinishInvocationAsync(Task<Task> invocation)
-    {
-        var pending = await invocation.WaitAsync(CompletionBudget);
-        try
-        {
-            await pending.WaitAsync(CompletionBudget);
-        }
-        catch (SqliteException) when (pending.IsFaulted)
-        {
-            // 正文报告 SQL 失败；收尾仍等待实际任务，不吞等待超时。
         }
     }
 }

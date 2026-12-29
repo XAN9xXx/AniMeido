@@ -13,7 +13,6 @@ using AniMeido.Plugin.Base.Views.Controls;
 using SkiaSharp;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Xunit;
-using CachedImage = AniMeido.Desktop.Tests.DesktopManagedImageLifetimeTests.CachedImage;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
@@ -197,7 +196,7 @@ public sealed class DesktopTodayRecommendationRenderTests
     [InlineData(900, true)]
     [InlineData(900, false)]
     public Task LateBroadcastKeepsPlansInPlaceWithoutInventingCounts(int width, bool tracking)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent11, true, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent11, true, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             if (tracking) await new TrackingService(fixture.Factory).SetStatusAsync(1, AnimeTrackingStatus.Watching);
@@ -239,7 +238,7 @@ public sealed class DesktopTodayRecommendationRenderTests
     [InlineData(440, false)]
     [InlineData(860, true)]
     public Task TodayBroadcastStacksOnlyTheMarkedTitlesWhenSpaceIsTight(int width, bool twoColumns)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, true, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Paper, true, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var tracking = new TrackingService(fixture.Factory);

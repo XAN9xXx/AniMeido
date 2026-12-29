@@ -16,7 +16,7 @@ public sealed class LegacyInstallationServiceTests
         var registry = new FakeInstallationRegistry();
         registry.Entries[hive] = new UninstallEntry(@"D:\Test-only old AniMeido",
             "\"D:\\Test-only old AniMeido\\unins000.exe\" /LOG=\"D:\\test log.txt\"");
-        var result = new LegacyInstallationService(CreateContext(paths, true), registry, NeverRun).Detect();
+        var result = new LegacyInstallationService(InstallationFixture.CreateContext(paths, true), registry, NeverRun).Detect();
         var installation = Assert.Single(result);
         Assert.Equal(hive, installation.Hive);
         Assert.Equal(@"D:\Test-only old AniMeido", installation.InstallLocation);
@@ -30,7 +30,7 @@ public sealed class LegacyInstallationServiceTests
     {
         using var paths = new MockAppDataPaths();
         var registry = new FakeInstallationRegistry();
-        var service = new LegacyInstallationService(CreateContext(paths, true), registry, NeverRun);
+        var service = new LegacyInstallationService(InstallationFixture.CreateContext(paths, true), registry, NeverRun);
         Assert.Empty(service.Detect());
         registry.Entries[RegistryHive.LocalMachine] = Entry;
         registry.Entries[RegistryHive.CurrentUser] = Entry;
@@ -42,7 +42,7 @@ public sealed class LegacyInstallationServiceTests
     {
         using var paths = new MockAppDataPaths();
         var registry = new FakeInstallationRegistry();
-        var service = new LegacyInstallationService(CreateContext(paths, false), registry, NeverRun);
+        var service = new LegacyInstallationService(InstallationFixture.CreateContext(paths, false), registry, NeverRun);
         Assert.Empty(service.Detect());
         Assert.Empty(registry.Reads);
         Assert.False(await service.UninstallAsync(new(RegistryHive.LocalMachine, "", @"D:\test-only.exe", "")));
@@ -56,7 +56,7 @@ public sealed class LegacyInstallationServiceTests
         using var paths = new MockAppDataPaths();
         var registry = new FakeInstallationRegistry { FailureHive = failureHive };
         registry.Entries[RegistryHive.LocalMachine] = Entry;
-        Assert.Empty(new LegacyInstallationService(CreateContext(paths, true), registry, NeverRun).Detect());
+        Assert.Empty(new LegacyInstallationService(InstallationFixture.CreateContext(paths, true), registry, NeverRun).Detect());
     }
 
     [Theory]
@@ -69,7 +69,7 @@ public sealed class LegacyInstallationServiceTests
         using var paths = new MockAppDataPaths();
         var registry = new FakeInstallationRegistry();
         registry.Entries[RegistryHive.LocalMachine] = new(@"D:\test-only", command);
-        Assert.Empty(new LegacyInstallationService(CreateContext(paths, true), registry, NeverRun).Detect());
+        Assert.Empty(new LegacyInstallationService(InstallationFixture.CreateContext(paths, true), registry, NeverRun).Detect());
     }
 
     [Theory]
@@ -88,7 +88,7 @@ public sealed class LegacyInstallationServiceTests
     {
         using var paths = new MockAppDataPaths();
         ProcessStartInfo? captured = null;
-        var service = new LegacyInstallationService(CreateContext(paths, true), new FakeInstallationRegistry(),
+        var service = new LegacyInstallationService(InstallationFixture.CreateContext(paths, true), new FakeInstallationRegistry(),
             start => { captured = start; return Task.FromResult(completes); });
         Assert.Equal(completes, await service.UninstallAsync(new(RegistryHive.LocalMachine,
             @"D:\test-only", @"D:\test-only\unins000.exe", "/LOG")));
@@ -103,7 +103,7 @@ public sealed class LegacyInstallationServiceTests
     public async Task UacCancellationDoesNotEscapeToTheUi()
     {
         using var paths = new MockAppDataPaths();
-        var service = new LegacyInstallationService(CreateContext(paths, true), new FakeInstallationRegistry(),
+        var service = new LegacyInstallationService(InstallationFixture.CreateContext(paths, true), new FakeInstallationRegistry(),
             _ => throw new Win32Exception(1223));
         Assert.False(await service.UninstallAsync(new(RegistryHive.LocalMachine, "", @"D:\test-only.exe", "")));
     }
@@ -146,45 +146,6 @@ public sealed class LegacyInstallationServiceTests
         Assert.Equal("new launcher link", File.ReadAllText(shortcut));
     }
 
-    internal static InstalledAppContext CreateContext(MockAppDataPaths paths, bool installed)
-    {
-        var root = Path.Combine(paths.RootDirectory, "install");
-        var directory = Path.Combine(root, installed ? "app-3.0.0" : "debug");
-        Directory.CreateDirectory(directory);
-        // Fake state and exe live exclusively in fixture-owned TEMP. Never execute the exe.
-        File.WriteAllText(Path.Combine(root, "state.json"),
-            """{"schema":1,"current":"3.0.0","currentHealthy":false,"failedStarts":0,"failedVersions":[]}""");
-        var executable = Path.Combine(directory, "AniMeido.App.exe");
-        File.WriteAllText(executable, "test-only, never executed");
-        return new InstalledAppContext(executable);
-    }
-
     private static readonly UninstallEntry Entry = new(@"D:\test-only", "\"D:\\test-only\\unins000.exe\"");
     private static Task<bool> NeverRun(ProcessStartInfo _) => throw new InvalidOperationException("Must not start processes.");
-}
-
-internal sealed class FakeInstallationRegistry : IInstallationRegistry
-{
-    internal Dictionary<RegistryHive, UninstallEntry> Entries { get; } = [];
-    internal List<RegistryHive> Reads { get; } = [];
-    internal RegistryHive? FailureHive { get; init; }
-    internal string? WrittenVersion { get; private set; }
-    internal bool KeyExists { get; init; } = true;
-    internal bool FailWrite { get; init; }
-
-    public UninstallEntry? ReadLegacyInstallation(RegistryHive hive)
-    {
-        Reads.Add(hive);
-        if (hive == FailureHive)
-            throw new UnauthorizedAccessException("test-only read failure");
-        return Entries.GetValueOrDefault(hive);
-    }
-
-    public void UpdateDisplayVersionIfPresent(string version)
-    {
-        if (FailWrite)
-            throw new UnauthorizedAccessException("test-only write failure");
-        if (KeyExists)
-            WrittenVersion = version;
-    }
 }

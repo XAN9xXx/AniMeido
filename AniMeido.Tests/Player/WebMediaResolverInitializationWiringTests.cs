@@ -104,7 +104,7 @@ public sealed class WebMediaResolverInitializationWiringTests
 
     private static string ResolverMethod(string start, string next)
     {
-        var path = Path.Combine(AppDataRootsTests.RepositoryRoot, "Plugins", "AniMeido.Plugin.Player",
+        var path = Path.Combine(TestBuild.RepositoryRoot, "Plugins", "AniMeido.Plugin.Player",
             "Sources", "Web", "WebMediaResolver.cs");
         var source = Regex.Replace(File.ReadAllText(path), @"//[^\r\n]*", string.Empty);
         var first = source.IndexOf(start, StringComparison.Ordinal);

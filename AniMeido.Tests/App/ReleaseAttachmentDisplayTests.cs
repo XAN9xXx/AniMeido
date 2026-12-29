@@ -110,7 +110,7 @@ public sealed class ReleaseAttachmentDisplayTests
             }
             """);
         start.Environment["ANIMEIDO_UNSIGNED"] = prepareForSigning ? "1" : "0";
-        start.Environment["ANIMEIDO_TEST_REPO"] = AppDataRootsTests.RepositoryRoot;
+        start.Environment["ANIMEIDO_TEST_REPO"] = TestBuild.RepositoryRoot;
         start.Environment["ANIMEIDO_TEST_TEMP"] = temporary.RootDirectory;
         start.Environment["ANIMEIDO_TEST_LEGACY"] = includeLegacyManifest ? "1" : "0";
         using var process = Process.Start(start)!;

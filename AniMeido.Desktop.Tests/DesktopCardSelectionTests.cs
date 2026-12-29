@@ -26,7 +26,7 @@ public sealed class DesktopCardSelectionTests
     [InlineData(DesktopVisualStyle.Fluent10, false)]
     [InlineData(DesktopVisualStyle.Paper, false)]
     public Task SelectedCardsAreMarkedAboveTheContentAfterThePointerLeaves(DesktopVisualStyle style, bool screenshots)
-        => DesktopInteractionRenderTests.WithThemeAsync(style, screenshots, async root =>
+        => DesktopTestTheme.RunAsync(style, screenshots, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             Page page;

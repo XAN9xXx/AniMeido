@@ -15,7 +15,6 @@ using Windows.System;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
-using CachedImage = AniMeido.Desktop.Tests.DesktopManagedImageLifetimeTests.CachedImage;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -25,7 +24,7 @@ public sealed partial class DesktopFluentPageTransitionTests
     [InlineData(VirtualKey.Enter)]
     [InlineData(VirtualKey.Space)]
     public Task KeyboardOpensAtTheFocusedPosterBeforeTheClickHandlerReturns(VirtualKey key)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent11, false, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent11, false, async root =>
         {
             // 单一离屏窗口让实际键盘输入与焦点归同一棵树，直接检查导航触发的时点。
             Application.Current.Resources["DesktopMotionEnabled"] = true;

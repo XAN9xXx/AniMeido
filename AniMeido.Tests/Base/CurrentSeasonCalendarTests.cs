@@ -348,7 +348,7 @@ public sealed class CurrentSeasonCalendarTests
     [Fact]
     public void Order_ByTitleMixesChinesePinyinAndEnglish()
     {
-        var titles = TitleSortComparerTests.MixedTitles;
+        var titles = TitleSamples.MixedInSortOrder;
         var entries = titles.Select((title, index) => new CalendarEntry(
             Item(index + 1, 4, null) with { Title = title })).Reverse();
 
@@ -377,7 +377,7 @@ public sealed class CurrentSeasonCalendarTests
     [Fact]
     public void OrderOthers_UsesSharedTitleOrderAfterEqualDatesThenAscendingId()
     {
-        var titles = TitleSortComparerTests.MixedTitles;
+        var titles = TitleSamples.MixedInSortOrder;
         var entries = titles.Select((title, index) => new CalendarEntry(
             Movie(index + 1, new DateOnly(2026, 7, 1)) with { Title = title }, isOther: true)).ToArray();
         var duplicate = new CalendarEntry(entries[5].Anime with { ID = 100 }, isOther: true);
@@ -394,7 +394,7 @@ public sealed class CurrentSeasonCalendarTests
     [Fact]
     public void RankTimeMachine_UsesSharedTitleOrderForEqualScoresThenAscendingId()
     {
-        var titles = TitleSortComparerTests.MixedTitles;
+        var titles = TitleSamples.MixedInSortOrder;
         var season = titles.Select((title, index) => Item(index + 1, 4, 8.0) with { Title = title }).ToArray();
         var input = season.Append(season[5] with { ID = 100 }).Reverse();
 

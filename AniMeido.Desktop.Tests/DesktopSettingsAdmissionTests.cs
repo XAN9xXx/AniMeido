@@ -74,7 +74,7 @@ public sealed class DesktopSettingsAdmissionTests
             using var provider = new ServiceCollection().BuildServiceProvider();
             var navigation = new NavigationService(new PageFactory(provider), Microsoft.Extensions.Logging.Abstractions.NullLogger<NavigationService>.Instance);
             var registry = new PluginContributionRegistry();
-            registry.SetBuiltInItems([AniMeido.Contracts.PluginNavigationItem.CreatePage("合成首页", "", typeof(DesktopBackNavigationTests.SearchStatePage).FullName!, typeof(DesktopBackNavigationTests.SearchStatePage))]);
+            registry.SetBuiltInItems([AniMeido.Contracts.PluginNavigationItem.CreatePage("合成首页", "", typeof(SearchStatePage).FullName!, typeof(SearchStatePage))]);
             var drag = new DragDropService(new TrackingService(fixture.Factory), new PersonalFeatureStateStore(fixture.Factory),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<DragDropService>.Instance);
             var window = new AniMeido.App.MainWindow(registry, navigation, theme, new StartupDialogCoordinator(new PrivacyService(store), store), new MainWindowDragDropAdapter(drag));
@@ -88,7 +88,7 @@ public sealed class DesktopSettingsAdmissionTests
                 await loaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 await window.WaitForStartupAsync();
                 Assert.True(window.DataReady.Task.IsCompletedSuccessfully);
-                Assert.IsType<DesktopBackNavigationTests.SearchStatePage>(((Frame)shell.FindName("ContentFrame")).Content);
+                Assert.IsType<SearchStatePage>(((Frame)shell.FindName("ContentFrame")).Content);
                 Assert.Equal(Visibility.Collapsed, ((Grid)shell.FindName("StartupOverlay")).Visibility);
                 TextBlock? message = null;
                 await UnoVisualEvidence.WaitForAsync(() => (message = UnoVisualEvidence
@@ -103,7 +103,7 @@ public sealed class DesktopSettingsAdmissionTests
                 Assert.NotNull(Assert.Single(await action.GetRemindersAsync()).CatchUpSentAt);
                 // 补发任务已结束，提示要到退场动画完成时才卸载。
                 await UnoVisualEvidence.WaitForAsync(() => !message!.IsLoaded);
-                Assert.IsType<DesktopBackNavigationTests.SearchStatePage>(((Frame)shell.FindName("ContentFrame")).Content);
+                Assert.IsType<SearchStatePage>(((Frame)shell.FindName("ContentFrame")).Content);
             }
             finally { window.BeginShutdown(); await window.WaitForStartupAsync(); root.Children.Remove(shell); window.Close(); await DesktopUiWork.DrainAsync(); }
         });

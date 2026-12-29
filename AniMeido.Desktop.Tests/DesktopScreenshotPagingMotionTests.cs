@@ -57,8 +57,8 @@ public sealed class DesktopScreenshotPagingMotionTests
                 var preview = (Image)page.FindName("ScreenshotDetailImage");
                 var mouse = new DesktopTestMouse(root);
                 Task<int[]> CaptureAsync() => Task.WhenAll(
-                    DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(gallery),
-                    DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(details), CountGridEdgesAsync(grid));
+                    CachedImage.BluePixelsAsync(gallery),
+                    CachedImage.BluePixelsAsync(details), CountGridEdgesAsync(grid));
                 Task<int[]>? edited = null;
                 // 编辑通知可能异步送达，紧跟页面处理器采样，不等下一次布局。
                 text.TextChanged += (_, _) => edited ??= CaptureAsync();
@@ -116,7 +116,7 @@ public sealed class DesktopScreenshotPagingMotionTests
     [InlineData(DesktopVisualStyle.Paper, DesktopFontStyle.Serif)]
     public Task ThumbnailsIdentifyBothSidesOfLocalMidnightWithoutRelyingOnGroupHeaders(
         DesktopVisualStyle visual, DesktopFontStyle font)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, visual == DesktopVisualStyle.Fluent10, async root =>
+        => DesktopTestTheme.RunAsync(visual, visual == DesktopVisualStyle.Fluent10, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var first = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 15, 0, DateTimeKind.Local));
@@ -156,7 +156,7 @@ public sealed class DesktopScreenshotPagingMotionTests
     [InlineData("leave")]
     [InlineData("wheel")]
     public Task NewScreenshotStateNeverShowsAnUnrelatedPreviousPicture(string destination)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent11, false, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent11, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var shots = Enumerable.Range(1, 3).Select(id => new AnimeScreenshot(
@@ -554,7 +554,7 @@ public sealed class DesktopScreenshotPagingMotionTests
                     // 滚到底部时，回收池里已解码的缩略图并不等于当前视口已画出图片。
                     for (var i = 0; i < 60; ++i)
                     {
-                        var area = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(surface);
+                        var area = await CachedImage.BluePixelsAsync(surface);
                         if (area > 5_000) return area;
                         await Task.Delay(16);
                     }
@@ -587,8 +587,8 @@ public sealed class DesktopScreenshotPagingMotionTests
                     mouse.Click(button);
                     await AssertNoWhiteGapsAsync(gallery);
                     var edges = await CountGridEdgesAsync(grid);
-                    var firstThumbnails = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(gallery);
-                    var firstPreview = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(details);
+                    var firstThumbnails = await CachedImage.BluePixelsAsync(gallery);
+                    var firstPreview = await CachedImage.BluePixelsAsync(details);
                     Assert.True(firstThumbnails > thumbnails / 3 && firstPreview > preview / 3,
                         $"截图翻页首帧：缩略图 {thumbnails} → {firstThumbnails}，预览 {preview} → {firstPreview}");
                     Assert.True(edges > 200, $"翻到第 {number} 页时，网格轮廓：{edges}");

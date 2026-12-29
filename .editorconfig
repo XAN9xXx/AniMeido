@@ -71,6 +71,9 @@ dotnet_diagnostic.CA1416.severity = warning
 [TestSupport/MockAppDataPaths.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
+[TestSupport/ServiceTestTime.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
 [TestSupport/StrictAnimeDataSource.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
@@ -81,6 +84,12 @@ dotnet_diagnostic.CA1416.severity = warning
 dotnet_diagnostic.CA1416.severity = warning
 
 [AniMeido.Mobile/MobileLibrary.Archive.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[AniMeido.Mobile/MobileSearchPages.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[AniMeido.Mobile/MobileTab.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
 [AniMeido.Mobile/PosterLayout.cs]

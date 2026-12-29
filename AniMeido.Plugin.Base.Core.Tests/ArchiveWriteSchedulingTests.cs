@@ -6,7 +6,6 @@ namespace AniMeido.Tests;
 
 public sealed class ArchiveWriteSchedulingTests : IAsyncLifetime
 {
-    private static readonly TimeSpan ReturnBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(5);
     private static readonly DateTimeOffset OccurredAt = new(2026, 10, 1, 12, 0, 0, TimeSpan.Zero);
     private readonly PersonalDatabaseFixture _database = new();
@@ -37,37 +36,7 @@ public sealed class ArchiveWriteSchedulingTests : IAsyncLifetime
         var (archive, parent, entry) = await SeedAsync();
         if (kind == WriteKind.SaveArchiveWithTags)
             await archive.SetAnimeTagsAsync(42, ["原标签"]);
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task>(() => RunAsync(archive, kind, entry), context);
-        PersonalDataAccess.Operation? import = null;
-
-        try
-        {
-            var pending = await invocation.WaitAsync(ReturnBudget);
-            Assert.False(pending.IsCompleted);
-            import = Factory.Access.BeginExclusive();
-            var drained = import.WaitForDrainAsync(CancellationToken.None);
-            Assert.False(drained.IsCompleted);
-
-            blocker.Dispose();
-            await pending.WaitAsync(CompletionBudget);
-            await drained.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            try
-            {
-                await FinishInvocationAsync(invocation);
-            }
-            finally
-            {
-                import?.Dispose();
-            }
-        }
+        await _database.AssertAdmittedWriteAsync(() => RunAsync(archive, kind, entry));
 
         await AssertSavedAsync(archive, kind, parent, entry);
     }
@@ -219,19 +188,6 @@ public sealed class ArchiveWriteSchedulingTests : IAsyncLifetime
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind));
-        }
-    }
-
-    private static async Task FinishInvocationAsync(Task<Task> invocation)
-    {
-        var pending = await invocation.WaitAsync(CompletionBudget);
-        try
-        {
-            await pending.WaitAsync(CompletionBudget);
-        }
-        catch (SqliteException) when (pending.IsFaulted)
-        {
-            // 正文报告 SQL 失败；收尾仍等待真实任务，超时不能被当作已结束。
         }
     }
 }

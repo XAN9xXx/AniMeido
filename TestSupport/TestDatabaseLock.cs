@@ -38,3 +38,13 @@ internal static class TestDatabaseLock
         }
     }
 }
+
+internal static class IndependentDataOperation
+{
+    // 模拟另一个调用方，不继承导入等操作通过 AsyncLocal 获得的嵌套读写资格。
+    internal static Task RunAsync(Func<Task> action)
+    {
+        using (ExecutionContext.SuppressFlow())
+            return Task.Run(action);
+    }
+}

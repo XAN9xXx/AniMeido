@@ -56,7 +56,7 @@ public sealed class PlayerRuntimeSettingsSchedulingTests
     [Fact]
     public void BothEntrypointsQueueFirstAndRunTheirCompleteFileOperationOnAWorker()
     {
-        var source = File.ReadAllText(Path.Combine(AppDataRootsTests.RepositoryRoot,
+        var source = File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot,
             "Plugins", "AniMeido.Plugin.Player", "Sources", "Web", "PlayerRuntimeSettingsStore.cs"));
         var read = MethodBody(source, "public async Task<PlayerRuntimeReadResult> ReadAsync(");
         var write = MethodBody(source, "public async Task WriteAsync(");

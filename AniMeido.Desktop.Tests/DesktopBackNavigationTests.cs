@@ -1,6 +1,5 @@
 ﻿using AniMeido.App;
 using AniMeido.App.Services;
-using AniMeido.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
@@ -130,16 +129,4 @@ public sealed class DesktopBackNavigationTests
             }
             finally { keepInTray = false; window.Close(); }
         });
-
-    public sealed class SearchStatePage : Page
-    {
-        internal TextBox Query { get; } = new();
-        internal ScrollViewer Scroll { get; } = new() { Height = 300, Content = new Border { Height = 2000 } };
-        public SearchStatePage() => Content = new StackPanel { Children = { Query, Scroll } };
-    }
-
-    public sealed class DetailStatePage : Page, INavigationAware
-    {
-        public Task OnNavigatedToAsync(object? parameter) => Task.CompletedTask;
-    }
 }

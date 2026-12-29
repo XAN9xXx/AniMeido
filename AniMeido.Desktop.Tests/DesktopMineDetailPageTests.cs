@@ -273,7 +273,7 @@ public sealed class DesktopMineDetailPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Fluent11)]
     [InlineData(DesktopVisualStyle.Paper)]
     public Task ReturningFromASequelPreservesTheSeriesLayoutOnlyForTheSameWork(DesktopVisualStyle visual)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             using var client = new HttpClient(new MusicResponses()) { BaseAddress = new Uri("http://localhost") };

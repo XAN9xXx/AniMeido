@@ -36,7 +36,7 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Paper, true, false)]
     [InlineData(DesktopVisualStyle.Paper, true, true)]
     public Task PosterHoverReversesAndRecycledCardsDoNotInheritIt(DesktopVisualStyle visual, bool dark, bool detailed)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var resources = Application.Current.Resources;
             var motion = resources["DesktopMotionEnabled"];
@@ -586,8 +586,8 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
     private sealed class Source(bool slow, CalendarInput calendarInput) : StrictAnimeDataSource, IDisposable
     {
         private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly DesktopManagedImageLifetimeTests.CachedImage[] _covers = Enumerable.Range(0, 8)
-            .Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 360, 540)).ToArray();
+        private readonly CachedImage[] _covers = Enumerable.Range(0, 8)
+            .Select(_ => new CachedImage(false, 360, 540)).ToArray();
         internal int ScheduleReads { get; private set; }
         internal void Release() => _gate.TrySetResult();
 

@@ -11,7 +11,7 @@ public sealed class LauncherPackagingTests
     {
         using var temporary = new MockAppDataPaths();
         var project = Path.Combine(temporary.RootDirectory, "Symbols.proj");
-        var profile = Path.Combine(AppDataRootsTests.RepositoryRoot, "AniMeido.Desktop", "Properties",
+        var profile = Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "Properties",
             "PublishProfiles", "win-x64.pubxml");
         new XDocument(new XElement("Project",
             new XElement("Import", new XAttribute("Project", profile)),
@@ -60,7 +60,7 @@ public sealed class LauncherPackagingTests
         new XDocument(new XElement("Project",
             new XElement("PropertyGroup", new XElement("PublishDir", "publish/")),
             new XElement("Target", new XAttribute("Name", "Publish")),
-            new XElement("Import", new XAttribute("Project", Path.Combine(AppDataRootsTests.RepositoryRoot,
+            new XElement("Import", new XAttribute("Project", Path.Combine(TestBuild.RepositoryRoot,
                 "Shared", "PluginHostOutput.targets"))))).Save(project);
 
         var start = new ProcessStartInfo("dotnet")
@@ -128,7 +128,7 @@ public sealed class LauncherPackagingTests
                 throw 'Installer does not include the launcher native library'
             }
             """);
-        start.Environment["ANIMEIDO_TEST_REPO"] = AppDataRootsTests.RepositoryRoot;
+        start.Environment["ANIMEIDO_TEST_REPO"] = TestBuild.RepositoryRoot;
         start.Environment["ANIMEIDO_TEST_TEMP"] = temporary.RootDirectory;
         start.Environment["ANIMEIDO_TEST_SCRIPT"] = script;
         using var process = Process.Start(start)!;

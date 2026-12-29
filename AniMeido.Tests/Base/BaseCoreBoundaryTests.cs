@@ -8,7 +8,7 @@ public sealed class BaseCoreBoundaryTests
     [Fact]
     public void BuildOutputs_ContainCoreNativeSqliteAndOriginalSchemaMetadata()
     {
-        var app = AppDataRootsTests.BuildOutput("AniMeido.App");
+        var app = TestBuild.Output("AniMeido.App");
         var output = Path.GetDirectoryName(app)!;
         Assert.True(File.Exists(Path.Combine(output, "AniMeido.Plugin.Base.Core.dll")));
         Assert.True(File.Exists(Path.Combine(output, "e_sqlite3.dll")));
@@ -23,7 +23,7 @@ public sealed class BaseCoreBoundaryTests
         using var paths = new MockAppDataPaths();
         var directory = Path.Combine(paths.RootDirectory, layout);
         Directory.CreateDirectory(directory);
-        File.Copy(AppDataRootsTests.BuildOutput("AniMeido.Plugin.Base"),
+        File.Copy(TestBuild.Output("AniMeido.Plugin.Base"),
             Path.Combine(directory, "AniMeido.Plugin.Base.dll"));
 
         Assert.Equal(PersonalDatabaseSchema.CurrentVersion,

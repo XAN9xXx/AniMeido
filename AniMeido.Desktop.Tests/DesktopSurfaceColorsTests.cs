@@ -5,15 +5,8 @@ namespace AniMeido.Desktop.Tests;
 
 public sealed class DesktopSurfaceColorsTests
 {
-    public static TheoryData<DesktopVisualStyle, bool> Modes => new()
-    {
-        { DesktopVisualStyle.Fluent10, false }, { DesktopVisualStyle.Fluent10, true },
-        { DesktopVisualStyle.Fluent11, false }, { DesktopVisualStyle.Fluent11, true },
-        { DesktopVisualStyle.Paper, false }, { DesktopVisualStyle.Paper, true },
-    };
-
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public void PageSectionsAndNestedCardsHaveDistinctSurfaces(DesktopVisualStyle style, bool dark)
     {
         var palette = DesktopAppearancePalette.For(style, dark);
@@ -24,7 +17,7 @@ public sealed class DesktopSurfaceColorsTests
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public void FieldsAndPopoversRemainSeparateFromTheirContainingSection(DesktopVisualStyle style, bool dark)
     {
         var palette = DesktopAppearancePalette.For(style, dark);
@@ -34,7 +27,7 @@ public sealed class DesktopSurfaceColorsTests
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public void PrimaryAndSecondaryTextStayReadableOnEveryContentSurface(DesktopVisualStyle style, bool dark)
     {
         var palette = DesktopAppearancePalette.For(style, dark);

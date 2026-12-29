@@ -15,8 +15,8 @@ public sealed class DesktopAnimeCardBehaviorTests
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             // 两个地址都由图片下载器在本地拒绝，首次取图和手动重试都会回到可重试状态。
-            using var first = new DesktopManagedImageLifetimeTests.CachedImage(false, ready: false);
-            using var next = new DesktopManagedImageLifetimeTests.CachedImage(false, ready: false);
+            using var first = new CachedImage(false, ready: false);
+            using var next = new CachedImage(false, ready: false);
             var card = new AnimeCard { Anime = Example(first.Id, "上一部") with { CoverURL = first.Url }, Width = 180 };
             root.Children.Add(card);
             try
@@ -49,7 +49,7 @@ public sealed class DesktopAnimeCardBehaviorTests
     public Task CachedCardBuildsActionsWithTheCurrentStatusOnlyOnFirstInteraction()
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
-            using var entry = new DesktopManagedImageLifetimeTests.CachedImage(false, 180, 270);
+            using var entry = new CachedImage(false, 180, 270);
             var card = new AnimeCard { Anime = Example(entry.Id, "已缓存") with { CoverURL = entry.Url }, Width = 180, Height = 338 };
             var mouse = new DesktopTestMouse(root);
             mouse.MoveTo(root, 5, 5);

@@ -77,8 +77,7 @@ public sealed class PluginHostHandshakeTests
         Assembly HostAssembly,
         Func<JsonPipeRpcRequest, Task<object?>> Dispatch) CreateTarget()
     {
-        var assembly = Assembly.LoadFrom(
-            AppDataRootsTests.BuildOutput("AniMeido.PluginHost"));
+        var assembly = TestBuild.LoadAssembly("AniMeido.PluginHost");
         var type = assembly.GetType(
             "AniMeido.PluginHost.PluginHostRpcTarget",
             throwOnError: true)!;

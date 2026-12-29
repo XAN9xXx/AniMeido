@@ -77,6 +77,6 @@ public sealed class ScreenshotSoundTests
 
     private static string ReadSource()
         => File.ReadAllText(Path.Combine(
-            AppDataRootsTests.RepositoryRoot,
+            TestBuild.RepositoryRoot,
             "Plugins", "AniMeido.Plugin.Base.Desktop", "Services", "ScreenshotSound.cs"));
 }

@@ -6,9 +6,7 @@ using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using System.Collections.Concurrent;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 
 namespace AniMeido.Tests;
@@ -18,7 +16,7 @@ public sealed class PendingReviewTests : DbTestBase
     [Fact]
     public async Task BackgroundChecker_DisposeIsIdempotentAndRejectsLateStart()
     {
-        using var handler = new CheckHandler();
+        using var handler = new PublicIdCheckHandler();
         using var http = handler.Client();
         var check = Checker(http);
         await check.DisposeAsync();
@@ -232,7 +230,7 @@ public sealed class PendingReviewTests : DbTestBase
         await RunProductionMigrationAsync();
         for (var id = 1; id <= 4; id++) { await SeedAsync(-id); await AddLegacyAsync(id, kept: "2026-10-19"); }
         await SeedAsync(20, "已有目标");
-        using var handler = new CheckHandler
+        using var handler = new PublicIdCheckHandler
         { Mapping = id => id switch { 1 => ("active", 10), 2 => ("merged", 20), 3 => ("deactivated", null), _ => ("not_found", null) } };
         using var http = handler.Client(); await using var check = Checker(http);
         await check.CheckAsync("v1");
@@ -250,7 +248,7 @@ public sealed class PendingReviewTests : DbTestBase
     {
         await RunProductionMigrationAsync(); for (var id = 1; id <= 5; id++) await SeedAsync(id, "作品" + id);
         await ExecuteAsync("INSERT INTO public_id_issues VALUES(4,'deactivated',NULL,'恢复作品','2026-10-19','2026-10-19')");
-        using var handler = new CheckHandler
+        using var handler = new PublicIdCheckHandler
         {
             Work = id => id switch
             {
@@ -278,7 +276,7 @@ public sealed class PendingReviewTests : DbTestBase
     public async Task Check_OncePerVersionButDetailRequestsBypassVersionMarker_FailureCanRetry()
     {
         await RunProductionMigrationAsync(); await SeedAsync(1);
-        using var handler = new CheckHandler(); using var http = handler.Client(); await using var check = Checker(http);
+        using var handler = new PublicIdCheckHandler(); using var http = handler.Client(); await using var check = Checker(http);
         await check.CheckAsync("v1"); var count = handler.Paths.Count;
         await check.CheckAsync("v1"); Assert.Equal(count, handler.Paths.Count);
         handler.Version = "v2"; handler.Fail = true;
@@ -296,11 +294,11 @@ public sealed class PendingReviewTests : DbTestBase
         await RunProductionMigrationAsync();
         for (var id = 1; id <= 101; id++) await ExecuteAsync($"INSERT INTO tracking VALUES({id},1,'2026-10-20')");
         var before = await SnapshotAsync();
-        using var handler = new CheckHandler { FailOnRequest = 2, Work = id => ("merged", id + 1000) };
+        using var handler = new PublicIdCheckHandler { FailOnRequest = 2, Work = id => ("merged", id + 1000) };
         using var http = handler.Client(); await using var check = Checker(http);
         await Assert.ThrowsAsync<HttpRequestException>(() => check.CheckAsync("v1"));
         Assert.Equal(before, await SnapshotAsync());
-        Assert.All(handler.Paths, p => Assert.InRange(CheckHandler.Ids(p).Length, 1, 100));
+        Assert.All(handler.Paths, p => Assert.InRange(PublicIdCheckHandler.Ids(p).Length, 1, 100));
     }
 
     [Fact]
@@ -319,7 +317,7 @@ public sealed class PendingReviewTests : DbTestBase
             command.CommandText = "INSERT INTO config VALUES('public-id-migration-backup',@path)";
             command.Parameters.AddWithValue("@path", fakeOldBackup); await command.ExecuteNonQueryAsync();
         }
-        using var handler = new CheckHandler { Fail = true }; using var http = handler.Client();
+        using var handler = new PublicIdCheckHandler { Fail = true }; using var http = handler.Client();
         await new DatabaseService(DbFactory, Paths).InitializeAsync();
         await new PublicIdMigrationService(DbFactory, http, NullLogger<PublicIdMigrationService>.Instance).MigrateAsync();
         Assert.Equal((long)DatabaseSchema.CurrentVersion, await ScalarAsync("PRAGMA user_version")); Assert.Empty(handler.Paths);
@@ -363,7 +361,7 @@ public sealed class PendingReviewTests : DbTestBase
             await ExecuteAsync("INSERT INTO public_id_issues VALUES(1,'merged_conflict',2,'来源记录','2026-10-20',NULL)");
         // 即使本版本已经完成检查，详情里的合并仍必须单独入队。
         await ExecuteAsync("INSERT INTO config VALUES('public-id-check-version','v1')");
-        using var handler = new CheckHandler { Work = id => id == 1 ? ("merged", 2) : ("finished", null) };
+        using var handler = new PublicIdCheckHandler { Work = id => id == 1 ? ("merged", 2) : ("finished", null) };
         handler.Detail = id => id == 1
             ? handler.Reply(new { code = "merged", mergedInto = 2 }, HttpStatusCode.NotFound)
             : handler.Reply(new { data = new { id = 2, names = new[] { new { kind = "main", lang = "zh-Hans", text = "目标资料" } } } });
@@ -408,7 +406,7 @@ public sealed class PendingReviewTests : DbTestBase
     {
         await RunProductionMigrationAsync();
         await SeedAsync(1);
-        using var handler = new CheckHandler();
+        using var handler = new PublicIdCheckHandler();
         using var http = handler.Client();
         var metadata = Metadata(http);
         var remap = Remap();
@@ -583,7 +581,7 @@ public sealed class PendingReviewTests : DbTestBase
             INSERT INTO public_id_issues VALUES(2,'merged_conflict',3,'恢复作品2','2026-10-19',NULL);
             """);
         var before = await SnapshotAsync("public_id_issues", "config");
-        using var handler = new CheckHandler { Work = id => (id == 1 ? first : second, null) };
+        using var handler = new PublicIdCheckHandler { Work = id => (id == 1 ? first : second, null) };
         using var http = handler.Client(); await using var check = Checker(http);
         await check.CheckAsync("v1");
         Assert.Equal(0L, await ScalarAsync("SELECT COUNT(*) FROM public_id_issues"));
@@ -600,7 +598,7 @@ public sealed class PendingReviewTests : DbTestBase
         const string seedCache = "INSERT INTO cache VALUES('fixture','cached','2099-01-01')";
         const string count = "SELECT COUNT(*) FROM cache WHERE CacheKey='fixture'";
         await ExecuteAsync(seedCache);
-        using var handler = new CheckHandler();
+        using var handler = new PublicIdCheckHandler();
         using var http = handler.Client();
         var cache = new CacheService(DbFactory);
         var remap = new PersonalIdRemapService(DbFactory, NullLogger<PersonalIdRemapService>.Instance, cache);
@@ -633,7 +631,7 @@ public sealed class PendingReviewTests : DbTestBase
             INSERT INTO cache VALUES('fixture','cached','2099-01-01');
             """);
         var before = await SnapshotAsync("config");
-        using var handler = new CheckHandler { Work = _ => ("not_found", null) };
+        using var handler = new PublicIdCheckHandler { Work = _ => ("not_found", null) };
         using var http = handler.Client();
         var cache = new CacheService(DbFactory);
         var remap = new PersonalIdRemapService(DbFactory, NullLogger<PersonalIdRemapService>.Instance, cache);
@@ -654,7 +652,7 @@ public sealed class PendingReviewTests : DbTestBase
     {
         await RunProductionMigrationAsync();
         await SeedAsync(-1); await AddLegacyAsync(1); await SeedAsync(2, "另一部作品");
-        using var handler = new CheckHandler { Mapping = _ => ("active", 10), Work = _ => ("merged", 10) };
+        using var handler = new PublicIdCheckHandler { Mapping = _ => ("active", 10), Work = _ => ("merged", 10) };
         using var http = handler.Client(); await using var check = Checker(http);
         await check.CheckAsync("v1");
         Assert.Equal(0L, await ScalarAsync("SELECT COUNT(*) FROM legacy_anime_refs"));
@@ -711,39 +709,5 @@ public sealed class PendingReviewTests : DbTestBase
             rows.Add(table + ":" + string.Join('|', values.Order(StringComparer.Ordinal)));
         }
         return string.Join('\n', rows);
-    }
-
-    internal sealed class CheckHandler : HttpMessageHandler
-    {
-        internal ConcurrentQueue<string> Paths { get; } = [];
-        internal string Version { get; set; } = "v1";
-        internal bool Fail { get; set; }
-        internal int FailOnRequest { get; set; }
-        internal Func<int, (string Status, int? Target)> Mapping { get; set; } = id => ("active", id + 100);
-        internal Func<int, (string? Status, int? Target)> Work { get; set; } = id => (id % 2 == 0 ? "airing" : "finished", null);
-        internal Func<int, HttpResponseMessage>? Detail { get; set; }
-        internal HttpClient Client() => new(this, false) { BaseAddress = new Uri("https://fixture.invalid") };
-        internal static int[] Ids(string path) => path.Split("ids=", StringSplitOptions.None)[1].Split(',').Select(int.Parse).ToArray();
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            var path = request.RequestUri!.PathAndQuery; Paths.Enqueue(path);
-            if (Fail || Paths.Count == FailOnRequest) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-            if (request.RequestUri.AbsolutePath.StartsWith("/v1/works/", StringComparison.Ordinal) && Detail is not null)
-                return Task.FromResult(Detail(int.Parse(request.RequestUri.AbsolutePath.Split('/')[^1])));
-            object body = request.Method == HttpMethod.Head ? new { items = Array.Empty<object>() } : new
-            {
-                items = Ids(path).Select(id =>
-                {
-                    if (path.Contains("mapping", StringComparison.Ordinal)) { var (status, target) = Mapping(id); return (object)new { sourceId = id.ToString(), status, publicId = target }; }
-                    var work = Work(id); return new { id, status = work.Status, mergedInto = work.Target };
-                }).ToList(),
-            };
-            return Task.FromResult(Reply(body));
-        }
-        internal HttpResponseMessage Reply(object body, HttpStatusCode status = HttpStatusCode.OK)
-        {
-            var response = new HttpResponseMessage(status) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
-            response.Headers.Add("X-Data-Version", Version); return response;
-        }
     }
 }

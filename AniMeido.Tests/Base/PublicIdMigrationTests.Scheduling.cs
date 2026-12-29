@@ -14,7 +14,7 @@ public sealed partial class PublicIdMigrationTests
     {
         await CreateV8Async();
         await ExecuteAsync("INSERT INTO tracking VALUES(1,1,@at)");
-        using var handler = new MappingHandler();
+        using var handler = new PublicIdMappingHandler();
         using var client = Client(handler);
         using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
         var context = new PausedUiContext();
@@ -47,7 +47,7 @@ public sealed partial class PublicIdMigrationTests
     {
         await CreateV8Async();
         await ExecuteAsync("INSERT INTO tracking VALUES(1,1,@at)");
-        using var handler = new GatedMigrationHandler(new MappingHandler());
+        using var handler = new GatedMigrationHandler(new PublicIdMappingHandler());
         using var client = Client(handler);
         var migrating = Service(client).MigrateAsync();
         Task? stopping = null;

@@ -25,22 +25,9 @@ public sealed class TitleSortComparerTests
         return new WeakReference<string>(title);
     }
 
-    internal static readonly string[] MixedTitles =
-    [
-        "86 不存在的战区",
-        "阿尔卑斯",
-        "BanG Dream!",
-        "鬼灭之刃",
-        "Overlord",
-        "Re：从零开始",
-        "银魂",
-        "葬送的芙莉莲",
-        "カタカナ",
-    ];
-
     [Fact]
     public void Sort_MixesChinesePinyinAndEnglish()
-        => Assert.Equal(MixedTitles, Sort(MixedTitles.Reverse()));
+        => Assert.Equal(TitleSamples.MixedInSortOrder, Sort(TitleSamples.MixedInSortOrder.Reverse()));
 
     [Theory]
     [InlineData("重新", "ChongXin")]
@@ -191,7 +178,7 @@ public sealed class TitleSortComparerTests
 
     [Fact]
     public void Sort_IsDeterministicUnderConcurrentRepeatedUse()
-        => Parallel.For(0, 100, _ => Assert.Equal(MixedTitles, Sort(MixedTitles.Reverse())));
+        => Parallel.For(0, 100, _ => Assert.Equal(TitleSamples.MixedInSortOrder, Sort(TitleSamples.MixedInSortOrder.Reverse())));
 
     private static string[] Sort(IEnumerable<string> titles)
         => titles.Order(TitleSortComparer.Instance).ToArray();

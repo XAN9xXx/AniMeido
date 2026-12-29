@@ -1,8 +1,11 @@
-﻿using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using AniMeido.Plugin.Base.Views;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices.WindowsRuntime;
 using SkiaSharp;
@@ -16,6 +19,13 @@ internal static class UnoVisualEvidence
     {
         for (var i = 0; i < 150 && !done(); ++i) await Task.Delay(16);
         Assert.True(done());
+    }
+
+    internal static Task AfterQueuedShowsAsync(FrameworkElement element)
+    {
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.True(element.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => turn.SetResult()));
+        return turn.Task;
     }
 
     internal static ContentDialog? OpenDialog(FrameworkElement host)
@@ -42,6 +52,17 @@ internal static class UnoVisualEvidence
         Assert.True(loader.Visibility == Visibility.Collapsed || loader.Opacity <= .5);
     }
 
+    internal static async Task<Windows.Foundation.Point> OpeningPivotAsync(FrameworkElement panel)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(panel);
+        await WaitForAsync(() => visual.Clip is Microsoft.UI.Composition.InsetClip || panel.Opacity == 1);
+        var aperture = Assert.IsType<Microsoft.UI.Composition.InsetClip>(visual.Clip);
+        Assert.Equal(Vector3.One, visual.Scale);
+        Assert.True(aperture.LeftInset + aperture.RightInset > 0 && aperture.TopInset + aperture.BottomInset > 0);
+        return new(panel.ActualWidth * aperture.LeftInset / (aperture.LeftInset + aperture.RightInset),
+            panel.ActualHeight * aperture.TopInset / (aperture.TopInset + aperture.BottomInset));
+    }
+
     internal static IEnumerable<DependencyObject> Descendants(DependencyObject element)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
@@ -50,6 +71,19 @@ internal static class UnoVisualEvidence
             yield return child;
             foreach (var next in Descendants(child)) yield return next;
         }
+    }
+
+    internal static double Contrast(string first, string second)
+    {
+        static double Luminance(string hex)
+        {
+            var linear = Enumerable.Range(0, 3).Select(index => Convert.ToByte(hex.Substring(index * 2 + 1, 2), 16) / 255d)
+                .Select(value => value <= .04045 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4)).ToArray();
+            return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
+        }
+        var a = Luminance(first);
+        var b = Luminance(second);
+        return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
     }
 
     internal static async Task CaptureAsync(FrameworkElement element, string batch, string name)

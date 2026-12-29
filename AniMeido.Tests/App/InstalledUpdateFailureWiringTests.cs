@@ -37,7 +37,7 @@ public sealed class InstalledUpdateFailureWiringTests
 
     private static string ReadSource(params string[] relative)
         => File.ReadAllText(Path.Combine(
-            new[] { AppDataRootsTests.RepositoryRoot, "AniMeido.Desktop" }
+            new[] { TestBuild.RepositoryRoot, "AniMeido.Desktop" }
                 .Concat(relative).ToArray())).Replace("\r\n", "\n", StringComparison.Ordinal);
 
     private static string Between(string source, string declaration, string followingDeclaration)

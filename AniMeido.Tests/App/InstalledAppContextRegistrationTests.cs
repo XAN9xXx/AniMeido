@@ -39,7 +39,7 @@ public sealed class InstalledAppContextRegistrationTests
     [Trait("Category", "Mechanism")]
     public void AppPassesItsEarlyContextToCompositionInsteadOfRegisteringAnotherDescriptor()
     {
-        var path = Path.Combine(AppDataRootsTests.RepositoryRoot, "AniMeido.Desktop", "App.xaml.cs");
+        var path = Path.Combine(TestBuild.RepositoryRoot, "AniMeido.Desktop", "App.xaml.cs");
         var source = File.ReadAllText(path);
 
         Assert.Matches(@"\.AddAppServices\(\s*_installedApp\s*\)", source);

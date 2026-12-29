@@ -1,12 +1,10 @@
 ﻿using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
-using Microsoft.Data.Sqlite;
 
 namespace AniMeido.Tests;
 
 public sealed class ActionCenterSchedulingTests : IAsyncLifetime
 {
-    private static readonly TimeSpan ReturnBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(5);
     private static readonly AnimePlan[] Plans =
     [
@@ -62,29 +60,15 @@ public sealed class ActionCenterSchedulingTests : IAsyncLifetime
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Mechanism")]
     public async Task GetPlans_ReturnsWhileSqliteIsLocked_AndPreservesEveryFieldAndOrdering(bool includeArchived)
     {
-        using var blocker = await LockDatabaseAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync(() => _service.GetPlansAsync(includeArchived), context);
-        Task<IReadOnlyList<AnimePlan>>? query = null;
-        try
-        {
-            query = await invocation.WaitAsync(ReturnBudget);
-            Assert.False(query.IsCompleted);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            var actualQuery = await invocation.WaitAsync(CompletionBudget);
-            await actualQuery.WaitAsync(CompletionBudget);
-        }
+        var plans = await _database.AssertNonBlockingAsync(() => _service.GetPlansAsync(includeArchived));
 
         var expectedIds = includeArchived
             ? new[] { 2, 7, 5, 4, 3, 6, 1, 8 }
             : new[] { 2, 5, 4, 3, 6, 1, 8 };
-        Assert.Equal(expectedIds.Select(id => Plans.Single(plan => plan.AnimeId == id)), await query!);
+        Assert.Equal(expectedIds.Select(id => Plans.Single(plan => plan.AnimeId == id)), plans);
     }
 
     [Fact]
@@ -103,11 +87,7 @@ public sealed class ActionCenterSchedulingTests : IAsyncLifetime
     {
         using var import = _dbFactory.Access.BeginExclusive();
         await import.WaitForDrainAsync(CancellationToken.None).WaitAsync(CompletionBudget);
-        Task<IReadOnlyList<AnimePlan>> outside;
-        using (ExecutionContext.SuppressFlow())
-        {
-            outside = Task.Run(() => _service.GetPlansAsync(includeArchived: true));
-        }
+        var outside = IndependentDataOperation.RunAsync(() => _service.GetPlansAsync(includeArchived: true));
 
         await Assert.ThrowsAsync<PersonalDataBusyException>(() => outside.WaitAsync(CompletionBudget));
         var inside = await _service.GetPlansAsync(includeArchived: true).WaitAsync(CompletionBudget);
@@ -123,8 +103,6 @@ public sealed class ActionCenterSchedulingTests : IAsyncLifetime
         await Assert.ThrowsAsync<ObjectDisposedException>(() =>
             _service.GetPlansAsync(includeArchived: true));
     }
-
-    private Task<SqliteConnection> LockDatabaseAsync() => _database.LockExclusiveAsync();
 
     private static DateTimeOffset Timestamp(int day)
         => new(2026, 10, day, 12, 34, 56, TimeSpan.Zero);

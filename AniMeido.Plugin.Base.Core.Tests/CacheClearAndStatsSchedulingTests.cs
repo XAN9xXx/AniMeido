@@ -18,6 +18,7 @@ public sealed class CacheClearAndStatsSchedulingTests : IAsyncLifetime
     [InlineData("clear")]
     [InlineData("metadata")]
     [InlineData("stats")]
+    [Trait("Category", "Mechanism")]
     public async Task CacheOperation_ReturnsWhileSqliteIsLocked_AndCompletesWithoutTheCallingContext(string operation)
     {
         var imageClears = 0;
@@ -26,16 +27,17 @@ public sealed class CacheClearAndStatsSchedulingTests : IAsyncLifetime
         await SeedCacheAsync(cache);
         using var blocker = await _database.LockExclusiveAsync();
         Task<(int count, double sizeKB)>? stats = null;
-        var invocation = InvokeCacheOperation(() => operation switch
+        var context = new PausedUiContext();
+        var invocation = context.StartOnThread<Task>(() => operation switch
         {
             "clear" => cache.ClearAllCacheAsync(),
             "metadata" => cache.ClearMetadataForIdRemapAsync(),
             "stats" => stats = cache.GetCacheStatsAsync(),
             _ => throw new ArgumentOutOfRangeException(nameof(operation)),
-        });
+        }, CompletionBudget);
         try
         {
-            var pending = await invocation.Returned.WaitAsync(ReturnBudget);
+            var pending = await invocation.WaitForReturnAsync(ReturnBudget);
             Assert.False(pending.IsCompleted);
             Assert.Equal(0, imageClears);
             blocker.Dispose();
@@ -44,8 +46,8 @@ public sealed class CacheClearAndStatsSchedulingTests : IAsyncLifetime
         finally
         {
             blocker.Dispose();
-            invocation.Context.Resume();
-            await FinishCacheOperationAsync(invocation.Returned);
+            context.Resume();
+            await invocation.FinishAsync();
         }
 
         if (operation == "stats")
@@ -108,6 +110,7 @@ public sealed class CacheClearAndStatsSchedulingTests : IAsyncLifetime
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Mechanism")]
     public async Task CacheCallback_RemainsOwnedUntilItsRealReturnBeforeDatabaseStopCompletes(bool stats)
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -128,13 +131,14 @@ public sealed class CacheClearAndStatsSchedulingTests : IAsyncLifetime
             });
         await SeedCacheAsync(cache);
         Task<(int count, double sizeKB)>? measured = null;
-        var invocation = InvokeCacheOperation(() =>
-            stats ? measured = cache.GetCacheStatsAsync() : cache.ClearAllCacheAsync());
+        var context = new PausedUiContext();
+        var invocation = context.StartOnThread<Task>(() =>
+            stats ? measured = cache.GetCacheStatsAsync() : cache.ClearAllCacheAsync(), CompletionBudget);
         Task? stopping = null;
         try
         {
             await entered.Task.WaitAsync(CompletionBudget);
-            var pending = await invocation.Returned.WaitAsync(ReturnBudget);
+            var pending = await invocation.WaitForReturnAsync(ReturnBudget);
             Assert.False(pending.IsCompleted);
             Assert.Equal(1, callbackCalls);
             stopping = _database.Factory.StopAsync();
@@ -147,8 +151,8 @@ public sealed class CacheClearAndStatsSchedulingTests : IAsyncLifetime
         finally
         {
             release.Set();
-            invocation.Context.Resume();
-            await FinishCacheOperationAsync(invocation.Returned);
+            context.Resume();
+            await invocation.FinishAsync();
             if (stopping is not null)
                 await stopping.WaitAsync(CompletionBudget);
         }
@@ -174,18 +178,5 @@ public sealed class CacheClearAndStatsSchedulingTests : IAsyncLifetime
     {
         await cache.SetCacheAsync("ascii", "abc", TimeSpan.FromDays(1));
         await cache.SetCacheAsync("unicode", "中文", TimeSpan.FromDays(1));
-    }
-
-    private static (Task<Task> Returned, PausedUiContext Context) InvokeCacheOperation(Func<Task> operation)
-    {
-        var context = new PausedUiContext();
-        var returned = SchedulingTestThread.InvokeAsync(() => operation(), context);
-        return (returned, context);
-    }
-
-    private static async Task FinishCacheOperationAsync(Task<Task> returned)
-    {
-        var operation = await returned.WaitAsync(CompletionBudget);
-        await operation.WaitAsync(CompletionBudget);
     }
 }

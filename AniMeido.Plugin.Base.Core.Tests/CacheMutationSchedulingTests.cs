@@ -53,19 +53,19 @@ public sealed class CacheMutationSchedulingTests : IAsyncLifetime
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Mechanism")]
     public async Task Mutation_ReturnsWhileSqliteIsLocked_AndFinishesWithoutThePausedCallingContext(bool remove)
     {
         var cache = new CacheService(Factory);
         await cache.SetCacheAsync("fixture", "old", TimeSpan.FromDays(1));
         using var blocker = await _database.LockExclusiveAsync();
         var context = new PausedUiContext();
-        var returned = SchedulingTestThread.InvokeAsync<Task>(() => remove
+        var invocation = context.StartOnThread(() => remove
             ? cache.RemoveCacheAsync("fixture")
-            : cache.SetCacheAsync("fixture", "new", TimeSpan.FromDays(1)), context);
-        Task operation;
+            : cache.SetCacheAsync("fixture", "new", TimeSpan.FromDays(1)), CompletionBudget);
         try
         {
-            operation = await returned.WaitAsync(ReturnBudget);
+            var operation = await invocation.WaitForReturnAsync(ReturnBudget);
             Assert.False(operation.IsCompleted);
             if (!remove)
             {
@@ -82,10 +82,7 @@ public sealed class CacheMutationSchedulingTests : IAsyncLifetime
         {
             blocker.Dispose();
             context.Resume();
-            var pending = await returned.WaitAsync(CompletionBudget);
-            await Task.WhenAny(pending).WaitAsync(CompletionBudget);
-            await pending.ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+            await invocation.FinishAsync();
         }
 
         Assert.Equal(remove ? null : "new", await cache.GetCacheAsync("fixture"));

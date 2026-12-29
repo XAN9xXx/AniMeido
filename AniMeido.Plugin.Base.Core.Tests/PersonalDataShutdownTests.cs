@@ -30,12 +30,12 @@ public sealed class PersonalDataShutdownTests
         var stopping = factory.StopAsync();
         Assert.False(stopping.IsCompleted);
 
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => OutsideOperation(() =>
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => IndependentDataOperation.RunAsync(() =>
         {
             using var rejected = factory.Access.BeginWrite();
             return Task.CompletedTask;
         }));
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => OutsideOperation(async () =>
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => IndependentDataOperation.RunAsync(async () =>
         {
             using var rejected = await factory.OpenAsync();
         }));
@@ -64,7 +64,7 @@ public sealed class PersonalDataShutdownTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var import = OutsideOperation(async () =>
+        var import = IndependentDataOperation.RunAsync(async () =>
         {
             using var exclusive = factory.Access.BeginExclusive();
             entered.SetResult();
@@ -135,11 +135,5 @@ public sealed class PersonalDataShutdownTests
         Assert.False(stopping.IsCompleted);
         exclusive.Dispose();
         await stopping.WaitAsync(Budget);
-    }
-
-    private static Task OutsideOperation(Func<Task> action)
-    {
-        using (ExecutionContext.SuppressFlow())
-            return Task.Run(action);
     }
 }

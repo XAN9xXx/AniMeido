@@ -129,7 +129,7 @@ public sealed class DesktopImageMemoryTests(ITestOutputHelper output)
             await AttachAsync(root, archive);
             var item = Assert.IsType<Border>(((ItemsControl)archive.FindName("ArchiveScreenshotStrip")).ItemTemplate.LoadContent());
             var image = Assert.IsType<Image>(item.Child);
-            using var trace = new DesktopManagedImageLifetimeTests.ImageReloadTrace(image);
+            using var trace = new ImageReloadTrace(image);
             try
             {
                 var path = CreateImage(directory.FullName, "portrait.jpg", SKColors.DarkBlue);

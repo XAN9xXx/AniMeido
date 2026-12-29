@@ -72,7 +72,7 @@ public sealed class LibMpvPreparationScriptTests
             $found = Find-7Zip
             if ($found -ne $candidates[$first]) { throw "Wrong 7-Zip location: $found" }
             """);
-        start.Environment["ANIMEIDO_TEST_REPO"] = AppDataRootsTests.RepositoryRoot;
+        start.Environment["ANIMEIDO_TEST_REPO"] = TestBuild.RepositoryRoot;
         start.Environment["ANIMEIDO_TEST_FIRST_CANDIDATE"] = firstCandidate.ToString(
             System.Globalization.CultureInfo.InvariantCulture);
         start.Environment["ANIMEIDO_TEST_FIXTURE_ROOT"] = temporary.RootDirectory;

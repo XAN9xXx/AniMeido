@@ -10,7 +10,7 @@ public sealed class DiagnosticFileStoreTests
     [Fact]
     public void OnlyFileCreationCanRetryAsANameCollision()
     {
-        var source = File.ReadAllText(Path.Combine(AppDataRootsTests.RepositoryRoot,
+        var source = File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot,
             "Shared", "DiagnosticFileStore.cs"));
         var start = source.IndexOf("private static void WriteError(", StringComparison.Ordinal);
         var end = source.IndexOf("private void CleanupOldDays(", start, StringComparison.Ordinal);
@@ -43,7 +43,7 @@ public sealed class DiagnosticFileStoreTests
         Directory.CreateDirectory(retained);
         File.WriteAllText(Path.Combine(old, "old.log"), "old");
         File.WriteAllText(Path.Combine(retained, "keep.log"), "keep");
-        var assembly = Assembly.LoadFrom(AppDataRootsTests.BuildOutput(assemblyName));
+        var assembly = TestBuild.LoadAssembly(assemblyName);
         var type = assembly.GetType("AniMeido.Logging.DiagnosticFileStore");
         Assert.NotNull(type);
         var store = Activator.CreateInstance(type, [warningStem]);

@@ -51,47 +51,29 @@ public sealed class PersonalAnimeDataSourceSchedulingTests : IAsyncLifetime
         using var handler = new RejectHttpHandler();
         using var client = new HttpClient(handler) { BaseAddress = new Uri("https://fixture.invalid") };
         var source = Source(client);
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task>(() => ReadAsync(source, kind), context);
-        Task result;
-
-        try
-        {
-            result = await invocation.WaitAsync(TimeSpan.FromSeconds(2));
-            Assert.False(result.IsCompleted);
-            blocker.Dispose();
-            await result.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            var pending = await invocation.WaitAsync(CompletionBudget);
-            await pending.WaitAsync(CompletionBudget);
-        }
 
         switch (kind)
         {
             case ReadKind.LocalDetail:
             case ReadKind.DeactivatedDetailWithoutTitle:
-                var anime = Assert.IsType<UnavailableAnime>(await (Task<Anime?>)result);
+                var detail = await _database.AssertNonBlockingAsync(
+                    () => source.GetAnimeDetailAsync(kind == ReadKind.LocalDetail ? -42 : 42, default));
+                var anime = Assert.IsType<UnavailableAnime>(detail);
                 Assert.Equal(kind == ReadKind.LocalDetail ? -42 : 42, anime.ID);
                 Assert.Equal(kind == ReadKind.LocalDetail ? "保留的本地标题" : AnimeTitleFallback.Untitled, anime.Title);
                 Assert.Null(anime.CoverURL);
                 break;
             case ReadKind.Studios:
-                Assert.Empty(await (Task<List<Studio>>)result);
+                Assert.Empty(await _database.AssertNonBlockingAsync(() => source.GetStudioAsync(42, default)));
                 break;
             case ReadKind.Tags:
-                Assert.Empty(await (Task<List<Tag>>)result);
+                Assert.Empty(await _database.AssertNonBlockingAsync(() => source.GetTagsAsync(42, default)));
                 break;
             case ReadKind.VoiceActors:
-                Assert.Empty(await (Task<List<VoiceActor>>)result);
+                Assert.Empty(await _database.AssertNonBlockingAsync(() => source.GetCVsAsync(42, default)));
                 break;
             case ReadKind.Characters:
-                Assert.Empty(await (Task<List<CharacterRole>>)result);
+                Assert.Empty(await _database.AssertNonBlockingAsync(() => source.GetCharacterRolesAsync(42, default)));
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind));

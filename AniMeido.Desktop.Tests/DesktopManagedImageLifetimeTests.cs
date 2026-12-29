@@ -4,7 +4,6 @@ using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Views.Controls;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
-using SkiaSharp;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -17,8 +16,6 @@ namespace AniMeido.Desktop.Tests;
 [Trait("Category", "Mechanism")]
 public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
 {
-    private static int _nextId = 1_000_000;
-
     [Fact]
     public Task PlaceholderAloneDoesNotHoldThePreviousResultsOrBlockInput()
         => UnoHeadlessTestHost.RunAsync(async root =>
@@ -161,7 +158,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
         });
 
     private static Task WithHandoffAsync(Func<Grid, Grid, Grid, DesktopImageHandoff, Task> run)
-        => DesktopInteractionRenderTests.WithThemeAsync(AniMeido.App.Services.DesktopVisualStyle.Fluent11, false, async root =>
+        => DesktopTestTheme.RunAsync(AniMeido.App.Services.DesktopVisualStyle.Fluent11, false, async root =>
         {
             using var cached = new CachedImage(false, 96, 144);
             var image = NewImage();
@@ -186,7 +183,7 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
     [InlineData(140)]
     [InlineData(220)]
     public Task AResultHandoffDissolvesPicturesAndTextTogetherAndLeavesNoLayer(int nextHeight)
-        => DesktopInteractionRenderTests.WithThemeAsync(AniMeido.App.Services.DesktopVisualStyle.Fluent11, false, async root =>
+        => DesktopTestTheme.RunAsync(AniMeido.App.Services.DesktopVisualStyle.Fluent11, false, async root =>
         {
             using var cached = new CachedImage(false, 92, 140);
             var image = new Image { Width = 92, Height = 140, HorizontalAlignment = HorizontalAlignment.Left };
@@ -925,81 +922,6 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
         return (int)subscriptions.GetType().GetProperty("Count", Flags)!.GetValue(subscriptions)!;
     }
 
-    internal sealed class CachedImage : IDisposable, IAsyncDisposable
-    {
-        private readonly bool _avatar;
-        private readonly int _id = Interlocked.Increment(ref _nextId);
-        private readonly string _url = $"https://example.invalid/{Guid.NewGuid():N}.jpg";
-        private readonly int _pixelWidth;
-        private readonly int _pixelHeight;
-        internal int Id => _id;
-        internal string Url => _url;
-        internal string Path { get; }
-        internal CachedImage(bool avatar, int pixelWidth = 1200, int pixelHeight = 1800, bool ready = true)
-        {
-            _avatar = avatar;
-            _pixelWidth = pixelWidth;
-            _pixelHeight = pixelHeight;
-            Path = avatar ? ImageCacheHelper.GetAvatarLocalPath(_url) : ImageCacheHelper.GetLocalPath(_id);
-            if (ready) WriteImage();
-        }
-        // 只用于交互前的基准帧，不能在过程中重试，否则会漏掉闪白帧。
-        internal static async Task WaitForBlueAreaAsync(FrameworkElement target, int threshold, string style)
-        {
-            var pixels = await BluePixelsAsync(target);
-            for (var i = 0; pixels <= threshold && i < 8; ++i)
-            {
-                await Task.Delay(16);
-                pixels = await BluePixelsAsync(target);
-            }
-            Assert.True(pixels > threshold,
-                $"{style} 初始封面面积 {pixels}，应大于 {threshold}，画面 {target.ActualWidth} × {target.ActualHeight}");
-        }
-
-        // 用缓存夹具实际绘出的深蓝色面积检查中间帧。Source 和解码宽度都有值时，画面仍可能是空的。
-        internal static async Task<int> BluePixelsAsync(FrameworkElement target)
-        {
-            using var snapshot = new RenderTargetBitmap();
-            await snapshot.RenderAsync(target);
-            var pixels = (await snapshot.GetPixelsAsync()).ToArray();
-            var count = 0;
-            for (var i = 0; i < pixels.Length; i += 4)
-                if (pixels[i] - pixels[i + 2] > 70 && pixels[i + 3] > 128) ++count;
-            return count;
-        }
-
-        internal void WriteImage()
-        {
-            using var pixels = new SKBitmap(_pixelWidth, _pixelHeight);
-            pixels.Erase(SKColors.DarkBlue);
-            using var encoded = pixels.Encode(SKEncodedImageFormat.Jpeg, 90);
-            using var file = File.Create(Path);
-            encoded.SaveTo(file);
-        }
-        internal void Configure(Image image)
-        {
-            if (_avatar) ManagedImageLoader.ConfigureAvatar(image, _url, image.Width);
-            else ManagedImageLoader.ConfigureCover(image, _id, _url, image.Width);
-        }
-        public void Dispose() => File.Delete(Path);
-
-        // 有些场景刻意在解码中撤下图片。只在 Windows 读句柄尚未释放时让出 UI 线程，持续占用仍报错。
-        public async ValueTask DisposeAsync()
-        {
-            const int sharingViolation = unchecked((int)0x80070020);
-            var start = Stopwatch.GetTimestamp();
-            while (true)
-            {
-                try { Dispose(); return; }
-                catch (IOException error) when (error.HResult == sharingViolation
-                    && Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(1))
-                {
-                    await Task.Delay(16);
-                }
-            }
-        }
-    }
-
     private sealed class MemorySample : IDisposable
     {
         private readonly object _gate = new();
@@ -1024,63 +946,5 @@ public sealed class DesktopManagedImageLifetimeTests(ITestOutputHelper output)
             }
         }
         public void Dispose() => _timer.Dispose();
-    }
-
-    internal sealed class ImageWorkSample : IDisposable
-    {
-        private readonly Process _process = Process.GetCurrentProcess();
-        private readonly Stopwatch _elapsed = Stopwatch.StartNew();
-        private readonly long _allocated = GC.GetTotalAllocatedBytes(precise: false);
-        private readonly int _gen2 = GC.CollectionCount(2);
-        private readonly TimeSpan _cpu;
-        internal ImageWorkSample() => _cpu = _process.TotalProcessorTime;
-        public override string ToString()
-        {
-            _process.Refresh();
-            return $"observeMs={_elapsed.Elapsed.TotalMilliseconds:F1}; cpuMs={(_process.TotalProcessorTime - _cpu).TotalMilliseconds:F1}; allocatedBytes={GC.GetTotalAllocatedBytes(precise: false) - _allocated}; gen2={GC.CollectionCount(2) - _gen2}";
-        }
-        public void Dispose() => _process.Dispose();
-    }
-
-    internal sealed class ImageReloadTrace : IDisposable
-    {
-        private readonly Image _image;
-        private readonly long _callback;
-        private readonly List<double> _actualWidths = [];
-        internal List<int> Widths { get; } = [];
-        internal int Opened { get; private set; }
-        internal int Loaded { get; private set; }
-        internal int Unloaded { get; private set; }
-        internal ImageReloadTrace(Image image)
-        {
-            _image = image;
-            _callback = image.RegisterPropertyChangedCallback(Image.SourceProperty, (_, _) =>
-            {
-                // 占位图也按尺寸解码；这里只统计实际内容的重载次数。
-                if (image.Source is BitmapImage { DecodePixelWidth: > 0 } bitmap &&
-                    bitmap.UriSource != ImageCacheHelper.PlaceholderUri)
-                {
-                    Widths.Add(bitmap.DecodePixelWidth);
-                    bitmap.ImageOpened += (_, _) => Opened++;
-                }
-            });
-            image.Loaded += OnLoaded;
-            image.Unloaded += OnUnloaded;
-            image.SizeChanged += OnSizeChanged;
-        }
-        private void OnLoaded(object sender, RoutedEventArgs args) => Loaded++;
-        private void OnUnloaded(object sender, RoutedEventArgs args) => Unloaded++;
-        private void OnSizeChanged(object sender, SizeChangedEventArgs args)
-        {
-            if (_actualWidths.Count < 30) _actualWidths.Add(_image.ActualWidth);
-        }
-        public override string ToString() => $"sources={Widths.Count}; opened={Opened}; loaded={Loaded}; unloaded={Unloaded}; decodeWidths=[{string.Join(",", Widths.Take(30))}]; actualWidths=[{string.Join(",", _actualWidths)}]";
-        public void Dispose()
-        {
-            _image.UnregisterPropertyChangedCallback(Image.SourceProperty, _callback);
-            _image.Loaded -= OnLoaded;
-            _image.Unloaded -= OnUnloaded;
-            _image.SizeChanged -= OnSizeChanged;
-        }
     }
 }

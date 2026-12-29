@@ -65,7 +65,7 @@ public sealed class LegacyInstallerGuardTests
 
     private static string Section(string start, string end)
     {
-        var script = File.ReadAllText(Path.Combine(AppDataRootsTests.RepositoryRoot, "Installer", "AniMeido.iss"));
+        var script = File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "Installer", "AniMeido.iss"));
         var first = script.IndexOf(start, StringComparison.Ordinal);
         Assert.True(first >= 0, $"Installer section not found: {start}");
         var last = script.IndexOf(end, first + start.Length, StringComparison.Ordinal);

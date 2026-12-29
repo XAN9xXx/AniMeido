@@ -59,7 +59,7 @@ public sealed class DragDropServiceTests : DbTestBase
         bool result = true;
         using (DbFactory.Access.BeginExclusive())
         {
-            await PersonalDataAccessTests.OutsideOperation(async () =>
+            await IndependentDataOperation.RunAsync(async () =>
             {
                 result = await service.HandleDropAsync(async () =>
                 {

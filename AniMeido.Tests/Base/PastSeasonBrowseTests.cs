@@ -117,7 +117,7 @@ public sealed class PastSeasonBrowseTests
     [InlineData(false)]
     public void Sort_ByTitleMixesChinesePinyinAndEnglish(bool ascending)
     {
-        var titles = TitleSortComparerTests.MixedTitles;
+        var titles = TitleSamples.MixedInSortOrder;
         var entries = Entries(titles.Select((title, index) => Anime(index + 1, title)).Reverse().ToArray());
 
         var sorted = PastSeasonBrowse.Sort(entries, PastSeasonSortKey.Title, ascending);

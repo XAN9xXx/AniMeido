@@ -21,28 +21,12 @@ public sealed partial class BrowseHistorySchedulingTests : IAsyncLifetime
     [Theory]
     [InlineData(8)]
     [InlineData(200)]
+    [Trait("Category", "Mechanism")]
     public async Task GetHistory_ReturnsWhileSqliteIsLocked_AndKeepsCompleteOrderedRowsForTodayAndTheme(int limit)
     {
         const int count = 205;
         await SeedHistoryAsync(count);
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync(() => _history.GetHistoryAsync(limit), context);
-        Task<List<(int AnimeId, string? Title, DateTime LastViewed, int ViewCount)>>? query = null;
-        try
-        {
-            query = await invocation.WaitAsync(ReturnBudget);
-            Assert.False(query.IsCompleted);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            var actualQuery = await invocation.WaitAsync(CompletionBudget);
-            await actualQuery.WaitAsync(CompletionBudget);
-        }
-
-        var rows = await query!;
+        var rows = await _database.AssertNonBlockingAsync(() => _history.GetHistoryAsync(limit));
         Assert.Equal(Enumerable.Range(1, limit).Select(id => Expected(id, count)), rows);
         Assert.All(rows, row => Assert.Equal(DateTimeKind.Local, row.LastViewed.Kind));
         Assert.Contains(rows, row => row.Title is null);
@@ -89,11 +73,7 @@ public sealed partial class BrowseHistorySchedulingTests : IAsyncLifetime
         await SeedHistoryAsync(3);
         using var import = _database.Factory.Access.BeginExclusive();
         await import.WaitForDrainAsync(CancellationToken.None).WaitAsync(CompletionBudget);
-        Task outside;
-        using (ExecutionContext.SuppressFlow())
-        {
-            outside = Task.Run(() => _history.GetHistoryAsync());
-        }
+        var outside = IndependentDataOperation.RunAsync(() => _history.GetHistoryAsync());
 
         await Assert.ThrowsAsync<PersonalDataBusyException>(() => outside.WaitAsync(CompletionBudget));
         var rows = await _history.GetHistoryAsync().WaitAsync(CompletionBudget);

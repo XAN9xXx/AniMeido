@@ -49,19 +49,6 @@ public sealed class DesktopButtonColorsTests
     {
         var colors = DesktopAppearanceButtonColors.For(DesktopVisualStyle.Paper, dark);
         foreach (var background in new[] { colors.Primary, colors.Hover, colors.Pressed })
-            Assert.True(Contrast(colors.OnPrimary, background) >= 4.5, background);
-    }
-
-    internal static double Contrast(string first, string second)
-    {
-        static double Luminance(string hex)
-        {
-            var linear = Enumerable.Range(0, 3).Select(index => Convert.ToByte(hex.Substring(index * 2 + 1, 2), 16) / 255d)
-                .Select(value => value <= .04045 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4)).ToArray();
-            return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
-        }
-        var a = Luminance(first);
-        var b = Luminance(second);
-        return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
+            Assert.True(UnoVisualEvidence.Contrast(colors.OnPrimary, background) >= 4.5, background);
     }
 }

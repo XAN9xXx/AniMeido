@@ -21,7 +21,7 @@ public sealed class InstalledUpdateLoggingTests
     [InlineData("cleanup")]
     public async Task CheckReturnsItsFailureWithoutLoggingBeforeTheFinalBoundary(string failure)
     {
-        using var fixture = new InstalledUpdateServiceTests.Fixture();
+        using var fixture = new InstalledUpdateFixture();
         Exception? original = failure switch
         {
             "http" => new HttpRequestException("isolated offline failure"),
@@ -78,7 +78,7 @@ public sealed class InstalledUpdateLoggingTests
     [InlineData(true)]
     public async Task SuccessfulAndPendingChecksDoNotCarryAFailure(bool pending)
     {
-        using var fixture = new InstalledUpdateServiceTests.Fixture();
+        using var fixture = new InstalledUpdateFixture();
         if (pending)
         {
             fixture.AddVersion("2.3.0");
@@ -99,7 +99,7 @@ public sealed class InstalledUpdateLoggingTests
     [Fact]
     public async Task UserCancellationPropagatesWithoutLoggingAFailure()
     {
-        using var fixture = new InstalledUpdateServiceTests.Fixture();
+        using var fixture = new InstalledUpdateFixture();
         using var cancellation = new CancellationTokenSource();
         fixture.Response = _ =>
         {
@@ -121,7 +121,7 @@ public sealed class InstalledUpdateLoggingTests
     [InlineData(true)]
     public async Task RestartPropagatesFailureWithoutLoggingBeforeTheCaller(bool throwWin32)
     {
-        using var fixture = new InstalledUpdateServiceTests.Fixture();
+        using var fixture = new InstalledUpdateFixture();
         fixture.AddVersion("2.3.0");
         fixture.Store.Write(fixture.Store.Read() with { Pending = "2.3.0" });
         File.WriteAllText(Path.Combine(fixture.Root, "AniMeido.exe"), "never executed");
@@ -145,7 +145,7 @@ public sealed class InstalledUpdateLoggingTests
     [Fact]
     public async Task StartupReportsTheOriginalCheckFailureOnceAsAWarning()
     {
-        using var fixture = new InstalledUpdateServiceTests.Fixture();
+        using var fixture = new InstalledUpdateFixture();
         using var paths = new MockAppDataPaths();
         var original = new HttpRequestException("isolated startup offline failure");
         fixture.Response = _ => throw original;

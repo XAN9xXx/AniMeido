@@ -163,11 +163,11 @@ public sealed class DesktopRecommendationMotionTests
     [InlineData(DesktopVisualStyle.Fluent11)]
     [InlineData(DesktopVisualStyle.Paper)]
     public Task PreviewPagingKeepsOneDecodedCoverUntilTheNewSelectionCanPaint(DesktopVisualStyle visual)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            await using var first = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 264);
-            await using var second = new DesktopManagedImageLifetimeTests.CachedImage(false, 176, 264);
+            await using var first = new CachedImage(false, 176, 264);
+            await using var second = new CachedImage(false, 176, 264);
             var state = State(2);
             state.Snapshot = state.Snapshot! with
             {
@@ -183,12 +183,12 @@ public sealed class DesktopRecommendationMotionTests
                 var image = (Image)page.FindName("PreviewCover");
                 var original = feature.Children.Count;
                 await WaitForAsync(() => image.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 });
-                var before = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(feature);
+                var before = await CachedImage.BluePixelsAsync(feature);
                 Assert.True(before > 12_000);
                 Invoke((Button)page.FindName("DesktopNextRecommendationButton"));
                 Assert.Equal(second.Id, page.ViewModel.SelectedItem?.Anime.ID);
                 root.UpdateLayout();
-                var after = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(feature);
+                var after = await CachedImage.BluePixelsAsync(feature);
                 Assert.True(after > before * .75, $"推荐切换首帧封面 {before} → {after}");
                 await WaitForAsync(() => feature.Children.Count == original
                     && image.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 } bitmap

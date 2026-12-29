@@ -6,7 +6,6 @@ namespace AniMeido.Tests;
 
 public sealed class ArchiveScreenshotWriteSchedulingTests : IAsyncLifetime
 {
-    private static readonly TimeSpan ReturnBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(5);
     private static readonly DateTimeOffset CapturedAt = new(2026, 10, 1, 12, 0, 0, TimeSpan.Zero);
     private readonly PersonalDatabaseFixture _database = new();
@@ -31,37 +30,7 @@ public sealed class ArchiveScreenshotWriteSchedulingTests : IAsyncLifetime
     public async Task ScreenshotWrite_ReturnsWhileSqliteIsLocked_AndKeepsAdmissionUntilItFinishes(WriteKind kind)
     {
         var (archive, originals) = await SeedAsync();
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task>(() => RunAsync(archive, kind), context);
-        PersonalDataAccess.Operation? import = null;
-
-        try
-        {
-            var pending = await invocation.WaitAsync(ReturnBudget);
-            Assert.False(pending.IsCompleted);
-            import = Factory.Access.BeginExclusive();
-            var drained = import.WaitForDrainAsync(CancellationToken.None);
-            Assert.False(drained.IsCompleted);
-
-            blocker.Dispose();
-            await pending.WaitAsync(CompletionBudget);
-            await drained.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            try
-            {
-                await FinishInvocationAsync(invocation);
-            }
-            finally
-            {
-                import?.Dispose();
-            }
-        }
+        await _database.AssertAdmittedWriteAsync(() => RunAsync(archive, kind));
 
         await AssertSavedAsync(archive, originals, kind);
     }
@@ -199,19 +168,6 @@ public sealed class ArchiveScreenshotWriteSchedulingTests : IAsyncLifetime
                 _ => ["keep", "remove"],
             };
             Assert.Equal(tags, await archive.GetScreenshotTagsAsync(item.Key));
-        }
-    }
-
-    private static async Task FinishInvocationAsync(Task<Task> invocation)
-    {
-        var pending = await invocation.WaitAsync(CompletionBudget);
-        try
-        {
-            await pending.WaitAsync(CompletionBudget);
-        }
-        catch (SqliteException) when (pending.IsFaulted)
-        {
-            // 正文负责 SQL 错误断言；等待超时仍应暴露，不能当作实际任务已结束。
         }
     }
 }

@@ -12,7 +12,6 @@ using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
-using CachedImage = AniMeido.Desktop.Tests.DesktopManagedImageLifetimeTests.CachedImage;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -24,7 +23,7 @@ public sealed class DesktopPersonResultScrollTests
     [InlineData(DesktopVisualStyle.Fluent11, 1.25f)]
     [InlineData(DesktopVisualStyle.Paper, 1.25f)]
     public Task ReturningFromDetailsKeepsTheClickedWorkAtItsScreenPosition(DesktopVisualStyle visual, float scale)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, visual != DesktopVisualStyle.Paper, async root =>
+        => DesktopTestTheme.RunAsync(visual, visual != DesktopVisualStyle.Paper, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var tracking = new TrackingService(fixture.Factory);
@@ -110,7 +109,7 @@ public sealed class DesktopPersonResultScrollTests
     [InlineData(DesktopVisualStyle.Paper, true)]
     [InlineData(DesktopVisualStyle.Paper, false)]
     public Task ReturningTwiceAfterJumpingPastUnmeasuredRowsKeepsThePosterInPlace(DesktopVisualStyle style, bool catalog)
-        => DesktopInteractionRenderTests.WithThemeAsync(style, false, async root =>
+        => DesktopTestTheme.RunAsync(style, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var tracking = new TrackingService(fixture.Factory);

@@ -75,7 +75,7 @@ public sealed class PlayerWindowFailureLoggingTests
     }
 
     private static string ReadSource()
-        => File.ReadAllText(Path.Combine(AppDataRootsTests.RepositoryRoot,
+        => File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot,
             "Plugins", "AniMeido.Plugin.Player", "Views", "PlayerWindow.cs"));
 
     private static string Between(string source, string declaration, string followingDeclaration)

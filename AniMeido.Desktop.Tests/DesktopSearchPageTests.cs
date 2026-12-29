@@ -21,7 +21,6 @@ using Microsoft.UI.Xaml.Input;
 using Windows.System;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
-using CachedImage = AniMeido.Desktop.Tests.DesktopManagedImageLifetimeTests.CachedImage;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -40,7 +39,7 @@ public sealed class DesktopSearchPageTests
             await settings.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = "Dark" });
             await using var theme = new ThemeService(settings);
             await theme.InitializeThemeAsync(root);
-            using var art = new DesktopManagedImageLifetimeTests.CachedImage(true, 96, 64);
+            using var art = new CachedImage(true, 96, 64);
             var page = fixture.SearchPage();
             try
             {
@@ -84,7 +83,7 @@ public sealed class DesktopSearchPageTests
     [InlineData(DesktopVisualStyle.Paper, 703, 470, 12)]
     [InlineData(DesktopVisualStyle.Paper, 703, 591, 0)]
     public Task SearchLoadMoreIsFullyReachableAtTheEndOfEachBatch(DesktopVisualStyle visual, int width, int height, int local)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, visual != DesktopVisualStyle.Paper, async root =>
+        => DesktopTestTheme.RunAsync(visual, visual != DesktopVisualStyle.Paper, async root =>
         {
             var offsets = new List<int>();
             var next = NewCompletion();
@@ -186,7 +185,7 @@ public sealed class DesktopSearchPageTests
     [InlineData(DesktopVisualStyle.Fluent11, false)]
     [InlineData(DesktopVisualStyle.Paper, false)]
     public Task SearchResultsFillTheirRowAndKeepTheSelectedCountReadable(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var reads = 0;
             var titles = Enumerable.Range(1, 20)
@@ -527,7 +526,7 @@ public sealed class DesktopSearchPageTests
     [InlineData(DesktopVisualStyle.Fluent10, 20)]
     [InlineData(DesktopVisualStyle.Paper, 60)]
     public Task KeyboardSortPublishesOnlyTheFinalSearchOrderAndPaintsItAtOnce(DesktopVisualStyle visual, int count)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             var reads = new List<int>();
             var titles = Enumerable.Range(1, 65).Select(id => Item(id, $"灯塔 第{id}部") with
@@ -776,7 +775,7 @@ public sealed class DesktopSearchPageTests
 
     private static Task WithCachedSearchAsync(DesktopVisualStyle visual, Func<Grid, GlobalSearchPage, TaskCompletionSource, Task> check,
         Func<CachedImage[], Task, HttpMessageHandler>? metadata = null)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             var covers = Enumerable.Range(0, 20).Select(_ => new CachedImage(false, 172, 258)).ToArray();
             var titles = covers.Select((cover, index) => Item(cover.Id, $"灯塔 {index}") with

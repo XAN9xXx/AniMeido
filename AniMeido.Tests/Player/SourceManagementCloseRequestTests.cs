@@ -25,6 +25,6 @@ public sealed class SourceManagementCloseRequestTests
     }
 
     private static string ReadSource(string directory, string name)
-        => File.ReadAllText(Path.Combine(AppDataRootsTests.RepositoryRoot, "Plugins",
+        => File.ReadAllText(Path.Combine(TestBuild.RepositoryRoot, "Plugins",
             "AniMeido.Plugin.Player", directory, name));
 }

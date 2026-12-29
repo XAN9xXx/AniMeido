@@ -302,14 +302,14 @@ public sealed class DesktopTagPagingMotionTests
                 await WaitForAsync(() => grid.ContainerFromIndex(vm.Items.Count - 1) is GridViewItem last
                     && Descendants(last).OfType<Image>().Any(i => i.Name == "CoverImage" && i.Source is BitmapImage { PixelWidth: > 0 }));
                 var childCount = workspace.Children.Count;
-                var coversBefore = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(workspace);
+                var coversBefore = await CachedImage.BluePixelsAsync(workspace);
                 var before = await CountCardEdgesAsync(page, grid);
                 var mouse = new DesktopTestMouse(root);
                 mouse.Click((ButtonBase)page.FindName(sort ? "SortOrderToggle" : "NextButton"));
 
                 // 不在测试里调用 UpdateLayout，否则会掩盖旧容器移走到新卡布局之间的纯色帧。
                 var samples = new List<int> { await CountCardEdgesAsync(page, grid) };
-                var firstPaint = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(workspace);
+                var firstPaint = await CachedImage.BluePixelsAsync(workspace);
                 Assert.True(coversBefore > 30_000 && firstPaint > coversBefore / 3,
                     $"标签首帧封面面积 {coversBefore} → {firstPaint}");
                 Assert.Equal(items[sort ? 64 : 20].ID, vm.Items[0].ID);
@@ -334,7 +334,7 @@ public sealed class DesktopTagPagingMotionTests
                 {
                     // 解码尺寸已有值，但这一帧合成器还未交付封面。保留新标题、评分和真实交接层。
                     foreach (var image in pending) image.Opacity = 0;
-                    try { return await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(workspace); }
+                    try { return await CachedImage.BluePixelsAsync(workspace); }
                     finally { foreach (var image in pending) image.ClearValue(UIElement.OpacityProperty); }
                 }
 

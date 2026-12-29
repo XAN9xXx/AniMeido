@@ -33,6 +33,7 @@ public sealed class RecommendationPersonalWriteSchedulingTests : IAsyncLifetime
     [InlineData(PersonalWriteKind.HideAnime)]
     [InlineData(PersonalWriteKind.RestoreAnime)]
     [InlineData(PersonalWriteKind.ClearHiddenAnime)]
+    [Trait("Category", "Mechanism")]
     public async Task PersonalWrite_ReturnsWhileSqliteIsLocked_AndOwnsTheCompleteWriteAndInvalidation(
         PersonalWriteKind kind)
     {
@@ -41,7 +42,6 @@ public sealed class RecommendationPersonalWriteSchedulingTests : IAsyncLifetime
         await cache.SetCacheAsync(SnapshotKey, "old snapshot", TimeSpan.FromDays(90));
         await using var candidates = RecommendationTestServices.CreateCandidates();
         await using var recommendations = RecommendationTestServices.CreateService(Factory, candidates, cache);
-        using var blocker = await _database.LockExclusiveAsync();
         Func<Task> call = kind switch
         {
             PersonalWriteKind.SetPreference => () => recommendations.SetFeaturePreferenceAsync(
@@ -52,39 +52,7 @@ public sealed class RecommendationPersonalWriteSchedulingTests : IAsyncLifetime
             PersonalWriteKind.ClearHiddenAnime => () => recommendations.ClearHiddenAnimeAsync(),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
-        var context = new PausedUiContext();
-        var returned = SchedulingTestThread.InvokeAsync<Task>(call, context);
-        IDisposable? import = null;
-        try
-        {
-            var operation = await returned.WaitAsync(ReturnBudget);
-            Assert.False(operation.IsCompleted);
-            var exclusive = Factory.Access.BeginExclusive();
-            import = exclusive;
-            var drained = exclusive.WaitForDrainAsync(CancellationToken.None);
-            Assert.False(drained.IsCompleted);
-
-            blocker.Dispose();
-            await operation.WaitAsync(CompletionBudget);
-            await drained.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            try
-            {
-                var pending = await returned.WaitAsync(CompletionBudget);
-                await Task.WhenAny(pending).WaitAsync(CompletionBudget);
-                await pending.ConfigureAwait(
-                    ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-            }
-            finally
-            {
-                import?.Dispose();
-            }
-        }
+        await _database.AssertAdmittedWriteAsync(call);
 
         Assert.Null(await cache.GetCacheAllowExpiredAsync(SnapshotKey));
         var preferences = await recommendations.GetFeaturePreferencesAsync();
@@ -127,46 +95,37 @@ public sealed class RecommendationPersonalWriteSchedulingTests : IAsyncLifetime
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Mechanism")]
     public async Task QueuedPersonalWrites_KeepSameInstanceInvocationOrder(bool hiddenAnime)
     {
         await SeedPersonalDataAsync();
         await using var candidates = RecommendationTestServices.CreateCandidates();
         await using var recommendations = RecommendationTestServices.CreateService(Factory, candidates);
         using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        Task[] writes = [];
-        var returned = SchedulingTestThread.InvokeAsync<Task>(() =>
-        {
-            writes = hiddenAnime
-                ? [
-                    recommendations.HideAnimeAsync(42, "first title"),
-                    recommendations.RestoreAnimeAsync(42),
-                    recommendations.HideAnimeAsync(42, " last title "),
-                ]
-                : [
-                    recommendations.SetFeaturePreferenceAsync(Feature, RecommendationAdjustment.Like),
-                    recommendations.ClearFeaturePreferencesAsync(),
-                    recommendations.SetFeaturePreferenceAsync(Feature, RecommendationAdjustment.Reduce),
-                ];
-            return Task.WhenAll(writes);
-        }, context);
+        var batch = new ScheduledWrites(CompletionBudget, () => hiddenAnime
+            ? [
+                recommendations.HideAnimeAsync(42, "first title"),
+                recommendations.RestoreAnimeAsync(42),
+                recommendations.HideAnimeAsync(42, " last title "),
+            ]
+            : [
+                recommendations.SetFeaturePreferenceAsync(Feature, RecommendationAdjustment.Like),
+                recommendations.ClearFeaturePreferencesAsync(),
+                recommendations.SetFeaturePreferenceAsync(Feature, RecommendationAdjustment.Reduce),
+            ]);
         try
         {
-            var batch = await returned.WaitAsync(ReturnBudget);
+            var (writes, completion) = await batch.WaitForReturnAsync(ReturnBudget);
             Assert.Equal(3, writes.Length);
             Assert.All(writes, write => Assert.False(write.IsCompleted));
             blocker.Dispose();
-            await batch.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
+            await completion.WaitAsync(CompletionBudget);
+            Assert.Equal(0, batch.Context.PostCount);
         }
         finally
         {
             blocker.Dispose();
-            context.Resume();
-            var pending = await returned.WaitAsync(CompletionBudget);
-            await Task.WhenAny(pending).WaitAsync(CompletionBudget);
-            await pending.ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+            await batch.FinishAsync();
         }
 
         if (hiddenAnime)

@@ -30,7 +30,7 @@ public sealed class PublicIdCheckPerformanceTests(ITestOutputHelper output) : Db
             await command.ExecuteNonQueryAsync();
         }
 
-        using var handler = new PendingReviewTests.CheckHandler();
+        using var handler = new PublicIdCheckHandler();
         using var http = handler.Client();
         var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, http, new CacheService(DbFactory));
         var remap = new PersonalIdRemapService(DbFactory, NullLogger<PersonalIdRemapService>.Instance);
@@ -49,7 +49,7 @@ public sealed class PublicIdCheckPerformanceTests(ITestOutputHelper output) : Db
         }
 
         Assert.Equal(6, handler.Paths.Count);
-        Assert.All(handler.Paths, path => Assert.Equal(new[] { 1 }, PendingReviewTests.CheckHandler.Ids(path)));
+        Assert.All(handler.Paths, path => Assert.Equal(new[] { 1 }, PublicIdCheckHandler.Ids(path)));
         using var verify = await DbFactory.OpenAsync();
         using var count = verify.CreateCommand();
         count.CommandText = "SELECT COUNT(*) FROM archive_entries";

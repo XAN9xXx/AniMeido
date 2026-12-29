@@ -13,7 +13,6 @@ using SkiaSharp;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.System;
 using Xunit;
-using CachedImage = AniMeido.Desktop.Tests.DesktopManagedImageLifetimeTests.CachedImage;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
@@ -72,7 +71,7 @@ public sealed class DesktopArchiveReadinessTests
                         await AttachAsync(root, page);
                         // Fluent 把加载提示放在低优先级队列，缓存命中时可以撤销。
                         // 首帧可能先于该队列；等待期间每帧都不能露出任一空态。
-                        await DesktopPageLoadSurfaceTests.AfterQueuedShowsAsync(page).WaitAsync(TimeSpan.FromSeconds(5));
+                        await AfterQueuedShowsAsync(page).WaitAsync(TimeSpan.FromSeconds(5));
                         await NextFrameAsync();
                         root.UpdateLayout();
                         Assert.False(page.PendingActivation.IsCompleted);

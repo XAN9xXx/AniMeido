@@ -10,7 +10,6 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Foundation;
 using Xunit;
-using static AniMeido.Desktop.Tests.DesktopBackNavigationTests;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
@@ -225,7 +224,7 @@ public sealed partial class DesktopFluentPageTransitionTests
         var source = CatalogSource();
         await InShellAsync(DesktopVisualStyle.Paper, true, async scene =>
         {
-            using var image = new DesktopManagedImageLifetimeTests.CachedImage(false, 144, 210);
+            using var image = new CachedImage(false, 144, 210);
             var anime = Item(image.Id) with { CoverURL = image.Url };
             source.Seasonal = _ => Task.FromResult(new List<Anime> { anime });
             source.Detail = (_, _) => Task.FromResult<Anime?>(anime);

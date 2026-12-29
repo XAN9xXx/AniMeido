@@ -80,7 +80,7 @@ public sealed class WebMediaResolverNavigationHistoryTests
 
     private static string ResolverSource()
     {
-        var path = Path.Combine(AppDataRootsTests.RepositoryRoot, "Plugins", "AniMeido.Plugin.Player",
+        var path = Path.Combine(TestBuild.RepositoryRoot, "Plugins", "AniMeido.Plugin.Player",
             "Sources", "Web", "WebMediaResolver.cs");
         return Regex.Replace(File.ReadAllText(path), @"//[^\r\n]*", string.Empty);
     }

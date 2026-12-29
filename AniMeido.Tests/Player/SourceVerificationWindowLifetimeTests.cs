@@ -190,7 +190,7 @@ public sealed class SourceVerificationWindowLifetimeTests
 
     private static string WindowSource()
     {
-        var path = Path.Combine(AppDataRootsTests.RepositoryRoot, "Plugins", "AniMeido.Plugin.Player",
+        var path = Path.Combine(TestBuild.RepositoryRoot, "Plugins", "AniMeido.Plugin.Player",
             "Views", "SourceVerificationWindow.cs");
         return Regex.Replace(File.ReadAllText(path), @"//[^\r\n]*", string.Empty);
     }

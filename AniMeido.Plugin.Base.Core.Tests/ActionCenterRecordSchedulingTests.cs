@@ -22,37 +22,7 @@ public sealed class ActionCenterRecordSchedulingTests : IAsyncLifetime
     public async Task Record_ReturnsWhileSqliteIsLocked_AndDrainsOnlyAfterTheWholeTransactionEnds()
     {
         var service = new ActionCenterService(Factory);
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task>(() => service.RecordAsync(Progress), context);
-        PersonalDataAccess.Operation? import = null;
-
-        try
-        {
-            var pending = await invocation.WaitAsync(TimeSpan.FromSeconds(2));
-            Assert.False(pending.IsCompleted);
-            import = Factory.Access.BeginExclusive();
-            var drained = import.WaitForDrainAsync(CancellationToken.None);
-            Assert.False(drained.IsCompleted);
-
-            blocker.Dispose();
-            await pending.WaitAsync(CompletionBudget);
-            await drained.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            try
-            {
-                await FinishInvocationAsync(invocation);
-            }
-            finally
-            {
-                import?.Dispose();
-            }
-        }
+        await _database.AssertAdmittedWriteAsync(() => service.RecordAsync(Progress));
 
         await AssertRowCountsAsync(1);
         var saved = (await service.GetProgressAsync())[42];
@@ -181,19 +151,6 @@ public sealed class ActionCenterRecordSchedulingTests : IAsyncLifetime
             using var command = connection.CreateCommand();
             command.CommandText = $"SELECT COUNT(*) FROM {table}";
             Assert.Equal(expected, Convert.ToInt32(await command.ExecuteScalarAsync()));
-        }
-    }
-
-    private static async Task FinishInvocationAsync(Task<Task> invocation)
-    {
-        var pending = await invocation.WaitAsync(CompletionBudget);
-        try
-        {
-            await pending.WaitAsync(CompletionBudget);
-        }
-        catch (SqliteException) when (pending.IsFaulted)
-        {
-            // 正文报告 SQL 失败；收尾仍等待实际任务，不吞等待超时。
         }
     }
 }

@@ -5,9 +5,6 @@ using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
-using System.Collections.Concurrent;
-using System.Net;
-using System.Text;
 using System.Text.Json;
 
 namespace AniMeido.Tests;
@@ -20,7 +17,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     public async Task NewAndEmptyV8Databases_ReachCurrentWithoutNetwork()
     {
         await new DatabaseService(DbFactory, Paths).InitializeAsync();
-        using var handler = new MappingHandler { RejectAll = true };
+        using var handler = new PublicIdMappingHandler { RejectAll = true };
         using var client = Client(handler);
         var service = Service(client);
         await service.MigrateAsync();
@@ -50,7 +47,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
         await CreateV8Async();
         await SeedAllTablesAsync(1);
         await ExecuteAsync("INSERT INTO tracking VALUES(2,1,@at)");
-        using var handler = new MappingHandler { Work = id => (id + 1, "active") };
+        using var handler = new PublicIdMappingHandler { Work = id => (id + 1, "active") };
         using var client = Client(handler);
         var service = Service(client);
         await service.MigrateAsync();
@@ -81,7 +78,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
         for (var id = 1; id <= 101; id++) await ExecuteAsync($"INSERT INTO tracking VALUES({id},1,@at)");
         await ExecuteAsync("INSERT INTO cache VALUES('detail:v2:1','cached',@at)");
         var before = await SnapshotAsync();
-        using var handler = new MappingHandler { FailOnMappingBatch = 2 };
+        using var handler = new PublicIdMappingHandler { FailOnMappingBatch = 2 };
         using var client = Client(handler);
         var gate = new StartupMigrationGate(() => Service(client).MigrateAsync());
         Assert.False(await gate.TryRunAsync());
@@ -89,7 +86,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
         Assert.Equal(8, await VersionAsync());
         Assert.Equal(before, await SnapshotAsync());
         Assert.False(File.Exists(Path.Combine(Paths.RootDirectory, "id-migration-v9.json")));
-        Assert.All(handler.Paths, path => Assert.InRange(Query(path, "ids").Split(',').Length, 1, 100));
+        Assert.All(handler.Paths, path => Assert.InRange(PublicIdMappingHandler.Query(path, "ids").Split(',').Length, 1, 100));
         handler.FailOnMappingBatch = 0;
         Assert.True(await gate.TryRunAsync());
         Assert.True(gate.IsReady);
@@ -104,7 +101,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
         await SeedAllTablesAsync(1);
         await ExecuteAsync("CREATE TRIGGER fail_v9 BEFORE UPDATE ON tracking WHEN NEW.AnimeId=2 BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;");
         var before = await SnapshotAsync();
-        using var handler = new MappingHandler { Work = _ => (2, "active") };
+        using var handler = new PublicIdMappingHandler { Work = _ => (2, "active") };
         using var client = Client(handler);
         var gate = new StartupMigrationGate(() => Service(client).MigrateAsync());
         Assert.False(await gate.TryRunAsync());
@@ -126,7 +123,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
         await ExecuteAsync("INSERT INTO tracking VALUES(1,1,@at); INSERT INTO tracking VALUES(2,1,@at)");
         for (var n = 1; n < firstCount; n++) await ExecuteAsync($"INSERT INTO tracking_events VALUES('a{n}',1,NULL,1,@at)");
         for (var n = 1; n < secondCount; n++) await ExecuteAsync($"INSERT INTO tracking_events VALUES('b{n}',2,NULL,1,@at)");
-        using var handler = new MappingHandler { Work = id => (50, id == 1 ? firstStatus : "merged") };
+        using var handler = new PublicIdMappingHandler { Work = id => (50, id == 1 ? firstStatus : "merged") };
         using var client = Client(handler);
         await Service(client).MigrateAsync();
         Assert.Equal(1, await ScalarAsync($"SELECT COUNT(*) FROM tracking WHERE AnimeID={-(winner == 1 ? 2 : 1)}"));
@@ -143,7 +140,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
             INSERT INTO tracking VALUES(1,1,@at), (2,4,@at);
             INSERT INTO anime_archives VALUES(2,'旧作品',7.5,'旧笔记',@at,@at);
             """);
-        using var handler = new MappingHandler { Work = id => id == 1 ? (10, "active") : (null, "not_found") };
+        using var handler = new PublicIdMappingHandler { Work = id => id == 1 ? (10, "active") : (null, "not_found") };
         using var client = Client(handler);
         await Service(client).MigrateAsync();
 
@@ -179,7 +176,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
             INSERT INTO cache VALUES('detail:v2:7','{"id":7,"title":"缓存标题"}',@at);
             INSERT INTO cache VALUES('studio:v2:8','[{"id":8,"name":"不能作为作品名的制作方"}]',@at);
             """);
-        using var handler = new MappingHandler { Work = _ => (null, "not_found") };
+        using var handler = new PublicIdMappingHandler { Work = _ => (null, "not_found") };
         using var client = Client(handler);
         await Service(client).MigrateAsync();
         using var connection = await DbFactory.OpenAsync();
@@ -202,7 +199,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
             INSERT INTO recommendation_feature_preferences VALUES(2,'3','不可用声优',1,@at);
             INSERT INTO smart_lists VALUES('rule','规则',1,'{"mode":"All","conditions":[{"field":"Tags","operator":"ContainsAll","value":"漫画改,未知"}]}',NULL,@at,@at);
             """);
-        using var handler = new MappingHandler { Participant = id => id == 1 ? (2, "active") : (null, "not_found") };
+        using var handler = new PublicIdMappingHandler { Participant = id => id == 1 ? (2, "active") : (null, "not_found") };
         using var client = Client(handler);
         await Service(client).MigrateAsync();
         var states = await new SavedTagService(DbFactory).GetSavedTagStatesAsync();
@@ -223,7 +220,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     public async Task NegativeIds_ResolveLocalTitleAndUnavailableStateWithoutHttp()
     {
         await CreateV8Async(); await ExecuteAsync("INSERT INTO tracking VALUES(9,1,@at)");
-        using var handler = new MappingHandler { Work = _ => (null, "not_found") };
+        using var handler = new PublicIdMappingHandler { Work = _ => (null, "not_found") };
         using var client = Client(handler); await Service(client).MigrateAsync(); handler.RejectAll = true;
         var count = handler.Paths.Count;
         var remote = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, client, new CacheService(DbFactory));
@@ -242,7 +239,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     public async Task ExportAndLegacyV5Import_UsePublicIdsAndCarryUnresolvedReferences()
     {
         await RunProductionMigrationAsync();
-        using var handler = new MappingHandler { Work = id => id == 1 ? (10, "active") : (null, "not_found") };
+        using var handler = new PublicIdMappingHandler { Work = id => id == 1 ? (10, "active") : (null, "not_found") };
         using var client = Client(handler);
         var export = Export(client);
         await export.ImportAsync(LegacyJson(1, 2));
@@ -263,7 +260,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     {
         await RunProductionMigrationAsync(); await ExecuteAsync("INSERT INTO tracking VALUES(88,1,@at)");
         var before = await SnapshotAsync();
-        using var handler = new MappingHandler { FailOnMappingBatch = 2 };
+        using var handler = new PublicIdMappingHandler { FailOnMappingBatch = 2 };
         using var client = Client(handler);
         await Assert.ThrowsAsync<HttpRequestException>(() => Export(client).ImportAsync(LegacyJson(Enumerable.Range(1, 101).ToArray())));
         Assert.Equal(before, await SnapshotAsync());
@@ -274,7 +271,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     {
         await CreateV8Async(); for (var id = 1; id <= 101; id++) await ExecuteAsync($"INSERT INTO tracking VALUES({id},1,@at)");
         var before = await SnapshotAsync();
-        using var handler = new MappingHandler { SwitchVersionOnSecondBatch = true };
+        using var handler = new PublicIdMappingHandler { SwitchVersionOnSecondBatch = true };
         using var client = Client(handler);
         await Assert.ThrowsAsync<InvalidDataException>(() => Service(client).MigrateAsync());
         Assert.Equal(before, await SnapshotAsync());
@@ -288,7 +285,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     {
         await CreateV8Async(); await ExecuteAsync("INSERT INTO tracking VALUES(1,1,@at)");
         var path = Path.Combine(Paths.RootDirectory, "id-migration-v9.json"); Directory.CreateDirectory(path);
-        using var handler = new MappingHandler(); using var client = Client(handler);
+        using var handler = new PublicIdMappingHandler(); using var client = Client(handler);
         var failure = await Record.ExceptionAsync(() => Service(client).MigrateAsync());
         Assert.True(failure is IOException or UnauthorizedAccessException);
         Assert.Equal(DatabaseSchema.CurrentVersion, await VersionAsync());
@@ -313,7 +310,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
         using (var offline = await DbFactory.OpenAsync())
             Assert.False(await DatabaseSchema.UpgradeEmptyDatabaseAsync(offline));
         var before = await SnapshotAsync();
-        using var handler = new MappingHandler { FailAllRequests = true }; using var client = Client(handler);
+        using var handler = new PublicIdMappingHandler { FailAllRequests = true }; using var client = Client(handler);
         await Assert.ThrowsAsync<HttpRequestException>(() => Service(client).MigrateAsync());
         Assert.Equal(8, await VersionAsync()); Assert.Equal(before, await SnapshotAsync());
         handler.FailAllRequests = false; await Service(client).MigrateAsync();
@@ -330,7 +327,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
             """);
         await new DatabaseService(DbFactory, Paths).InitializeAsync();
         Assert.Equal(8, await VersionAsync());
-        using var handler = new MappingHandler { RejectAll = true }; using var client = Client(handler);
+        using var handler = new PublicIdMappingHandler { RejectAll = true }; using var client = Client(handler);
         var gate = new StartupMigrationGate(() => Service(client).MigrateAsync());
         Assert.False(await gate.TryRunAsync()); Assert.Equal(8, await VersionAsync());
         await ExecuteAsync("DROP TRIGGER fail_empty_v9");
@@ -342,7 +339,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     public async Task ChangedRecordsAfterPreparation_RejectTransactionBeforeChangingSchema()
     {
         await CreateV8Async(); await ExecuteAsync("INSERT INTO tracking VALUES(1,1,@at)");
-        using var handler = new MappingHandler(); using var client = Client(handler);
+        using var handler = new PublicIdMappingHandler(); using var client = Client(handler);
         using var connection = await DbFactory.OpenAsync();
         var plan = await Service(client).PrepareAsync(await PublicIdMigrationService.ReadInputAsync(connection), default);
         await ExecuteAsync("INSERT INTO tracking VALUES(2,1,@at)");
@@ -355,7 +352,7 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     public async Task PublicExport_RequiresReferencesAndPreservesRuleVocabularyOnFreshImport()
     {
         await RunProductionMigrationAsync();
-        using var handler = new MappingHandler(); using var client = Client(handler);
+        using var handler = new PublicIdMappingHandler(); using var client = Client(handler);
         var legacy = JsonSerializer.Serialize(new
         {
             schemaVersion = 5, tracking = Array.Empty<object>(), savedTags = new[] { new { tagName = "漫画改" } },
@@ -478,54 +475,4 @@ public sealed partial class PublicIdMigrationTests : DbTestBase
     {
         schemaVersion = 5, tracking = ids.Select(id => new { animeId = id, status = 1, updatedAt = At }),
     });
-    private static string Query(string path, string key) => new Uri("https://fixture" + path).Query.TrimStart('?').Split('&')
-        .Select(p => p.Split('=', 2)).Single(p => p[0] == key)[1];
-
-    internal sealed class MappingHandler : HttpMessageHandler
-    {
-        internal ConcurrentQueue<string> Paths { get; } = new();
-        internal Func<int, (int? Id, string Status)> Work { get; set; } = id => (id + 100, "active");
-        internal Func<int, (int? Id, string Status)> Participant { get; set; } = id => (id + 1000, "active");
-        internal bool RejectAll { get; set; }
-        internal bool FailAllRequests { get; set; }
-        internal int FailOnMappingBatch { get; set; }
-        internal bool SwitchVersionOnSecondBatch { get; set; }
-        internal bool OmitResult { get; set; }
-        private int _batch;
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Assert.False(RejectAll, "Unexpected network request");
-            var path = request.RequestUri!.PathAndQuery; Paths.Enqueue(path);
-            if (FailAllRequests) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-            object body; var version = "20261019.2";
-            if (request.RequestUri.AbsolutePath.StartsWith("/v1/mapping/", StringComparison.Ordinal))
-            {
-                _batch++;
-                if (_batch == FailOnMappingBatch) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-                if (SwitchVersionOnSecondBatch && _batch == 2) version = "20261020.1";
-                var ids = Query(path, "ids").Split(',').Select(int.Parse).ToList();
-                Assert.InRange(ids.Count, 1, 100); Assert.Equal("bangumi", Query(path, "source"));
-                if (OmitResult) ids.RemoveAt(0);
-                body = new { items = ids.Select(id =>
-                {
-                    var mapped = request.RequestUri.AbsolutePath.EndsWith("/work", StringComparison.Ordinal) ? Work(id) : Participant(id);
-                    return new { sourceId = id.ToString(), publicId = mapped.Id, status = mapped.Status };
-                }).ToList() };
-            }
-            else
-            {
-                var category = Query(path, "category");
-                var (code, name) = category switch
-                {
-                    "tag" => ("sci-fi", "科幻"), "format" => ("tv", "TV"), "country" => ("JP", "日本"),
-                    "source_type" => ("manga", "漫画改编"), _ => throw new InvalidOperationException(category),
-                };
-                body = new { items = new[] { new { category, code, nameZh = name } } };
-            }
-            var result = new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
-            result.Headers.Add("X-Data-Version", version);
-            return Task.FromResult(result);
-        }
-    }
 }

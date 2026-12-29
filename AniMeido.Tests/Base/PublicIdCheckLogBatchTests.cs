@@ -43,7 +43,7 @@ public sealed class PublicIdCheckLogBatchTests : DbTestBase
             }
         }
 
-        using var handler = new PendingReviewTests.CheckHandler { Work = id => ("merged", id + 100) };
+        using var handler = new PublicIdCheckHandler { Work = id => ("merged", id + 100) };
         using var http = handler.Client();
         var remap = new PersonalIdRemapService(DbFactory, NullLogger<PersonalIdRemapService>.Instance);
         var metadata = new MetadataDataSource(NullLogger<MetadataDataSource>.Instance, http, new CacheService(DbFactory));

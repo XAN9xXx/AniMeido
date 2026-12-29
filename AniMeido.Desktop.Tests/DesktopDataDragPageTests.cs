@@ -15,9 +15,9 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopDataDragPageTests
 {
     [Theory]
-    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task DataActionsAndDropZoneActionsUseTheActiveSettingRow(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var data = fixture.DataSettings();
@@ -318,9 +318,9 @@ public sealed class DesktopDataDragPageTests
     [InlineData(DesktopVisualStyle.Fluent11, 2.0, 32, 78, 768)]
     public Task ScreenshotFeedbackFitsTheClientAreaBeforeShowing(
         DesktopVisualStyle visual, double scale, int frameWidth, int frameHeight, int workWidth)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
-            await using var preview = new DesktopManagedImageLifetimeTests.CachedImage(false, 240, 135);
+            await using var preview = new CachedImage(false, 240, 135);
             var shot = new AnimeScreenshot("sample", preview.Path, "synthetic", DateTimeOffset.Now,
                 "合成画面", "测试", 240, 135, 1, null, null, null, "", true);
             var area = new Windows.Graphics.RectInt32(-workWidth, 24, workWidth, 1024);

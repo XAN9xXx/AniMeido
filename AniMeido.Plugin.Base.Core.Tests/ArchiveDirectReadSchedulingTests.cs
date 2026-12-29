@@ -56,38 +56,18 @@ public sealed class ArchiveDirectReadSchedulingTests : IAsyncLifetime
     public async Task DirectRead_ReturnsWhileSqliteIsLocked_AndCompletesWithoutTheCallingContext(ReadKind kind)
     {
         var archive = new ArchiveService(Factory);
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task>(() => ReadAsync(archive, kind), context);
-        Task result;
-
-        try
-        {
-            result = await invocation.WaitAsync(TimeSpan.FromSeconds(2));
-            Assert.False(result.IsCompleted);
-            blocker.Dispose();
-            await result.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            var pending = await invocation.WaitAsync(CompletionBudget);
-            await pending.WaitAsync(CompletionBudget);
-        }
 
         switch (kind)
         {
             case ReadKind.ScreenshotSettings:
-                Assert.Equal(Settings, await (Task<ScreenshotSettings>)result);
+                Assert.Equal(Settings, await _database.AssertNonBlockingAsync(() => archive.GetScreenshotSettingsAsync()));
                 break;
             case ReadKind.ScreenshotTags:
-                Assert.Equal(ExpectedTags, await (Task<IReadOnlyList<string>>)result);
+                Assert.Equal(ExpectedTags, await _database.AssertNonBlockingAsync(() => archive.GetScreenshotTagsAsync("selected")));
                 Assert.Empty(await archive.GetScreenshotTagsAsync("missing"));
                 break;
             case ReadKind.Archive:
-                var item = Assert.IsType<AnimeArchive>(await (Task<AnimeArchive?>)result);
+                var item = Assert.IsType<AnimeArchive>(await _database.AssertNonBlockingAsync(() => archive.GetArchiveAsync(42)));
                 Assert.Equal(_expectedArchive, item);
                 Assert.Equal("本地档案标题", item.TitleSnapshot);
                 Assert.Equal(8.5, item.PersonalRating);
@@ -95,11 +75,11 @@ public sealed class ArchiveDirectReadSchedulingTests : IAsyncLifetime
                 Assert.Null(await archive.GetArchiveAsync(404));
                 break;
             case ReadKind.AnimeTags:
-                Assert.Equal(ExpectedTags, await (Task<IReadOnlyList<string>>)result);
+                Assert.Equal(ExpectedTags, await _database.AssertNonBlockingAsync(() => archive.GetAnimeTagsAsync(42)));
                 Assert.Empty(await archive.GetAnimeTagsAsync(404));
                 break;
             case ReadKind.PersonalRatings:
-                var ratings = await (Task<IReadOnlyDictionary<int, double>>)result;
+                var ratings = await _database.AssertNonBlockingAsync(() => archive.GetPersonalRatingsAsync());
                 Assert.Equal(2, ratings.Count);
                 Assert.Equal(8.5, ratings[42]);
                 Assert.Equal(6.5, ratings[44]);

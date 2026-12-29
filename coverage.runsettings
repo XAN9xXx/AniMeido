@@ -5,16 +5,24 @@
             <DataCollector friendlyName="Code Coverage">
                 <Configuration>
                     <Format>Cobertura</Format>
+                    <IncludeTestAssembly>true</IncludeTestAssembly>
                     <CodeCoverage>
                         <ModulePaths>
                             <Include>
-                                <ModulePath>.*[\\/]AniMeido\.(App|Contracts|PluginProtocol|Updates|Plugin\.Base\.Core|Plugin\.Base)\.dll$</ModulePath>
+                                <ModulePath>.*[\\/]AniMeido\.(App|Contracts|PluginProtocol|Platform\.Windows|Updates|UpdateSigner|Plugin\.Base\.Core|Plugin\.Base|BangumiRelay)\.dll$</ModulePath>
+                                <!-- These assemblies are loaded directly in the test process. -->
+                                <ModulePath>.*[\\/]AniMeido(\.PluginHost|\.Plugin\.AI)?\.dll$</ModulePath>
+                                <!-- Linked Bangumi and mobile production files live inside two test assemblies. -->
+                                <ModulePath>.*[\\/]AniMeido\.Plugin\.(Bangumi|Base\.Core)\.Tests\.dll$</ModulePath>
                             </Include>
-                            <Exclude>
-                                <ModulePath>.*[\\/]AniMeido\..*Tests\.dll$</ModulePath>
-                            </Exclude>
                         </ModulePaths>
-                        <!-- PluginHost is a separate process and is not exercised/collected by these unit tests. -->
+                        <Sources>
+                            <Exclude>
+                                <Source>.*[\\/]AniMeido\.Plugin\.(Bangumi|Base\.Core)\.Tests[\\/].*</Source>
+                                <Source>.*[\\/]TestSupport[\\/].*</Source>
+                            </Exclude>
+                        </Sources>
+                        <!-- Only collect in-process tests, never separately launched plugin processes. -->
                         <CollectFromChildProcesses>false</CollectFromChildProcesses>
                         <EnableStaticManagedInstrumentation>false</EnableStaticManagedInstrumentation>
                         <EnableDynamicManagedInstrumentation>true</EnableDynamicManagedInstrumentation>

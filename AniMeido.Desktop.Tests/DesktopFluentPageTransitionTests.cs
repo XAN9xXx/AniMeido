@@ -18,7 +18,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Media.Imaging;
 using AniMeido.Plugin.Base.Views.Controls;
-using static AniMeido.Desktop.Tests.DesktopBackNavigationTests;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
 
 namespace AniMeido.Desktop.Tests;
@@ -34,7 +33,7 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
     public Task ExpandedPaperKeepsTheCoverAndBackgroundAcrossOverlayRemoval(string appearance, bool slow)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
-            using var cache = new DesktopManagedImageLifetimeTests.CachedImage(false, 240, 360);
+            using var cache = new CachedImage(false, 240, 360);
             var item = Item(cache.Id) with { CoverURL = cache.Url };
             var reply = new TaskCompletionSource<Anime?>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!slow) reply.SetResult(item);
@@ -922,7 +921,7 @@ public sealed partial class DesktopFluentPageTransitionTests(ITestOutputHelper o
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             // 同一套封面、固定视口，同一进程内预热后再采样。每次比较使用新的测试宿主。
-            var covers = Enumerable.Range(0, 48).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 360, 540)).ToArray();
+            var covers = Enumerable.Range(0, 48).Select(_ => new CachedImage(false, 360, 540)).ToArray();
             try
             {
                 var entries = covers.Select(c => Item(c.Id) with { CoverURL = c.Url }).ToList();

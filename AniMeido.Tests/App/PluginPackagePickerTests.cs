@@ -10,7 +10,7 @@ public sealed class PluginPackagePickerTests
     public void AppUsesTheUnoFilePickerWithoutTheNativeWindowsAppSdkPicker()
     {
         // 只核对实际构建的 API 依赖，不打开文件选择窗口。
-        using var assembly = File.OpenRead(AppDataRootsTests.BuildOutput("AniMeido.App"));
+        using var assembly = File.OpenRead(TestBuild.Output("AniMeido.App"));
         using var image = new PEReader(assembly);
         var metadata = image.GetMetadataReader();
         var referencedTypes = metadata.TypeReferences

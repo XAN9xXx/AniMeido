@@ -6,7 +6,6 @@ namespace AniMeido.Tests;
 
 public sealed class ArchiveRemainingWriteSchedulingTests : IAsyncLifetime
 {
-    private static readonly TimeSpan ReturnBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(5);
     private static readonly DateTimeOffset At = new(2026, 10, 1, 12, 0, 0, TimeSpan.FromHours(8));
     private readonly PersonalDatabaseFixture _database = new();
@@ -35,37 +34,7 @@ public sealed class ArchiveRemainingWriteSchedulingTests : IAsyncLifetime
     public async Task Write_ReturnsWhileSqliteIsLocked_AndKeepsAdmissionUntilItFinishes(WriteKind kind)
     {
         var (archive, original) = await SeedAsync();
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task>(() => RunAsync(archive, kind), context);
-        PersonalDataAccess.Operation? import = null;
-
-        try
-        {
-            var pending = await invocation.WaitAsync(ReturnBudget);
-            Assert.False(pending.IsCompleted);
-            import = Factory.Access.BeginExclusive();
-            var drained = import.WaitForDrainAsync(CancellationToken.None);
-            Assert.False(drained.IsCompleted);
-
-            blocker.Dispose();
-            await pending.WaitAsync(CompletionBudget);
-            await drained.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            try
-            {
-                await FinishInvocationAsync(invocation);
-            }
-            finally
-            {
-                import?.Dispose();
-            }
-        }
+        await _database.AssertAdmittedWriteAsync(() => RunAsync(archive, kind));
 
         await AssertSavedAsync(archive, original, kind);
     }
@@ -265,19 +234,6 @@ public sealed class ArchiveRemainingWriteSchedulingTests : IAsyncLifetime
         => new("new-watch", 42, "Manual title", At, 2, 4, 72, " new note ", At.AddHours(1));
 
     private ScreenshotSettings NewSettings() => new(false, LocalPath("new-directory"), true, false);
-
-    private static async Task FinishInvocationAsync(Task<Task> invocation)
-    {
-        var pending = await invocation.WaitAsync(CompletionBudget);
-        try
-        {
-            await pending.WaitAsync(CompletionBudget);
-        }
-        catch (SqliteException) when (pending.IsFaulted)
-        {
-            // 正文断言 SQL 失败；超时仍需暴露，不能把未结束的实际写入当作已排空。
-        }
-    }
 
     private sealed record Snapshot(
         AnimeArchive Archive,

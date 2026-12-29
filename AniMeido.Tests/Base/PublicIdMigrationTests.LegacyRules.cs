@@ -11,7 +11,7 @@ public sealed partial class PublicIdMigrationTests
     public async Task LegacyImport_UntraversableRuleKeepsRawJsonWithoutBlockingValidTracking()
     {
         await RunProductionMigrationAsync();
-        using var handler = new MappingHandler();
+        using var handler = new PublicIdMappingHandler();
         using var client = Client(handler);
         const string rawRule = " { \"mode\" : \"All\", \"conditions\" : null } ";
         const string rawSort = " { \"sort\" : \"legacy\" } ";

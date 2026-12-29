@@ -12,7 +12,7 @@ public sealed class InstallationRegistrationServiceTests
         => AniMeido.Desktop.Tests.UnoHeadlessTestHost.RunAsync(testRoot =>
         {
             using var paths = new MockAppDataPaths();
-            var context = LegacyInstallationServiceTests.CreateContext(paths, true);
+            var context = InstallationFixture.CreateContext(paths, true);
             var registry = new FakeInstallationRegistry();
             using var provider = new ServiceCollection()
                 .AddAppServices()
@@ -34,7 +34,7 @@ public sealed class InstallationRegistrationServiceTests
     {
         using var paths = new MockAppDataPaths();
         var registry = new FakeInstallationRegistry { KeyExists = keyExists };
-        var context = LegacyInstallationServiceTests.CreateContext(paths, installed);
+        var context = InstallationFixture.CreateContext(paths, installed);
         new InstallationRegistrationService(context, registry).UpdateDisplayVersion();
         Assert.Equal(installed && keyExists ? "3.0.0" : null, registry.WrittenVersion);
         Assert.Empty(registry.Reads);
@@ -44,7 +44,7 @@ public sealed class InstallationRegistrationServiceTests
     public void WriteFailureDoesNotUndoHealthyState()
     {
         using var paths = new MockAppDataPaths();
-        var context = LegacyInstallationServiceTests.CreateContext(paths, true);
+        var context = InstallationFixture.CreateContext(paths, true);
         context.MarkHealthy();
         new InstallationRegistrationService(context, new FakeInstallationRegistry { FailWrite = true }).UpdateDisplayVersion();
         Assert.True(new InstallStateStore(context.InstallRoot!).Read().CurrentHealthy);

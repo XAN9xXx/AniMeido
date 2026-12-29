@@ -20,9 +20,9 @@ namespace AniMeido.Desktop.Tests;
 public sealed class DesktopFinalMotionVisualTests
 {
     [Theory]
-    [MemberData(nameof(DesktopInteractionRenderTests.Modes), MemberType = typeof(DesktopInteractionRenderTests))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task TodayUsesAvailableSpaceWhenPlansAreEmptyAndAlignsWeekDays(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var tracking = new TrackingService(fixture.Factory);
@@ -207,7 +207,7 @@ public sealed class DesktopFinalMotionVisualTests
             var panel = new StackPanel { Width = 400, Spacing = 16, Padding = new Thickness(16),
                 Background = (Brush)Application.Current.Resources["DesktopPageBrush"], Children = { expander, combo } };
             root.Children.Add(panel);
-            await DesktopFinalSettingsVisualTests.WaitForAsync(() => expander.IsLoaded && combo.IsLoaded);
+            await UnoVisualEvidence.WaitForAsync(() => expander.IsLoaded && combo.IsLoaded);
             root.UpdateLayout();
             var arrow = Find<FontIcon>(expander, icon => icon.Glyph == "\uE70D");
             var rotation = Assert.IsType<RotateTransform>(arrow.RenderTransform);
@@ -222,7 +222,7 @@ public sealed class DesktopFinalMotionVisualTests
                 await UnoVisualEvidence.CaptureAsync(panel, "C-motion", $"disclosure-{i + 1:00}-open");
             }
             Assert.Contains(angles, angle => angle is > 2 and < 178);
-            await DesktopFinalSettingsVisualTests.WaitForAsync(() => Math.Abs(rotation.Angle - 180) < 0.1);
+            await UnoVisualEvidence.WaitForAsync(() => Math.Abs(rotation.Angle - 180) < 0.1);
             var comboRotation = Assert.IsType<RotateTransform>(Find<FontIcon>(combo, icon => icon.Glyph == "\uE70D").RenderTransform);
             mouse.Click(combo);
             var comboAngles = new List<double>();
@@ -234,7 +234,7 @@ public sealed class DesktopFinalMotionVisualTests
             }
             Assert.True(combo.IsDropDownOpen);
             Assert.Contains(comboAngles, angle => angle is > 2 and < 178);
-            await DesktopFinalSettingsVisualTests.WaitForAsync(() => Math.Abs(comboRotation.Angle - 180) < 0.1);
+            await UnoVisualEvidence.WaitForAsync(() => Math.Abs(comboRotation.Angle - 180) < 0.1);
             combo.IsDropDownOpen = false;
             Application.Current.Resources["DesktopMotionEnabled"] = false;
             expander.IsExpanded = false;

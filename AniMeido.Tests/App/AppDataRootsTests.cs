@@ -33,12 +33,12 @@ public sealed class AppDataRootsTests : IDisposable
         Assert.Equal(Path.Combine(roaming, "logs"), paths.LogDirectory);
         Assert.Equal(Path.Combine(roaming, "logs"), StartupLogger.LogDirectory);
         Assert.Equal(Path.Combine(local, "Plugins"), PluginInstallationPaths.CreateDefault().RootDirectory);
-        Assert.Equal(roaming, Read<string>(BuildAssembly("AniMeido.Launcher", "AniMeido"), "AniMeido.Launcher.Program", "DataDirectory"));
-        Assert.Equal(Path.Combine(roaming, "logs"), Read<string>(BuildAssembly("AniMeido.PluginHost"), "AniMeido.PluginHost.HostLog", "Root"));
+        Assert.Equal(roaming, Read<string>(TestBuild.LoadAssembly("AniMeido"), "AniMeido.Launcher.Program", "DataDirectory"));
+        Assert.Equal(Path.Combine(roaming, "logs"), Read<string>(TestBuild.LoadAssembly("AniMeido.PluginHost"), "AniMeido.PluginHost.HostLog", "Root"));
         Assert.Equal(Path.Combine(roaming, "cache", "images"), ImageCacheHelper.CacheDirectory);
         Assert.Equal(Path.Combine(pictures, "Screenshots"), ScreenshotSettings.CreateDefault().RootDirectory);
         Assert.Equal(Path.Combine(local, "Plugins", "AniMeido.Plugin.AI"),
-            Read<string>(BuildAssembly("Plugins/AniMeido.Plugin.AI"), "AniMeido.Plugin.AI.Services.AiPluginPaths", "DefaultRootDirectory"));
+            Read<string>(TestBuild.LoadAssembly("AniMeido.Plugin.AI"), "AniMeido.Plugin.AI.Services.AiPluginPaths", "DefaultRootDirectory"));
 
         foreach (var assembly in RootAssemblies())
         {
@@ -208,9 +208,9 @@ public sealed class AppDataRootsTests : IDisposable
     {
         yield return typeof(AppDataPaths).Assembly;
         yield return typeof(ScreenshotSettings).Assembly;
-        yield return BuildAssembly("AniMeido.Launcher", "AniMeido");
-        yield return BuildAssembly("AniMeido.PluginHost");
-        yield return BuildAssembly("Plugins/AniMeido.Plugin.AI");
+        yield return TestBuild.LoadAssembly("AniMeido");
+        yield return TestBuild.LoadAssembly("AniMeido.PluginHost");
+        yield return TestBuild.LoadAssembly("AniMeido.Plugin.AI");
     }
 
     private static T Read<T>(Assembly assembly, string type, string property)
@@ -224,32 +224,6 @@ public sealed class AppDataRootsTests : IDisposable
             ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
             throw;
         }
-    }
-
-    internal static string BuildOutput(string assemblyName)
-    {
-        var metadata = typeof(AppDataRootsTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>();
-        var path = Assert.Single(metadata, item => item.Key == "TestBuildOutput." + assemblyName).Value;
-        Assert.NotNull(path);
-        Assert.True(File.Exists(path), $"本次构建产物不存在：{path}");
-        return path;
-    }
-
-    internal static string RepositoryRoot
-    {
-        get
-        {
-            var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "AniMeido.slnx")))
-                directory = directory.Parent;
-            Assert.NotNull(directory);
-            return directory.FullName;
-        }
-    }
-
-    private static Assembly BuildAssembly(string project, string? name = null)
-    {
-        return Assembly.LoadFrom(BuildOutput(name ?? Path.GetFileName(project)));
     }
 
     private static string Original(Environment.SpecialFolder folder)

@@ -12,7 +12,7 @@ public sealed class DevInstallDataRootTests
         var dataRoot = Path.Combine(temporary.RootDirectory, "验收 %PATH% !data! & more");
         var installRoot = Path.Combine(temporary.RootDirectory, "install");
         Directory.CreateDirectory(installRoot);
-        var repo = AppDataRootsTests.RepositoryRoot;
+        var repo = TestBuild.RepositoryRoot;
         var start = new ProcessStartInfo("pwsh")
         {
             UseShellExecute = false,
@@ -154,7 +154,7 @@ public sealed class DevInstallDataRootTests
             $copies = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'AniMeido-DevInstall-*')
             if ($copies.Count -ne 0) { throw 'Update assembly loading left a temporary copy directory' }
             """);
-        start.Environment["ANIMEIDO_TEST_REPO"] = AppDataRootsTests.RepositoryRoot;
+        start.Environment["ANIMEIDO_TEST_REPO"] = TestBuild.RepositoryRoot;
         start.Environment["ANIMEIDO_TEST_BUILT"] = built;
         start.Environment["ANIMEIDO_TEST_FIXTURE_ROOT"] = temporary.RootDirectory;
         start.Environment["ANIMEIDO_TEST_PROCESS_TEMP"] = processTemp;

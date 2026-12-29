@@ -9,7 +9,6 @@ namespace AniMeido.Tests;
 
 public sealed class PersonalIdRemapSchedulingTests : IAsyncLifetime
 {
-    private static readonly TimeSpan ReturnBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(5);
     private readonly PersonalDatabaseFixture _database = new();
     private SqliteConnectionFactory Factory => _database.Factory;
@@ -52,36 +51,7 @@ public sealed class PersonalIdRemapSchedulingTests : IAsyncLifetime
             publishedBeforeNotification = File.Exists(LogPath);
             Interlocked.Increment(ref changed);
         };
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task>(() => RunAsync(remap, operation), context);
-        PersonalDataAccess.Operation? import = null;
-        try
-        {
-            var pending = await invocation.WaitAsync(ReturnBudget);
-            Assert.False(pending.IsCompleted);
-            import = Factory.Access.BeginExclusive();
-            var drained = import.WaitForDrainAsync(CancellationToken.None);
-            Assert.False(drained.IsCompleted);
-
-            blocker.Dispose();
-            await pending.WaitAsync(CompletionBudget);
-            await drained.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            try
-            {
-                await FinishInvocationAsync(invocation);
-            }
-            finally
-            {
-                import?.Dispose();
-            }
-        }
+        await _database.AssertAdmittedWriteAsync(() => RunAsync(remap, operation));
 
         using var log = JsonDocument.Parse(await File.ReadAllTextAsync(LogPath));
         Assert.Equal(operation == "rebind" ? 2 : 1, log.RootElement.GetArrayLength());
@@ -219,19 +189,6 @@ public sealed class PersonalIdRemapSchedulingTests : IAsyncLifetime
             "flush" => remap.FlushLogAsync(ct),
             _ => throw new ArgumentOutOfRangeException(nameof(operation)),
         };
-
-    private static async Task FinishInvocationAsync(Task<Task> invocation)
-    {
-        var pending = await invocation.WaitAsync(CompletionBudget);
-        try
-        {
-            await pending.WaitAsync(CompletionBudget);
-        }
-        catch (SqliteException) when (pending.IsFaulted)
-        {
-            // SQL 故障由正文报告；这里只排空实际任务，等待超时继续抛出。
-        }
-    }
 
     private async Task<object?> ScalarAsync(string sql)
     {

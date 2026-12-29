@@ -17,7 +17,7 @@ public sealed class DesktopArchivePageTests
     [InlineData(760)]
     [InlineData(1120)]
     public Task EmptyArchiveIconAndTextFitBelowTheFilters(int width)
-        => DesktopInteractionRenderTests.WithThemeAsync(AniMeido.App.Services.DesktopVisualStyle.Fluent10, true, async root =>
+        => DesktopTestTheme.RunAsync(AniMeido.App.Services.DesktopVisualStyle.Fluent10, true, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var page = fixture.Archives(new Source());

@@ -1,5 +1,4 @@
-﻿using AniMeido.Plugin.Base.Models;
-using AniMeido.Plugin.Base.Services;
+﻿using AniMeido.Plugin.Base.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -7,7 +6,6 @@ namespace AniMeido.Tests;
 
 public sealed class PendingReviewReadSchedulingTests : IAsyncLifetime
 {
-    private static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(5);
     private readonly PersonalDatabaseFixture _database = new();
     private SqliteConnectionFactory Factory => _database.Factory;
 
@@ -18,35 +16,15 @@ public sealed class PendingReviewReadSchedulingTests : IAsyncLifetime
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Mechanism")]
     public async Task Read_ReturnsWhileSqliteIsLocked_AndCompletesWithoutTheCallingContext(bool localTargets)
     {
         await SeedAsync();
         var service = CreateService();
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var returned = SchedulingTestThread.InvokeAsync<Task>(
-            () => localTargets ? service.GetLocalTargetsAsync() : service.GetItemsAsync(), context);
-        Task result;
-
-        try
-        {
-            result = await returned.WaitAsync(TimeSpan.FromSeconds(2));
-            Assert.False(result.IsCompleted);
-            blocker.Dispose();
-            await result.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            var pending = await returned.WaitAsync(CompletionBudget);
-            await pending.WaitAsync(CompletionBudget);
-        }
 
         if (localTargets)
         {
-            var targets = await (Task<IReadOnlyList<LocalAnimeTarget>>)result;
+            var targets = await _database.AssertNonBlockingAsync(() => service.GetLocalTargetsAsync());
             Assert.Equal(new[] { -7, 10, 99 }, targets.Select(target => target.AnimeId).Order());
             Assert.Equal("档案标题", targets.Single(target => target.AnimeId == -7).Title);
             Assert.Equal("来源标题", targets.Single(target => target.AnimeId == 10).Title);
@@ -54,7 +32,7 @@ public sealed class PendingReviewReadSchedulingTests : IAsyncLifetime
         }
         else
         {
-            var item = Assert.Single(await (Task<IReadOnlyList<PendingReviewItem>>)result);
+            var item = Assert.Single(await _database.AssertNonBlockingAsync(() => service.GetItemsAsync()));
             Assert.Equal(10, item.AnimeId);
             Assert.Equal("来源标题", item.Title);
             Assert.Equal("merged_conflict", item.Reason);

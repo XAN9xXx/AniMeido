@@ -8,26 +8,25 @@ public sealed partial class BrowseHistorySchedulingTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Mechanism")]
     public async Task HistoryWrite_ReturnsWhileSqliteIsLocked_AndCompletesWithoutTheCallingContext(bool clear)
     {
         await _history.RecordAsync(1, "原记录");
         using var blocker = await _database.LockExclusiveAsync();
         var before = DateTime.UtcNow;
-        var batch = InvokeHistoryWrites(() =>
+        var batch = new ScheduledWrites(CompletionBudget, () =>
             [clear ? _history.ClearAsync() : _history.RecordAsync(9, "新记录")]);
-        Task[] writes;
         try
         {
-            writes = await batch.Invocation.WaitAsync(ReturnBudget);
+            var (writes, completion) = await batch.WaitForReturnAsync(ReturnBudget);
             Assert.False(Assert.Single(writes).IsCompleted);
             blocker.Dispose();
-            await Task.WhenAll(writes).WaitAsync(CompletionBudget);
+            await completion.WaitAsync(CompletionBudget);
         }
         finally
         {
             blocker.Dispose();
-            batch.Context.Resume();
-            await FinishHistoryWritesAsync(batch.Invocation);
+            await batch.FinishAsync();
         }
 
         var rows = await _history.GetHistoryAsync();
@@ -49,11 +48,12 @@ public sealed partial class BrowseHistorySchedulingTests
     [InlineData("titles")]
     [InlineData("record-clear-record")]
     [InlineData("clear-record")]
+    [Trait("Category", "Mechanism")]
     public async Task QueuedHistoryWrites_PreserveSubmissionOrderTitleRetentionAndCounts(string scenario)
     {
         await _history.RecordAsync(99, "已有记录");
         using var blocker = await _database.LockExclusiveAsync();
-        var batch = InvokeHistoryWrites(() => scenario switch
+        var batch = new ScheduledWrites(CompletionBudget, () => scenario switch
         {
             "titles" =>
             [
@@ -73,16 +73,15 @@ public sealed partial class BrowseHistorySchedulingTests
         });
         try
         {
-            var writes = await batch.Invocation.WaitAsync(ReturnBudget);
+            var (writes, completion) = await batch.WaitForReturnAsync(ReturnBudget);
             Assert.All(writes, write => Assert.False(write.IsCompleted));
             blocker.Dispose();
-            await Task.WhenAll(writes).WaitAsync(CompletionBudget);
+            await completion.WaitAsync(CompletionBudget);
         }
         finally
         {
             blocker.Dispose();
-            batch.Context.Resume();
-            await FinishHistoryWritesAsync(batch.Invocation);
+            await batch.FinishAsync();
         }
 
         var rows = await _history.GetHistoryAsync();
@@ -106,10 +105,11 @@ public sealed partial class BrowseHistorySchedulingTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Mechanism")]
     public async Task QueuedHistoryWrites_HoldAdmissionUntilEveryWriteFinishesBeforeImportOrStop(bool stop)
     {
         using var blocker = await _database.LockExclusiveAsync();
-        var batch = InvokeHistoryWrites(() =>
+        var batch = new ScheduledWrites(CompletionBudget, () =>
         [
             _history.RecordAsync(1, "先写入"),
             _history.ClearAsync(),
@@ -119,7 +119,7 @@ public sealed partial class BrowseHistorySchedulingTests
         Task? drained = null;
         try
         {
-            var writes = await batch.Invocation.WaitAsync(ReturnBudget);
+            var (writes, completion) = await batch.WaitForReturnAsync(ReturnBudget);
             Assert.All(writes, write => Assert.False(write.IsCompleted));
             if (stop)
             {
@@ -132,13 +132,8 @@ public sealed partial class BrowseHistorySchedulingTests
             }
             Assert.False(drained.IsCompleted);
 
-            Task rejectedRecord;
-            Task rejectedClear;
-            using (ExecutionContext.SuppressFlow())
-            {
-                rejectedRecord = Task.Run(() => _history.RecordAsync(999, "不得写入"));
-                rejectedClear = Task.Run(() => _history.ClearAsync());
-            }
+            var rejectedRecord = IndependentDataOperation.RunAsync(() => _history.RecordAsync(999, "不得写入"));
+            var rejectedClear = IndependentDataOperation.RunAsync(() => _history.ClearAsync());
             if (stop)
             {
                 await Assert.ThrowsAsync<ObjectDisposedException>(() => rejectedRecord.WaitAsync(CompletionBudget));
@@ -153,16 +148,15 @@ public sealed partial class BrowseHistorySchedulingTests
             }
 
             blocker.Dispose();
-            await Task.WhenAll(writes).WaitAsync(CompletionBudget);
+            await completion.WaitAsync(CompletionBudget);
             await drained.WaitAsync(CompletionBudget);
         }
         finally
         {
             blocker.Dispose();
-            batch.Context.Resume();
             try
             {
-                await FinishHistoryWritesAsync(batch.Invocation);
+                await batch.FinishAsync();
             }
             finally
             {
@@ -186,11 +180,12 @@ public sealed partial class BrowseHistorySchedulingTests
     }
 
     [Fact]
+    [Trait("Category", "Mechanism")]
     public async Task CancellingQueuedClear_DoesNotReleaseAnotherWriteOrDeleteItsResult()
     {
         using var cancellation = new CancellationTokenSource();
         using var blocker = await _database.LockExclusiveAsync();
-        var batch = InvokeHistoryWrites(() =>
+        var batch = new ScheduledWrites(CompletionBudget, () =>
         [
             _history.RecordAsync(1, "第一条"),
             _history.ClearAsync(cancellation.Token),
@@ -198,7 +193,7 @@ public sealed partial class BrowseHistorySchedulingTests
         ]);
         try
         {
-            var writes = await batch.Invocation.WaitAsync(ReturnBudget);
+            var (writes, _) = await batch.WaitForReturnAsync(ReturnBudget);
             cancellation.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writes[1].WaitAsync(CompletionBudget));
             Assert.False(writes[0].IsCompleted);
@@ -210,8 +205,7 @@ public sealed partial class BrowseHistorySchedulingTests
         {
             cancellation.Cancel();
             blocker.Dispose();
-            batch.Context.Resume();
-            await FinishHistoryWritesAsync(batch.Invocation);
+            await batch.FinishAsync();
         }
 
         var rows = await _history.GetHistoryAsync();
@@ -237,11 +231,11 @@ public sealed partial class BrowseHistorySchedulingTests
             await command.ExecuteNonQueryAsync();
         }
         using var blocker = await _database.LockExclusiveAsync();
-        var batch = InvokeHistoryWrites(() =>
+        var batch = new ScheduledWrites(CompletionBudget, () =>
             [_history.RecordAsync(1, "失败记录"), _history.RecordAsync(2, "成功记录")]);
         try
         {
-            var writes = await batch.Invocation.WaitAsync(ReturnBudget);
+            var (writes, _) = await batch.WaitForReturnAsync(ReturnBudget);
             Assert.All(writes, write => Assert.False(write.IsCompleted));
             blocker.Dispose();
             var failure = await Assert.ThrowsAsync<SqliteException>(() => writes[0].WaitAsync(CompletionBudget));
@@ -251,8 +245,7 @@ public sealed partial class BrowseHistorySchedulingTests
         finally
         {
             blocker.Dispose();
-            batch.Context.Resume();
-            await FinishHistoryWritesAsync(batch.Invocation);
+            await batch.FinishAsync();
         }
 
         var row = Assert.Single(await _history.GetHistoryAsync());
@@ -260,27 +253,5 @@ public sealed partial class BrowseHistorySchedulingTests
         Assert.Equal("成功记录", row.Title);
         Assert.Equal(1, row.ViewCount);
         await _database.Factory.StopAsync().WaitAsync(CompletionBudget);
-    }
-
-    private static (Task<Task[]> Invocation, PausedUiContext Context) InvokeHistoryWrites(Func<Task[]> submit)
-    {
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync(() => submit(), context);
-        return (invocation, context);
-    }
-
-    private static async Task FinishHistoryWritesAsync(Task<Task[]> invocation)
-    {
-        var writes = await invocation.WaitAsync(CompletionBudget);
-        var completion = Task.WhenAll(writes);
-        try
-        {
-            await completion.WaitAsync(CompletionBudget);
-        }
-#pragma warning disable CA1031 // 测试主体断言具体失败；收尾只等待所有真实写任务，不掩盖夹具超时。
-        catch (Exception) when (completion.IsCompleted)
-        {
-        }
-#pragma warning restore CA1031
     }
 }

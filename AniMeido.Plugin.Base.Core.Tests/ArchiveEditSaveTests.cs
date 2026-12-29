@@ -197,12 +197,8 @@ public sealed class ArchiveEditSaveTests : IAsyncLifetime
         var before = await ReadStateAsync();
         using var import = Factory.Access.BeginExclusive();
         await import.WaitForDrainAsync(CancellationToken.None).WaitAsync(Budget);
-        Task saving;
-        using (ExecutionContext.SuppressFlow())
-        {
-            saving = Task.Run(() => Archive.SaveArchiveWithTagsAsync(
-                42, "导入期间不能保存", 8, "未保存", ["cannot-save"]));
-        }
+        var saving = IndependentDataOperation.RunAsync(() => Archive.SaveArchiveWithTagsAsync(
+            42, "导入期间不能保存", 8, "未保存", ["cannot-save"]));
         try
         {
             await Assert.ThrowsAsync<PersonalDataBusyException>(() => saving.WaitAsync(Budget));

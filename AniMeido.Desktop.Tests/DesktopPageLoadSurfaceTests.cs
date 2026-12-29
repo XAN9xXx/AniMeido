@@ -1,10 +1,10 @@
 ﻿using AniMeido.App.Services;
 using AniMeido.Plugin.Base.Views.Controls;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -78,11 +78,4 @@ public sealed class DesktopPageLoadSurfaceTests
             try { await check(surface, overlay, ring, () => { enabled = false; theme.RefreshSystemMotionPreference(); }); }
             finally { surface.Unload(); }
         });
-
-    internal static Task AfterQueuedShowsAsync(FrameworkElement element)
-    {
-        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Assert.True(element.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => turn.SetResult()));
-        return turn.Task;
-    }
 }

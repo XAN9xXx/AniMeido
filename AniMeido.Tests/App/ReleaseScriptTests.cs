@@ -48,7 +48,7 @@ public sealed class ReleaseScriptTests
                 if (-not $rejected) { throw 'Current test public key was accepted' }
             }
             """);
-        start.Environment["ANIMEIDO_TEST_REPO"] = AppDataRootsTests.RepositoryRoot;
+        start.Environment["ANIMEIDO_TEST_REPO"] = TestBuild.RepositoryRoot;
         start.Environment["ANIMEIDO_TEST_TEMP"] = temporary.RootDirectory;
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();

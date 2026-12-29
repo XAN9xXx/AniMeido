@@ -169,9 +169,7 @@ public sealed class ScreenshotBatchDeleteTests : IAsyncLifetime
         var recycle = new TemporaryRecycleBin(Root);
         using var import = Factory.Access.BeginExclusive();
         await import.WaitForDrainAsync(CancellationToken.None).WaitAsync(Budget);
-        Task deleting;
-        using (ExecutionContext.SuppressFlow())
-            deleting = Task.Run(() => Service(recycle).DeleteManyAsync([item]));
+        var deleting = IndependentDataOperation.RunAsync(() => Service(recycle).DeleteManyAsync([item]));
         try
         {
             await Assert.ThrowsAsync<PersonalDataBusyException>(() => deleting.WaitAsync(Budget));

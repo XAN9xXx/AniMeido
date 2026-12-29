@@ -86,7 +86,7 @@ public sealed class HostUiDispatcherTests
 
     private static Func<Func<Task>, Task> CreateDispatcher(Func<bool> hasAccess, Func<Action, bool> enqueue)
     {
-        var assembly = Assembly.LoadFrom(AppDataRootsTests.BuildOutput("AniMeido.PluginHost"));
+        var assembly = TestBuild.LoadAssembly("AniMeido.PluginHost");
         var type = assembly.GetType("AniMeido.PluginHost.HostUiDispatcher");
         Assert.NotNull(type);
         var instance = Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,

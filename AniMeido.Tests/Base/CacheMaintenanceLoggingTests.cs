@@ -53,11 +53,7 @@ public sealed class CacheMaintenanceLoggingTests
         using (var import = factory.Access.BeginExclusive())
         {
             await import.WaitForDrainAsync(CancellationToken.None);
-            Task cleanup;
-            using (ExecutionContext.SuppressFlow())
-            {
-                cleanup = Task.Run(cache.CleanExpiredAsync);
-            }
+            var cleanup = IndependentDataOperation.RunAsync(cache.CleanExpiredAsync);
 
             await cleanup.WaitAsync(Budget);
             Assert.Empty(logs.Entries);

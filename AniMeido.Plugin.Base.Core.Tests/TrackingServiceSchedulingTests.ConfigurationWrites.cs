@@ -23,6 +23,7 @@ public sealed partial class TrackingServiceSchedulingTests
     [InlineData(ConfigurationSaveKind.TimeMachine)]
     [InlineData(ConfigurationSaveKind.TodayTheme)]
     [InlineData(ConfigurationSaveKind.RecentSearches)]
+    [Trait("Category", "Mechanism")]
     public async Task SaveConfiguration_ReturnsWhileSqliteIsLocked_AndKeepsTheCallTimeSnapshot(
         ConfigurationSaveKind kind)
     {
@@ -55,6 +56,7 @@ public sealed partial class TrackingServiceSchedulingTests
     }
 
     [Fact]
+    [Trait("Category", "Mechanism")]
     public async Task QueuedConfigurationSaves_KeepTheLastSubmittedValueForTheSameKey()
     {
         var stateStore = _stateStore;
@@ -63,14 +65,13 @@ public sealed partial class TrackingServiceSchedulingTests
         Task operation;
         try
         {
-            operation = await batch.Invocation.WaitForReturnAsync(ReturnBudget);
-            Assert.All(await batch.Writes, write => Assert.False(write.IsCompleted));
+            (var writes, operation) = await batch.WaitForReturnAsync(ReturnBudget);
+            Assert.All(writes, write => Assert.False(write.IsCompleted));
         }
         finally
         {
             blocker.Dispose();
-            batch.Context.Resume();
-            await batch.Invocation.FinishAsync();
+            await batch.FinishAsync();
         }
 
         await operation;
@@ -78,6 +79,7 @@ public sealed partial class TrackingServiceSchedulingTests
     }
 
     [Fact]
+    [Trait("Category", "Mechanism")]
     public async Task QueuedConfigurationSaves_HoldAdmissionWhileAnImportWaits_AndFinishBeforeItsDrain()
     {
         var stateStore = _stateStore;
@@ -85,7 +87,7 @@ public sealed partial class TrackingServiceSchedulingTests
         var batch = QueueRecentSearchSaves(stateStore, ["first"], ["second"], ["last"]);
         try
         {
-            var operation = await batch.Invocation.WaitForReturnAsync(ReturnBudget);
+            var (_, completion) = await batch.WaitForReturnAsync(ReturnBudget);
             using var import = _dbFactory.Access.BeginExclusive();
             var drained = import.WaitForDrainAsync(CancellationToken.None);
 
@@ -93,7 +95,7 @@ public sealed partial class TrackingServiceSchedulingTests
 
             blocker.Dispose();
             batch.Context.Resume();
-            await operation.WaitAsync(CompletionBudget);
+            await completion.WaitAsync(CompletionBudget);
             await drained.WaitAsync(CompletionBudget);
 
             Assert.Equal(new[] { "last" }, await stateStore.LoadRecentSearchesAsync());
@@ -101,12 +103,12 @@ public sealed partial class TrackingServiceSchedulingTests
         finally
         {
             blocker.Dispose();
-            batch.Context.Resume();
-            await batch.Invocation.FinishAsync();
+            await batch.FinishAsync();
         }
     }
 
     [Fact]
+    [Trait("Category", "Mechanism")]
     public async Task QueuedConfigurationSaves_HoldAdmissionThroughStop_AndCanFinishAfterNewRootsAreRejected()
     {
         var stateStore = _stateStore;
@@ -115,7 +117,7 @@ public sealed partial class TrackingServiceSchedulingTests
         Task? stopping = null;
         try
         {
-            var operation = await batch.Invocation.WaitForReturnAsync(ReturnBudget);
+            var (_, completion) = await batch.WaitForReturnAsync(ReturnBudget);
             stopping = _dbFactory.StopAsync();
 
             Assert.False(stopping.IsCompleted);
@@ -123,14 +125,13 @@ public sealed partial class TrackingServiceSchedulingTests
 
             blocker.Dispose();
             batch.Context.Resume();
-            await operation.WaitAsync(CompletionBudget);
+            await completion.WaitAsync(CompletionBudget);
             await stopping.WaitAsync(CompletionBudget);
         }
         finally
         {
             blocker.Dispose();
-            batch.Context.Resume();
-            await batch.Invocation.FinishAsync();
+            await batch.FinishAsync();
             if (stopping is not null)
             {
                 await stopping.WaitAsync(CompletionBudget);
@@ -152,6 +153,7 @@ public sealed partial class TrackingServiceSchedulingTests
     }
 
     [Fact]
+    [Trait("Category", "Mechanism")]
     public async Task QueuedConfigurationSaves_FirstSqlFailureDoesNotBlockTheNextSave()
     {
         using (var connection = await _dbFactory.OpenAsync())
@@ -170,15 +172,13 @@ public sealed partial class TrackingServiceSchedulingTests
         Task[] writes;
         try
         {
-            await batch.Invocation.WaitForReturnAsync(ReturnBudget);
-            writes = await batch.Writes;
+            (writes, _) = await batch.WaitForReturnAsync(ReturnBudget);
             Assert.All(writes, write => Assert.False(write.IsCompleted));
         }
         finally
         {
             blocker.Dispose();
-            batch.Context.Resume();
-            await batch.Invocation.FinishAsync();
+            await batch.FinishAsync();
         }
 
         var failure = await Assert.ThrowsAsync<SqliteException>(() => writes[0]);
@@ -189,19 +189,8 @@ public sealed partial class TrackingServiceSchedulingTests
         Assert.True(import.WaitForDrainAsync(CancellationToken.None).IsCompletedSuccessfully);
     }
 
-    private static (PausedUiContext.Invocation<Task> Invocation, PausedUiContext Context, Task<Task[]> Writes)
-        QueueRecentSearchSaves(PersonalFeatureStateStore stateStore, params string[][] values)
-    {
-        var submitted = new TaskCompletionSource<Task[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var context = new PausedUiContext();
-        var invocation = context.StartOnThread(() =>
-        {
-            var writes = values.Select(value => stateStore.SaveRecentSearchesAsync(value)).ToArray();
-            submitted.SetResult(writes);
-            return Task.WhenAll(writes);
-        }, CompletionBudget);
-        return (invocation, context, submitted.Task);
-    }
+    private static ScheduledWrites QueueRecentSearchSaves(PersonalFeatureStateStore stateStore, params string[][] values)
+        => new(CompletionBudget, () => values.Select(value => stateStore.SaveRecentSearchesAsync(value)).ToArray());
 
     private static ConfigurationWriteCase CreateConfigurationWriteCase(
         PersonalFeatureStateStore stateStore, ConfigurationSaveKind kind)

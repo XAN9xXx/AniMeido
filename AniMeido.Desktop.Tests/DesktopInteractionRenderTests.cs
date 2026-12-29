@@ -1,5 +1,4 @@
 ﻿using AniMeido.App.Services;
-using AniMeido.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -14,17 +13,10 @@ namespace AniMeido.Desktop.Tests;
 [Collection(UnoHeadlessTestHost.CollectionName)]
 public sealed class DesktopInteractionRenderTests
 {
-    public static TheoryData<DesktopVisualStyle, bool> Modes => new()
-    {
-        { DesktopVisualStyle.Fluent10, false }, { DesktopVisualStyle.Fluent10, true },
-        { DesktopVisualStyle.Fluent11, false }, { DesktopVisualStyle.Fluent11, true },
-        { DesktopVisualStyle.Paper, false }, { DesktopVisualStyle.Paper, true },
-    };
-
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task ButtonsReturnToTheirOwnNormalSurfaceAfterHoverPressAndDisable(DesktopVisualStyle visual, bool dark)
-        => WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var resources = Application.Current.Resources;
             foreach (var (style, hover, pressed) in new[]
@@ -59,9 +51,9 @@ public sealed class DesktopInteractionRenderTests
         });
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task ToggleKeepsItsCheckedValueWhilePointerFeedbackChanges(DesktopVisualStyle visual, bool dark)
-        => WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var resources = Application.Current.Resources;
             var toggle = new ToggleButton
@@ -98,7 +90,7 @@ public sealed class DesktopInteractionRenderTests
 
     [Fact]
     public Task PaperSubtleButtonFadesToItsParentWithoutAWhiteFlash()
-        => WithThemeAsync(DesktopVisualStyle.Paper, true, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Paper, true, async root =>
         {
             var resources = Application.Current.Resources;
             var hover = ColorOf((Brush)resources["DesktopButtonHoverBrush"]);
@@ -134,9 +126,9 @@ public sealed class DesktopInteractionRenderTests
         });
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(DesktopTestTheme.Modes), MemberType = typeof(DesktopTestTheme))]
     public Task TextFieldsKeepEditingAndThemeFocusGeometry(DesktopVisualStyle visual, bool dark)
-        => WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             var field = new TextBox
             {
@@ -203,31 +195,5 @@ public sealed class DesktopInteractionRenderTests
         var bytes = (await bitmap.GetPixelsAsync()).ToArray();
         var offset = (y * bitmap.PixelWidth + x) * 4;
         return Color.FromArgb(bytes[offset + 3], bytes[offset + 2], bytes[offset + 1], bytes[offset]);
-    }
-
-    internal static async Task WithThemeAsync(DesktopVisualStyle visual, bool dark, Func<Grid, Task> action,
-        DesktopFontStyle font = DesktopFontStyle.System)
-    {
-        var directory = Path.Combine(Path.GetTempPath(), "AniMeido-ui-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            await UnoHeadlessTestHost.RunAsync(async root =>
-            {
-                var store = new DesktopSettingsStore(new TestPaths(directory));
-                await store.SaveAsync(new DesktopSettings { VisualStyle = visual.ToString(), ThemeSetting = dark ? "Dark" : "Light", FontStyle = font.ToString() });
-                await using var theme = new ThemeService(store);
-                await theme.InitializeThemeAsync(root);
-                await action(root);
-            });
-        }
-        finally { Directory.Delete(directory, true); }
-    }
-
-    private sealed record TestPaths(string Directory) : IAppDataPaths
-    {
-        public string DatabasePath => Path.Combine(Directory, "test.db");
-        public string BackupDirectory => Path.Combine(Directory, "Backups");
-        public string LogDirectory => Path.Combine(Directory, "logs");
     }
 }

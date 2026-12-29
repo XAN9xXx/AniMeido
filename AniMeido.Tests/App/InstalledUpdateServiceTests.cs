@@ -1,11 +1,5 @@
 ﻿using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.IO.Compression;
-using System.Net;
-using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using AniMeido.App.Services;
 using AniMeido.Updates;
 using AniMeido.Updates.Install;
@@ -17,7 +11,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task CheckCreatesItsHttpClientOffTheCallingUiContext()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var ui = new PausedUiContext();
         Task<InstalledUpdateResult>? checking = null;
         try
@@ -42,7 +36,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task PrepareCreatesItsDownloadClientOffTheCallingUiContext()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         fixture.ClientContexts.Clear();
         fixture.RequestContexts.Clear();
@@ -84,7 +78,7 @@ public sealed class InstalledUpdateServiceTests
     [InlineData("preview", "2.4.0-preview.1")]
     public async Task CheckUsesChannelAndInstalledDirectoryVersion(string channel, string version)
     {
-        using var fixture = new Fixture(channel, version);
+        using var fixture = new InstalledUpdateFixture(channel, version);
         var result = await fixture.Service.CheckAsync(channel);
         Assert.Equal(InstalledUpdateStatus.UpdateAvailable, result.Status);
         Assert.Equal(version, result.LatestVersion);
@@ -100,7 +94,7 @@ public sealed class InstalledUpdateServiceTests
     [InlineData(true)]
     public async Task SignatureFailureNeverExposesManifest(bool tamper)
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         if (tamper)
             fixture.ManifestBytes[0] ^= 1;
         else
@@ -116,7 +110,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task PreparedUpdate_RemainsSuccessfulWhenDownloadedPackageCannotBeDeleted()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         Assert.Equal("2.3.0", await fixture.Service.PrepareAsync(manifest));
         var package = Path.Combine(fixture.Root, "packages", manifest.Package.Sha256 + ".zip");
@@ -132,7 +126,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task PendingTakesPrecedenceOverChannelAndHttp()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         fixture.AddVersion("2.4.0-preview.1");
         fixture.Store.Write(fixture.Store.Read() with { Pending = "2.4.0-preview.1" });
         var result = await fixture.Service.CheckAsync("stable");
@@ -144,7 +138,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task CheckWaitsForStartupCleanupBeforeReadingOrRequesting()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.SetStartupCleanup(cleanup.Task);
         var check = fixture.Service.CheckAsync("stable");
@@ -166,7 +160,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task NonInstalledContextNeverUsesSignedUpdateHttp()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var service = fixture.CreateService(_ => false, new InstalledAppContext(null));
         var result = await service.CheckAsync("stable");
         Assert.Equal(InstalledUpdateStatus.InvalidManifest, result.Status);
@@ -176,7 +170,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task FailedVersionCanBeOfferedAgain()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         fixture.Store.Write(fixture.Store.Read() with { FailedVersions = ["2.3.0+old-build"] });
         Assert.Equal(InstalledUpdateStatus.PreviouslyFailed, (await fixture.Service.CheckAsync("stable")).Status);
     }
@@ -186,14 +180,14 @@ public sealed class InstalledUpdateServiceTests
     [InlineData("2.2.0", "2.3.0", "2.2.1", 2)]
     public async Task NoDowngradeAndMinimumInstallVersion(string current, string release, string minimum, int expected)
     {
-        using var fixture = new Fixture(currentVersion: current, version: release, minimum: minimum);
+        using var fixture = new InstalledUpdateFixture(currentVersion: current, version: release, minimum: minimum);
         Assert.Equal((InstalledUpdateStatus)expected, (await fixture.Service.CheckAsync("stable")).Status);
     }
 
     [Fact]
     public async Task NetworkErrorAndSignedWrongChannelDoNotExposeManifest()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         fixture.Response = _ => throw new HttpRequestException("fake offline failure");
         var failed = await fixture.Service.CheckAsync("stable");
         Assert.Equal(InstalledUpdateStatus.NetworkError, failed.Status);
@@ -207,7 +201,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task PrepareSetsPendingAndDeletesHashZipWithoutChangingCurrent()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         Assert.Equal("2.3.0", await fixture.Service.PrepareAsync(manifest));
         var state = fixture.Store.Read();
@@ -220,7 +214,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task CancelLeavesPartialAndRetryUsesRange()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         using var cancellation = new CancellationTokenSource();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.Service.PrepareAsync(manifest,
@@ -242,7 +236,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task WrongHashNeverExtractsOrSetsPending()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         fixture.PackageBytes[10] ^= 1;
         var error = await Assert.ThrowsAsync<UpdateException>(() => fixture.Service.PrepareAsync(manifest));
@@ -257,7 +251,7 @@ public sealed class InstalledUpdateServiceTests
     [InlineData(true)]
     public async Task ExistingTargetOnlyReusableWhenAlreadyPending(bool pending)
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         var target = fixture.AddVersion("2.3.0");
         var marker = Path.Combine(target, "untouched.txt");
@@ -277,7 +271,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task SetPendingFailureLeavesExtractedDirectoryAndCurrentIntact()
     {
-        using var fixture = new Fixture(lockTimeout: TimeSpan.Zero);
+        using var fixture = new InstalledUpdateFixture(lockTimeout: TimeSpan.Zero);
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         FileStream? held = null;
         try
@@ -302,7 +296,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task ConcurrentPrepareOnlyDownloadsOnce()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         await Task.WhenAll(fixture.Service.PrepareAsync(manifest), fixture.Service.PrepareAsync(manifest));
         Assert.Single(fixture.Requests, request => request.Uri.EndsWith(".zip", StringComparison.Ordinal));
@@ -311,7 +305,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task PrepareCoordinatesWithCleanupInAnotherInstance()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         var other = new InstallManager(new InstallStateStore(fixture.Root));
         var checkedLock = false;
@@ -332,7 +326,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task PrepareRejectsOtherInstanceUpdateBeforeDownloading()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         var other = new InstallManager(new InstallStateStore(fixture.Root));
         using (other.AcquireUpdateLock())
@@ -349,7 +343,7 @@ public sealed class InstalledUpdateServiceTests
     [InlineData(true)]
     public async Task MissingOrUncreatableLauncherNeverRequestsExit(bool exists)
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         fixture.AddVersion("2.3.0");
         fixture.Store.Write(fixture.Store.Read() with { Pending = "2.3.0" });
         if (exists)
@@ -363,7 +357,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task RestartCreatesLauncherWithWaitPidBeforeExit()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         fixture.AddVersion("2.3.0");
         fixture.Store.Write(fixture.Store.Read() with { Pending = "2.3.0" });
         File.WriteAllText(Path.Combine(fixture.Root, "AniMeido.exe"), "never executed");
@@ -385,7 +379,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task RestartStartsLauncherOnWorkerThenRequestsExitOnTheCallingUiContext()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         fixture.AddVersion("2.3.0");
         fixture.Store.Write(fixture.Store.Read() with { Pending = "2.3.0" });
         File.WriteAllText(Path.Combine(fixture.Root, "AniMeido.exe"), "never executed");
@@ -455,7 +449,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task LauncherProcessCreationExceptionPreservesPendingAndDoesNotExit()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         fixture.AddVersion("2.3.0");
         fixture.Store.Write(fixture.Store.Read() with { Pending = "2.3.0" });
         File.WriteAllText(Path.Combine(fixture.Root, "AniMeido.exe"), "never executed");
@@ -474,7 +468,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task RestoreRequestUsesExistingWaitPidRestartAndLauncherFailureNeverExits()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var request = new PendingRestoreRequest
         {
             Directory = Path.Combine(fixture.Root, "synthetic-restore"), RequestedAt = DateTimeOffset.UtcNow,
@@ -501,7 +495,7 @@ public sealed class InstalledUpdateServiceTests
     [Fact]
     public async Task RestoreRequestPreventsUpdateDownloadAndExtraction()
     {
-        using var fixture = new Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var manifest = (await fixture.Service.CheckAsync("stable")).Manifest!;
         fixture.Store.Write(fixture.Store.Read() with
         {
@@ -558,107 +552,5 @@ public sealed class InstalledUpdateServiceTests
         }
 
         public void Dispose() => _pending.Dispose();
-    }
-
-    internal sealed class Fixture : IDisposable
-    {
-        private readonly MockAppDataPaths _paths = new();
-        private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        private readonly InstalledAppContext _context;
-        public string Root { get; }
-        public InstallStateStore Store { get; }
-        public InstalledUpdateService Service { get; }
-        internal InstalledAppContext Context => _context;
-        public byte[] ManifestBytes { get; }
-        public byte[] Signature { get; set; }
-        public byte[] PackageBytes { get; }
-        public List<(string Uri, long? From)> Requests { get; } = [];
-        public List<SynchronizationContext?> ClientContexts { get; } = [];
-        public List<SynchronizationContext?> RequestContexts { get; } = [];
-        public Func<HttpRequestMessage, HttpResponseMessage>? Response { get; set; }
-
-        public Fixture(string channel = "stable", string version = "2.3.0",
-            string currentVersion = "2.2.0", string minimum = "2.2.0", TimeSpan? lockTimeout = null)
-        {
-            Root = Path.Combine(_paths.RootDirectory, "install");
-            AddVersion(currentVersion);
-            Store = new InstallStateStore(Root);
-            Store.Write(new InstallState { Current = currentVersion, CurrentHealthy = true });
-            _context = new InstalledAppContext(InstallLayout.ExecutablePath(Root, currentVersion), lockTimeout);
-            using var zip = new MemoryStream();
-            using (var archive = new ZipArchive(zip, ZipArchiveMode.Create, leaveOpen: true))
-            {
-                using var output = archive.CreateEntry(InstallLayout.AppFileName, CompressionLevel.NoCompression).Open();
-                output.Write(new byte[200_000]); // 大于下载器缓冲区，保证取消测试留下一部分。
-            }
-            PackageBytes = zip.ToArray();
-            ManifestBytes = JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                schema = 1, channel, version, releaseDate = "2026-10-04", minUpdatableFrom = minimum, notes = "test notes",
-                package = new
-                {
-                    urls = new[] { $"https://dl.animeido.com/updates/win-x64/{channel}/test.zip" },
-                    size = PackageBytes.Length, sha256 = Convert.ToHexString(SHA256.HashData(PackageBytes)),
-                },
-            });
-            Signature = Encoding.ASCII.GetBytes(Convert.ToBase64String(_key.SignData(ManifestBytes,
-                HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)));
-            Service = CreateService(_ => false);
-        }
-
-        public string AddVersion(string version)
-        {
-            var directory = InstallLayout.VersionDirectory(Root, version);
-            Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, InstallLayout.AppFileName), "never executed");
-            return directory;
-        }
-
-        public void SetStartupCleanup(Task task) => _context.StartupCleanup = task;
-
-        public InstalledUpdateService CreateService(Func<ProcessStartInfo, bool> start, InstalledAppContext? context = null)
-            => new(new Factory(this), context ?? _context, [Convert.ToBase64String(_key.ExportSubjectPublicKeyInfo())], start);
-
-        private HttpResponseMessage Respond(HttpRequestMessage request)
-        {
-            RequestContexts.Add(SynchronizationContext.Current);
-            var uri = request.RequestUri!.AbsoluteUri;
-            var offset = request.Headers.Range?.Ranges.First().From;
-            Requests.Add((uri, offset));
-            if (Response is not null)
-                return Response(request);
-            var bytes = uri.EndsWith(".sig", StringComparison.Ordinal) ? Signature
-                : uri.EndsWith(".json", StringComparison.Ordinal) ? ManifestBytes : PackageBytes;
-            var content = new ByteArrayContent(bytes, (int)(offset ?? 0), bytes.Length - (int)(offset ?? 0));
-            if (offset is { } from)
-                content.Headers.ContentRange = new ContentRangeHeaderValue(from, bytes.Length - 1, bytes.Length);
-            return new HttpResponseMessage(offset is null ? HttpStatusCode.OK : HttpStatusCode.PartialContent)
-                { RequestMessage = request, Content = content };
-        }
-
-        private sealed class Factory(Fixture fixture) : IHttpClientFactory
-        {
-            public HttpClient CreateClient(string name)
-            {
-                Assert.Equal(InstalledUpdateService.HttpClientName, name);
-                fixture.ClientContexts.Add(SynchronizationContext.Current);
-                return new HttpClient(new Handler(fixture));
-            }
-        }
-
-        private sealed class Handler(Fixture fixture) : HttpMessageHandler
-        {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-            {
-                token.ThrowIfCancellationRequested();
-                return Task.FromResult(fixture.Respond(request));
-            }
-        }
-
-        public void Dispose()
-        {
-            _key.Dispose();
-            _paths.Dispose();
-        }
     }
 }

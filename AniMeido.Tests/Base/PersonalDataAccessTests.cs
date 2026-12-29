@@ -17,7 +17,7 @@ public sealed class PersonalDataAccessTests : DbTestBase
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tracking = new TrackingService(DbFactory);
-        var writer = OutsideOperation(async () =>
+        var writer = IndependentDataOperation.RunAsync(async () =>
         {
             using var operation = DbFactory.Access.BeginWrite();
             entered.SetResult();
@@ -30,7 +30,7 @@ public sealed class PersonalDataAccessTests : DbTestBase
             using var import = DbFactory.Access.BeginExclusive();
             var drained = import.WaitForDrainAsync(default);
             Assert.False(drained.IsCompleted);
-            await Assert.ThrowsAsync<PersonalDataBusyException>(() => OutsideOperation(
+            await Assert.ThrowsAsync<PersonalDataBusyException>(() => IndependentDataOperation.RunAsync(
                 () => tracking.SetStatusAsync(2, AnimeTrackingStatus.Completed)));
 
             release.TrySetResult();
@@ -56,7 +56,7 @@ public sealed class PersonalDataAccessTests : DbTestBase
         using var import = DbFactory.Access.BeginExclusive();
         var drained = import.WaitForDrainAsync(default);
         Assert.False(drained.IsCompleted);
-        await Assert.ThrowsAsync<PersonalDataBusyException>(() => OutsideOperation(async () =>
+        await Assert.ThrowsAsync<PersonalDataBusyException>(() => IndependentDataOperation.RunAsync(async () =>
         {
             using var other = await DbFactory.OpenAsync();
         }));
@@ -133,7 +133,7 @@ public sealed class PersonalDataAccessTests : DbTestBase
             using var write = DbFactory.Access.BeginWrite();
             using var connection = await DbFactory.OpenAsync();
         }
-        await Assert.ThrowsAsync<PersonalDataBusyException>(() => OutsideOperation(() =>
+        await Assert.ThrowsAsync<PersonalDataBusyException>(() => IndependentDataOperation.RunAsync(() =>
         {
             using var denied = DbFactory.Access.BeginWrite();
             return Task.CompletedTask;
@@ -148,7 +148,7 @@ public sealed class PersonalDataAccessTests : DbTestBase
         var outerReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseInner = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tracking = new TrackingService(DbFactory);
-        var writer = OutsideOperation(async () =>
+        var writer = IndependentDataOperation.RunAsync(async () =>
         {
             using var outer = DbFactory.Access.BeginWrite();
             using var inner = DbFactory.Access.BeginWrite();
@@ -177,12 +177,6 @@ public sealed class PersonalDataAccessTests : DbTestBase
         }
     }
 
-    internal static Task OutsideOperation(Func<Task> action)
-    {
-        using (ExecutionContext.SuppressFlow())
-            return Task.Run(action);
-    }
-
     [Fact]
     public async Task Exclusive_RejectsScreenshotDeletionBeforeFileOrRecordChanges()
     {
@@ -198,8 +192,8 @@ public sealed class PersonalDataAccessTests : DbTestBase
         using var import = DbFactory.Access.BeginExclusive();
         await import.WaitForDrainAsync(default);
 
-        await Assert.ThrowsAsync<PersonalDataBusyException>(() => OutsideOperation(() => service.DeleteAsync(screenshot)));
-        await Assert.ThrowsAsync<PersonalDataBusyException>(() => OutsideOperation(() => service.CaptureAsync()));
+        await Assert.ThrowsAsync<PersonalDataBusyException>(() => IndependentDataOperation.RunAsync(() => service.DeleteAsync(screenshot)));
+        await Assert.ThrowsAsync<PersonalDataBusyException>(() => IndependentDataOperation.RunAsync(() => service.CaptureAsync()));
 
         Assert.Equal("fixture", await File.ReadAllTextAsync(path));
         Assert.Equal("fixture", Assert.Single(await archive.GetScreenshotsAsync()).ScreenshotId);

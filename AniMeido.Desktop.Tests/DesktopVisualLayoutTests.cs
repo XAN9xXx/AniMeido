@@ -22,7 +22,7 @@ public sealed class DesktopVisualLayoutTests
     [InlineData(DesktopVisualStyle.Paper, false)]
     [InlineData(DesktopVisualStyle.Paper, true)]
     public Task MainPageTitlesShareTheGuideInsetAndOnlyPaperDrawsTheEditorialRule(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var source = new Source();
@@ -95,7 +95,7 @@ public sealed class DesktopVisualLayoutTests
     [InlineData(DesktopVisualStyle.Fluent11, true)]
     [InlineData(DesktopVisualStyle.Paper, false)]
     public Task TodayAndRecommendationUseTheSameThemedSectionGeometry(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var today = fixture.Today(new Source());
@@ -122,7 +122,7 @@ public sealed class DesktopVisualLayoutTests
     [InlineData(DesktopVisualStyle.Fluent11)]
     [InlineData(DesktopVisualStyle.Paper)]
     public Task PosterKeepsItsCoverSizeAndDoesNotReserveTwoTitleLines(DesktopVisualStyle visual)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, true, async root =>
+        => DesktopTestTheme.RunAsync(visual, true, async root =>
         {
             var card = new AnimeCard
             {
@@ -167,7 +167,7 @@ public sealed class DesktopVisualLayoutTests
     [InlineData(1.5)]
     [Trait("Category", "Mechanism")]
     public Task DetailedCardKeepsFourReadableLinesAndDoesNotAllocateAMissingScore(double scale)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, true, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Paper, true, async root =>
         {
             var xamlRoot = root.XamlRoot!;
             var original = xamlRoot.RasterizationScale;
@@ -271,7 +271,7 @@ public sealed class DesktopVisualLayoutTests
     [InlineData(false)]
     [InlineData(true)]
     public Task ClassicTimelineSelectionKeepsTimeKindHeadingAndBodyReadable(bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent10, dark, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent10, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var archive = new ArchiveService(fixture.Factory);
@@ -305,7 +305,7 @@ public sealed class DesktopVisualLayoutTests
     [InlineData(DesktopVisualStyle.Fluent11, false)]
     [InlineData(DesktopVisualStyle.Paper, true)]
     public Task ShortArchiveNotesLeaveTheFirstEventInView(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             await new ArchiveService(fixture.Factory).UpsertArchiveAsync(1, "雾港来信", 8.5, "片尾的灯光。");

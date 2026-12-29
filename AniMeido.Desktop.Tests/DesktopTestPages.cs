@@ -22,6 +22,18 @@ namespace AniMeido.Desktop.Tests;
 
 internal static class DesktopTestPages
 {
+    public sealed class SearchStatePage : Page
+    {
+        internal TextBox Query { get; } = new();
+        internal ScrollViewer Scroll { get; } = new() { Height = 300, Content = new Border { Height = 2000 } };
+        public SearchStatePage() => Content = new StackPanel { Children = { Query, Scroll } };
+    }
+
+    public sealed class DetailStatePage : Page, INavigationAware
+    {
+        public Task OnNavigatedToAsync(object? parameter) => Task.CompletedTask;
+    }
+
     internal static void Invoke(Button button)
         => Assert.IsAssignableFrom<IInvokeProvider>(new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
 

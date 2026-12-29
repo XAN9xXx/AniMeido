@@ -6,7 +6,6 @@ namespace AniMeido.Tests;
 
 public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifetime
 {
-    private static readonly TimeSpan ReturnBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(5);
     private static readonly DateTimeOffset At = new(2026, 10, 1, 12, 0, 0, TimeSpan.FromHours(8));
     private readonly PersonalDatabaseFixture _database = new();
@@ -22,37 +21,8 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
     {
         var (archive, original) = await SeedAsync();
         var preview = await archive.PreviewMissingScreenshotsAsync();
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task<int>>(() => archive.RemoveMissingScreenshotRecordsAsync(preview), context);
-        PersonalDataAccess.Operation? import = null;
-
-        try
-        {
-            var pending = await invocation.WaitAsync(ReturnBudget);
-            Assert.False(pending.IsCompleted);
-            import = Factory.Access.BeginExclusive();
-            var drained = import.WaitForDrainAsync(CancellationToken.None);
-            Assert.False(drained.IsCompleted);
-
-            blocker.Dispose();
-            Assert.Equal(2, await pending.WaitAsync(CompletionBudget));
-            await drained.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            try
-            {
-                await FinishInvocationAsync(invocation);
-            }
-            finally
-            {
-                import?.Dispose();
-            }
-        }
+        var removed = await _database.AssertAdmittedWriteAsync(() => archive.RemoveMissingScreenshotRecordsAsync(preview));
+        Assert.Equal(2, removed);
 
         await AssertCleanedAsync(archive, original);
     }
@@ -143,11 +113,7 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
         using (var import = Factory.Access.BeginExclusive())
         {
             await import.WaitForDrainAsync(CancellationToken.None);
-            Task<int> cleanup;
-            using (ExecutionContext.SuppressFlow())
-            {
-                cleanup = Task.Run(() => CleanupAsync(archive));
-            }
+            var cleanup = IndependentDataOperation.RunAsync(() => CleanupAsync(archive));
 
             await Assert.ThrowsAsync<PersonalDataBusyException>(() => cleanup);
             Assert.Equal(original, await archive.GetScreenshotsAsync());
@@ -294,17 +260,4 @@ public sealed class ArchiveMissingScreenshotCleanupSchedulingTests : IAsyncLifet
             1920, 1080, 42, "Original title", 3, 42.5, "Original context", true);
 
     private string LocalPath(string name) => Path.Combine(Path.GetDirectoryName(Factory.DatabasePath)!, name);
-
-    private static async Task FinishInvocationAsync(Task<Task<int>> invocation)
-    {
-        var pending = await invocation.WaitAsync(CompletionBudget);
-        try
-        {
-            await pending.WaitAsync(CompletionBudget);
-        }
-        catch (SqliteException) when (pending.IsFaulted)
-        {
-            // 锁失败由正文断言；仍等待真实操作结束后再释放测试夹具。
-        }
-    }
 }

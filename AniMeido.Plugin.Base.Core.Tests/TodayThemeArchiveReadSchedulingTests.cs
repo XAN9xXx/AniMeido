@@ -49,12 +49,12 @@ public sealed class TodayThemeArchiveReadSchedulingTests : IAsyncLifetime
         var service = new TodayThemeService(source, tracking, history, archive, actionCenter, NullLogger.Instance);
         using var blocker = await _database.LockExclusiveAsync();
         var ui = new PausedUiContext();
-        var invocation = SchedulingTestThread.InvokeAsync<Task<TodayThemeContent?>>(() => service.BuildAsync(kind, context, default), ui);
+        var invocation = ui.StartOnThread(() => service.BuildAsync(kind, context, default), CompletionBudget);
         TodayThemeContent? content;
 
         try
         {
-            var pending = await invocation.WaitAsync(TimeSpan.FromSeconds(2));
+            var pending = await invocation.WaitForReturnAsync(TimeSpan.FromSeconds(2));
             Assert.False(pending.IsCompleted);
             blocker.Dispose();
             // 这里只要求本地读取不占住 UI；主题编排完成后的正常 UI 续体继续执行。
@@ -65,8 +65,7 @@ public sealed class TodayThemeArchiveReadSchedulingTests : IAsyncLifetime
         {
             blocker.Dispose();
             ui.Resume();
-            var pending = await invocation.WaitAsync(CompletionBudget);
-            await pending.WaitAsync(CompletionBudget);
+            await invocation.FinishAsync();
         }
 
         Assert.NotNull(content);

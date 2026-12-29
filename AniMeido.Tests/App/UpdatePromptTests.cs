@@ -59,7 +59,7 @@ public sealed class UpdatePromptTests
     [Fact]
     public async Task InstalledDownloadAndRetryShareThePackageButNotSkipOrRollbackAdvice()
     {
-        using var fixture = new InstalledUpdateServiceTests.Fixture();
+        using var fixture = new InstalledUpdateFixture();
         var result = await fixture.Service.CheckAsync("stable");
         var download = ForManualCheck(result, result.LatestVersion);
         var retry = ForManualCheck(result with { Status = InstalledUpdateStatus.PreviouslyFailed }, result.LatestVersion);
@@ -80,7 +80,7 @@ public sealed class UpdatePromptTests
     [Fact]
     public async Task ReinstallationOffersTheSiteButDefaultsToDismiss()
     {
-        using var fixture = new InstalledUpdateServiceTests.Fixture(minimum: "2.3.0");
+        using var fixture = new InstalledUpdateFixture(minimum: "2.3.0");
         var prompt = ForManualCheck(await fixture.Service.CheckAsync("stable"));
 
         Assert.Equal(UpdatePromptAction.Reinstall, prompt.Primary);

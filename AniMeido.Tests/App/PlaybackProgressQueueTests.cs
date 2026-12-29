@@ -50,7 +50,7 @@ public sealed class PlaybackProgressQueueTests
     private static (IAnimePlaybackProgressReporter Reporter,
         Func<HostedPlaybackProgressEvent[]> Snapshot, Action<long> Acknowledge) CreateQueue()
     {
-        var assembly = Assembly.LoadFrom(AppDataRootsTests.BuildOutput("AniMeido.PluginHost"));
+        var assembly = TestBuild.LoadAssembly("AniMeido.PluginHost");
         var type = assembly.GetType("AniMeido.PluginHost.PlaybackProgressEventQueue", throwOnError: true)!;
         var instance = Activator.CreateInstance(type, nonPublic: true)!;
         var snapshot = type.GetMethod("GetPendingEvents", BindingFlags.Public | BindingFlags.Instance)!;

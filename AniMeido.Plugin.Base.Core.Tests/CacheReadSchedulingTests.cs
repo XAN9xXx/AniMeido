@@ -4,7 +4,6 @@ namespace AniMeido.Tests;
 
 public sealed class CacheReadSchedulingTests : IAsyncLifetime
 {
-    private static readonly TimeSpan ReturnBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(5);
     private readonly PersonalDatabaseFixture _database = new();
     private SqliteConnectionFactory Factory => _database.Factory;
@@ -19,31 +18,14 @@ public sealed class CacheReadSchedulingTests : IAsyncLifetime
     [InlineData(true, 24, true)]
     [InlineData(true, -24, true)]
     [InlineData(true, -744, false)]
+    [Trait("Category", "Mechanism")]
     public async Task ColdRead_ReturnsWhileSqliteIsLocked_AndPreservesValidityAndRetention(
         bool allowExpired, int expiresInHours, bool retained)
     {
         await new CacheService(Factory).SetCacheAsync("fixture", "cached-data", TimeSpan.FromHours(expiresInHours));
         var cache = new CacheService(Factory);
-        using var blocker = await _database.LockExclusiveAsync();
-        var context = new PausedUiContext();
-        var invocation = context.StartOnThread(() => Read(cache, "fixture", allowExpired), CompletionBudget);
-        Task<string?> operation;
-        try
-        {
-            operation = await invocation.WaitForReturnAsync(ReturnBudget);
-            Assert.False(operation.IsCompleted);
-            blocker.Dispose();
-            await operation.WaitAsync(CompletionBudget);
-            Assert.Equal(0, context.PostCount);
-        }
-        finally
-        {
-            blocker.Dispose();
-            context.Resume();
-            await invocation.FinishAsync();
-        }
-
-        Assert.Equal(retained ? "cached-data" : null, await operation);
+        var value = await _database.AssertNonBlockingAsync(() => Read(cache, "fixture", allowExpired));
+        Assert.Equal(retained ? "cached-data" : null, value);
     }
 
     [Theory]

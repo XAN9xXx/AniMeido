@@ -11,7 +11,7 @@ public sealed class LinkedSourceTests
     [InlineData("AniMeido.Plugin.Base.Core.Tests/AniMeido.Plugin.Base.Core.Tests.csproj")]
     public void LinkedCoreSourcesHavePhysicalPathPlatformAnalysisRules(string projectPath)
     {
-        var root = AppDataRootsTests.RepositoryRoot;
+        var root = TestBuild.RepositoryRoot;
         var configuration = File.ReadAllText(Path.Combine(root, ".editorconfig"));
         var defaultSection = configuration.IndexOf("[*.cs]", StringComparison.Ordinal);
         Assert.True(defaultSection >= 0);
@@ -32,7 +32,7 @@ public sealed class LinkedSourceTests
     [Fact]
     public void SolutionProjectsDoNotLinkOtherTestSuitesOrShipTestSupport()
     {
-        var root = AppDataRootsTests.RepositoryRoot;
+        var root = TestBuild.RepositoryRoot;
         var projects = XDocument.Load(Path.Combine(root, "AniMeido.slnx"))
             .Descendants("Project").Attributes("Path").Select(path => path.Value).ToArray();
         Assert.NotEmpty(projects);

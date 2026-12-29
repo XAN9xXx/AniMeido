@@ -9,7 +9,7 @@ public sealed class HostCleanupFailureWiringTests
     public void UnrecoveredCleanupFailureIsAnErrorAndTheHostStillExits(string message)
     {
         var source = File.ReadAllText(Path.Combine(
-            AppDataRootsTests.RepositoryRoot, "AniMeido.PluginHost", "App.xaml.cs"));
+            TestBuild.RepositoryRoot, "AniMeido.PluginHost", "App.xaml.cs"));
         var report = source.IndexOf($"HostLog.Error(\"{message}\", ex);", StringComparison.Ordinal);
 
         Assert.True(report >= 0, "The final cleanup boundary must retain the original exception as an error.");

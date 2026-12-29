@@ -32,7 +32,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Paper, false)]
     [InlineData(DesktopVisualStyle.Paper, true)]
     public Task TodayTextStaysReadableOnBothSelectedAndPlainDays(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
             var page = fixture.Page(new CalendarSource { ReadSchedule = _ => Task.FromResult(new List<Anime> { Item(1, "今天", 8) }) });
@@ -51,7 +51,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 var background = $"#{Mix(card.R, selected.Color.R):X2}{Mix(card.G, selected.Color.G):X2}{Mix(card.B, selected.Color.B):X2}";
                 foreach (var fill in new[] { background, $"#{card.R:X2}{card.G:X2}{card.B:X2}" })
                 {
-                    var ratio = DesktopButtonColorsTests.Contrast(text, fill);
+                    var ratio = UnoVisualEvidence.Contrast(text, fill);
                     Assert.True(ratio >= 4.5, $"{visual} 今天 {text} / {fill} = {ratio:F2}");
                 }
             }
@@ -142,11 +142,11 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Paper, true)]
     [InlineData(DesktopVisualStyle.Fluent10, false)]
     public Task ChangingTheYearKeepsTheLastPaintedPicksButNeverAcceptsAnOldClick(DesktopVisualStyle visual, bool motion)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, true, async root =>
+        => DesktopTestTheme.RunAsync(visual, true, async root =>
         {
             Application.Current.Resources["DesktopMotionEnabled"] = motion;
             await using var fixture = await CalendarFixture.CreateAsync();
-            using var cover = new DesktopManagedImageLifetimeTests.CachedImage(false, 80, 120);
+            using var cover = new CachedImage(false, 80, 120);
             var held = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
             var page = fixture.Page(new CalendarSource
             {
@@ -171,7 +171,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 root.UpdateLayout();
                 body.ChangeView(null, body.ScrollableHeight, null, true);
                 await UnoVisualEvidence.WaitForAsync(() => Painted() && !page.ViewModel.IsTimeMachineLoading);
-                var before = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                var before = await CachedImage.BluePixelsAsync(panel);
                 Assert.True(before > 1400, $"时光机初始封面面积 {before}");
                 var row = (FrameworkElement)rows.TryGetElement(0);
                 var point = row.TransformToVisual(root).TransformPoint(new Point(24, 32));
@@ -180,7 +180,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 root.UpdateLayout();
                 Assert.True(page.ViewModel.IsTimeMachineLoading);
                 Assert.Empty(page.ViewModel.TimeMachinePicks);
-                var pending = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                var pending = await CachedImage.BluePixelsAsync(panel);
                 Assert.True(pending > before * .8, $"切年份前 {before}，新一季返回前 {pending}");
                 mouse.Click(root, point.X, point.Y);
                 Assert.Null(fixture.Navigation.Page);
@@ -194,7 +194,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 // 请求慢时不能一直显示旧年份。加载说明要露出来，旧图层不能继续挡住重试。
                 mouse.Click(earlier);
                 await UnoVisualEvidence.WaitForAsync(() => host.Children.Count == count && page.ViewModel.IsTimeMachineLoading);
-                Assert.True(await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel) < before * .65);
+                Assert.True(await CachedImage.BluePixelsAsync(panel) < before * .65);
                 held.SetResult([]);
                 await page.ViewModel.PendingTimeMachineLoad;
                 Assert.Empty(page.ViewModel.TimeMachinePicks);
@@ -216,10 +216,10 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Fluent10, true)]
     [InlineData(DesktopVisualStyle.Fluent11, false)]
     public Task DailyPickKeepsItsCoverAndProtectsTheNewWorkWhileThePreviousOneIsVisible(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
-            var covers = Enumerable.Range(0, 3).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 120, 168)).ToArray();
+            var covers = Enumerable.Range(0, 3).Select(_ => new CachedImage(false, 120, 168)).ToArray();
             var page = fixture.Page(new CalendarSource
             {
                 ReadSchedule = _ => Task.FromResult(covers.Select((entry, index) =>
@@ -241,14 +241,14 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 body.ChangeView(null, body.ScrollableHeight, null, true);
                 await UnoVisualEvidence.WaitForAsync(() => photo.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 });
                 var previous = page.ViewModel.DailyPick!.Anime.ID;
-                var before = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                var before = await CachedImage.BluePixelsAsync(panel);
                 Assert.True(before > 15_000);
 
                 mouse.Click(next);
                 root.UpdateLayout();
                 var current = page.ViewModel.DailyPick!.Anime.ID;
                 Assert.NotEqual(previous, current);
-                var first = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                var first = await CachedImage.BluePixelsAsync(panel);
                 mouse.Click(pick);
                 Assert.Null(fixture.Navigation.Page);
                 Assert.True(first > before * .8, $"换一抽之前 {before}，交接首帧 {first}");
@@ -275,7 +275,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Fluent11, 926)]
     [InlineData(DesktopVisualStyle.Paper, 740)]
     public Task DailyPickActionsStayUnderThePointerWhenTheirLabelsChange(DesktopVisualStyle visual, double width)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
             var page = fixture.Page(new CalendarSource
@@ -324,7 +324,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Paper, false, 926)]
     public Task TimeMachineActionsLeaveTheTitleInPlaceAndFollowTheActualPointerOrFocus(
         DesktopVisualStyle visual, bool motion, double width)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, true, async root =>
+        => DesktopTestTheme.RunAsync(visual, true, async root =>
         {
             Application.Current.Resources["DesktopMotionEnabled"] = motion;
             await using var fixture = await CalendarFixture.CreateAsync();
@@ -422,7 +422,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Fluent11, true)]
     [InlineData(DesktopVisualStyle.Fluent10, false)]
     public Task TimeMachineKeyboardEntersActionsWithoutHoverAndTargetsTheNewYear(DesktopVisualStyle visual, bool motion)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             Application.Current.Resources["DesktopMotionEnabled"] = motion;
             await using var fixture = await CalendarFixture.CreateAsync();
@@ -481,7 +481,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
-            using var cover = new DesktopManagedImageLifetimeTests.CachedImage(false, 180, 270);
+            using var cover = new CachedImage(false, 180, 270);
             var page = fixture.Page(new CalendarSource
             {
                 ReadSchedule = _ => Task.FromResult(new List<Anime> { Item(cover.Id, "本周作品", 8) with { CoverURL = cover.Url } }),
@@ -519,7 +519,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
-            var cached = Enumerable.Range(0, 10).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 200, 300)).ToArray();
+            var cached = Enumerable.Range(0, 10).Select(_ => new CachedImage(false, 200, 300)).ToArray();
             var page = fixture.Page(new CalendarSource
             {
                 ReadSchedule = _ => Task.FromResult(cached.Select((entry, index) => Item(entry.Id, $"放送作品 {index}", 9 - index * .1) with
@@ -535,7 +535,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 var next = UnoVisualEvidence.Descendants(page).OfType<Button>().Single(b => b.Tag is CalendarDay { Weekday: 2 });
                 await UnoVisualEvidence.WaitForAsync(() => results.ActualHeight > 20 && page.ViewModel.VisibleEntries.Count == 5);
                 await Task.Delay(300);
-                var before = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                var before = await CachedImage.BluePixelsAsync(panel);
                 Assert.True(before > 70_000);
                 new DesktopTestMouse(root).Click(next);
                 Assert.Equal(2, page.ViewModel.SelectedWeekday);
@@ -543,7 +543,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 for (var i = 0; i < 8; i++)
                 {
                     root.UpdateLayout();
-                    samples.Add(await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel));
+                    samples.Add(await CachedImage.BluePixelsAsync(panel));
                     await Task.Delay(12);
                 }
                 Assert.True(samples.Min() > before / 2, $"原封面面积 {before}；切天后逐帧：{string.Join(", ", samples)}");
@@ -560,10 +560,10 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Fluent11)]
     [InlineData(DesktopVisualStyle.Paper)]
     public Task CalendarReordersKeepPostersButEmptyResultsNeverKeepOldCards(DesktopVisualStyle visual)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
-            var cached = Enumerable.Range(0, 10).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 200, 300)).ToArray();
+            var cached = Enumerable.Range(0, 10).Select(_ => new CachedImage(false, 200, 300)).ToArray();
             var page = fixture.Page(new CalendarSource
             {
                 ReadSchedule = _ => Task.FromResult(cached.Select((entry, index) => Item(entry.Id,
@@ -585,7 +585,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 var mouse = new DesktopTestMouse(root);
                 var samples = new List<string>();
                 await SettleAsync();
-                var reference = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                var reference = await CachedImage.BluePixelsAsync(panel);
                 Assert.True(reference > 70_000);
 
                 mouse.Click(days[1]);
@@ -646,7 +646,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
 
                 async Task SampleAsync(string label, bool empty = false, bool handoff = true)
                 {
-                    var pixels = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                    var pixels = await CachedImage.BluePixelsAsync(panel);
                     var unexpectedOverlay = (empty || !handoff) && panel.Children.Count != count;
                     if (unexpectedOverlay || (empty ? pixels > reference / 20 : pixels < reference / 3))
                         samples.Add($"{label} {pixels} 像素，附加层 {panel.Children.Count - count}");
@@ -682,10 +682,10 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Paper, false)]
     [InlineData(DesktopVisualStyle.Paper, true)]
     public Task CalendarScopeChangesPaintPostersOnTheFirstFrameInBothDirections(DesktopVisualStyle visual, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, dark, async root =>
+        => DesktopTestTheme.RunAsync(visual, dark, async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
-            var covers = Enumerable.Range(0, 15).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 200, 300)).ToArray();
+            var covers = Enumerable.Range(0, 15).Select(_ => new CachedImage(false, 200, 300)).ToArray();
             var page = fixture.Page(new CalendarSource
             {
                 ReadSchedule = _ => Task.FromResult(covers.Select((entry, index) =>
@@ -704,18 +704,18 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 var mouse = new DesktopTestMouse(root);
                 await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(results).OfType<Image>().Count(i =>
                     i.Name == "CoverImage" && i.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapSource { PixelWidth: > 0 }) >= 3);
-                var before = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel);
+                var before = await CachedImage.BluePixelsAsync(panel);
                 Assert.True(before > 60_000);
                 var frames = new List<int>();
                 foreach (var mine in new[] { true, false })
                 {
                     mouse.Click((FrameworkElement)page.FindName(mine ? "MineScopeButton" : "AllScopeButton"));
                     // 不在测试里补排版。切换横排和网格时，隐藏旧容器的同一帧也要有封面。
-                    frames.Add(await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel));
+                    frames.Add(await CachedImage.BluePixelsAsync(panel));
                     Assert.Equal(mine, page.ViewModel.ShowMineOnly);
                     Assert.Equal(mine ? 12 : 3, page.ViewModel.VisibleEntries.Count);
                     await UnoVisualEvidence.WaitForAsync(() => panel.Children.Count == count && results.RenderTransform is null);
-                    frames.Add(await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(panel));
+                    frames.Add(await CachedImage.BluePixelsAsync(panel));
                 }
                 Assert.True(frames.All(n => n > before / 2), $"原封面 {before}，我的/全部首帧与结束帧：{string.Join(", ", frames)}");
             }
@@ -803,7 +803,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
         => UnoHeadlessTestHost.RunAsync(async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
-            var cached = Enumerable.Range(0, 4).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, pixelWidth, pixelHeight)).ToArray();
+            var cached = Enumerable.Range(0, 4).Select(_ => new CachedImage(false, pixelWidth, pixelHeight)).ToArray();
             var source = new CalendarSource
             {
                 ReadSchedule = _ => Task.FromResult(cached.Select((entry, index) => Item(entry.Id, $"日历封面{index}", 9 - index) with
@@ -812,7 +812,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
             var page = fixture.Page(source);
             page.Width = 650;
             page.Height = 720;
-            var traces = new Dictionary<Image, DesktopManagedImageLifetimeTests.ImageReloadTrace>();
+            var traces = new Dictionary<Image, ImageReloadTrace>();
             var cards = new List<AnimeCard>();
             var dailyPick = (Image)page.FindName("DailyPickCover");
             traces.Add(dailyPick, new(dailyPick));
@@ -831,7 +831,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 await AttachAsync(root, page);
                 await page.PendingActivation;
                 page.ViewModel.SelectDay(4);
-                using var work = new DesktopManagedImageLifetimeTests.ImageWorkSample();
+                using var work = new ImageWorkSample();
                 for (var frame = 0; frame < 80; frame++)
                 {
                     if (frame is 15 or 25)
@@ -856,7 +856,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
                 Assert.InRange(traces[dailyPick].Widths.Count, 1, 4);
                 Assert.All(traces.Values, trace => Assert.InRange(trace.Widths.Count, 1, 6));
                 var settled = traces.Values.Sum(trace => trace.Widths.Count);
-                using var idle = new DesktopManagedImageLifetimeTests.ImageWorkSample();
+                using var idle = new ImageWorkSample();
                 for (var frame = 0; frame < 40; frame++) { root.UpdateLayout(); await Task.Delay(16); }
                 output.WriteLine($"idleSourceChanges={traces.Values.Sum(trace => trace.Widths.Count) - settled}; idle: {idle}");
                 Assert.Equal(settled, traces.Values.Sum(trace => trace.Widths.Count));
@@ -974,7 +974,7 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(DesktopVisualStyle.Fluent11)]
     [InlineData(DesktopVisualStyle.Paper)]
     public Task ReturningToTheCalendarKeepsTheDiscoveryAndShelfPositions(DesktopVisualStyle visual)
-        => DesktopInteractionRenderTests.WithThemeAsync(visual, false, async root =>
+        => DesktopTestTheme.RunAsync(visual, false, async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
             var page = fixture.Page(new CalendarSource
@@ -1168,10 +1168,10 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
     [InlineData(false)]
     [InlineData(true)]
     public Task WheelDuringCalendarTurnUsesTheNewGridOrShelf(bool filtering)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Paper, false, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Paper, false, async root =>
         {
             await using var fixture = await CalendarFixture.CreateAsync();
-            var covers = Enumerable.Range(0, 24).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 200, 300)).ToArray();
+            var covers = Enumerable.Range(0, 24).Select(_ => new CachedImage(false, 200, 300)).ToArray();
             var page = fixture.Page(new CalendarSource
             {
                 ReadSchedule = _ => Task.FromResult(covers.Select((entry, index) =>

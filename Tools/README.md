@@ -198,9 +198,13 @@ AI 插件（`AniMeido.Plugin.AI`）是保留的实验源码，默认不启用；
 pwsh -File .\Tools\test-coverage.ps1
 ```
 
-脚本使用 Microsoft.NET.Test.Sdk 17.8.0 的 Code Coverage 采集器和根目录的 `coverage.runsettings`，分别构建并运行四个测试项目（`--no-restore`）：`AniMeido.Plugin.Base.Core.Tests`、`AniMeido.PluginProtocol.Tests`、`AniMeido.Updates.Tests` 和 `AniMeido.Tests`。采集范围不含 `AniMeido.Desktop.Tests`、`AniMeido.Plugin.Bangumi.Tests` 和独立进程 PluginHost。
+脚本使用 Microsoft.NET.Test.Sdk 的 Code Coverage 采集器和根目录的 `coverage.runsettings`，分别运行核心、插件协议、更新、Bangumi 和 Windows 测试（`--no-restore`）。加 `-IncludeDesktop` 可同时采集耗时较长的 Uno 离屏桌面测试。只采集测试进程加载的程序集。例如 PluginHost 的握手、上下文及进度队列测试能计入覆盖率，另起进程运行的插件不会计入。
+
+Bangumi 与 Core 测试项目用链接文件编译部分产品源码。报告里的 `AniMeido.Plugin.Bangumi.Tests` 和 `AniMeido.Plugin.Base.Core.Tests` 分别包含账号插件和手机端的这部分源码，已排除测试目录及 `TestSupport`，不能代表完整插件或 Android 应用。中转服务单列为 `AniMeido.BangumiRelay`。
 
 每个项目单独生成 Cobertura 报告，保存在 Git 忽略的 `TestResults/coverage/<时间戳-GUID>/<测试项目>/`。终端列出各程序集的行覆盖率和分支覆盖率。`not collected` 表示缺少采样数据。测试、采集或生成报告失败时，脚本返回非零退出码。
+
+脚本还会用 Git 列出已跟踪的 C# 文件，按源码目录汇总本轮报告。只计入采集器实际报告的非测试源码行；同一文件、同一行在不同类或项目中只计一次，任一处命中就算覆盖。这样不会把 Uno 的临时生成代码计入分母。表中 `Tracked` 是已跟踪的非测试 C# 文件数，`Reported` 是其中有行数据的文件数。没有行数据的文件（例如未加载的程序集、只有声明的文件）不计入行覆盖率分母，整行没有数据时显示 `n/a`，不当成 0%。因此不能把结果当成全仓覆盖率；分支覆盖率仍按原始报告查看。修改汇总规则后可单独运行 `pwsh -File .\Tools\coverage\SourceCoverage.Tests.ps1`，无需构建。
 
 ## 安装与安全说明
 

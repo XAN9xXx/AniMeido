@@ -12,6 +12,7 @@ using Windows.Foundation;
 using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using static AniMeido.Desktop.Tests.DesktopTestPages;
+using static AniMeido.Desktop.Tests.UnoVisualEvidence;
 
 namespace AniMeido.Desktop.Tests;
 
@@ -146,11 +147,5 @@ public sealed class DesktopFinalSettingsVisualTests
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); ++i)
             if (FindExpander(VisualTreeHelper.GetChild(node, i)) is { } child) return child;
         return null;
-    }
-
-    internal static async Task WaitForAsync(Func<bool> done)
-    {
-        for (var i = 0; i < 150 && !done(); ++i) await Task.Delay(16);
-        Assert.True(done());
     }
 }

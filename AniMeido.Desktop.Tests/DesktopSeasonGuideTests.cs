@@ -25,7 +25,7 @@ public sealed class DesktopSeasonGuideTests
     private static void AssertFeaturePoster(SeasonGuidePage page, string host)
     {
         var feature = (ContentControl)page.FindName(host);
-        var image = Assert.Single(DesktopAcceptanceInputTests.Descendants(feature).OfType<Image>());
+        var image = Assert.Single(UnoVisualEvidence.Descendants(feature).OfType<Image>());
         var box = (FrameworkElement)VisualTreeHelper.GetParent(image);
         Assert.InRange(box.ActualWidth / box.ActualHeight, .64, .78);
         var edition = (FrameworkElement)page.FindName("Edition");
@@ -49,10 +49,10 @@ public sealed class DesktopSeasonGuideTests
     [InlineData(DesktopVisualStyle.Fluent11, 920)]
     [InlineData(DesktopVisualStyle.Fluent11, 580)]
     public Task OpenFollowAndReturnUseTheSameWorkAndRefreshPersonalState(DesktopVisualStyle theme, double width)
-        => DesktopInteractionRenderTests.WithThemeAsync(theme, false, async root =>
+        => DesktopTestTheme.RunAsync(theme, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            using var cover = new DesktopManagedImageLifetimeTests.CachedImage(false, 80, 120);
+            using var cover = new CachedImage(false, 80, 120);
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton(fixture.Factory);
@@ -65,7 +65,7 @@ public sealed class DesktopSeasonGuideTests
             // 列表和预览各解码一次同一张封面。PendingLoad 只等作品资料，不等这两次文件读取。
             var coverUri = new Uri(cover.Path);
             Task WaitForCoversAsync() => UnoVisualEvidence.WaitForAsync(() =>
-                DesktopAcceptanceInputTests.Descendants(page).OfType<Image>()
+                UnoVisualEvidence.Descendants(page).OfType<Image>()
                     .Count(i => i.IsLoaded && i.Source is BitmapImage { PixelWidth: > 0 } bitmap
                         && bitmap.UriSource == coverUri) == 2);
             try
@@ -73,7 +73,7 @@ public sealed class DesktopSeasonGuideTests
                 await AttachAsync(root, page);
                 await page.PendingLoad;
                 root.UpdateLayout();
-                var buttons = DesktopAcceptanceInputTests.Descendants(page).OfType<Button>().ToArray();
+                var buttons = UnoVisualEvidence.Descendants(page).OfType<Button>().ToArray();
                 var follows = buttons.Where(b => Equals(b.Content, "关注")).ToArray();
                 var split = theme == DesktopVisualStyle.Fluent11;
                 Assert.Equal(split ? 1 : 2, follows.Length);
@@ -99,7 +99,7 @@ public sealed class DesktopSeasonGuideTests
                 root.UpdateLayout();
                 var preview = (ContentControl)page.FindName(split ? "Inspector" : "Spotlight");
                 Assert.Equal(cover.Id, ((SeasonGuideRow)preview.Content).Anime.ID);
-                Assert.Contains(DesktopAcceptanceInputTests.Descendants(page).OfType<Button>(),
+                Assert.Contains(UnoVisualEvidence.Descendants(page).OfType<Button>(),
                     b => Equals(b.Content, "已看完") && !b.IsEnabled);
                 await WaitForCoversAsync();
             }
@@ -110,10 +110,10 @@ public sealed class DesktopSeasonGuideTests
     [InlineData(true)]
     [InlineData(false)]
     public Task ReturningToARealizedEntryKeepsScrollOffsetWithoutReloadingTheGuide(bool previousPainted)
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent11, false, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent11, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            var covers = Enumerable.Range(0, 24).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 20, 30)).ToList();
+            var covers = Enumerable.Range(0, 24).Select(_ => new CachedImage(false, 20, 30)).ToList();
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton(fixture.Factory);
@@ -151,19 +151,19 @@ public sealed class DesktopSeasonGuideTests
                 for (int i = 0; i < 40 && scroller.VerticalOffset < 200; ++i) { await Task.Delay(16); root.UpdateLayout(); }
                 var offset = scroller.VerticalOffset;
                 Assert.True(offset > 200);
-                var next = DesktopAcceptanceInputTests.Descendants(page).OfType<Button>().First(b =>
+                var next = UnoVisualEvidence.Descendants(page).OfType<Button>().First(b =>
                     b.Name == "PreviewWork" && !ReferenceEquals(b.DataContext, featured));
                 await UnoVisualEvidence.WaitForAsync(() => spotlight.IsLoaded && spotlight.ActualWidth > 0);
                 Application.Current.Resources["DesktopMotionEnabled"] = true;
                 Assert.Equal("Fluent11", Application.Current.Resources["DesktopSectionMotionStyle"]);
-                await UnoVisualEvidence.WaitForAsync(() => DesktopAcceptanceInputTests.Descendants(spotlight)
+                await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(spotlight)
                     .OfType<Image>().Any(i => i.Source is BitmapImage { PixelWidth: > 0 }));
                 var body = (Grid)page.FindName("GuideBody");
                 var original = body.Children.Count;
-                var before = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(body);
+                var before = await CachedImage.BluePixelsAsync(body);
                 Assert.True(before > 15_000);
                 if (!previousPainted)
-                    Assert.Single(DesktopAcceptanceInputTests.Descendants(spotlight).OfType<Image>()).Source = null;
+                    Assert.Single(UnoVisualEvidence.Descendants(spotlight).OfType<Image>()).Source = null;
                 double PreviewTop() => spotlight.TransformToVisual(body).TransformPoint(default).Y;
                 var top = PreviewTop();
                 Invoke(next);
@@ -174,7 +174,7 @@ public sealed class DesktopSeasonGuideTests
                     Assert.Equal(original + 1, body.Children.Count);
                     Assert.InRange(Math.Abs(PreviewTop() - top), 0, .5);
                     Assert.Null(spotlight.RenderTransform);
-                    var firstPaint = await DesktopManagedImageLifetimeTests.CachedImage.BluePixelsAsync(body);
+                    var firstPaint = await CachedImage.BluePixelsAsync(body);
                     Assert.True(firstPaint > before * .8, $"导视右栏首帧封面：{before} → {firstPaint}");
                     var frame = body.Children.Last();
                     Invoke(next);
@@ -198,12 +198,12 @@ public sealed class DesktopSeasonGuideTests
                 await UnoVisualEvidence.WaitForAsync(() => body.Children.Count == original);
                 var pane = (Border)page.FindName("InspectorPane");
                 Assert.Equal(1, Grid.GetColumn(pane));
-                await UnoVisualEvidence.WaitForAsync(() => DesktopAcceptanceInputTests.Descendants(spotlight)
+                await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(spotlight)
                     .OfType<Image>().Any(image => image.Source is not null));
                 await UnoVisualEvidence.CaptureAsync(page, "guide", "Fluent11");
                 AssertFeaturePoster(page, "Inspector");
                 Assert.InRange(scroller.VerticalOffset, offset - 1, offset + 1);
-                Invoke(DesktopAcceptanceInputTests.Descendants(spotlight).OfType<Button>().Single(b => b.Name == "OpenDetail"));
+                Invoke(UnoVisualEvidence.Descendants(spotlight).OfType<Button>().Single(b => b.Name == "OpenDetail"));
                 Assert.Equal(selected.Anime.ID, fixture.Navigation.Parameter);
                 await DetachAsync(root, page);
                 await AttachAsync(root, page);
@@ -225,7 +225,7 @@ public sealed class DesktopSeasonGuideTests
                     Assert.Null(spotlight.Content);
                     scroller.ChangeView(null, 0, null, true);
                     var links = (ItemsRepeater)page.FindName("CategoryLinks");
-                    Invoke(DesktopAcceptanceInputTests.Descendants(links).OfType<Button>().Single(b => Equals(b.Content, "游戏改编")));
+                    Invoke(UnoVisualEvidence.Descendants(links).OfType<Button>().Single(b => Equals(b.Content, "游戏改编")));
                     await UnoVisualEvidence.WaitForAsync(() => scroller.VerticalOffset > 0);
                     Assert.Equal(1, reads);
                 }
@@ -244,7 +244,7 @@ public sealed class DesktopSeasonGuideTests
 
     [Fact]
     public Task GuideCategoryMovesThroughIntermediateOffsetsAndYieldsToInput()
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent10, false, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent10, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var services = new ServiceCollection().AddLogging().AddSingleton(fixture.Factory);
@@ -266,7 +266,7 @@ public sealed class DesktopSeasonGuideTests
                 root.UpdateLayout();
                 var scroll = (ScrollViewer)page.FindName("Scroller");
                 var links = (ItemsRepeater)page.FindName("CategoryLinks");
-                var last = DesktopAcceptanceInputTests.Descendants(links).OfType<Button>().Single(b => Equals(b.Content, "游戏改编"));
+                var last = UnoVisualEvidence.Descendants(links).OfType<Button>().Single(b => Equals(b.Content, "游戏改编"));
                 var resources = Application.Current.Resources;
                 resources["DesktopMotionEnabled"] = false;
                 Invoke(last);
@@ -296,7 +296,7 @@ public sealed class DesktopSeasonGuideTests
 
     [Fact]
     public Task EmptySeasonCanBeRetriedAfterAnInvalidResponse()
-        => DesktopInteractionRenderTests.WithThemeAsync(DesktopVisualStyle.Fluent10, false, async root =>
+        => DesktopTestTheme.RunAsync(DesktopVisualStyle.Fluent10, false, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
             var services = new ServiceCollection();
@@ -330,11 +330,11 @@ public sealed class DesktopSeasonGuideTests
     [InlineData(DesktopVisualStyle.Paper, true)]
     [InlineData(DesktopVisualStyle.Fluent10, true)]
     public Task PostersKeepFollowActionsAlignedAcrossTitleLengthsAndMissingCounts(DesktopVisualStyle theme, bool dark)
-        => DesktopInteractionRenderTests.WithThemeAsync(theme, dark, async root =>
+        => DesktopTestTheme.RunAsync(theme, dark, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            using var shortCover = new DesktopManagedImageLifetimeTests.CachedImage(false, 40, 60);
-            using var longCover = new DesktopManagedImageLifetimeTests.CachedImage(false, 40, 60);
+            using var shortCover = new CachedImage(false, 40, 60);
+            using var longCover = new CachedImage(false, 40, 60);
             var ids = new[] { shortCover.Id, longCover.Id };
             var services = new ServiceCollection();
             services.AddLogging();
@@ -357,11 +357,11 @@ public sealed class DesktopSeasonGuideTests
                 await page.PendingLoad;
                 root.UpdateLayout();
                 var entries = (ItemsRepeater)page.FindName("Entries");
-                await UnoVisualEvidence.WaitForAsync(() => DesktopAcceptanceInputTests.Descendants(entries)
+                await UnoVisualEvidence.WaitForAsync(() => UnoVisualEvidence.Descendants(entries)
                     .OfType<Image>().Any(image => image.Source is not null));
                 await UnoVisualEvidence.CaptureAsync(page, "guide", dark ? $"{theme}-dark" : theme.ToString());
                 AssertFeaturePoster(page, "Spotlight");
-                var buttons = DesktopAcceptanceInputTests.Descendants(entries).OfType<Button>().ToArray();
+                var buttons = UnoVisualEvidence.Descendants(entries).OfType<Button>().ToArray();
                 if (theme == DesktopVisualStyle.Paper)
                 {
                     await AssertCoverHighlightsAsync(buttons.First(b => b.Name == "OpenDetail"), quiet: true);
@@ -370,7 +370,7 @@ public sealed class DesktopSeasonGuideTests
                 }
                 else
                 {
-                    var jump = DesktopAcceptanceInputTests.Descendants(page).OfType<Button>().Single(b => Equals(b.Content, "漫画改编"));
+                    var jump = UnoVisualEvidence.Descendants(page).OfType<Button>().Single(b => Equals(b.Content, "漫画改编"));
                     Assert.True(Assert.IsType<SolidColorBrush>(jump.Background).Color.A > 0);
                     var cover = buttons.First(b => b.Name == "OpenDetail");
                     await AssertCoverHighlightsAsync(cover);
@@ -397,10 +397,10 @@ public sealed class DesktopSeasonGuideTests
     [InlineData(DesktopVisualStyle.Paper)]
     [InlineData(DesktopVisualStyle.Fluent10)]
     public Task ScrollingASeasonKeepsItsExtentAndColumnsWithoutRealizingEveryCover(DesktopVisualStyle theme)
-        => DesktopInteractionRenderTests.WithThemeAsync(theme, true, async root =>
+        => DesktopTestTheme.RunAsync(theme, true, async root =>
         {
             await using var fixture = await Fixture.CreateAsync();
-            var covers = Enumerable.Range(0, 94).Select(_ => new DesktopManagedImageLifetimeTests.CachedImage(false, 20, 30)).ToArray();
+            var covers = Enumerable.Range(0, 94).Select(_ => new CachedImage(false, 20, 30)).ToArray();
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton(fixture.Factory);
