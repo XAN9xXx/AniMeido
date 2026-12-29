@@ -16,6 +16,7 @@ using Windows.UI.Input.Preview.Injection;
 using Xunit;
 using Xunit.Abstractions;
 using AniMeido.Plugin.Base.Views.Controls;
+using AniMeido.Tests;
 using System.Reflection;
 
 namespace AniMeido.Desktop.Tests;
@@ -1365,23 +1366,15 @@ public sealed class DesktopCurrentSeasonPageTests(ITestOutputHelper output)
         }
     }
 
-    private sealed class CalendarSource : IAnimeDataSource
+    private sealed class CalendarSource : StrictAnimeDataSource
     {
         internal int ScheduleCalls { get; private set; }
         internal required Func<int, Task<List<Anime>>> ReadSchedule { get; init; }
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => ReadSchedule(++ScheduleCalls);
+        public override Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => ReadSchedule(++ScheduleCalls);
         internal Func<int, CancellationToken, Task<List<Anime>>>? ReadSeason { get; init; }
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
             => ReadSeason?.Invoke(year, ct) ?? Task.FromResult(new List<Anime>());
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Task.FromResult<Anime?>(Item(animeID, "详情", 7));
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<Tag>());
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset,
-            CancellationToken ct) => throw new NotSupportedException();
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Task.FromResult<Anime?>(Item(animeID, "详情", 7));
+        public override Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Task.FromResult(new List<Tag>());
     }
 }

@@ -20,7 +20,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests
         await tracking.SetStatusAsync(anime.ID, AnimeTrackingStatus.Watching);
         var source = CalendarPersistenceSource(date, [anime],
             (_, _, _) => Task.FromResult(reloadExisting ? new List<Anime>() : [anime]));
-        var logger = new CalendarLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new CurrentSeasonViewModel(source, tracking, _featureState, new CalendarTestTime(date), logger);
         vm.SetDiscoverCapacity(1);
         Task loading = Task.CompletedTask;
@@ -72,7 +72,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests
         var currentSeason = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var source = CalendarPersistenceSource(date, schedule,
             (year, _, _) => year == date.Year ? currentSeason.Task : Task.FromResult(new List<Anime>()));
-        var logger = new CalendarLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new CurrentSeasonViewModel(source, tracking, _featureState, new CalendarTestTime(date), logger);
         var loading = vm.LoadSeasonalAnimeCommand.ExecuteAsync(null);
         try
@@ -103,7 +103,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests
         var schedule = new[] { CalendarPersistenceAnime(101, date), CalendarPersistenceAnime(102, date) };
         var tracking = new TrackingService(DbFactory);
         var source = CalendarPersistenceSource(date, schedule);
-        var logger = new CalendarLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new CurrentSeasonViewModel(source, tracking, _featureState, new CalendarTestTime(date), logger);
         var loading = vm.LoadSeasonalAnimeCommand.ExecuteAsync(null);
         try
@@ -142,7 +142,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests
             new Dictionary<(int Year, Season Season), IReadOnlyList<int>> { [target] = [anime.ID] });
         await FailCalendarConfigReadAsync("time_machine_shown");
         var source = CalendarPersistenceSource(date, [], (_, _, _) => Task.FromResult(new List<Anime> { anime }));
-        var logger = new CalendarLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new CurrentSeasonViewModel(source, tracking, _featureState, new CalendarTestTime(date), logger);
         var loading = vm.LoadTimeMachineAsync();
         try
@@ -177,7 +177,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests
         await _featureState.SaveTimeMachineShownAsync(
             new Dictionary<(int Year, Season Season), IReadOnlyList<int>> { [target] = [999] });
         var source = CalendarPersistenceSource(date, [], (_, _, _) => Task.FromResult(new List<Anime> { anime }));
-        var logger = new CalendarLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new CurrentSeasonViewModel(source, tracking, _featureState, new CalendarTestTime(date), logger);
         var loading = vm.LoadTimeMachineAsync();
         try
@@ -232,7 +232,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests
     }
 
     private static void AssertCalendarPersistenceLog(
-        CalendarLog logger, LogLevel level, int errorCode, string message, string sourceType)
+        RecordingLogger logger, LogLevel level, int errorCode, string message, string sourceType)
     {
         var entry = Assert.Single(logger.Entries);
         Assert.Equal(level, entry.Level);

@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using AniMeido.Plugin.Base.Services;
+﻿using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -16,7 +15,7 @@ public partial class RecommendationPreferenceViewModelTests
         var source = new NoNetworkSource();
         await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -40,7 +39,7 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.Equal("正在处理上一项操作，请稍后重试。", vm.Message);
             Assert.False(vm.HasError);
             Assert.Empty(logger.Entries);
-            Assert.Equal(0, source.Calls);
+            Assert.Equal(0, source.UnexpectedCalls);
         }
         finally
         {
@@ -91,7 +90,7 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.False(serial.IsCompleted);
             Assert.Equal("正在处理上一项操作，请稍后重试。", vm.Message);
             Assert.False(vm.HasError);
-            Assert.Equal(0, source.Calls);
+            Assert.Equal(0, source.UnexpectedCalls);
         }
         finally
         {
@@ -131,7 +130,7 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.Equal(2, completed);
             Assert.Null(vm.Message);
             Assert.False(vm.HasError);
-            Assert.Equal(0, source.Calls);
+            Assert.Equal(0, source.UnexpectedCalls);
         }
         finally
         {
@@ -146,7 +145,7 @@ public partial class RecommendationPreferenceViewModelTests
         var source = new NoNetworkSource();
         await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         var failure = new HttpRequestException("fixture recommendation action failure");
 
@@ -165,7 +164,7 @@ public partial class RecommendationPreferenceViewModelTests
         }, CancellationToken.None).WaitAsync(ActionBudget);
         Assert.True(nextRan);
         Assert.Single(logger.Entries);
-        Assert.Equal(0, source.Calls);
+        Assert.Equal(0, source.UnexpectedCalls);
     }
 
     [Fact]
@@ -174,7 +173,7 @@ public partial class RecommendationPreferenceViewModelTests
         var source = new NoNetworkSource();
         await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         using var cancellation = new CancellationTokenSource();
         var actionRan = false;
@@ -197,7 +196,7 @@ public partial class RecommendationPreferenceViewModelTests
             return Task.CompletedTask;
         }, CancellationToken.None).WaitAsync(ActionBudget);
         Assert.True(nextRan);
-        Assert.Equal(0, source.Calls);
+        Assert.Equal(0, source.UnexpectedCalls);
     }
 
     [Fact]
@@ -206,7 +205,7 @@ public partial class RecommendationPreferenceViewModelTests
         var source = new NoNetworkSource();
         await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         vm.ReportError("保留当前操作的错误提示。");
         var ran = false;
@@ -222,7 +221,7 @@ public partial class RecommendationPreferenceViewModelTests
         Assert.Equal("保留当前操作的错误提示。", vm.Message);
         Assert.True(vm.HasError);
         Assert.Empty(logger.Entries);
-        Assert.Equal(0, source.Calls);
+        Assert.Equal(0, source.UnexpectedCalls);
     }
 
     [Fact]
@@ -231,7 +230,7 @@ public partial class RecommendationPreferenceViewModelTests
         var source = new NoNetworkSource();
         await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         using var previousVisit = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -277,22 +276,12 @@ public partial class RecommendationPreferenceViewModelTests
                 return Task.CompletedTask;
             }, CancellationToken.None).WaitAsync(ActionBudget);
             Assert.True(currentRequestRan);
-            Assert.Equal(0, source.Calls);
+            Assert.Equal(0, source.UnexpectedCalls);
         }
         finally
         {
             release.TrySetResult();
             await running.WaitAsync(ActionBudget);
         }
-    }
-
-    private sealed class RecommendationActionLog : ILogger
-    {
-        public ConcurrentQueue<(LogLevel Level, Exception? Exception)> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue((logLevel, exception));
     }
 }

@@ -23,7 +23,7 @@ public sealed partial class RecommendationRoundIntegrityTests
 
         var statusCalls = 0;
         var detailCalls = 0;
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Head) return Json(new { });
             if (request.RequestUri!.PathAndQuery == "/v1/works?ids=101")
@@ -74,7 +74,7 @@ public sealed partial class RecommendationRoundIntegrityTests
     public async Task SuccessfulFeaturesDoNotPublishAnUnconfirmedIdentity()
     {
         var detailCalls = 0;
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             var uri = request.RequestUri!;
             if (request.Method == HttpMethod.Head) return Json(new { });
@@ -249,7 +249,7 @@ public sealed partial class RecommendationRoundIntegrityTests
     {
         if (rated) await new ArchiveService(_db.Factory).UpsertArchiveAsync(101, "旧作品", 8, "");
         else await new TrackingService(_db.Factory).SetStatusAsync(101, AniMeido.Contracts.Models.AnimeTrackingStatus.Blocked);
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             var uri = request.RequestUri!;
             if (request.Method == HttpMethod.Head) return Json(new { });

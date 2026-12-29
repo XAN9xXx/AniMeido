@@ -252,7 +252,7 @@ public sealed class CurrentSeasonDailyPickDetailsTests : DbTestBase
             AnimeListPresentation.ToBangumiWeekday(TestDay.DayOfWeek), 7,
             MediaFormat: AnimeMediaFormat.Television);
 
-    private sealed class DetailSource : IAnimeDataSource
+    private sealed class DetailSource : StrictAnimeDataSource
     {
         private int _detailCalls;
         private readonly TaskCompletionSource<List<Anime>> _currentSeason = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -265,15 +265,15 @@ public sealed class CurrentSeasonDailyPickDetailsTests : DbTestBase
         public ConcurrentQueue<(int Id, CancellationToken Token)> DetailRequests { get; } = new();
         public ConcurrentQueue<int> TagRequests { get; } = new();
 
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
+        public override Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
             => Task.FromResult(new List<Anime> { Item(1), Item(2) });
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
             => year == TestDay.Year && season == SeasonHelper.FromMonth(TestDay.Month)
                 ? _currentSeason.Task : Task.FromResult(new List<Anime>());
 
         public void ReleaseCurrentSeason() => _currentSeason.TrySetResult([]);
 
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
         {
             DetailRequests.Enqueue((animeID, ct));
             if (Interlocked.Increment(ref _detailCalls) != 1)
@@ -302,7 +302,7 @@ public sealed class CurrentSeasonDailyPickDetailsTests : DbTestBase
 
         public void FinishFirstTokenProbe() => _finishFirstTokenProbe.TrySetResult();
 
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
+        public override Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
         {
             TagRequests.Enqueue(animeID);
             return Task.FromResult(new List<Tag> { new("季度"), new("奇幻"), new("治愈") });
@@ -315,17 +315,5 @@ public sealed class CurrentSeasonDailyPickDetailsTests : DbTestBase
             FirstDetail.TrySetResult(null);
             SecondDetail.TrySetResult(null);
         }
-
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Unexpected<Task<List<PersonWork>>>();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
-            => Unexpected<Task<(List<Anime>, int)>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
-        private static T Unexpected<T>() => throw new NotSupportedException("Unexpected data-source request.");
     }
 }

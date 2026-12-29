@@ -18,4 +18,10 @@
     <PackageReference Include="Uno.WinUI.Runtime.Headless" />
     <ProjectReference Include="../AniMeido.Desktop/AniMeido.Desktop.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../TestSupport/CapturedLog.cs" Link="TestSupport/CapturedLog.cs" />
+    <Compile Include="../TestSupport/StrictAnimeDataSource.cs" Link="TestSupport/StrictAnimeDataSource.cs" />
+    <Compile Include="../TestSupport/TestDatabaseLock.cs" Link="TestSupport/TestDatabaseLock.cs" />
+    <Compile Include="../TestSupport/UnoHeadlessTestHost.cs" Link="TestSupport/UnoHeadlessTestHost.cs" />
+  </ItemGroup>
 </Project>

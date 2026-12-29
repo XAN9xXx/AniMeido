@@ -68,7 +68,7 @@ public sealed class WindowsAppNotificationServiceTests
     {
         var entered = NewSignal();
         var finish = NewSignal();
-        var logger = new CapturedNotificationLogger();
+        var logger = new RecordingLogger<WindowsAppNotificationService>();
         await using var service = new WindowsAppNotificationService(
             logger, action => { action(); return true; });
         CancellationToken observed = default;
@@ -98,7 +98,7 @@ public sealed class WindowsAppNotificationServiceTests
             }
         }
 
-        Assert.Empty(logger.Events);
+        Assert.Empty(logger.Entries);
     }
 
     [Fact]
@@ -106,7 +106,7 @@ public sealed class WindowsAppNotificationServiceTests
     {
         Action? queued = null;
         var handlerCalled = false;
-        var logger = new CapturedNotificationLogger();
+        var logger = new RecordingLogger<WindowsAppNotificationService>();
         await using var service = new WindowsAppNotificationService(logger, action =>
         {
             queued = action;
@@ -131,7 +131,7 @@ public sealed class WindowsAppNotificationServiceTests
             await stopping.WaitAsync(TimeSpan.FromSeconds(5));
 
             Assert.False(handlerCalled);
-            Assert.Empty(logger.Events);
+            Assert.Empty(logger.Entries);
         }
         finally
         {
@@ -144,7 +144,7 @@ public sealed class WindowsAppNotificationServiceTests
     public async Task StopActivations_NormalHandlerCancellationDoesNotLogAnError()
     {
         var entered = NewSignal();
-        var logger = new CapturedNotificationLogger();
+        var logger = new RecordingLogger<WindowsAppNotificationService>();
         await using var service = new WindowsAppNotificationService(
             logger, action => { action(); return true; });
         service.Dispatch(async (_, token) =>
@@ -156,7 +156,7 @@ public sealed class WindowsAppNotificationServiceTests
 
         await service.StopActivationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.Empty(logger.Events);
+        Assert.Empty(logger.Entries);
     }
 
     [Fact]
@@ -315,14 +315,14 @@ public sealed class WindowsAppNotificationServiceTests
     [Fact]
     public async Task IsolatedStartupDoesNotRegisterWithWindows()
     {
-        var logger = new CapturedNotificationLogger();
+        var logger = new RecordingLogger<WindowsAppNotificationService>();
         await using var service = new WindowsAppNotificationService(logger, _ => false);
         var attempts = 0;
         await service.InitializeAsync(isolated: true, () => attempts++);
         Assert.Equal(0, attempts);
         Assert.False(service.IsSupported);
         Assert.False(service.NotificationsEnabled);
-        Assert.Empty(logger.Events);
+        Assert.Empty(logger.Entries);
     }
 
     [Theory]
@@ -330,7 +330,7 @@ public sealed class WindowsAppNotificationServiceTests
     [InlineData(true)]
     public async Task RegistrationFailureLeavesNotificationsUnavailableWithoutStoppingStartup(bool accessDenied)
     {
-        var logger = new CapturedNotificationLogger();
+        var logger = new RecordingLogger<WindowsAppNotificationService>();
         await using var service = new WindowsAppNotificationService(logger, _ => false);
         Exception error = accessDenied
             ? new UnauthorizedAccessException("AppNotificationManager.Register")
@@ -341,9 +341,9 @@ public sealed class WindowsAppNotificationServiceTests
         await service.CancelGroupAsync("fixture");
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ScheduleAsync(
             new("fixture", "test", "one", DateTimeOffset.UtcNow, "", "", new Dictionary<string, string>(), [])));
-        var warning = Assert.Single(logger.Events);
+        var warning = Assert.Single(logger.Entries);
         Assert.Equal(LogLevel.Warning, warning.Level);
-        Assert.Same(error, warning.Error);
+        Assert.Same(error, warning.Exception);
 
         var attempts = 0;
         await service.InitializeAsync(isolated: false, () => attempts++);
@@ -359,19 +359,6 @@ public sealed class WindowsAppNotificationServiceTests
             NullLogger<WindowsAppNotificationService>.Instance, _ => false);
         await Assert.ThrowsAsync<ArgumentException>(() =>
             service.InitializeAsync(isolated: false, () => throw new ArgumentException("fixture")));
-    }
-
-    private sealed class CapturedNotificationLogger : ILogger<WindowsAppNotificationService>
-    {
-        internal List<(LogLevel Level, Exception? Error)> Events { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-            => Events.Add((logLevel, exception));
     }
 
     private static AppNotificationActivation Activation() => new("fixture", "open", new Dictionary<string, string>());

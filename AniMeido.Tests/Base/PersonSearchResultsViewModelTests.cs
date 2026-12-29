@@ -558,7 +558,7 @@ public sealed partial class PersonSearchResultsViewModelTests : DbTestBase
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
-    private sealed class PersonSource : IAnimeDataSource
+    private sealed class PersonSource : StrictAnimeDataSource
     {
         public Func<int, CancellationToken, Task<List<PersonWork>>> Works { get; init; }
             = (_, _) => Task.FromResult(new List<PersonWork>());
@@ -566,17 +566,7 @@ public sealed partial class PersonSearchResultsViewModelTests : DbTestBase
         public Func<int, CancellationToken, Task<Anime?>> Detail { get; init; }
             = (id, _) => Task.FromResult<Anime?>(Item(id));
 
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Works(personId, ct);
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Detail(animeID, ct);
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset,
-            CancellationToken ct) => throw new NotSupportedException();
+        public override Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Works(personId, ct);
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Detail(animeID, ct);
     }
 }

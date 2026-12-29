@@ -65,10 +65,31 @@ dotnet_naming_style.underscore_camel_case.capitalization = camel_case
 [Shared/AppDataRoots.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
-[AniMeido.Tests/PausedUiContext.cs]
+[TestSupport/PausedUiContext.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
-[AniMeido.Tests/MockAppDataPaths.cs]
+[TestSupport/MockAppDataPaths.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[TestSupport/StrictAnimeDataSource.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[TestSupport/TestDatabaseLock.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[AniMeido.Mobile/MobileLibrary.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[AniMeido.Mobile/MobileLibrary.Archive.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[AniMeido.Mobile/PosterLayout.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[AniMeido.Mobile/SheetDrag.cs]
+dotnet_diagnostic.CA1416.severity = warning
+
+[AniMeido.Mobile/ThumbnailCache.cs]
 dotnet_diagnostic.CA1416.severity = warning
 
 [*.xaml]

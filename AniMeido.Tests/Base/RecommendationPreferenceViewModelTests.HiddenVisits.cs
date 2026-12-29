@@ -2,7 +2,6 @@
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AniMeido.Tests;
@@ -21,16 +20,16 @@ public partial class RecommendationPreferenceViewModelTests
         await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
         await service.HideAnimeAsync(1, "作品1");
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         await vm.LoadAsync().WaitAsync(ActionBudget);
         var original = Assert.Single(vm.HiddenAnime);
         using var previousVisit = new CancellationTokenSource();
         var context = new PausedUiContext();
-        using var blocker = await LockHiddenVisitDatabaseAsync();
-        var saving = BeginPausedHiddenVisitAsync(() => operation == "restore"
+        using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
+        var saving = context.Start(() => operation == "restore"
             ? vm.RestoreAsync(original, previousVisit.Token)
-            : vm.ClearHiddenAsync(previousVisit.Token), context);
+            : vm.ClearHiddenAsync(previousVisit.Token));
         try
         {
             Assert.False(saving.IsCompleted);
@@ -55,7 +54,7 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.True(vm.HasError);
             Assert.Equal(2, Assert.Single(await service.GetHiddenAnimeAsync()).AnimeId);
             Assert.Empty(logger.Entries);
-            Assert.Equal(0, source.Calls);
+            Assert.Equal(0, source.UnexpectedCalls);
         }
         finally
         {
@@ -75,7 +74,7 @@ public partial class RecommendationPreferenceViewModelTests
         await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
         await service.HideAnimeAsync(1, "作品1");
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         await vm.LoadAsync().WaitAsync(ActionBudget);
         var original = Assert.Single(vm.HiddenAnime);
@@ -90,7 +89,7 @@ public partial class RecommendationPreferenceViewModelTests
         Assert.Equal(operation == "restore" ? "已恢复。刷新后该作品可能重新出现。" : "已恢复全部隐藏作品。", vm.Message);
         Assert.False(vm.HasError);
         Assert.Empty(logger.Entries);
-        Assert.Equal(0, source.Calls);
+        Assert.Equal(0, source.UnexpectedCalls);
     }
 
     [Theory]
@@ -103,12 +102,12 @@ public partial class RecommendationPreferenceViewModelTests
         await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
         await service.HideAnimeAsync(1, "作品1");
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         using var previousVisit = new CancellationTokenSource();
         var context = new PausedUiContext();
-        using var blocker = await LockHiddenVisitDatabaseAsync();
-        var loading = BeginPausedHiddenVisitAsync(() => vm.LoadAsync(previousVisit.Token), context);
+        using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
+        var loading = context.Start(() => vm.LoadAsync(previousVisit.Token));
         try
         {
             Assert.False(loading.IsCompleted);
@@ -136,55 +135,13 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.False(vm.IsBusy);
             Assert.Equal(2, Assert.Single(await service.GetHiddenAnimeAsync()).AnimeId);
             Assert.Empty(logger.Entries);
-            Assert.Equal(0, source.Calls);
+            Assert.Equal(0, source.UnexpectedCalls);
         }
         finally
         {
             blocker.Dispose();
             context.Resume();
             await ObserveHiddenVisitAsync(loading).WaitAsync(ActionBudget);
-        }
-    }
-
-    private static Task BeginPausedHiddenVisitAsync(Func<Task> action, PausedUiContext context)
-    {
-        var previous = SynchronizationContext.Current;
-        SynchronizationContext.SetSynchronizationContext(context);
-        try
-        {
-            return action();
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(previous);
-        }
-    }
-
-    private async Task<SqliteConnection> LockHiddenVisitDatabaseAsync()
-    {
-        using (var pooled = DbFactory.CreateConnection())
-            SqliteConnection.ClearPool(pooled);
-        var blocker = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = DbPath,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false,
-        }.ToString());
-        try
-        {
-            await blocker.OpenAsync();
-            using var command = blocker.CreateCommand();
-            command.CommandTimeout = 2;
-            command.CommandText = "PRAGMA journal_mode=DELETE";
-            Assert.Equal("delete", await command.ExecuteScalarAsync());
-            command.CommandText = "BEGIN EXCLUSIVE";
-            await command.ExecuteNonQueryAsync();
-            return blocker;
-        }
-        catch
-        {
-            blocker.Dispose();
-            throw;
         }
     }
 

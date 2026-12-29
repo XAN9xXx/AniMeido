@@ -17,7 +17,7 @@ public sealed class ImageRateLimitTests
         using var paths = new MockAppDataPaths();
         var time = new ServiceTestTime();
         var calls = 0;
-        using var http = new HttpClient(new Handler(_ => ++calls switch
+        using var http = new HttpClient(new StubHttpHandler(_ => ++calls switch
         {
             1 => ordinaryFirst ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : Limited(0),
             2 => Limited(cooldown),
@@ -42,7 +42,7 @@ public sealed class ImageRateLimitTests
         using var paths = new MockAppDataPaths();
         var time = new ServiceTestTime();
         var calls = 0;
-        using var http = new HttpClient(new Handler(_ => ++calls == 1 ? Limited(60) : Image()));
+        using var http = new HttpClient(new StubHttpHandler(_ => ++calls == 1 ? Limited(60) : Image()));
         await using var images = new ImageDownloadCoordinator(paths.RootDirectory, http, retryDelay: TimeSpan.Zero, time: time);
         var result = await images.GetOrDownloadAsync(ImageCacheKey.Cover(1), "https://img.example.test/1.jpg");
         Assert.Equal(ImageDownloadStatus.RateLimited, result.Status);
@@ -62,7 +62,7 @@ public sealed class ImageRateLimitTests
         var time = new ServiceTestTime();
         var entered = new SemaphoreSlim(0);
         var calls = 0;
-        using var http = new HttpClient(new Handler(_ =>
+        using var http = new HttpClient(new StubHttpHandler(_ =>
         {
             calls++;
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StalledContent(entered) };
@@ -139,10 +139,5 @@ public sealed class ImageRateLimitTests
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) };
         response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
         return response;
-    }
-    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(respond(request));
     }
 }

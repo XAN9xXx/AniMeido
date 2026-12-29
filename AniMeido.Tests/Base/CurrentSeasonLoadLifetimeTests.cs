@@ -107,7 +107,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests : DbTestBase
             _ => throw new ArgumentOutOfRangeException(nameof(failureKind)),
         };
 
-    private sealed class PendingScheduleSource : IAnimeDataSource
+    private sealed class PendingScheduleSource : StrictAnimeDataSource
     {
         public TaskCompletionSource ScheduleEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<List<Anime>> Schedule { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -116,31 +116,19 @@ public sealed partial class CurrentSeasonLoadLifetimeTests : DbTestBase
         public Func<int, CancellationToken, Task<Anime?>>? DetailRequest { get; init; }
         public Func<int, CancellationToken, Task<List<Tag>>>? TagsRequest { get; init; }
 
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
+        public override Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
         {
             ObservedToken = ct;
             ScheduleEntered.TrySetResult();
             return Schedule.Task;
         }
 
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
             => SeasonRequest?.Invoke(year, season, ct) ?? Task.FromResult(new List<Anime>());
 
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
-            => DetailRequest?.Invoke(animeID, ct) ?? Unexpected<Task<Anime?>>();
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
-            => TagsRequest?.Invoke(animeID, ct) ?? Unexpected<Task<List<Tag>>>();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Unexpected<Task<List<PersonWork>>>();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
-            => Unexpected<Task<(List<Anime>, int)>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
-
-        private static T Unexpected<T>() => throw new NotSupportedException("Unexpected data-source request.");
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
+            => DetailRequest?.Invoke(animeID, ct) ?? base.GetAnimeDetailAsync(animeID, ct);
+        public override Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
+            => TagsRequest?.Invoke(animeID, ct) ?? base.GetTagsAsync(animeID, ct);
     }
 }

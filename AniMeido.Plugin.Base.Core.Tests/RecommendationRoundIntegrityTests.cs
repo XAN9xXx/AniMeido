@@ -306,7 +306,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     [Fact]
     public async Task OneMetadataReadSuppliesTagsStudioAndVoiceWithoutReobservingAMergedWork()
     {
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Head) return Json(new { });
             if (request.RequestUri!.AbsolutePath != "/v1/vocab") throw new InvalidOperationException();
@@ -344,7 +344,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     public async Task MissingVocabularyDefersReducedTagsAndRetriesOnlyTheMissingCategory()
     {
         int details = 0, vocab = 0;
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Head) return Json(new { });
             if (request.RequestUri!.AbsolutePath == "/v1/vocab")
@@ -375,7 +375,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     public async Task BrokenVocabularyIsTriedOncePerWindowAcrossTagSearchesAndAllFailedTagRetries()
     {
         int vocab = 0, details = 0;
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Head) return Json(new { });
             if (request.RequestUri!.AbsolutePath == "/v1/vocab")
@@ -407,7 +407,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     public async Task FailedMetadataDetailDoesNotIssueThreeMoreRequestsForTheSameDocument()
     {
         int details = 0;
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Head) return Json(new { });
             if (request.RequestUri!.AbsolutePath == "/v1/vocab") return Json(new { items = Array.Empty<int>() });
@@ -447,7 +447,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
                 new { platform = "anilist", breakdown = new { wish = 9000 } },
             },
         };
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Head) return Json(new { });
             if (request.RequestUri!.AbsolutePath == "/v1/vocab")
@@ -477,7 +477,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
                 participants = new[] { new { id = id == 51 ? 6 : 7, mainNames = new { ja = "制作" } } } } },
             ratings = new[] { new { platform = "bangumi", score = id <= 30 ? 9.0 : 7.2, votes = 15000 } },
         };
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Head) return Json(new { });
             if (request.RequestUri!.AbsolutePath == "/v1/vocab")
@@ -533,7 +533,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
                     votes = id == 2 ? 2000 : 30000 } },
             };
         }
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             var uri = request.RequestUri!;
             if (request.Method == HttpMethod.Head) return Json(new { });
@@ -586,7 +586,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
             id, firstDate = id <= 25 ? "2023-11-12" : "2023-11-11", tags = new[] { "a" },
             ratings = new[] { new { platform = "bangumi", score = 8, votes = 2000 } },
         };
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Head) return Json(new { });
             var uri = request.RequestUri!;
@@ -628,7 +628,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     {
         int attempts = 0;
         bool recover = false;
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Head) return Json(new { });
             var uri = request.RequestUri!;
@@ -674,7 +674,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
                     votes = quieter ? 2000 : 30000 } },
             };
         }
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             var uri = request.RequestUri!;
             if (request.Method == HttpMethod.Head) return Json(new { });
@@ -719,7 +719,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     public async Task MetadataSkipsConsumedAndAliasedIdsBeforeSpendingThePageBudget()
     {
         var requested = new ConcurrentBag<int[]>();
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             var uri = request.RequestUri!;
             if (request.Method == HttpMethod.Head) return Json(new { });
@@ -762,7 +762,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     public async Task ProductionTagPagingAdvancesPastFilteredRawIds(bool partial)
     {
         var requested = new ConcurrentBag<int>();
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             var uri = request.RequestUri!;
             if (request.Method == HttpMethod.Head) return Json(new { });
@@ -790,7 +790,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
     [Fact]
     public async Task ProductionAdapterUsesCanonicalIdentityOnlyForRecommendation()
     {
-        using var client = new HttpClient(new Handler(request =>
+        using var client = new HttpClient(new StubHttpHandler(request =>
         {
             var uri = request.RequestUri!;
             if (request.Method == HttpMethod.Head) return Json(new { });
@@ -817,10 +817,6 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value)) };
         response.Headers.Add("X-Data-Version", "20261112.1"); return response;
     }
-    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> send) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(send(request));
-    }
     private sealed class Clock(DateTimeOffset now) : TimeProvider
     {
         internal DateTimeOffset Now { get; set; } = now;
@@ -828,7 +824,7 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
     }
 
-    private sealed class Source : IAnimeDataSource
+    private sealed class Source : StrictAnimeDataSource
     {
         public int[] Ids { get; init; } = [1];
         public Func<int, int> Canonical { get; init; } = id => id;
@@ -842,18 +838,15 @@ public sealed partial class RecommendationRoundIntegrityTests : IAsyncLifetime
         public ConcurrentBag<(string? From, string? To)> Ranges { get; } = [];
         private int Count(int id, string kind) => Calls.AddOrUpdate((id, kind), 1, (_, n) => n + 1);
         internal static Anime Anime(int id) => new(id, $"作品{id}", null, [], new(2026, 1, 1), null, "", 2026, 1, Score: 8);
-        public Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
         { if (Count(id, "detail") <= DetailFailures) throw new HttpRequestException("合成详情失败"); return Task.FromResult<Anime?>(MissingDetails ? null : Anime(Canonical(id))); }
-        public Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct)
+        public override Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct)
         { var attempt = Count(id, "tags"); if (attempt <= TagFailures || FailTag?.Invoke(id, attempt) == true) throw new HttpRequestException("合成失败"); return Task.FromResult(new List<Tag> { new("A") }); }
-        public Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct) => Task.FromResult(new List<Studio>());
-        public async Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct) { Count(id, "actors"); if (AfterActors is { } callback) await callback(); return []; }
-        public Task<List<PersonWork>> GetPersonWorksAsync(int id, CancellationToken ct) => Task.FromResult(Ids.Select(id => new PersonWork(id, $"作品{id}", "导演", null, 8, new(2026, 1, 1))).ToList());
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
+        public override Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct) => Task.FromResult(new List<Studio>());
+        public override async Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct) { Count(id, "actors"); if (AfterActors is { } callback) await callback(); return []; }
+        public override Task<List<PersonWork>> GetPersonWorksAsync(int id, CancellationToken ct) => Task.FromResult(Ids.Select(id => new PersonWork(id, $"作品{id}", "导演", null, 8, new(2026, 1, 1))).ToList());
+        public override Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
         { Ranges.Add((airDateFrom, airDateTo)); return Task.FromResult((airDateFrom is null ? [] : Ids.Skip(offset).Take(20).Select(Anime).ToList(), airDateFrom is null ? 0 : Ids.Length)); }
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => Task.FromResult(Popular ? Ids.Select(Anime).ToList() : new List<Anime>());
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct) => throw new NotSupportedException();
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => Task.FromResult(Popular ? Ids.Select(Anime).ToList() : new List<Anime>());
     }
 }

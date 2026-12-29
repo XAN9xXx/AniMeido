@@ -5,7 +5,6 @@ using AniMeido.Plugin.Player.Services;
 using AniMeido.Plugin.Player.Sources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace AniMeido.Tests;
@@ -27,7 +26,7 @@ public sealed class PlayerExperienceReadWarningTests
         const string original = "{broken-json";
         await File.WriteAllTextAsync(path, original);
         var store = new PlayerExperienceSettingsStore(path);
-        var logger = new ReadLogger();
+        var logger = new RecordingLogger<PlayerWindowManager>();
         if (initialized)
         {
             await new PlayerPlugin(new SourceMappingStore(path: null), store)
@@ -54,7 +53,7 @@ public sealed class PlayerExperienceReadWarningTests
         var path = Path.Combine(paths.RootDirectory, "experience.json");
         if (exists)
             await File.WriteAllTextAsync(path, "{\"SchemaVersion\":1,\"Volume\":35}");
-        var logger = new ReadLogger();
+        var logger = new RecordingLogger<PlayerWindowManager>();
 
         await ReadAtRealOpenWithoutCreatingAWindowAsync(
             new PlayerExperienceSettingsStore(path), logger, settings);
@@ -70,7 +69,7 @@ public sealed class PlayerExperienceReadWarningTests
         using var paths = new MockAppDataPaths();
         var path = Path.Combine(paths.RootDirectory, "experience.json");
         await File.WriteAllTextAsync(path, "{broken-json");
-        var logger = new ReadLogger();
+        var logger = new RecordingLogger<PlayerWindowManager>();
         var catalog = new OnlineSourceCatalog(Array.Empty<IOnlineAnimeSource>());
         await using var manager = new PlayerWindowManager(catalog, null!, null!, null!, null!, null!, null!,
             new PlayerExperienceSettingsStore(path), null!, logger: logger);
@@ -85,7 +84,7 @@ public sealed class PlayerExperienceReadWarningTests
     }
 
     private static async Task ReadAtRealOpenWithoutCreatingAWindowAsync(
-        PlayerExperienceSettingsStore store, ReadLogger logger, bool settings)
+        PlayerExperienceSettingsStore store, RecordingLogger<PlayerWindowManager> logger, bool settings)
     {
         using var release = new ManualResetEventSlim();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -117,18 +116,5 @@ public sealed class PlayerExperienceReadWarningTests
                 await Assert.ThrowsAsync<ObjectDisposedException>(() => opening.WaitAsync(Budget));
             }
         }
-    }
-
-    private sealed record ReadLogEntry(LogLevel Level, Exception? Exception);
-
-    private sealed class ReadLogger : ILogger<PlayerWindowManager>
-    {
-        public ConcurrentQueue<ReadLogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue(new ReadLogEntry(logLevel, exception));
     }
 }

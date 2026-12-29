@@ -9,6 +9,7 @@ using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views;
 using AniMeido.Plugin.Base.Views.Controls;
+using AniMeido.Tests;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -582,7 +583,7 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
 
     private enum CalendarInput { Data, Empty, Retry, FastTimeMachine }
 
-    private sealed class Source(bool slow, CalendarInput calendarInput) : IAnimeDataSource, IDisposable
+    private sealed class Source(bool slow, CalendarInput calendarInput) : StrictAnimeDataSource, IDisposable
     {
         private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly DesktopManagedImageLifetimeTests.CachedImage[] _covers = Enumerable.Range(0, 8)
@@ -595,13 +596,13 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
             foreach (var cover in _covers) cover.Dispose();
         }
 
-        public async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
         {
             if (slow && calendarInput != CalendarInput.FastTimeMachine) await _gate.Task.WaitAsync(ct);
             return Items(year, (int)season * 3 - 2);
         }
 
-        public async Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
+        public override async Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
         {
             if (slow) await _gate.Task.WaitAsync(ct);
             ScheduleReads++;
@@ -616,16 +617,8 @@ public sealed class DesktopRouteFirstFrameTests(ITestOutputHelper output)
                 "导航首帧的合成简介。", year, month, Score: 8.6, MediaFormat: AnimeMediaFormat.Television,
                 Weekday: (int)DateTime.Today.DayOfWeek == 0 ? 7 : (int)DateTime.Today.DayOfWeek)).ToList();
 
-        public Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
             => Task.FromResult<Anime?>(Items(DateTime.Today.Year, DateTime.Today.Month).FirstOrDefault(item => item.ID == id));
-        public Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct) => Task.FromResult(new List<Tag>());
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset,
-            CancellationToken ct) => throw new NotSupportedException();
+        public override Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct) => Task.FromResult(new List<Tag>());
     }
 }

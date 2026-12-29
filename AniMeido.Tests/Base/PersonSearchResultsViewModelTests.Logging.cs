@@ -3,7 +3,6 @@ using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 
 namespace AniMeido.Tests;
 
@@ -18,7 +17,7 @@ public sealed partial class PersonSearchResultsViewModelTests
         var pending = NewCompletion<List<PersonWork>>();
         var started = NewCompletion();
         var error = new HttpRequestException("person works offline");
-        var logger = new PersonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PersonSearchResultsViewModel(new PersonSource
         {
             Works = (_, _) =>
@@ -37,7 +36,7 @@ public sealed partial class PersonSearchResultsViewModelTests
             pending.TrySetException(error);
             await Task.WhenAll(first, resumed).WaitAsync(LoggingBudget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Error);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Error, LoggingPrivateName);
             Assert.Same(error, entry.Exception);
             Assert.Contains("加载失败", vm.ResultText);
         }
@@ -54,7 +53,7 @@ public sealed partial class PersonSearchResultsViewModelTests
     {
         await RunProductionMigrationAsync();
         var error = Failure("json");
-        var logger = new PersonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PersonSearchResultsViewModel(new PersonSource
         {
             Works = (_, _) => Task.FromResult(new List<PersonWork> { Work(1) }),
@@ -64,7 +63,7 @@ public sealed partial class PersonSearchResultsViewModelTests
         {
             await vm.LoadAsync(7, LoggingPrivateName).WaitAsync(LoggingBudget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Warning);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Warning, LoggingPrivateName);
             Assert.Same(error, entry.Exception);
             Assert.Equal("名单1", Assert.Single(vm.Results).Title);
             Assert.False(vm.IsLoading);
@@ -84,7 +83,7 @@ public sealed partial class PersonSearchResultsViewModelTests
         var pending = NewCompletion<List<PersonWork>>();
         var started = NewCompletion();
         var oldToken = CancellationToken.None;
-        var logger = new PersonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PersonSearchResultsViewModel(new PersonSource
         {
             Works = (id, token) =>
@@ -129,7 +128,7 @@ public sealed partial class PersonSearchResultsViewModelTests
         await RunProductionMigrationAsync();
         var pending = NewCompletion<Anime?>();
         var started = NewCompletion();
-        var logger = new PersonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PersonSearchResultsViewModel(new PersonSource
         {
             Works = (id, _) => Task.FromResult(new List<PersonWork> { Work(id == 7 ? 1 : 2) }),
@@ -165,7 +164,7 @@ public sealed partial class PersonSearchResultsViewModelTests
     [Fact]
     public async Task Logging_NonExplicitCancellationKeepsTheExistingSilentContract()
     {
-        var logger = new PersonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PersonSearchResultsViewModel(new PersonSource
         {
             Works = (_, _) => Task.FromException<List<PersonWork>>(new OperationCanceledException("existing cancellation contract")),
@@ -182,7 +181,7 @@ public sealed partial class PersonSearchResultsViewModelTests
     {
         await RunProductionMigrationAsync();
         var calls = 0;
-        var logger = new PersonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PersonSearchResultsViewModel(new PersonSource
         {
             Works = (_, _) =>
@@ -202,7 +201,7 @@ public sealed partial class PersonSearchResultsViewModelTests
         {
             await vm.ResumeAsync().WaitAsync(LoggingBudget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Warning);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Warning, LoggingPrivateName);
             Assert.Equal(1, Assert.IsType<SqliteException>(entry.Exception).SqliteErrorCode);
             Assert.Equal(1, Assert.Single(vm.Results).ID);
             Assert.Equal(1, calls);
@@ -213,27 +212,6 @@ public sealed partial class PersonSearchResultsViewModelTests
         }
     }
 
-    private static (LogLevel Level, Exception? Exception, string Message) LoggingSingleEntry(PersonLog logger, LogLevel level)
-    {
-        var entry = Assert.Single(logger.Entries);
-        Assert.Equal(level, entry.Level);
-        Assert.DoesNotContain(LoggingPrivateName, entry.Message);
-        return entry;
-    }
-
     private static async Task LoggingObserveAsync(params Task[] tasks)
         => await Task.WhenAll(tasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-
-    private sealed class PersonLog : ILogger
-    {
-        public ConcurrentQueue<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level))
-                Entries.Enqueue((level, exception, formatter(state, exception)));
-        }
-    }
 }

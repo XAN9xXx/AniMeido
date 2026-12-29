@@ -16,7 +16,7 @@ public sealed class SourceLoaderTests
     {
         using var paths = new MockAppDataPaths();
         using var http = new HttpClient();
-        var logger = new LoadLogger();
+        var logger = new RecordingLogger();
         File.WriteAllText(Path.Combine(paths.RootDirectory, "bad.animeido-source.json"), "{");
         File.WriteAllText(Path.Combine(paths.RootDirectory, "valid.animeido-source.json"), """
             {"kind":"static","id":"valid","displayName":"Valid","episodes":[
@@ -33,7 +33,7 @@ public sealed class SourceLoaderTests
     public void InvalidManagedManifestIsReportedAtItsLoadBoundary()
     {
         using var paths = new MockAppDataPaths();
-        var logger = new LoadLogger();
+        var logger = new RecordingLogger();
         var directory = Path.Combine(paths.RootDirectory, "broken-managed");
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, "source.json"), "{");
@@ -48,7 +48,7 @@ public sealed class SourceLoaderTests
     {
         using var paths = new MockAppDataPaths();
         using var http = new HttpClient();
-        var logger = new LoadLogger();
+        var logger = new RecordingLogger();
         var broken = CreatePackageDirectory(paths.RootDirectory, "broken");
         File.WriteAllText(Path.Combine(broken, "source-package.json"), "{");
         var disabled = CreatePackageDirectory(paths.RootDirectory, "disabled");
@@ -88,7 +88,7 @@ public sealed class SourceLoaderTests
     {
         using var paths = new MockAppDataPaths();
         using var http = new HttpClient();
-        var logger = new LoadLogger();
+        var logger = new RecordingLogger();
         var file = Path.Combine(paths.RootDirectory, "not-a-directory");
         File.WriteAllText(file, "fixture");
 
@@ -106,7 +106,7 @@ public sealed class SourceLoaderTests
     {
         using var paths = new MockAppDataPaths();
         using var http = new HttpClient();
-        var logger = new LoadLogger();
+        var logger = new RecordingLogger();
 
         Assert.Empty(Load(kind, paths.RootDirectory, http, logger));
         Assert.Empty(logger.Entries);
@@ -130,24 +130,11 @@ public sealed class SourceLoaderTests
         return path;
     }
 
-    private static void AssertWarning(LoadLogger logger, string location)
+    private static void AssertWarning(RecordingLogger logger, string location)
     {
         var entry = Assert.Single(logger.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.NotNull(entry.Exception);
         Assert.Contains(location, entry.Message);
-    }
-
-    private sealed class LoadLogger : ILogger
-    {
-        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            Entries.Add((logLevel, formatter(state, exception), exception));
-        }
     }
 }

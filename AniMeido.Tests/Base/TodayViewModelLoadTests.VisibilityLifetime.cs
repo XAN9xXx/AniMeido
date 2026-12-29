@@ -2,7 +2,6 @@
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AniMeido.Tests;
@@ -43,20 +42,10 @@ public sealed partial class TodayViewModelLoadTests
         var (vm, reminders) = LoggingCreateViewModel(new OfflineSource(), NullLogger.Instance);
         using var reminderLifetime = reminders;
         SeedVisibilityContent(vm, 2);
-        using var blocker = await LockVisibilityDatabaseAsync();
+        using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
         using var cancellation = new CancellationTokenSource();
         var context = new PausedUiContext();
-        Task refreshing;
-        var previous = SynchronizationContext.Current;
-        try
-        {
-            SynchronizationContext.SetSynchronizationContext(context);
-            refreshing = vm.RemoveBlockedEntriesAsync(cancellation.Token);
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(previous);
-        }
+        var refreshing = context.Start(() => vm.RemoveBlockedEntriesAsync(cancellation.Token));
 
         try
         {
@@ -120,35 +109,6 @@ public sealed partial class TodayViewModelLoadTests
             vm.SuspendPlanDetails();
             vm.Theme.CancelLoad();
             await vm.Theme.PendingLoad.WaitAsync(LoggingBudget);
-        }
-    }
-
-    private async Task<SqliteConnection> LockVisibilityDatabaseAsync()
-    {
-        using (var pooled = DbFactory.CreateConnection())
-            SqliteConnection.ClearPool(pooled);
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = DbPath,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false,
-        }.ToString());
-        try
-        {
-            await connection.OpenAsync();
-            using var command = connection.CreateCommand();
-            command.CommandTimeout = 2;
-            // WAL读者可绕过写锁；独立测试库改为DELETE以阻止SQL提前完成。
-            command.CommandText = "PRAGMA journal_mode=DELETE";
-            Assert.Equal("delete", await command.ExecuteScalarAsync());
-            command.CommandText = "BEGIN EXCLUSIVE";
-            await command.ExecuteNonQueryAsync();
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
         }
     }
 

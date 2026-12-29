@@ -60,23 +60,7 @@ public sealed partial class TrackingServiceSchedulingTests : IAsyncLifetime
         await tracking.SetStatusAsync(1, AnimeTrackingStatus.Blocked);
         await tracking.SetStatusAsync(2, AnimeTrackingStatus.Blocked);
         await tracking.SetStatusAsync(3, AnimeTrackingStatus.Watching);
-        using var blocker = await LockDatabaseAsync();
-        var ui = new PausedUiContext();
-        var invocation = CallFromPausedContextThread(tracking.GetBlockedAnimeIdsAsync, ui);
-        Task operation;
-        try
-        {
-            operation = await invocation.WaitForReturnAsync();
-            Assert.False(operation.IsCompleted);
-        }
-        finally
-        {
-            blocker.Dispose();
-            ui.Resume();
-            await FinishInvocationAsync(invocation);
-        }
-
-        var blocked = await (Task<HashSet<int>>)operation;
+        var blocked = await RunWhileDatabaseLockedAsync(tracking.GetBlockedAnimeIdsAsync);
         Assert.Equal(new[] { 1, 2 }, blocked.Order());
     }
 
@@ -90,18 +74,18 @@ public sealed partial class TrackingServiceSchedulingTests : IAsyncLifetime
         var notifications = new GatedNotifications();
         var tracking = new TrackingService(_dbFactory, notifications);
         using var blocker = await LockDatabaseAsync();
-        var ui = new ObservedPausedUiContext();
-        var invocation = CallFromPausedContextThread(
-            () => tracking.SetStatusAsync(2, AnimeTrackingStatus.Completed), ui);
+        var ui = new PausedUiContext();
+        var invocation = ui.StartOnThread(
+            () => tracking.SetStatusAsync(2, AnimeTrackingStatus.Completed), CompletionBudget);
         Task operation;
         try
         {
-            operation = await invocation.WaitForReturnAsync();
+            operation = await invocation.WaitForReturnAsync(ReturnBudget);
             Assert.False(operation.IsCompleted);
             Assert.Empty(notifications.CancelledGroups);
 
             blocker.Dispose();
-            await ui.Posted.WaitAsync(CompletionBudget);
+            await ui.FirstPost.WaitAsync(CompletionBudget);
 
             Assert.Empty(notifications.CancelledGroups);
             Assert.Equal(AnimeTrackingStatus.Completed, await setup.GetStatusAsync(2));
@@ -129,7 +113,7 @@ public sealed partial class TrackingServiceSchedulingTests : IAsyncLifetime
             blocker.Dispose();
             notifications.Release();
             ui.Resume();
-            await FinishInvocationAsync(invocation);
+            await invocation.FinishAsync();
         }
     }
 
@@ -232,17 +216,17 @@ public sealed partial class TrackingServiceSchedulingTests : IAsyncLifetime
         var notifications = new GatedNotifications();
         var tracking = new TrackingService(_dbFactory, notifications);
         using var blocker = await LockDatabaseAsync();
-        var ui = new ObservedPausedUiContext();
-        var invocation = CallFromPausedContextThread(() => tracking.RemoveStatusAsync(2), ui);
-        Task operation;
+        var ui = new PausedUiContext();
+        var invocation = ui.StartOnThread(() => tracking.RemoveStatusAsync(2), CompletionBudget);
+        Task<bool> operation;
         try
         {
-            operation = await invocation.WaitForReturnAsync();
+            operation = await invocation.WaitForReturnAsync(ReturnBudget);
             Assert.False(operation.IsCompleted);
             Assert.Empty(notifications.CancelledGroups);
 
             blocker.Dispose();
-            await ui.Posted.WaitAsync(CompletionBudget);
+            await ui.FirstPost.WaitAsync(CompletionBudget);
 
             Assert.Empty(notifications.CancelledGroups);
             Assert.Null(await setup.GetStatusAsync(2));
@@ -263,14 +247,14 @@ public sealed partial class TrackingServiceSchedulingTests : IAsyncLifetime
             notifications.Release();
             await operation.WaitAsync(CompletionBudget);
             await drained.WaitAsync(CompletionBudget);
-            Assert.Equal(exists, await (Task<bool>)operation);
+            Assert.Equal(exists, await operation);
         }
         finally
         {
             blocker.Dispose();
             notifications.Release();
             ui.Resume();
-            await FinishInvocationAsync(invocation);
+            await invocation.FinishAsync();
         }
     }
 
@@ -436,89 +420,24 @@ public sealed partial class TrackingServiceSchedulingTests : IAsyncLifetime
     {
         using var blocker = await LockDatabaseAsync();
         var ui = new PausedUiContext();
-        var invocation = CallFromPausedContextThread(() => operationFactory(), ui);
-        Task operation;
+        var invocation = ui.StartOnThread(operationFactory, CompletionBudget);
+        Task<T> operation;
         try
         {
-            operation = await invocation.WaitForReturnAsync();
+            operation = await invocation.WaitForReturnAsync(ReturnBudget);
             Assert.False(operation.IsCompleted);
         }
         finally
         {
             blocker.Dispose();
             ui.Resume();
-            await FinishInvocationAsync(invocation);
+            await invocation.FinishAsync();
         }
 
-        return await (Task<T>)operation;
+        return await operation;
     }
 
     private Task<SqliteConnection> LockDatabaseAsync() => _database.LockExclusiveAsync();
-
-    private static ContextInvocation CallFromPausedContextThread(Func<Task> call, SynchronizationContext context)
-    {
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var returned = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            SynchronizationContext.SetSynchronizationContext(context);
-            try
-            {
-                started.SetResult();
-                returned.SetResult(call());
-            }
-#pragma warning disable CA1031 // 专用调用线程把原始失败交还测试，不允许未观察异常退出进程。
-            catch (Exception error)
-            {
-                returned.SetException(error);
-            }
-#pragma warning restore CA1031
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(null);
-                exited.SetResult();
-            }
-        }) { IsBackground = true };
-        thread.Start();
-        return new ContextInvocation(started.Task, returned.Task, exited.Task);
-    }
-
-    private static async Task FinishInvocationAsync(ContextInvocation invocation)
-    {
-        var operation = await invocation.Returned.WaitAsync(CompletionBudget);
-        await Task.WhenAny(operation).WaitAsync(CompletionBudget);
-        await operation.ConfigureAwait(
-            ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-        await invocation.Exited.WaitAsync(CompletionBudget);
-    }
-
-    private sealed record ContextInvocation(Task Started, Task<Task> Returned, Task Exited)
-    {
-        internal async Task<Task> WaitForReturnAsync()
-        {
-            // CI 的线程启动与磁盘完成可稍慢；方法返回仍单独保留短期限。
-            await Started.WaitAsync(CompletionBudget);
-            return await Returned.WaitAsync(ReturnBudget);
-        }
-    }
-
-    private sealed class ObservedPausedUiContext : SynchronizationContext
-    {
-        private readonly PausedUiContext _paused = new();
-        private readonly TaskCompletionSource _posted =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        internal Task Posted => _posted.Task;
-
-        public override void Post(SendOrPostCallback callback, object? state)
-        {
-            _paused.Post(callback, state);
-            _posted.TrySetResult();
-        }
-
-        internal void Resume() => _paused.Resume();
-    }
 
     private sealed class GatedNotifications : IAppNotificationService
     {

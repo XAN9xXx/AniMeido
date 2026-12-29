@@ -33,7 +33,7 @@ public sealed partial class PluginHostSupervisorRestartTests
         var actual = await Record.ExceptionAsync(() => ActivateAsync(supervisor, session.PluginId, settings).WaitAsync(Budget));
 
         Assert.Same(failure, actual);
-        var entry = Assert.Single(fixture.Logger.Warnings);
+        var entry = Assert.Single(fixture.Logger.Entries);
         Assert.Equal(LogLevel.Error, entry.Level);
         Assert.Same(failure, entry.Exception);
         Assert.Contains(session.PluginId, entry.Message, StringComparison.Ordinal);
@@ -54,7 +54,7 @@ public sealed partial class PluginHostSupervisorRestartTests
         var actual = await Record.ExceptionAsync(() => ActivateAsync(supervisor, session.PluginId, settings).WaitAsync(Budget));
 
         Assert.Same(failure, actual);
-        Assert.Empty(fixture.Logger.Warnings);
+        Assert.Empty(fixture.Logger.Entries);
     }
 
     [Theory]
@@ -71,7 +71,7 @@ public sealed partial class PluginHostSupervisorRestartTests
         var actual = await Record.ExceptionAsync(() => ActivateAsync(supervisor, session.PluginId, settings).WaitAsync(Budget));
 
         Assert.Same(failure, actual);
-        Assert.Empty(fixture.Logger.Warnings);
+        Assert.Empty(fixture.Logger.Entries);
     }
 
     [Theory]
@@ -88,7 +88,7 @@ public sealed partial class PluginHostSupervisorRestartTests
         var actual = await Record.ExceptionAsync(() => ActivateAsync(supervisor, session.PluginId, settings).WaitAsync(Budget));
 
         Assert.Same(failure, actual);
-        var entry = Assert.Single(fixture.Logger.Warnings);
+        var entry = Assert.Single(fixture.Logger.Entries);
         Assert.Equal(LogLevel.Error, entry.Level);
         Assert.Same(failure, entry.Exception);
         Assert.Contains(session.PluginId, entry.Message, StringComparison.Ordinal);
@@ -117,7 +117,7 @@ public sealed partial class PluginHostSupervisorRestartTests
             var stopping = supervisor.StopAndDrainAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => activation.WaitAsync(Budget));
             await stopping.WaitAsync(Budget);
-            Assert.Empty(fixture.Logger.Warnings);
+            Assert.Empty(fixture.Logger.Entries);
         }
         finally
         {
@@ -151,7 +151,7 @@ public sealed partial class PluginHostSupervisorRestartTests
         await ActivateAsync(supervisor, session.PluginId, settings).WaitAsync(Budget);
 
         Assert.Equal(ActivationId(settings), Assert.Single(requests));
-        Assert.Empty(fixture.Logger.Warnings);
+        Assert.Empty(fixture.Logger.Entries);
     }
 
     private static string ActivationId(bool settings)

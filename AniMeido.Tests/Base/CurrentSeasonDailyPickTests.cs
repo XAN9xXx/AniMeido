@@ -178,39 +178,28 @@ public sealed class CurrentSeasonDailyPickTests : DbTestBase, IAsyncLifetime
         return vm;
     }
 
-    private sealed class ScheduleSource(DateOnly date) : IAnimeDataSource
+    private sealed class ScheduleSource(DateOnly date) : StrictAnimeDataSource
     {
         public static readonly int[] Ids = [1, 2, 3, 4, 5];
 
         private readonly int _weekday = AnimeListPresentation.ToBangumiWeekday(date.DayOfWeek);
         internal List<(int Year, Season Season)> SeasonRequests { get; } = [];
 
-        private static T Unexpected<T>() => throw new NotSupportedException("Unexpected data-source request.");
-
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
+        public override Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
             => Task.FromResult(Ids.Select(Item).ToList());
 
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
         {
             SeasonRequests.Add((year, season));
             return Task.FromResult(new List<Anime>());
         }
 
         // 简介和标签只是补充信息，返回空即可。
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
             => Task.FromResult<Anime?>(null);
 
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
+        public override Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
             => Task.FromResult(new List<Tag>());
-
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Unexpected<Task<List<PersonWork>>>();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct,
-            string? airDateFrom = null, string? airDateTo = null) => Unexpected<Task<(List<Anime>, int)>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
 
         private Anime Item(int id) => new(
             id,

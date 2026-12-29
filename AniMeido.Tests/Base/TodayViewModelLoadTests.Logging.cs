@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using System.Reflection;
+﻿using System.Reflection;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
@@ -24,7 +23,7 @@ public sealed partial class TodayViewModelLoadTests
             SeasonRequest = (_, _, _) => Task.FromResult(new List<Anime>()),
             DetailRequest = (_, _) => Task.FromResult<Anime?>(null),
         };
-        var logger = new TodayLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var (vm, reminders) = LoggingCreateViewModel(source, logger);
         using var reminderLifetime = reminders;
         var loading = vm.LoadAsync();
@@ -68,7 +67,7 @@ public sealed partial class TodayViewModelLoadTests
             SeasonRequest = (_, _, _) => Task.FromResult(new List<Anime>()),
             DetailRequest = (_, _) => Task.FromResult<Anime?>(null),
         };
-        var logger = new TodayLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var (vm, reminders) = LoggingCreateViewModel(source, logger);
         using var reminderLifetime = reminders;
         using var cancellation = new CancellationTokenSource();
@@ -121,7 +120,7 @@ public sealed partial class TodayViewModelLoadTests
             SeasonRequest = (_, _, _) => Task.FromResult(new List<Anime>()),
             DetailRequest = (_, _) => Task.FromResult<Anime?>(null),
         };
-        var logger = new TodayLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var (vm, reminders) = LoggingCreateViewModel(source, logger);
         using var reminderLifetime = reminders;
         var calls = 0;
@@ -181,7 +180,7 @@ public sealed partial class TodayViewModelLoadTests
                 return detail.Task;
             },
         };
-        var logger = new TodayLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var (vm, reminders) = LoggingCreateViewModel(source, logger);
         using var reminderLifetime = reminders;
         using var cancellation = new CancellationTokenSource();
@@ -238,7 +237,7 @@ public sealed partial class TodayViewModelLoadTests
                 return detail.Task;
             },
         };
-        var logger = new TodayLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var (vm, reminders) = LoggingCreateViewModel(source, logger);
         using var reminderLifetime = reminders;
         var initialLoad = vm.LoadAsync();
@@ -301,24 +300,9 @@ public sealed partial class TodayViewModelLoadTests
         return (vm, reminders);
     }
 
-    private static void LoggingAssertFailure(TodayLog logger, Exception failure, LogLevel level)
+    private static void LoggingAssertFailure(RecordingLogger logger, Exception failure, LogLevel level)
     {
         var entry = Assert.Single(logger.Entries, row => ReferenceEquals(row.Exception, failure));
         Assert.Equal(level, entry.Level);
-    }
-
-    private sealed record TodayLogEntry(LogLevel Level, Exception? Exception);
-
-    private sealed class TodayLog : ILogger
-    {
-        public ConcurrentQueue<TodayLogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level))
-                Entries.Enqueue(new TodayLogEntry(level, exception));
-        }
     }
 }

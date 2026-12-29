@@ -6,6 +6,7 @@ using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.ViewModels;
 using AniMeido.Plugin.Base.Views;
 using AniMeido.Plugin.Base.Views.Controls;
+using AniMeido.Tests;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -1308,17 +1309,8 @@ public sealed class DesktopCatalogTemplateTests(ITestOutputHelper output)
     private static Anime Item(int id, string title) => new(id, title, null, [], new DateOnly(2026, 7, 1), null,
         "实际模板使用的合成简介。", 2026, 7, Score: 8.7, MediaFormat: AnimeMediaFormat.Television);
 
-    private sealed class SeasonSource(Func<int, Season, CancellationToken, Task<List<Anime>>> load) : IAnimeDataSource
+    private sealed class SeasonSource(Func<int, Season, CancellationToken, Task<List<Anime>>> load) : StrictAnimeDataSource
     {
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => load(year, season, ct);
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct, string? airDateFrom = null, string? airDateTo = null) => throw new NotSupportedException();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct) => throw new NotSupportedException();
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => load(year, season, ct);
     }
 }

@@ -34,7 +34,7 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
         Assert.Equal(commands + 1, original.CommandCount);
         Assert.Equal(0, original.DisposeCount);
         Assert.True(supervisor.IsRunning);
-        Assert.Empty(fixture.Logger.Warnings);
+        Assert.Empty(fixture.Logger.Entries);
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
         var failure = new IOException("fixture restart failure");
         session.NextStart = _ => Task.FromException<PluginHostSnapshot>(failure);
         await StatusAsync(supervisor, "Fixture 自动恢复失败：fixture restart failure", () => session.Exit(1));
-        var warning = Assert.Single(fixture.Logger.Warnings);
+        var warning = Assert.Single(fixture.Logger.Entries);
         Assert.Same(failure, warning.Exception);
         Assert.Equal(LogLevel.Error, warning.Level);
         Assert.Contains("automatic restart failed", warning.Message);
@@ -96,7 +96,7 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
             [new HostedPluginFailure(session.PluginId, "fixture load failure")]));
         await StatusAsync(supervisor, "Fixture 加载失败：fixture load failure", () => session.Exit(1));
         Assert.Equal(2, session.StartCount);
-        Assert.Contains(fixture.Logger.Warnings, item => item.Message.Contains("fixture load failure", StringComparison.Ordinal));
+        Assert.Contains(fixture.Logger.Entries, item => item.Message.Contains("fixture load failure", StringComparison.Ordinal));
         await StatusAsync(supervisor, "Fixture 连续异常退出，请手动重载", () => session.Exit(1));
         Assert.Equal(2, session.StartCount);
     }
@@ -194,7 +194,7 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
 
         Assert.Equal(1, session.DisposeCount);
         Assert.False(supervisor.IsRunning);
-        Assert.Empty(fixture.Logger.Warnings);
+        Assert.Empty(fixture.Logger.Entries);
     }
 
     [Fact]
@@ -226,7 +226,7 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
             Assert.DoesNotContain("Fixture 运行中", statuses);
             Assert.Equal(1, session.DisposeCount);
             Assert.False(supervisor.IsRunning);
-            Assert.DoesNotContain(fixture.Logger.Warnings,
+            Assert.DoesNotContain(fixture.Logger.Entries,
                 entry => entry.Level >= LogLevel.Error);
         }
         finally
@@ -274,7 +274,7 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
         {
             session.Exit(1);
             await restartEntered.Task.WaitAsync(Budget);
-            fixture.Logger.Warnings.Clear();
+            fixture.Logger.Clear();
 
             var disposal = supervisor.DisposeAsync().AsTask();
             var timeout = await Assert.ThrowsAsync<TimeoutException>(
@@ -316,7 +316,7 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
             Assert.Equal(1, session.DisposeCount);
             Assert.False(supervisor.IsRunning);
             Assert.Same(disposal, supervisor.DisposeAsync().AsTask());
-            Assert.Empty(fixture.Logger.Warnings);
+            Assert.Empty(fixture.Logger.Entries);
         }
         finally
         {
@@ -395,13 +395,19 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
     [Fact]
     public async Task Dispose_WithoutDrainReportsDeferredCleanupFailureOnlyOnce()
     {
-        var fixture = await CreateAsync();
+        var warningRecorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fixture = await CreateAsync(onLog: entry =>
+        {
+            if (entry.Message == "Deferred PluginHost supervisor cleanup faulted.")
+            {
+                warningRecorded.TrySetResult();
+            }
+        });
         var supervisor = fixture.Supervisor;
         var session = fixture.Sessions.Single();
         var restartEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishRestart = new TaskCompletionSource<PluginHostSnapshot>(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        var warningRecorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var failure = new IOException("fixture unclaimed deferred cleanup failure");
         session.NextStart = _ =>
         {
@@ -409,29 +415,24 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
             return finishRestart.Task;
         };
         session.OnDispose = () => Task.FromException(failure);
-        fixture.Logger.WarningWritten = (message, _) =>
-        {
-            if (message == "Deferred PluginHost supervisor cleanup faulted.")
-                warningRecorded.TrySetResult();
-        };
 
         try
         {
             session.Exit(1);
             await restartEntered.Task.WaitAsync(Budget);
-            fixture.Logger.Warnings.Clear();
+            fixture.Logger.Clear();
 
             var disposal = supervisor.DisposeAsync().AsTask();
             var timeout = await Assert.ThrowsAsync<TimeoutException>(
                 () => disposal.WaitAsync(TimeSpan.FromSeconds(15)));
             Assert.Contains("5 second budget", timeout.Message);
             Assert.Equal(0, session.DisposeCount);
-            Assert.Empty(fixture.Logger.Warnings);
+            Assert.Empty(fixture.Logger.Entries);
 
             finishRestart.SetResult(new PluginHostSnapshot([], [], [], []));
             await warningRecorded.Task.WaitAsync(Budget);
 
-            var warning = Assert.Single(fixture.Logger.Warnings);
+            var warning = Assert.Single(fixture.Logger.Entries);
             var cleanupFailure = Assert.IsType<AggregateException>(warning.Exception);
             Assert.Same(failure, Assert.Single(cleanupFailure.InnerExceptions));
             Assert.Equal("Deferred PluginHost supervisor cleanup faulted.", warning.Message);
@@ -471,8 +472,12 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
         Assert.Equal(expected, supervisor.StatusText);
     }
 
-    private async Task<(PluginHostSupervisor Supervisor, List<FakeSession> Sessions, TestLogger Logger)> CreateAsync(
-        bool includeSecondSession = false)
+    private async Task<(
+        PluginHostSupervisor Supervisor,
+        List<FakeSession> Sessions,
+        RecordingLogger<PluginHostSupervisor> Logger)> CreateAsync(
+        bool includeSecondSession = false,
+        Action<RecordedLog>? onLog = null)
     {
         Directory.CreateDirectory(_root);
         var manager = new PluginPackageManager(new PluginInstallationPaths(_root), new PluginPackageVerifier(new Version(1, 6, 0)));
@@ -498,7 +503,7 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
             await manager.InstallPackageAsync(package).WaitAsync(Budget);
         }
         var sessions = new List<FakeSession>();
-        var logger = new TestLogger();
+        var logger = new RecordingLogger<PluginHostSupervisor>(LogLevel.Warning, onLog);
         var supervisor = new PluginHostSupervisor(manager, new PluginContributionRegistry(), new HostedAnimePlaybackLauncher(),
             new NoProgress(), new NoGateway(), logger, descriptor =>
             {
@@ -509,7 +514,7 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
         await supervisor.StartAsync().WaitAsync(Budget);
         foreach (var pluginId in pluginIds)
             await supervisor.InvokeCommandAsync(pluginId, pluginId + ".open").WaitAsync(Budget);
-        logger.Warnings.Clear(); // 后续断言只观察恢复阶段，不包含无宿主的发现提示。
+        logger.Clear(); // 后续断言只观察恢复阶段，不包含无宿主的发现提示。
         return (supervisor, sessions, logger);
     }
 
@@ -557,22 +562,6 @@ public sealed partial class PluginHostSupervisorRestartTests : IDisposable
         public async ValueTask DisposeAsync() { DisposeCount++; IsRunning = false; if (OnDispose is { } dispose) await dispose(); }
     }
 
-    private sealed class TestLogger : ILogger<PluginHostSupervisor>
-    {
-        public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Warnings { get; } = new();
-        public Action<string, Exception?>? WarningWritten { get; set; }
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            if (logLevel >= LogLevel.Warning)
-            {
-                var message = formatter(state, exception);
-                Warnings.Enqueue((logLevel, message, exception));
-                WarningWritten?.Invoke(message, exception);
-            }
-        }
-    }
     private sealed class NoProgress : IAnimePlaybackProgressSink
     {
         public Task RecordAsync(AnimePlaybackProgress progress, CancellationToken ct = default) => throw new InvalidOperationException("Unexpected callback");

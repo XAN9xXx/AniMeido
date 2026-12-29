@@ -27,11 +27,11 @@ public sealed class CacheReadSchedulingTests : IAsyncLifetime
         var cache = new CacheService(Factory);
         using var blocker = await _database.LockExclusiveAsync();
         var context = new PausedUiContext();
-        var invocation = CallFromPausedContextThread(() => Read(cache, "fixture", allowExpired), context);
+        var invocation = context.StartOnThread(() => Read(cache, "fixture", allowExpired), CompletionBudget);
         Task<string?> operation;
         try
         {
-            operation = await invocation.Returned.WaitAsync(ReturnBudget);
+            operation = await invocation.WaitForReturnAsync(ReturnBudget);
             Assert.False(operation.IsCompleted);
             blocker.Dispose();
             await operation.WaitAsync(CompletionBudget);
@@ -41,7 +41,7 @@ public sealed class CacheReadSchedulingTests : IAsyncLifetime
         {
             blocker.Dispose();
             context.Resume();
-            await FinishInvocationAsync(invocation);
+            await invocation.FinishAsync();
         }
 
         Assert.Equal(retained ? "cached-data" : null, await operation);
@@ -184,43 +184,4 @@ public sealed class CacheReadSchedulingTests : IAsyncLifetime
     private static SemaphoreSlim GetMutationGate(CacheService cache)
         => (SemaphoreSlim)typeof(CacheService).GetField("_mutationGate", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(cache)!;
-
-    private static ContextInvocation CallFromPausedContextThread(
-        Func<Task<string?>> read, SynchronizationContext context)
-    {
-        var returned = new TaskCompletionSource<Task<string?>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            SynchronizationContext.SetSynchronizationContext(context);
-            try
-            {
-                returned.SetResult(read());
-            }
-#pragma warning disable CA1031 // 专用调用线程把原始失败交还测试，不允许未观察异常退出进程。
-            catch (Exception error)
-            {
-                returned.SetException(error);
-            }
-#pragma warning restore CA1031
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(null);
-                exited.SetResult();
-            }
-        }) { IsBackground = true };
-        thread.Start();
-        return new ContextInvocation(returned.Task, exited.Task);
-    }
-
-    private static async Task FinishInvocationAsync(ContextInvocation invocation)
-    {
-        var operation = await invocation.Returned.WaitAsync(CompletionBudget);
-        await Task.WhenAny(operation).WaitAsync(CompletionBudget);
-        await ((Task)operation).ConfigureAwait(
-            ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-        await invocation.Exited.WaitAsync(CompletionBudget);
-    }
-
-    private sealed record ContextInvocation(Task<Task<string?>> Returned, Task Exited);
 }

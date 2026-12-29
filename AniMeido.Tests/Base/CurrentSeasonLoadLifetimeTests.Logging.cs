@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using AniMeido.Contracts.Models;
+﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Extensions.Logging;
@@ -25,7 +24,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests
     {
         await RunProductionMigrationAsync();
         var source = new PendingScheduleSource();
-        var logger = new CalendarLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new CurrentSeasonViewModel(source, new TrackingService(DbFactory),
             _featureState,
             new CalendarTestTime(new DateOnly(2026, 9, 18)), logger);
@@ -116,7 +115,7 @@ public sealed partial class CurrentSeasonLoadLifetimeTests
                 ? FailAfterReleaseAsync<List<Tag>>()
                 : Task.FromResult(new List<Tag>()),
         };
-        var logger = new CalendarLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new CurrentSeasonViewModel(source, new TrackingService(DbFactory),
             _featureState,
             new CalendarTestTime(date), logger);
@@ -158,21 +157,6 @@ public sealed partial class CurrentSeasonLoadLifetimeTests
                 vm.LoadDailyPickDetailsCommand.ExecutionTask ?? Task.CompletedTask,
                 vm.PendingOthersLoad, vm.PendingTimeMachineLoad,
                 vm.PendingTimeMachineShownSave).WaitAsync(Budget);
-        }
-    }
-
-    private sealed record CalendarLogEntry(LogLevel Level, Exception? Exception);
-
-    private sealed class CalendarLog : ILogger
-    {
-        public ConcurrentQueue<CalendarLogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level))
-                Entries.Enqueue(new CalendarLogEntry(level, exception));
         }
     }
 }

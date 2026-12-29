@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
-using Microsoft.Data.Sqlite;
 
 namespace AniMeido.Tests;
 
@@ -133,21 +132,12 @@ public sealed partial class PastSeasonStatusReloadTests : DbTestBase
         PastSeasonViewModel vm)
     {
         var context = new PausedUiContext();
-        using var blocker = await LockStatusDatabaseAsync();
+        using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
         Task<bool>? reloading = null;
 
         try
         {
-            var previousContext = SynchronizationContext.Current;
-            try
-            {
-                SynchronizationContext.SetSynchronizationContext(context);
-                reloading = vm.ReloadStatusesAsync();
-            }
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(previousContext);
-            }
+            reloading = context.Start(() => vm.ReloadStatusesAsync());
             Assert.False(reloading.IsCompleted);
 
             blocker.Dispose();
@@ -165,58 +155,16 @@ public sealed partial class PastSeasonStatusReloadTests : DbTestBase
         }
     }
 
-    private async Task<SqliteConnection> LockStatusDatabaseAsync()
-    {
-        using (var pooled = DbFactory.CreateConnection())
-            SqliteConnection.ClearPool(pooled);
-
-        var blocker = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = DbPath,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false,
-        }.ToString());
-        try
-        {
-            await blocker.OpenAsync();
-            using var command = blocker.CreateCommand();
-            command.CommandText = "PRAGMA journal_mode=DELETE";
-            Assert.Equal("delete", await command.ExecuteScalarAsync());
-            command.CommandText = "BEGIN EXCLUSIVE";
-            await command.ExecuteNonQueryAsync();
-            return blocker;
-        }
-        catch
-        {
-            blocker.Dispose();
-            throw;
-        }
-    }
-
     private static Anime Item(int id) => new(
         id, $"作品{id}", null, [], new DateOnly(2026, 4, 1), null, "", 2026, 4,
         Score: 9 - id, MediaFormat: AnimeMediaFormat.Television);
 
-    private sealed class SeasonSource : IAnimeDataSource
+    private sealed class SeasonSource : StrictAnimeDataSource
     {
         public Func<int, Season, CancellationToken, Task<List<Anime>>> Load { get; init; }
             = (_, _, _) => Task.FromResult(new List<Anime> { Item(1), Item(2) });
 
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
             => Load(year, season, ct);
-
-        private static T Unexpected<T>() => throw new NotSupportedException("Unexpected data-source request.");
-
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => Unexpected<Task<List<Anime>>>();
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Unexpected<Task<Anime?>>();
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Tag>>>();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Unexpected<Task<List<PersonWork>>>();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct,
-            string? airDateFrom = null, string? airDateTo = null) => Unexpected<Task<(List<Anime>, int)>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
     }
 }

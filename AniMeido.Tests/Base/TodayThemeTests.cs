@@ -765,7 +765,7 @@ public sealed partial class TodayThemeTests : DbTestBase
         Score: score,
         MediaFormat: format);
 
-    private sealed class ThemeSource : IAnimeDataSource, IMetadataCacheScope
+    private sealed class ThemeSource : StrictAnimeDataSource, IMetadataCacheScope
     {
         // 601 的标签里“治愈”是题材，“漫画改”是来源。
         private static readonly Dictionary<int, string[]> TagsById = new()
@@ -795,10 +795,8 @@ public sealed partial class TodayThemeTests : DbTestBase
 
         public int SearchCount { get; private set; }
 
-        private static T Unexpected<T>() => throw new NotSupportedException("Unexpected data-source request.");
-
         // 每一季 20 部带评分的作品。
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
         {
             SeasonRequests++;
             return Fails
@@ -810,7 +808,7 @@ public sealed partial class TodayThemeTests : DbTestBase
 
         public string? LastTag { get; private set; }
 
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct,
+        public override Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct,
             string? airDateFrom = null, string? airDateTo = null)
         {
             LastTag = tag;
@@ -823,18 +821,18 @@ public sealed partial class TodayThemeTests : DbTestBase
                 : Task.FromResult((Enumerable.Range(201, 10).Select(id => Item(id, 8.0, AnimeMediaFormat.Movie)).ToList(), 10));
         }
 
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
+        public override Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
             => TagsRequest?.Invoke(animeID, ct) ?? Task.FromResult(TagsById.TryGetValue(animeID, out var tags)
                 ? tags.Select(name => new Tag(name)).ToList()
                 : new List<Tag>());
 
         // 401 的公司里，出版社排在前面，动画工作室在后面。
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct)
+        public override Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct)
             => Task.FromResult(animeID == 401
                 ? new List<Studio> { new(900, "出版社", null), new(901, "动画工作室", null) }
                 : new List<Studio>());
 
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct)
+        public override Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct)
             => Task.FromResult(personId switch
             {
                 900 => new List<PersonWork> { new(401, "出发作品", "原作"), new(599, "别的书", "原作") },
@@ -850,17 +848,12 @@ public sealed partial class TodayThemeTests : DbTestBase
                 _ => new List<PersonWork>(),
             });
 
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => Unexpected<Task<List<Anime>>>();
         public int DetailRequests { get; private set; }
 
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
         {
             DetailRequests++;
             return DetailRequest?.Invoke(animeID, ct) ?? Task.FromResult<Anime?>(Item(animeID, 7.0));
         }
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
     }
 }

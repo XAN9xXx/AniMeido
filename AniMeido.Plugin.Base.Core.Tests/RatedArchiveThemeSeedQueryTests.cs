@@ -182,18 +182,18 @@ public sealed class RatedArchiveThemeSeedQueryTests : IAsyncLifetime
         await transaction.CommitAsync();
     }
 
-    private sealed class BoundaryStudioSource : IAnimeDataSource
+    private sealed class BoundaryStudioSource : StrictAnimeDataSource
     {
         internal List<int> Requests { get; } = [];
 
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct)
+        public override Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Requests.Add(animeID);
             return Task.FromResult(animeID == 5 ? new List<Studio> { new(701, "动画工作室", null) } : []);
         }
 
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct)
+        public override Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             return Task.FromResult(new List<PersonWork>
@@ -202,16 +202,5 @@ public sealed class RatedArchiveThemeSeedQueryTests : IAsyncLifetime
                 new(201, "候选201", "动画制作", Score: 8, AirDate: new DateOnly(2026, 10, 1)),
             });
         }
-
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset,
-            CancellationToken ct) => throw new NotSupportedException();
     }
 }

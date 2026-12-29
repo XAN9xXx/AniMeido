@@ -1,7 +1,6 @@
 ﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 
 namespace AniMeido.Tests;
 
@@ -15,14 +14,14 @@ public sealed partial class TagSearchResultsResumeTests
     public async Task Logging_CurrentQueryFailureIsOneErrorWithoutTheTag(string kind)
     {
         var error = Failure(kind);
-        var logger = new TagLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new TagSearchResultsViewModel(
             (_, _, _, _) => Task.FromException<List<Anime>>(error),
             () => Task.FromResult(new HashSet<int>()), logger);
 
         await vm.InitializeAsync(LoggingPrivateTag, 2023, 2026).WaitAsync(Budget);
 
-        var entry = LoggingSingleEntry(logger, LogLevel.Error);
+        var entry = logger.AssertSingleFailureWithout(LogLevel.Error, LoggingPrivateTag);
         Assert.Same(error, entry.Exception);
         Assert.Empty(vm.Items);
         Assert.False(vm.IsLoading);
@@ -37,7 +36,7 @@ public sealed partial class TagSearchResultsResumeTests
         var entered = Signal();
         var oldToken = CancellationToken.None;
         var queries = 0;
-        var logger = new TagLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new TagSearchResultsViewModel((_, _, _, token) =>
         {
             if (++queries != 1)
@@ -76,7 +75,7 @@ public sealed partial class TagSearchResultsResumeTests
     [Fact]
     public async Task Logging_NonExplicitCancellationKeepsTheExistingSilentContract()
     {
-        var logger = new TagLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new TagSearchResultsViewModel(
             (_, _, _, _) => Task.FromException<List<Anime>>(new OperationCanceledException("existing cancellation contract")),
             () => Task.FromResult(new HashSet<int>()), logger);
@@ -92,14 +91,14 @@ public sealed partial class TagSearchResultsResumeTests
     public async Task Logging_BlockedReadFailureWarnsButTheQueryStillPublishes()
     {
         var error = new IOException("blocked list unavailable");
-        var logger = new TagLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new TagSearchResultsViewModel(
             (_, _, _, _) => Task.FromResult(Works(2)),
             () => Task.FromException<HashSet<int>>(error), logger);
 
         await vm.InitializeAsync(LoggingPrivateTag, 2023, 2026).WaitAsync(Budget);
 
-        var entry = LoggingSingleEntry(logger, LogLevel.Warning);
+        var entry = logger.AssertSingleFailureWithout(LogLevel.Warning, LoggingPrivateTag);
         Assert.Same(error, entry.Exception);
         Assert.Equal(2, vm.TotalCount);
         Assert.False(vm.IsLoading);
@@ -111,7 +110,7 @@ public sealed partial class TagSearchResultsResumeTests
         var blocked = new TaskCompletionSource<HashSet<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var entered = Signal();
         var reads = 0;
-        var logger = new TagLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new TagSearchResultsViewModel(
             (_, _, _, _) => Task.FromResult(Works(2)),
             () =>
@@ -145,7 +144,7 @@ public sealed partial class TagSearchResultsResumeTests
     [Fact]
     public async Task Logging_YearRangeValidationDoesNotProduceAnErrorLog()
     {
-        var logger = new TagLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new TagSearchResultsViewModel(
             (_, _, _, _) => throw new NotSupportedException("validation must not query"),
             () => throw new NotSupportedException("validation must not read blocked records"), logger);
@@ -156,27 +155,6 @@ public sealed partial class TagSearchResultsResumeTests
         Assert.Equal("起始年份不能晚于结束年份", vm.ResultText);
     }
 
-    private static (LogLevel Level, Exception? Exception, string Message) LoggingSingleEntry(TagLog logger, LogLevel level)
-    {
-        var entry = Assert.Single(logger.Entries);
-        Assert.Equal(level, entry.Level);
-        Assert.DoesNotContain(LoggingPrivateTag, entry.Message);
-        return entry;
-    }
-
     private static async Task LoggingObserveAsync(params Task[] tasks)
         => await Task.WhenAll(tasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-
-    private sealed class TagLog : ILogger
-    {
-        public ConcurrentQueue<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level))
-                Entries.Enqueue((level, exception, formatter(state, exception)));
-        }
-    }
 }

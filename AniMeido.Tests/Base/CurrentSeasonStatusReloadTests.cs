@@ -162,30 +162,18 @@ public sealed class CurrentSeasonStatusReloadTests : DbTestBase
         return vm;
     }
 
-    private sealed class ScheduleSource : IAnimeDataSource
+    private sealed class ScheduleSource : StrictAnimeDataSource
     {
         // 两部作品都排在今天，按天视图的列表里就能看到它们。
         private static readonly int Today =
             AnimeListPresentation.ToBangumiWeekday(TestDay.DayOfWeek);
 
-        private static T Unexpected<T>() => throw new NotSupportedException("Unexpected data-source request.");
-
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
+        public override Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
             => Task.FromResult(new List<Anime> { Item(1), Item(2) });
 
         // “其他”一格的按季查询：本测试只关心周更作品，返回空。
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
             => Task.FromResult(new List<Anime>());
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Unexpected<Task<Anime?>>();
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Tag>>>();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Unexpected<Task<List<PersonWork>>>();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct,
-            string? airDateFrom = null, string? airDateTo = null) => Unexpected<Task<(List<Anime>, int)>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
 
         private static Anime Item(int id) => new(
             id,

@@ -3,7 +3,6 @@ using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 
 namespace AniMeido.Tests;
 
@@ -17,7 +16,7 @@ public sealed partial class PastSeasonStatusReloadTests
     public async Task Logging_CurrentSeasonFailureIsOneErrorWithTheOriginalException(bool timeout)
     {
         Exception error = timeout ? new TaskCanceledException("season timeout") : new HttpRequestException("season offline");
-        var logger = new SeasonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PastSeasonViewModel(new SeasonSource
         {
             Load = (_, _, _) => Task.FromException<List<Anime>>(error),
@@ -39,7 +38,7 @@ public sealed partial class PastSeasonStatusReloadTests
     {
         var pending = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cancellation = new CancellationTokenSource();
-        var logger = new SeasonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PastSeasonViewModel(new SeasonSource
         {
             Load = (year, _, _) => year == 2025 ? pending.Task : Task.FromResult(new List<Anime> { Item(2) }),
@@ -77,7 +76,7 @@ public sealed partial class PastSeasonStatusReloadTests
     {
         await RunProductionMigrationAsync();
         var tracking = new TrackingService(DbFactory);
-        var logger = new SeasonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PastSeasonViewModel(new SeasonSource(), tracking, logger);
         await vm.LoadPastSeasonAnimeAsync(2026, Season.Spring).WaitAsync(LoggingBudget);
         await tracking.SetStatusAsync(1, AnimeTrackingStatus.Completed);
@@ -104,7 +103,7 @@ public sealed partial class PastSeasonStatusReloadTests
     {
         await RunProductionMigrationAsync();
         var tracking = new TrackingService(DbFactory);
-        var logger = new SeasonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PastSeasonViewModel(new SeasonSource(), tracking, logger);
         await vm.LoadPastSeasonAnimeAsync(2026, Season.Spring).WaitAsync(LoggingBudget);
         using (var connection = await DbFactory.OpenAsync())
@@ -137,17 +136,4 @@ public sealed partial class PastSeasonStatusReloadTests
 
     private static async Task LoggingObserveAsync(params Task[] tasks)
         => await Task.WhenAll(tasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-
-    private sealed class SeasonLog : ILogger
-    {
-        public ConcurrentQueue<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level))
-                Entries.Enqueue((level, exception, formatter(state, exception)));
-        }
-    }
 }

@@ -160,7 +160,7 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         // StartRound clears the round-local exclusions, so a retained skip proves
         // the restored round was reused rather than regenerated.
         Assert.Contains(1, state.SkippedIds);
-        Assert.Equal(0, source.Calls);
+        Assert.Equal(0, source.UnexpectedCalls);
     }
 
     [Fact]
@@ -244,13 +244,13 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         Assert.Same(items, vm.Items);
         Assert.Same(selected, vm.SelectedItem);
         Assert.True(state.HasPendingPreferences);
-        Assert.Equal(0, source.Calls);
+        Assert.Equal(0, source.UnexpectedCalls);
         Assert.Equal(RecommendationAdjustment.Like, Assert.Single(await service.GetFeaturePreferencesAsync()).Adjustment);
 
         await vm.SetPreferenceAsync(feature, null);
         Assert.Empty(await service.GetFeaturePreferencesAsync());
         Assert.Same(items, vm.Items);
-        Assert.Equal(0, source.Calls);
+        Assert.Equal(0, source.UnexpectedCalls);
     }
 
     [Fact]
@@ -293,7 +293,7 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         Assert.Single(vm.Items);
         Assert.Equal("profile", state.Section);
         Assert.Equal(120, state.VerticalOffset);
-        Assert.Equal(0, source.Calls);
+        Assert.Equal(0, source.UnexpectedCalls);
     }
 
     [Fact]
@@ -361,25 +361,13 @@ public partial class RecommendationPreferenceViewModelTests : DbTestBase
         new Anime(id, $"作品{id}", null, [], null, null, "", 2026, 1), 1, [], false, true);
 
     // These scenarios must never refresh candidates or access a remote service.
-    private sealed class NoNetworkSource : IAnimeDataSource
+    private sealed class NoNetworkSource : StrictAnimeDataSource
     {
-        public int Calls { get; private set; }
         public Func<Task<List<Tag>>>? Tags { get; init; }
         public Func<Task<List<Anime>>>? Popular { get; init; }
-        private T Unexpected<T>() { Calls++; throw new NotSupportedException("Unexpected data-source request."); }
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
-            => Popular is { } popular ? popular() : Unexpected<Task<List<Anime>>>();
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => Unexpected<Task<List<Anime>>>();
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Unexpected<Task<Anime?>>();
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
-            => Tags is { } tags ? tags() : Unexpected<Task<List<Tag>>>();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Unexpected<Task<List<PersonWork>>>();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct,
-            string? airDateFrom = null, string? airDateTo = null) => Unexpected<Task<(List<Anime>, int)>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+            => Popular?.Invoke() ?? base.GetAnimeBySeasonAsync(year, season, ct);
+        public override Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
+            => Tags?.Invoke() ?? base.GetTagsAsync(animeID, ct);
     }
 }

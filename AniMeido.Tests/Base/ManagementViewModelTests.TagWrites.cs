@@ -1,6 +1,5 @@
 ﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Services;
-using Microsoft.Data.Sqlite;
 
 namespace AniMeido.Tests;
 
@@ -26,8 +25,8 @@ public sealed partial class ManagementViewModelTests
         var vm = await CreateViewModelAsync(source);
         await vm.ShowTagsAsync().WaitAsync(Budget);
         var context = new PausedUiContext();
-        using var blocker = await LockDatabaseAsync();
-        var removing = BeginPausedAsync(() => vm.RemoveTagAsync("A-old"), context);
+        using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
+        var removing = context.Start(() => vm.RemoveTagAsync("A-old"));
         try
         {
             Assert.False(removing.IsCompleted);
@@ -85,47 +84,4 @@ public sealed partial class ManagementViewModelTests
 
     private static async Task ObserveTagWriteAsync(Task task)
         => await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-
-    private static Task BeginPausedAsync(Func<Task> action, PausedUiContext context)
-    {
-        var previous = SynchronizationContext.Current;
-        SynchronizationContext.SetSynchronizationContext(context);
-        try
-        {
-            return action();
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(previous);
-        }
-    }
-
-    private async Task<SqliteConnection> LockDatabaseAsync()
-    {
-        using (var pooled = DbFactory.CreateConnection())
-            SqliteConnection.ClearPool(pooled);
-
-        var blocker = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = DbPath,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false,
-        }.ToString());
-        try
-        {
-            await blocker.OpenAsync();
-            using var command = blocker.CreateCommand();
-            command.CommandTimeout = 2;
-            command.CommandText = "PRAGMA journal_mode=DELETE";
-            Assert.Equal("delete", await command.ExecuteScalarAsync());
-            command.CommandText = "BEGIN EXCLUSIVE";
-            await command.ExecuteNonQueryAsync();
-            return blocker;
-        }
-        catch
-        {
-            blocker.Dispose();
-            throw;
-        }
-    }
 }

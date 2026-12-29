@@ -36,7 +36,7 @@ public sealed partial class PluginHostSupervisorRestartTests
             await Task.WhenAll(disposal, drain).WaitAsync(Budget);
             Assert.Equal(1, session.DisposeCount);
             Assert.False(supervisor.IsRunning);
-            Assert.Empty(fixture.Logger.Warnings);
+            Assert.Empty(fixture.Logger.Entries);
         }
         finally
         {
@@ -65,10 +65,10 @@ public sealed partial class PluginHostSupervisorRestartTests
             await Task.Delay(TimeSpan.FromSeconds(6));
 
             Assert.False(disposal.IsCompleted);
-            Assert.Empty(fixture.Logger.Warnings);
+            Assert.Empty(fixture.Logger.Entries);
             release.TrySetResult();
             await disposal.WaitAsync(Budget);
-            var warning = Assert.Single(fixture.Logger.Warnings);
+            var warning = Assert.Single(fixture.Logger.Entries);
             Assert.Equal(LogLevel.Warning, warning.Level);
             Assert.Null(warning.Exception);
             Assert.Equal("PluginHost supervisor exceeded the graceful disposal budget; forced cleanup completed.", warning.Message);
@@ -123,7 +123,7 @@ public sealed partial class PluginHostSupervisorRestartTests
                 await Task.WhenAll(drain, disposal).WaitAsync(Budget);
             }
             Assert.Equal(1, session.DisposeCount);
-            Assert.Empty(fixture.Logger.Warnings);
+            Assert.Empty(fixture.Logger.Entries);
         }
         finally
         {
@@ -153,6 +153,6 @@ public sealed partial class PluginHostSupervisorRestartTests
         Assert.Contains(second, failure.InnerExceptions);
         Assert.All(fixture.Sessions, session => Assert.Equal(1, session.DisposeCount));
         Assert.False(supervisor.IsRunning);
-        Assert.Empty(fixture.Logger.Warnings);
+        Assert.Empty(fixture.Logger.Entries);
     }
 }

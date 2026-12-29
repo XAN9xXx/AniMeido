@@ -2,7 +2,6 @@
 using AniMeido.Plugin.Base.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace AniMeido.Tests;
@@ -24,7 +23,7 @@ public sealed partial class GlobalSearchViewModelTests
                 ? Task.FromResult((new List<Anime> { Item(1) }, 2))
                 : Task.FromException<(List<Anime>, int)>(error),
         };
-        var logger = new SearchLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = NewViewModel(source, new TrackingService(DbFactory), logger);
         try
         {
@@ -32,7 +31,7 @@ public sealed partial class GlobalSearchViewModelTests
             if (nextPage)
                 await vm.LoadMoreAsync().WaitAsync(Budget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Error);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Error, LoggingPrivateQuery);
             Assert.Same(error, entry.Exception);
             Assert.True(vm.IsError);
             Assert.False(vm.IsSearching);
@@ -64,7 +63,7 @@ public sealed partial class GlobalSearchViewModelTests
                 return pending.Task;
             },
         };
-        var logger = new SearchLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = NewViewModel(source, new TrackingService(DbFactory), logger);
         Task old = Task.CompletedTask;
         Task current = Task.CompletedTask;
@@ -110,13 +109,13 @@ public sealed partial class GlobalSearchViewModelTests
             Detail = (_, _) => Task.FromException<Anime?>(error),
             Search = (_, _, _) => Task.FromResult((new List<Anime> { Item(42) }, 1)),
         };
-        var logger = new SearchLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = NewViewModel(source, tracking, logger);
         try
         {
             await vm.SearchAsync(LoggingPrivateQuery).WaitAsync(Budget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Warning);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Warning, LoggingPrivateQuery);
             Assert.Same(error, entry.Exception);
             Assert.False(vm.IsError);
             Assert.Empty(vm.LocalMatches);
@@ -133,7 +132,7 @@ public sealed partial class GlobalSearchViewModelTests
     {
         await RunProductionMigrationAsync();
         await DropSearchConfigAsync();
-        var logger = new SearchLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = NewViewModel(new SearchSource
         {
             Search = (_, _, _) => Task.FromResult((new List<Anime> { Item(42) }, 1)),
@@ -142,7 +141,7 @@ public sealed partial class GlobalSearchViewModelTests
         {
             await vm.SearchAsync(LoggingPrivateQuery).WaitAsync(Budget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Warning);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Warning, LoggingPrivateQuery);
             var error = Assert.IsType<SqliteException>(entry.Exception);
             Assert.Equal(1, error.SqliteErrorCode);
             Assert.Contains("config", error.Message);
@@ -162,7 +161,7 @@ public sealed partial class GlobalSearchViewModelTests
         await RunProductionMigrationAsync();
         var tracking = new TrackingService(DbFactory);
         await tracking.SetStatusAsync(1, AnimeTrackingStatus.Following);
-        var logger = new SearchLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = NewViewModel(new SearchSource
         {
             Search = (_, _, _) => Task.FromResult((new List<Anime> { Item(1) }, 1)),
@@ -179,7 +178,7 @@ public sealed partial class GlobalSearchViewModelTests
             }
             await vm.RefreshStatusesAsync().WaitAsync(Budget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Warning);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Warning, LoggingPrivateQuery);
             var error = Assert.IsType<SqliteException>(entry.Exception);
             Assert.Equal(1, error.SqliteErrorCode);
             Assert.Contains("tracking", error.Message);
@@ -192,33 +191,9 @@ public sealed partial class GlobalSearchViewModelTests
         }
     }
 
-    private static SearchLogEntry LoggingSingleEntry(SearchLog logger, LogLevel level)
-    {
-        var entry = Assert.Single(logger.Entries);
-        Assert.Equal(level, entry.Level);
-        Assert.DoesNotContain(LoggingPrivateQuery, entry.Message);
-        Assert.NotNull(entry.Exception);
-        return entry;
-    }
-
     private static async Task LoggingObserveAsync(params Task[] tasks)
     {
         // 先放行门控，再观察实际任务；等待预算由调用方控制。
         await Task.WhenAll(tasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-    }
-
-    private sealed record SearchLogEntry(LogLevel Level, Exception? Exception, string Message);
-
-    private sealed class SearchLog : ILogger
-    {
-        public ConcurrentQueue<SearchLogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level))
-                Entries.Enqueue(new SearchLogEntry(level, exception, formatter(state, exception)));
-        }
     }
 }

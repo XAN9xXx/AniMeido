@@ -17,7 +17,7 @@ public partial class RecommendationPreferenceViewModelTests
         var feature = new RecommendationFeature(RecommendationFeatureKind.Tag, "旅行", "旅行");
         await service.SetFeaturePreferenceAsync(feature, RecommendationAdjustment.Like);
         var original = Assert.Single(await service.GetFeaturePreferencesAsync());
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         using var previousVisit = new CancellationTokenSource();
         using var currentVisit = new CancellationTokenSource();
@@ -62,7 +62,7 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.Null(vm.Message);
             Assert.False(vm.HasError);
             Assert.Empty(logger.Entries);
-            Assert.Equal(0, source.Calls);
+            Assert.Equal(0, source.UnexpectedCalls);
         }
         finally
         {
@@ -78,7 +78,7 @@ public partial class RecommendationPreferenceViewModelTests
         var source = new NoNetworkSource();
         await using var candidates = new RecommendationCandidateProvider(source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new RecommendationActionLog();
+        var logger = new RecordingLogger();
         var vm = new RecommendationViewModel(service, CreateState(), logger);
         using var previousVisit = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -111,7 +111,7 @@ public partial class RecommendationPreferenceViewModelTests
             Assert.True(nextRan);
             Assert.Equal("保留当前访问中的错误提示。", vm.Message);
             Assert.Empty(logger.Entries);
-            Assert.Equal(0, source.Calls);
+            Assert.Equal(0, source.UnexpectedCalls);
         }
         finally
         {

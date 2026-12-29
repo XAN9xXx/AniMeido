@@ -8,7 +8,6 @@ using AniMeido.Plugin.Base.Views;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using System.Collections.Concurrent;
 
 namespace AniMeido.Tests;
 
@@ -36,15 +35,18 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
                 ? Task.FromException<Anime?>(failure)
                 : Task.FromResult<Anime?>(Anime(id)),
         };
-        var logger = new ConsumerLogger<LocalSearchService>();
+        var logger = new RecordingLogger<LocalSearchService>(LogLevel.Warning);
         var service = new LocalSearchService(tracking, source, logger);
 
-        var results = await service.SearchTrackedAsync("match").WaitAsync(Budget);
+        const string query = "match";
+        var results = await service.SearchTrackedAsync(query).WaitAsync(Budget);
 
         Assert.Equal(new[] { 1, 3 }, results.Select(item => item.Anime.ID));
         Assert.Equal(new[] { AnimeTrackingStatus.Watching, AnimeTrackingStatus.Completed },
             results.Select(item => item.TrackingStatus));
-        AssertLog(logger, LogLevel.Warning, failure);
+        var entry = logger.AssertSingleFailureWithout(LogLevel.Warning, query);
+        Assert.Same(failure, entry.Exception);
+        Assert.Contains("2", entry.Message);
     }
 
     [Fact]
@@ -64,7 +66,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
                 return Anime(id);
             },
         };
-        var logger = new ConsumerLogger<LocalSearchService>();
+        var logger = new RecordingLogger<LocalSearchService>(LogLevel.Warning);
         var service = new LocalSearchService(tracking, source, logger);
         using var cancellation = new CancellationTokenSource();
         var searching = service.SearchTrackedAsync("match", cancellation.Token);
@@ -93,7 +95,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
         {
             Detail = (_, _) => Task.FromException<Anime?>(new OperationCanceledException("synthetic cancellation")),
         };
-        var logger = new ConsumerLogger<LocalSearchService>();
+        var logger = new RecordingLogger<LocalSearchService>(LogLevel.Warning);
         var service = new LocalSearchService(tracking, source, logger);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -116,7 +118,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
                 : Task.FromResult<Anime?>(confirmed),
             TagSearch = _ => Task.FromResult<(List<Anime>, int)>(([original], 1)),
         };
-        var logger = new ConsumerLogger<RecommendationCandidateProvider>();
+        var logger = new RecordingLogger<RecommendationCandidateProvider>(LogLevel.Warning);
         await using var provider = new RecommendationCandidateProvider(source, logger);
         var round = provider.CreateRound([Profile()], new HashSet<int>());
 
@@ -141,7 +143,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
         {
             Tags = (_, _) => Task.FromException<List<Tag>>(failure),
         };
-        var logger = new ConsumerLogger<RecommendationCandidateProvider>();
+        var logger = new RecordingLogger<RecommendationCandidateProvider>(LogLevel.Warning);
         await using var provider = new RecommendationCandidateProvider(source, logger);
 
         var features = await provider.GetFeaturesAsync(
@@ -169,7 +171,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
             Detail = (_, _) => Task.FromException<Anime?>(failure),
             Tags = (_, _) => Task.FromException<List<Tag>>(failure),
         };
-        var logger = new ConsumerLogger<RecommendationCandidateProvider>();
+        var logger = new RecordingLogger<RecommendationCandidateProvider>(LogLevel.Warning);
         await using var provider = new RecommendationCandidateProvider(source, logger);
         Task operation = detail
             ? provider.ResolveTitlesAsync([new RecommendationSeed(1, string.Empty, 1)], CancellationToken.None)
@@ -193,7 +195,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
         await using var candidates = new RecommendationCandidateProvider(
             new ConsumerSource(), NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new ConsumerLogger<RecommendationPage>();
+        var logger = new RecordingLogger<RecommendationPage>(LogLevel.Warning);
         var vm = new RecommendationViewModel(service, Browse(), logger);
 
         await vm.LoadAsync().WaitAsync(Budget);
@@ -223,7 +225,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
         await using var candidates = new RecommendationCandidateProvider(
             source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new ConsumerLogger<RecommendationPage>();
+        var logger = new RecordingLogger<RecommendationPage>(LogLevel.Warning);
         var vm = new RecommendationViewModel(service, Browse(personalized: operation == "more"), logger);
         await vm.LoadAsync().WaitAsync(Budget);
         Assert.False(vm.HasError);
@@ -265,7 +267,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
         await using var candidates = new RecommendationCandidateProvider(
             source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new ConsumerLogger<RecommendationPage>();
+        var logger = new RecordingLogger<RecommendationPage>(LogLevel.Warning);
         var vm = new RecommendationViewModel(service, Browse(), logger);
         await vm.LoadAsync().WaitAsync(Budget);
         Assert.False(vm.HasError);
@@ -309,7 +311,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
         await using var candidates = new RecommendationCandidateProvider(
             source, NullLogger<RecommendationCandidateProvider>.Instance);
         await using var service = CreateService(candidates);
-        var logger = new ConsumerLogger<RecommendationPage>();
+        var logger = new RecordingLogger<RecommendationPage>(LogLevel.Warning);
         var vm = new RecommendationViewModel(service, Browse(personalized: operation == "more"), logger);
         await vm.LoadAsync().WaitAsync(Budget);
         Assert.False(vm.HasError);
@@ -384,7 +386,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
             _ => throw new ArgumentOutOfRangeException(nameof(operation)),
         };
 
-    private static void AssertLog<T>(ConsumerLogger<T> logger, LogLevel level, Exception failure)
+    private static void AssertLog<T>(RecordingLogger<T> logger, LogLevel level, Exception failure)
     {
         var entry = Assert.Single(logger.Entries);
         Assert.Equal(level, entry.Level);
@@ -397,23 +399,7 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
     private static async Task ObserveAsync(Task operation)
         => await operation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-    private sealed record LogEntry(LogLevel Level, Exception? Exception);
-
-    private sealed class ConsumerLogger<T> : ILogger<T>
-    {
-        public ConcurrentQueue<LogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(logLevel))
-                Entries.Enqueue(new LogEntry(logLevel, exception));
-        }
-    }
-
-    private sealed class ConsumerSource : IAnimeDataSource
+    private sealed class ConsumerSource : StrictAnimeDataSource
     {
         private int _popularCalls;
         private int _tagSearchCalls;
@@ -428,31 +414,25 @@ public sealed partial class MetadataConsumerLoggingTests : DbTestBase
         internal Func<CancellationToken, Task<(List<Anime> Results, int Total)>> TagSearch { get; init; }
             = _ => throw new NotSupportedException("Unexpected tag-search request.");
 
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Detail(animeID, ct);
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Tags(animeID, ct);
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Detail(animeID, ct);
+        public override Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Tags(animeID, ct);
+        public override Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct)
             => Task.FromResult<List<Studio>>([new Studio(100, "合成制作方", null)]);
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct)
+        public override Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct)
             => Task.FromResult(new List<VoiceActor>());
 
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
         {
             Interlocked.Increment(ref _popularCalls);
             return Popular(ct);
         }
 
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(
+        public override Task<(List<Anime> Results, int Total)> SearchByTagAsync(
             string tag, int offset, string sort, CancellationToken ct,
             string? airDateFrom = null, string? airDateTo = null)
         {
             Interlocked.Increment(ref _tagSearchCalls);
             return TagSearch(ct);
         }
-
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword, int offset, CancellationToken ct) => throw new NotSupportedException();
     }
 }

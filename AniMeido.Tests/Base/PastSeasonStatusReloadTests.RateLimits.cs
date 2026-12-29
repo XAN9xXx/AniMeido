@@ -2,6 +2,7 @@
 using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
+using Microsoft.Extensions.Logging;
 
 namespace AniMeido.Tests;
 
@@ -10,7 +11,7 @@ public sealed partial class PastSeasonStatusReloadTests
     [Fact]
     public async Task RateLimitedSeasonShowsTheRetryNoticeWithoutRepeatingTheNetworkLog()
     {
-        var logger = new SeasonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PastSeasonViewModel(new SeasonSource
         {
             Load = (_, _, _) => Task.FromException<List<Anime>>(MetadataServiceException.RateLimited()),

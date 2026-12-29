@@ -16,14 +16,13 @@ public sealed partial class PublicIdMigrationTests
         await ExecuteAsync("INSERT INTO tracking VALUES(1,1,@at)");
         using var handler = new MappingHandler();
         using var client = Client(handler);
-        using var blocker = await LockMigrationDatabaseAsync();
+        using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
         var context = new PausedUiContext();
-        var invocation = InvokeMigrationFromPausedUi(Service(client), context);
+        var service = Service(client);
+        var invocation = context.StartOnThread(() => service.MigrateAsync(), SchedulingCompletionBudget);
         try
         {
-            // 先等调用线程就绪，再计量方法返回，避免把线程启动延迟算成同步阻塞。
-            await invocation.Started.WaitAsync(SchedulingCompletionBudget);
-            var migrating = await invocation.Returned.WaitAsync(SchedulingReturnBudget);
+            var migrating = await invocation.WaitForReturnAsync(SchedulingReturnBudget);
             Assert.False(migrating.IsCompleted);
             Assert.Empty(handler.Paths);
 
@@ -39,7 +38,7 @@ public sealed partial class PublicIdMigrationTests
         {
             blocker.Dispose();
             context.Resume();
-            await FinishMigrationInvocationAsync(invocation);
+            await invocation.FinishAsync();
         }
     }
 
@@ -79,38 +78,6 @@ public sealed partial class PublicIdMigrationTests
         }
     }
 
-    private async Task<SqliteConnection> LockMigrationDatabaseAsync()
-    {
-        using (var pooled = DbFactory.CreateConnection())
-        {
-            SqliteConnection.ClearPool(pooled);
-        }
-
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = DbPath,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false,
-        }.ToString());
-        try
-        {
-            await connection.OpenAsync();
-            using var command = connection.CreateCommand();
-            command.CommandTimeout = 2;
-            // WAL 允许读取绕过写锁；临时库改用文件独占锁，直到测试主动放行。
-            command.CommandText = "PRAGMA journal_mode=DELETE";
-            Assert.Equal("delete", await command.ExecuteScalarAsync());
-            command.CommandText = "BEGIN EXCLUSIVE";
-            await command.ExecuteNonQueryAsync();
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
-        }
-    }
-
     private async Task AssertSchedulingMigrationResultAsync()
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -131,53 +98,6 @@ public sealed partial class PublicIdMigrationTests
         using var map = JsonDocument.Parse(await File.ReadAllTextAsync(path));
         Assert.Equal(101, map.RootElement.GetProperty("workIds").GetProperty("1").GetInt32());
     }
-
-    private static MigrationInvocation InvokeMigrationFromPausedUi(
-        PublicIdMigrationService service, PausedUiContext context)
-    {
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var returned = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            SynchronizationContext.SetSynchronizationContext(context);
-            try
-            {
-                started.SetResult();
-                returned.SetResult(service.MigrateAsync());
-            }
-#pragma warning disable CA1031 // 专用调用线程把同步失败交还测试，不让未观察异常退出进程。
-            catch (Exception error)
-            {
-                returned.SetException(error);
-            }
-#pragma warning restore CA1031
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(null);
-                exited.SetResult();
-            }
-        }) { IsBackground = true };
-        thread.Start();
-        return new MigrationInvocation(started.Task, returned.Task, exited.Task);
-    }
-
-    private static async Task FinishMigrationInvocationAsync(MigrationInvocation invocation)
-    {
-        try
-        {
-            var migrating = await invocation.Returned.WaitAsync(SchedulingCompletionBudget);
-            await Task.WhenAny(migrating).WaitAsync(SchedulingCompletionBudget);
-            await migrating.ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-        }
-        finally
-        {
-            await invocation.Exited.WaitAsync(SchedulingCompletionBudget);
-        }
-    }
-
-    private sealed record MigrationInvocation(Task Started, Task<Task> Returned, Task Exited);
 
     private sealed class GatedMigrationHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
     {

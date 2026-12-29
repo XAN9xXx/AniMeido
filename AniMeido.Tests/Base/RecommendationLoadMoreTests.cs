@@ -26,19 +26,16 @@ public class RecommendationLoadMoreTests : DbTestBase
         var gate = (SemaphoreSlim)typeof(RecommendationService)
             .GetField("_refreshGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
         var ui = new PausedUiContext();
-        var previousContext = SynchronizationContext.Current;
         Task operation;
         await gate.WaitAsync();
         try
         {
-            SynchronizationContext.SetSynchronizationContext(ui);
-            operation = loadMore
+            operation = ui.Start<Task>(() => loadMore
                 ? service.LoadMoreAsync(InitialSnapshot(), new HashSet<int>())
-                : service.RefreshAsync();
+                : service.RefreshAsync());
         }
         finally
         {
-            SynchronizationContext.SetSynchronizationContext(previousContext);
             gate.Release();
         }
 

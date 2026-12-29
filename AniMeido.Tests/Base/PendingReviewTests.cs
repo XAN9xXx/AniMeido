@@ -423,7 +423,14 @@ public sealed class PendingReviewTests : DbTestBase
             """);
         using var cancellation = new CancellationTokenSource();
         var cache = new CacheService(DbFactory);
-        var remap = new PersonalIdRemapService(DbFactory, new CancelOnCacheFailureLogger(cancellation), cache);
+        var logger = new RecordingLogger<PersonalIdRemapService>(onWrite: entry =>
+        {
+            if (entry is { Level: LogLevel.Warning, Exception: SqliteException })
+            {
+                cancellation.Cancel();
+            }
+        });
+        var remap = new PersonalIdRemapService(DbFactory, logger, cache);
         var changed = 0;
         remap.Changed += () => changed++;
         var path = Path.Combine(Paths.RootDirectory, "id-remap-log.json");
@@ -555,7 +562,7 @@ public sealed class PendingReviewTests : DbTestBase
         using var http = handler.Client();
         var cache = new CacheService(DbFactory);
         var remap = new PersonalIdRemapService(DbFactory, NullLogger<PersonalIdRemapService>.Instance, cache);
-        await using var check = new PublicIdCheckService(DbFactory, http, Metadata(http), remap, new CheckLogger());
+        await using var check = new PublicIdCheckService(DbFactory, http, Metadata(http), remap, new RecordingLogger<PublicIdCheckService>());
 
         await check.CheckAsync("v1");
         Assert.Equal(1L, await ScalarAsync(count));
@@ -588,7 +595,7 @@ public sealed class PendingReviewTests : DbTestBase
         using var http = handler.Client();
         var cache = new CacheService(DbFactory);
         var remap = new PersonalIdRemapService(DbFactory, NullLogger<PersonalIdRemapService>.Instance, cache);
-        var logger = new CheckLogger();
+        var logger = new RecordingLogger<PublicIdCheckService>();
         await using var check = new PublicIdCheckService(DbFactory, http, Metadata(http), remap, logger);
         await check.CheckAsync("v1");
         Assert.Equal(before, await SnapshotAsync("config"));
@@ -640,26 +647,6 @@ public sealed class PendingReviewTests : DbTestBase
 
         var browsedOnly = notFound with { RecordCounts = new Dictionary<string, int> { ["browse_history"] = 1 } };
         Assert.Equal("你只浏览过这部作品，没有其他记录。", browsedOnly.RecordsText);
-    }
-
-    private sealed class CancelOnCacheFailureLogger(CancellationTokenSource cancellation) : ILogger<PersonalIdRemapService>
-    {
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (logLevel == LogLevel.Warning && exception is SqliteException) cancellation.Cancel();
-        }
-    }
-
-    private sealed class CheckLogger : ILogger<PublicIdCheckService>
-    {
-        internal ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = [];
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Entries.Enqueue((logLevel, formatter(state, exception)));
     }
 
     private MetadataDataSource Metadata(HttpClient http) => new(NullLogger<MetadataDataSource>.Instance, http, new CacheService(DbFactory));

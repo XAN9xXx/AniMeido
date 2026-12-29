@@ -18,7 +18,7 @@ public sealed partial class TodayThemeTests
             command.CommandText = "DROP TABLE config";
             await command.ExecuteNonQueryAsync();
         }
-        var logger = new ThemeLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = PersistenceViewModel(logger);
 
         await vm.LoadForDateAsync(DateWith(TodayThemeKind.LastSeasonTop)).WaitAsync(LoggingBudget);
@@ -37,7 +37,7 @@ public sealed partial class TodayThemeTests
     public async Task PersistenceLogging_FailedBatchSaveErrorsOnceAndKeepsTheStoredBatchAndCurrentDisplay()
     {
         await RunProductionMigrationAsync();
-        var logger = new ThemeLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = PersistenceViewModel(logger);
         await vm.LoadForDateAsync(DateWith(TodayThemeKind.LastSeasonTop)).WaitAsync(LoggingBudget);
         var stored = Assert.IsType<TodayThemeState>(await _featureState.LoadTodayThemeAsync());
@@ -76,7 +76,7 @@ public sealed partial class TodayThemeTests
             new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory),
             new ActionCenterService(DbFactory), logger);
 
-    private static void AssertPersistenceLog(ThemeLogEntry entry, LogLevel level)
+    private static void AssertPersistenceLog(RecordedLog entry, LogLevel level)
     {
         Assert.Equal(level, entry.Level);
         Assert.IsType<SqliteException>(entry.Exception);

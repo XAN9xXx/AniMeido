@@ -1,7 +1,6 @@
 ﻿using AniMeido.Plugin.Player.Diagnostics;
 using AniMeido.Plugin.Player.Sources.Web;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 
@@ -28,7 +27,7 @@ public sealed class PlayerRuntimeSettingsReadWarningTests
         using var handler = new MediaHandler();
         using var http = new HttpClient(handler, disposeHandler: false);
         await using var diagnostics = new PlaybackDiagnosticRecorder(paths.RootDirectory);
-        var logger = new ReadLogger();
+        var logger = new RecordingLogger<WebMediaResolver>();
         await using var resolver = new WebMediaResolver(
             http,
             new PlayerRuntimeSettingsStore(runtimePath),
@@ -68,7 +67,7 @@ public sealed class PlayerRuntimeSettingsReadWarningTests
         using var handler = new MediaHandler();
         using var http = new HttpClient(handler, disposeHandler: false);
         await using var diagnostics = new PlaybackDiagnosticRecorder(paths.RootDirectory);
-        var logger = new ReadLogger();
+        var logger = new RecordingLogger<WebMediaResolver>();
         await using var resolver = new WebMediaResolver(
             http,
             new PlayerRuntimeSettingsStore(runtimePath),
@@ -116,18 +115,5 @@ public sealed class PlayerRuntimeSettingsReadWarningTests
                 Content = new StringContent("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4,\nsegment.ts"),
             });
         }
-    }
-
-    private sealed record ReadLogEntry(LogLevel Level, Exception? Exception, string Message);
-
-    private sealed class ReadLogger : ILogger<WebMediaResolver>
-    {
-        public ConcurrentQueue<ReadLogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue(new ReadLogEntry(logLevel, exception, formatter(state, exception)));
     }
 }

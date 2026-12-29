@@ -6,7 +6,6 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
@@ -224,7 +223,7 @@ public sealed partial class ArchiveBundleRoundTripTests : DbTestBase
     public async Task Import_DeleteFailureWarnsButDeletesOtherFilesAndStillRollsBack()
     {
         var fixture = await PrepareFailureAsync(includeThird: true);
-        var logger = new BundleLogger();
+        var logger = new RecordingLogger<ArchiveBundleService>(LogLevel.Warning);
         var target = CreateServices(DbFactory, Paths, logger);
         FileStream? screenshotLock = null;
         try
@@ -240,7 +239,8 @@ public sealed partial class ArchiveBundleRoundTripTests : DbTestBase
             Assert.True(File.Exists(fixture.First));
             Assert.False(File.Exists(fixture.Second));
             Assert.Empty(Directory.GetFiles(fixture.Root, "*.tmp", SearchOption.AllDirectories));
-            var warning = Assert.Single(logger.Warnings);
+            var warning = Assert.Single(logger.Entries);
+            Assert.Equal(LogLevel.Warning, warning.Level);
             Assert.Contains(fixture.First, warning.Message);
             Assert.IsAssignableFrom<IOException>(warning.Exception);
             Assert.Equal(fixture.Before, await SnapshotAsync());
@@ -290,17 +290,6 @@ public sealed partial class ArchiveBundleRoundTripTests : DbTestBase
         await using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA integrity_check";
         Assert.Equal("ok", await command.ExecuteScalarAsync());
-    }
-
-    private sealed class BundleLogger : ILogger<ArchiveBundleService>
-    {
-        public ConcurrentQueue<(string Message, Exception? Exception)> Warnings { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            if (logLevel >= LogLevel.Warning) Warnings.Enqueue((formatter(state, exception), exception));
-        }
     }
 
     private async Task AssertRollbackAsync(bool cancel, bool unrelatedWrite)

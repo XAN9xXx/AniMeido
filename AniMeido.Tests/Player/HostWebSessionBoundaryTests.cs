@@ -156,7 +156,7 @@ public sealed class HostWebSessionBoundaryTests
             Path.GetTempPath(), $"AniMeido-host-session-boundary-{Guid.NewGuid():N}");
         public string MetadataPath => Path.Combine(Root, "Sessions", "metadata.json");
         public ProbeHandler Probe { get; } = new();
-        public BoundaryLogger Logger { get; } = new();
+        public RecordingLogger<WebMediaResolver> Logger { get; } = new();
         public HostWebSessionManager Sessions { get; }
         public WebMediaResolver Resolver { get; }
 
@@ -214,18 +214,5 @@ public sealed class HostWebSessionBoundaryTests
                 Content = new StringContent("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4,\nsegment.ts"),
             });
         }
-    }
-
-    private sealed record BoundaryLogEntry(LogLevel Level, Exception? Exception, string Message);
-
-    private sealed class BoundaryLogger : ILogger<WebMediaResolver>
-    {
-        public ConcurrentQueue<BoundaryLogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue(new BoundaryLogEntry(logLevel, exception, formatter(state, exception)));
     }
 }

@@ -18,7 +18,7 @@ public sealed partial class PluginHostSupervisorRestartTests
             : new InvalidOperationException("Synthetic playback context failure.");
         var session = Assert.Single(fixture.Sessions);
         session.ActiveContextRequest = _ => Task.FromException<HostedActivePlaybackContext?>(failure);
-        var logger = new PlaybackContextLogger();
+        var logger = new RecordingLogger<HostedActivePlaybackContextProvider>();
         var provider = new HostedActivePlaybackContextProvider(supervisor, logger);
 
         var result = await provider.GetActiveContextAsync().WaitAsync(Budget);
@@ -27,7 +27,7 @@ public sealed partial class PluginHostSupervisorRestartTests
         var entry = Assert.Single(logger.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Same(failure, entry.Exception);
-        Assert.Empty(fixture.Logger.Warnings);
+        Assert.Empty(fixture.Logger.Entries);
     }
 
     [Fact]
@@ -36,14 +36,14 @@ public sealed partial class PluginHostSupervisorRestartTests
         var fixture = await CreateAsync();
         await using var supervisor = fixture.Supervisor;
         Assert.True(Assert.Single(fixture.Sessions).IsRunning);
-        var logger = new PlaybackContextLogger();
+        var logger = new RecordingLogger<HostedActivePlaybackContextProvider>();
         var provider = new HostedActivePlaybackContextProvider(supervisor, logger);
 
         var result = await provider.GetActiveContextAsync().WaitAsync(Budget);
 
         Assert.Null(result);
         Assert.Empty(logger.Entries);
-        Assert.Empty(fixture.Logger.Warnings);
+        Assert.Empty(fixture.Logger.Entries);
     }
 
     [Fact]
@@ -53,7 +53,7 @@ public sealed partial class PluginHostSupervisorRestartTests
         await using var supervisor = fixture.Supervisor;
         var session = Assert.Single(fixture.Sessions);
         await StatusAsync(supervisor, "Fixture 已关闭，用到时会自动启动", () => session.Exit(0));
-        var logger = new PlaybackContextLogger();
+        var logger = new RecordingLogger<HostedActivePlaybackContextProvider>();
         var provider = new HostedActivePlaybackContextProvider(supervisor, logger);
 
         var result = await provider.GetActiveContextAsync().WaitAsync(Budget);
@@ -75,7 +75,7 @@ public sealed partial class PluginHostSupervisorRestartTests
             Assert.Equal(cancellation.Token, token);
             return Task.FromException<HostedActivePlaybackContext?>(failure);
         };
-        var logger = new PlaybackContextLogger();
+        var logger = new RecordingLogger<HostedActivePlaybackContextProvider>();
         var provider = new HostedActivePlaybackContextProvider(supervisor, logger);
 
         var actual = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -83,16 +83,6 @@ public sealed partial class PluginHostSupervisorRestartTests
 
         Assert.Same(failure, actual);
         Assert.Empty(logger.Entries);
-        Assert.Empty(fixture.Logger.Warnings);
-    }
-
-    private sealed class PlaybackContextLogger : ILogger<HostedActivePlaybackContextProvider>
-    {
-        public List<(LogLevel Level, Exception? Exception)> Entries { get; } = [];
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, exception));
+        Assert.Empty(fixture.Logger.Entries);
     }
 }

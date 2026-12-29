@@ -19,7 +19,7 @@ public sealed partial class PublicIdMigrationTests
             : new InvalidDataException("Synthetic migration data failure.");
         using var handler = new CancellationOutcomeHandler(cancellation, failure);
         using var client = Client(handler);
-        var logger = new CapturedMigrationLogger();
+        var logger = new RecordingLogger<PublicIdMigrationService>();
         var migration = new PublicIdMigrationService(DbFactory, client, logger);
 
         var actual = await Record.ExceptionAsync(() => migration.MigrateAsync(cancellation.Token));
@@ -27,9 +27,9 @@ public sealed partial class PublicIdMigrationTests
         Assert.True(cancellation.IsCancellationRequested);
         Assert.Equal(1, handler.RequestCount);
         Assert.Same(failure, actual);
-        var entry = Assert.Single(logger.Events);
+        var entry = Assert.Single(logger.Entries);
         Assert.Equal(LogLevel.Error, entry.Level);
-        Assert.Same(failure, entry.Error);
+        Assert.Same(failure, entry.Exception);
         Assert.Equal(8, await VersionAsync());
     }
 
@@ -42,7 +42,7 @@ public sealed partial class PublicIdMigrationTests
         using var handler = new CancellationOutcomeHandler(
             cancellation, new OperationCanceledException(cancellation.Token));
         using var client = Client(handler);
-        var logger = new CapturedMigrationLogger();
+        var logger = new RecordingLogger<PublicIdMigrationService>();
         var migration = new PublicIdMigrationService(DbFactory, client, logger);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
@@ -50,7 +50,7 @@ public sealed partial class PublicIdMigrationTests
 
         Assert.True(cancellation.IsCancellationRequested);
         Assert.Equal(1, handler.RequestCount);
-        Assert.Empty(logger.Events);
+        Assert.Empty(logger.Entries);
         Assert.Equal(8, await VersionAsync());
     }
 
@@ -68,18 +68,5 @@ public sealed partial class PublicIdMigrationTests
             cancellation.Cancel();
             return Task.FromException<HttpResponseMessage>(failure);
         }
-    }
-
-    private sealed class CapturedMigrationLogger : ILogger<PublicIdMigrationService>
-    {
-        internal List<(LogLevel Level, Exception? Error)> Events { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-            => Events.Add((logLevel, exception));
     }
 }

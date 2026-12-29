@@ -30,16 +30,16 @@ public sealed partial class TrackingServiceSchedulingTests
         var fixture = CreateConfigurationWriteCase(stateStore, kind);
         using var blocker = await LockDatabaseAsync();
         var context = new PausedUiContext();
-        var invocation = CallFromPausedContextThread(() =>
+        var invocation = context.StartOnThread(() =>
         {
             var holder = fixture.Save();
             var target = fixture.Save();
             return Task.WhenAll(holder, target);
-        }, context);
+        }, CompletionBudget);
         Task operation;
         try
         {
-            operation = await invocation.WaitForReturnAsync();
+            operation = await invocation.WaitForReturnAsync(ReturnBudget);
             Assert.False(operation.IsCompleted);
             fixture.Mutate();
         }
@@ -47,7 +47,7 @@ public sealed partial class TrackingServiceSchedulingTests
         {
             blocker.Dispose();
             context.Resume();
-            await FinishInvocationAsync(invocation);
+            await invocation.FinishAsync();
         }
 
         await operation;
@@ -63,14 +63,14 @@ public sealed partial class TrackingServiceSchedulingTests
         Task operation;
         try
         {
-            operation = await batch.Invocation.WaitForReturnAsync();
+            operation = await batch.Invocation.WaitForReturnAsync(ReturnBudget);
             Assert.All(await batch.Writes, write => Assert.False(write.IsCompleted));
         }
         finally
         {
             blocker.Dispose();
             batch.Context.Resume();
-            await FinishInvocationAsync(batch.Invocation);
+            await batch.Invocation.FinishAsync();
         }
 
         await operation;
@@ -85,7 +85,7 @@ public sealed partial class TrackingServiceSchedulingTests
         var batch = QueueRecentSearchSaves(stateStore, ["first"], ["second"], ["last"]);
         try
         {
-            var operation = await batch.Invocation.WaitForReturnAsync();
+            var operation = await batch.Invocation.WaitForReturnAsync(ReturnBudget);
             using var import = _dbFactory.Access.BeginExclusive();
             var drained = import.WaitForDrainAsync(CancellationToken.None);
 
@@ -102,7 +102,7 @@ public sealed partial class TrackingServiceSchedulingTests
         {
             blocker.Dispose();
             batch.Context.Resume();
-            await FinishInvocationAsync(batch.Invocation);
+            await batch.Invocation.FinishAsync();
         }
     }
 
@@ -115,7 +115,7 @@ public sealed partial class TrackingServiceSchedulingTests
         Task? stopping = null;
         try
         {
-            var operation = await batch.Invocation.WaitForReturnAsync();
+            var operation = await batch.Invocation.WaitForReturnAsync(ReturnBudget);
             stopping = _dbFactory.StopAsync();
 
             Assert.False(stopping.IsCompleted);
@@ -130,7 +130,7 @@ public sealed partial class TrackingServiceSchedulingTests
         {
             blocker.Dispose();
             batch.Context.Resume();
-            await FinishInvocationAsync(batch.Invocation);
+            await batch.Invocation.FinishAsync();
             if (stopping is not null)
             {
                 await stopping.WaitAsync(CompletionBudget);
@@ -170,7 +170,7 @@ public sealed partial class TrackingServiceSchedulingTests
         Task[] writes;
         try
         {
-            await batch.Invocation.WaitForReturnAsync();
+            await batch.Invocation.WaitForReturnAsync(ReturnBudget);
             writes = await batch.Writes;
             Assert.All(writes, write => Assert.False(write.IsCompleted));
         }
@@ -178,7 +178,7 @@ public sealed partial class TrackingServiceSchedulingTests
         {
             blocker.Dispose();
             batch.Context.Resume();
-            await FinishInvocationAsync(batch.Invocation);
+            await batch.Invocation.FinishAsync();
         }
 
         var failure = await Assert.ThrowsAsync<SqliteException>(() => writes[0]);
@@ -189,17 +189,17 @@ public sealed partial class TrackingServiceSchedulingTests
         Assert.True(import.WaitForDrainAsync(CancellationToken.None).IsCompletedSuccessfully);
     }
 
-    private static (ContextInvocation Invocation, PausedUiContext Context, Task<Task[]> Writes)
+    private static (PausedUiContext.Invocation<Task> Invocation, PausedUiContext Context, Task<Task[]> Writes)
         QueueRecentSearchSaves(PersonalFeatureStateStore stateStore, params string[][] values)
     {
         var submitted = new TaskCompletionSource<Task[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var context = new PausedUiContext();
-        var invocation = CallFromPausedContextThread(() =>
+        var invocation = context.StartOnThread(() =>
         {
             var writes = values.Select(value => stateStore.SaveRecentSearchesAsync(value)).ToArray();
             submitted.SetResult(writes);
             return Task.WhenAll(writes);
-        }, context);
+        }, CompletionBudget);
         return (invocation, context, submitted.Task);
     }
 

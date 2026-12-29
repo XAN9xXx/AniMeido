@@ -1,6 +1,7 @@
 ﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Services;
+using Microsoft.Extensions.Logging;
 
 namespace AniMeido.Tests;
 
@@ -18,7 +19,7 @@ public sealed partial class GlobalSearchViewModelTests
                 ? Task.FromResult((new List<Anime> { Item(1) }, 2))
                 : Task.FromException<(List<Anime>, int)>(MetadataServiceException.RateLimited()),
         };
-        var logger = new SearchLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = NewViewModel(source, new TrackingService(DbFactory), logger);
         try
         {

@@ -215,17 +215,11 @@ public sealed class CurrentSeasonMainResumeTests : DbTestBase
             vm.CancelSupplementaryLoads();
             vm.ResumeMainLoadCommand.Execute(null);
             firstReturn = Assert.IsAssignableFrom<Task>(vm.ResumeMainLoadCommand.ExecutionTask);
-            var previousContext = SynchronizationContext.Current;
-            try
+            secondReturn = pausedReturn.Start(() =>
             {
-                SynchronizationContext.SetSynchronizationContext(pausedReturn);
                 vm.ResumeMainLoadCommand.Execute(null);
-                secondReturn = Assert.IsAssignableFrom<Task>(vm.ResumeMainLoadCommand.ExecutionTask);
-            }
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(previousContext);
-            }
+                return Assert.IsAssignableFrom<Task>(vm.ResumeMainLoadCommand.ExecutionTask);
+            });
             vm.ResumeSupplementaryLoads();
 
             oldSchedule.TrySetResult([]);
@@ -366,7 +360,7 @@ public sealed class CurrentSeasonMainResumeTests : DbTestBase
             AnimeListPresentation.ToBangumiWeekday(TestDay.DayOfWeek), 7,
             MediaFormat: AnimeMediaFormat.Television);
 
-    private sealed class ScheduleSource : IAnimeDataSource
+    private sealed class ScheduleSource : StrictAnimeDataSource
     {
         private int _scheduleCalls;
         public int ScheduleCalls => Volatile.Read(ref _scheduleCalls);
@@ -374,30 +368,18 @@ public sealed class CurrentSeasonMainResumeTests : DbTestBase
         public Func<CancellationToken, Task<List<Anime>>> ReadSchedule { get; init; }
             = _ => Task.FromResult(new List<Anime>());
 
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
+        public override Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
         {
             Interlocked.Increment(ref _scheduleCalls);
             ScheduleEntered.TrySetResult();
             return ReadSchedule(ct);
         }
 
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
             => Task.FromResult(new List<Anime>());
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
             => Task.FromResult<Anime?>(Item(animeID));
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
+        public override Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
             => Task.FromResult(new List<Tag>());
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Unexpected<Task<List<PersonWork>>>();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
-            => Unexpected<Task<(List<Anime>, int)>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
-
-        private static T Unexpected<T>() => throw new NotSupportedException("Unexpected data-source request.");
     }
 }

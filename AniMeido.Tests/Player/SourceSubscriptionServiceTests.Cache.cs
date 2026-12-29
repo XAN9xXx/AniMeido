@@ -138,7 +138,7 @@ public sealed partial class SourceSubscriptionServiceTests
     {
         using var handler = new CacheRepositoryHandler();
         using var client = new HttpClient(handler);
-        var logger = new PreviewCacheLogger();
+        var logger = new RecordingLogger<SourceSubscriptionService>();
         var (service, _, statePath) = CreateSubscriptionFixture(client, logger);
         await InstallInitialSourcesAsync(service);
         await RemoveCacheMarkersAsync(statePath);
@@ -150,7 +150,9 @@ public sealed partial class SourceSubscriptionServiceTests
         }
 
         Assert.Equal(before, await File.ReadAllTextAsync(statePath));
-        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Levels));
+        var warning = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.NotNull(warning.Exception);
         handler.Requests.Clear();
         await CreateSubscriptionFixture(client).Service.PreviewAsync(CacheRepositoryUrl, default);
         Assert.Equal(2, handler.BodyRequests.Count);
@@ -199,15 +201,6 @@ public sealed partial class SourceSubscriptionServiceTests
             source!.AsObject().Remove("UpstreamBlobId");
         }
         await File.WriteAllTextAsync(statePath, document.ToJsonString());
-    }
-
-    private sealed class PreviewCacheLogger : ILogger<SourceSubscriptionService>
-    {
-        internal List<LogLevel> Levels { get; } = [];
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => true;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Levels.Add(level);
     }
 
     private sealed record RemoteSource(string BlobId, string Content);

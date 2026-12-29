@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using System.Reflection;
 using AniMeido.App.Services;
 using AniMeido.Contracts.Playback;
@@ -165,7 +166,7 @@ public sealed class PluginHostSupervisorTests : IDisposable
     {
         var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "where.exe");
         Assert.True(File.Exists(executable));
-        var logger = new SessionLogger();
+        var logger = new RecordingLogger(LogLevel.Warning);
         await using var session = new PluginHostSession(
             new HostedPluginDescriptor(_root, new PluginManifest { PluginId = "fixture.process", DisplayName = "Fixture" }),
             executable, new NoProgress(), new NoGateway(), logger);
@@ -196,19 +197,7 @@ public sealed class PluginHostSupervisorTests : IDisposable
             await gate.WaitAsync().WaitAsync(Budget);
             gate.Release();
             Assert.Equal(0, Volatile.Read(ref exited));
-            Assert.Empty(logger.Warnings);
-        }
-    }
-
-    private sealed class SessionLogger : Microsoft.Extensions.Logging.ILogger
-    {
-        public System.Collections.Concurrent.ConcurrentQueue<string> Warnings { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel level) => true;
-        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel level, Microsoft.Extensions.Logging.EventId eventId,
-            TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            if (level >= Microsoft.Extensions.Logging.LogLevel.Warning) Warnings.Enqueue(formatter(state, exception));
+            Assert.Empty(logger.Entries);
         }
     }
 

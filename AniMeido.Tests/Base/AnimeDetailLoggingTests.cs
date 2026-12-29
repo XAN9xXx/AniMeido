@@ -4,7 +4,6 @@ using AniMeido.Plugin.Base.Exceptions;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace AniMeido.Tests;
@@ -28,7 +27,7 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
         {
             Detail = (_, _) => Task.FromException<Anime?>(error),
         };
-        var logger = new DetailLogger();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var model = Model(source, logger);
 
         await model.LoadDetailCommand.ExecuteAsync(FirstId).WaitAsync(Budget);
@@ -60,7 +59,7 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
                 return pending.Task;
             },
         };
-        var logger = new DetailLogger();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var model = Model(source, logger);
         Task first = Task.CompletedTask;
         Task current = Task.CompletedTask;
@@ -103,7 +102,7 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
                 return pending.Task;
             },
         };
-        var logger = new DetailLogger();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var model = Model(source, logger);
         Task loading = Task.CompletedTask;
 
@@ -141,7 +140,7 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
         await CreateBaseTablesAsync();
         var source = new DetailSource();
         var extra = new ExtraGate(source, part);
-        var logger = new DetailLogger();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var model = Model(source, logger);
         var error = Failure(failure);
         Task loading = Task.CompletedTask;
@@ -172,7 +171,7 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
     public async Task Logging_NormalEmptyOptionalDetailsDoNotProduceALog()
     {
         await CreateBaseTablesAsync();
-        var logger = new DetailLogger();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var model = Model(new DetailSource(), logger);
 
         await model.LoadDetailCommand.ExecuteAsync(FirstId).WaitAsync(Budget);
@@ -192,7 +191,7 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
         await CreateBaseTablesAsync();
         var source = new DetailSource();
         var extra = new ExtraGate(source, part);
-        var logger = new DetailLogger();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var model = Model(source, logger);
         var error = new TaskCanceledException("附加资料请求超时");
         Task loading = Task.CompletedTask;
@@ -228,7 +227,7 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
         await CreateBaseTablesAsync();
         var source = new DetailSource();
         var extra = new ExtraGate(source, part);
-        var logger = new DetailLogger();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var model = Model(source, logger);
         Task first = Task.CompletedTask;
         Task current = Task.CompletedTask;
@@ -262,7 +261,7 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
         await CreateBaseTablesAsync();
         var source = new DetailSource();
         var extra = new ExtraGate(source, part);
-        var logger = new DetailLogger();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var model = Model(source, logger);
         Task loading = Task.CompletedTask;
 
@@ -286,11 +285,11 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
         }
     }
 
-    private AnimeDetailViewModel Model(DetailSource source, DetailLogger logger)
+    private AnimeDetailViewModel Model(DetailSource source, RecordingLogger logger)
         // 负数合成作品不读取评分源；本批只验证详情及附加资料的最终日志边界。
         => new(source, new TrackingService(DbFactory), null!, logger);
 
-    private static void AssertEntry(DetailLogger logger, LogLevel level, Exception error, int animeId)
+    private static void AssertEntry(RecordingLogger logger, LogLevel level, Exception error, int animeId)
     {
         var entry = Assert.Single(logger.Entries);
         Assert.Equal(level, entry.Level);
@@ -321,21 +320,6 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
     {
         // 正常断言负责判断操作结果；清理仍等待实际任务，不吞外层的等待预算。
         await Task.WhenAll(tasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-    }
-
-    private sealed record LogEntry(LogLevel Level, Exception? Exception, string Message);
-
-    private sealed class DetailLogger : ILogger
-    {
-        public ConcurrentQueue<LogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level))
-                Entries.Enqueue(new LogEntry(level, exception, formatter(state, exception)));
-        }
     }
 
     private sealed class ExtraGate
@@ -392,7 +376,7 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
         }
     }
 
-    private sealed class DetailSource : IAnimeDataSource
+    private sealed class DetailSource : StrictAnimeDataSource
     {
         public Func<int, CancellationToken, Task<Anime?>> Detail { get; init; }
             = (id, _) => Task.FromResult<Anime?>(CreateAnime(id));
@@ -401,15 +385,8 @@ public sealed class AnimeDetailLoggingTests : DbTestBase
         public Func<int, CancellationToken, Task<List<CharacterRole>>> Characters { get; set; }
             = (_, _) => Task.FromResult(new List<CharacterRole>());
 
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Detail(animeID, ct);
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Studios(animeID, ct);
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Characters(animeID, ct);
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct, string? airDateFrom = null, string? airDateTo = null) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct) => throw new NotSupportedException();
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Detail(animeID, ct);
+        public override Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Studios(animeID, ct);
+        public override Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Characters(animeID, ct);
     }
 }

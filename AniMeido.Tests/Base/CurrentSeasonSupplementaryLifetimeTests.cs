@@ -84,7 +84,7 @@ public sealed class CurrentSeasonSupplementaryLifetimeTests : DbTestBase
         }
     }
 
-    private sealed class TokenUsingSeasonSource(SupplementaryLoad loadKind) : IAnimeDataSource
+    private sealed class TokenUsingSeasonSource(SupplementaryLoad loadKind) : StrictAnimeDataSource
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Probe { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -92,7 +92,7 @@ public sealed class CurrentSeasonSupplementaryLifetimeTests : DbTestBase
         public TaskCompletionSource<bool> HandleWasSignaled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CancellationToken ObservedToken { get; private set; }
 
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
+        public override Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
             => Task.FromResult(new List<Anime>
             {
                 new(1, "周更作品", null, [], TestDay, null, "", TestDay.Year, 7,
@@ -100,7 +100,7 @@ public sealed class CurrentSeasonSupplementaryLifetimeTests : DbTestBase
                     MediaFormat: AnimeMediaFormat.Television),
             });
 
-        public async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
         {
             var selected = loadKind == SupplementaryLoad.Others
                 ? year == TestDay.Year
@@ -123,20 +123,5 @@ public sealed class CurrentSeasonSupplementaryLifetimeTests : DbTestBase
             await Finish.Task;
             return [];
         }
-
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Unexpected<Task<Anime?>>();
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Tag>>>();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Unexpected<Task<List<PersonWork>>>();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
-            => Unexpected<Task<(List<Anime>, int)>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(
-            string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
-
-        private static T Unexpected<T>() => throw new NotSupportedException("Unexpected data-source request.");
     }
 }

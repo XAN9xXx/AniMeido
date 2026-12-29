@@ -1,5 +1,4 @@
 ﻿using AniMeido.Plugin.Base.Services;
-using Microsoft.Data.Sqlite;
 
 namespace AniMeido.Tests;
 
@@ -17,20 +16,11 @@ public sealed partial class RecommendationSnapshotStoreTests
         using var store = new RecommendationSnapshotStore(coldCache);
         var replacement = Snapshot(2);
         var context = new PausedUiContext();
-        using var blocker = await LockRecoveryDatabaseAsync();
+        using var blocker = await TestDatabaseLock.AcquireAsync(_factory);
         Task<object?>? reading = null;
         try
         {
-            var previous = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(context);
-            try
-            {
-                reading = ReadOldSnapshotAsync();
-            }
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(previous);
-            }
+            reading = context.Start(() => ReadOldSnapshotAsync());
             Assert.False(reading.IsCompleted);
 
             blocker.Dispose();
@@ -79,34 +69,4 @@ public sealed partial class RecommendationSnapshotStoreTests
             return await store.ReadAsync(true, CancellationToken.None);
         }
     }
-
-    private async Task<SqliteConnection> LockRecoveryDatabaseAsync()
-    {
-        using (var pooled = _factory.CreateConnection())
-            SqliteConnection.ClearPool(pooled);
-
-        var blocker = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = _paths.DatabasePath,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false,
-        }.ToString());
-        try
-        {
-            await blocker.OpenAsync();
-            using var command = blocker.CreateCommand();
-            command.CommandTimeout = 2;
-            command.CommandText = "PRAGMA journal_mode=DELETE";
-            Assert.Equal("delete", await command.ExecuteScalarAsync());
-            command.CommandText = "BEGIN EXCLUSIVE";
-            await command.ExecuteNonQueryAsync();
-            return blocker;
-        }
-        catch
-        {
-            blocker.Dispose();
-            throw;
-        }
-    }
-
 }

@@ -22,16 +22,7 @@ public sealed class InstalledUpdateServiceTests
         Task<InstalledUpdateResult>? checking = null;
         try
         {
-            var previous = SynchronizationContext.Current;
-            try
-            {
-                SynchronizationContext.SetSynchronizationContext(ui);
-                checking = fixture.Service.CheckAsync("stable");
-            }
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(previous);
-            }
+            checking = ui.Start(() => fixture.Service.CheckAsync("stable"));
 
             var result = await checking.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(InstalledUpdateStatus.UpdateAvailable, result.Status);
@@ -59,16 +50,7 @@ public sealed class InstalledUpdateServiceTests
         Task<string>? preparing = null;
         try
         {
-            var previous = SynchronizationContext.Current;
-            try
-            {
-                SynchronizationContext.SetSynchronizationContext(ui);
-                preparing = fixture.Service.PrepareAsync(manifest);
-            }
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(previous);
-            }
+            preparing = ui.Start(() => fixture.Service.PrepareAsync(manifest));
 
             Assert.Equal("2.3.0", await preparing.WaitAsync(TimeSpan.FromSeconds(5)));
             Assert.Null(Assert.Single(fixture.ClientContexts));

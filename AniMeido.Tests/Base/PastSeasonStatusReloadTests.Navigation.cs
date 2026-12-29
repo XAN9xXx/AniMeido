@@ -2,6 +2,7 @@
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
+using Microsoft.Extensions.Logging;
 
 namespace AniMeido.Tests;
 
@@ -15,7 +16,7 @@ public sealed partial class PastSeasonStatusReloadTests
         await RunProductionMigrationAsync();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var response = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var logger = new SeasonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PastSeasonViewModel(new SeasonSource
         {
             Load = (_, _, _) =>
@@ -64,7 +65,7 @@ public sealed partial class PastSeasonStatusReloadTests
         var currentEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var oldResponse = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var currentResponse = new TaskCompletionSource<List<Anime>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var logger = new SeasonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PastSeasonViewModel(new SeasonSource
         {
             Load = (year, _, _) =>
@@ -122,7 +123,7 @@ public sealed partial class PastSeasonStatusReloadTests
     {
         await RunProductionMigrationAsync();
         var tracking = new TrackingService(DbFactory);
-        var logger = new SeasonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PastSeasonViewModel(new SeasonSource(), tracking, logger);
         await vm.LoadPastSeasonAnimeAsync(2026, Season.Spring).WaitAsync(LoggingBudget);
         await tracking.SetStatusAsync(1, AnimeTrackingStatus.Completed);
@@ -163,7 +164,7 @@ public sealed partial class PastSeasonStatusReloadTests
     {
         await RunProductionMigrationAsync();
         var tracking = new TrackingService(DbFactory);
-        var logger = new SeasonLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new PastSeasonViewModel(new SeasonSource(), tracking, logger);
         await vm.LoadPastSeasonAnimeAsync(2026, Season.Spring).WaitAsync(LoggingBudget);
         vm.SetHideCompleted(true);

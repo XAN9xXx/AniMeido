@@ -33,7 +33,7 @@ public sealed partial class MetadataConsumerLoggingTests
                 throw failure;
             },
         };
-        var logger = new ConsumerLogger<RecommendationCandidateProvider>();
+        var logger = new RecordingLogger<RecommendationCandidateProvider>(LogLevel.Warning);
         await using var provider = new RecommendationCandidateProvider(source, logger);
         var round = provider.CreateRound([Profile()], new HashSet<int>());
         using var cancellation = new CancellationTokenSource();
@@ -76,7 +76,7 @@ public sealed partial class MetadataConsumerLoggingTests
                 _ => throw new InvalidOperationException("Unexpected candidate query."),
             },
         };
-        var logger = new ConsumerLogger<RecommendationCandidateProvider>();
+        var logger = new RecordingLogger<RecommendationCandidateProvider>(LogLevel.Warning);
         await using var provider = new RecommendationCandidateProvider(source, logger);
         var round = provider.CreateRound([Profile()], new HashSet<int>());
 

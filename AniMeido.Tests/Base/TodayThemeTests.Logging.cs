@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using AniMeido.Contracts.Models;
+﻿using AniMeido.Contracts.Models;
 using AniMeido.Plugin.Base.Models;
 using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
@@ -28,7 +27,7 @@ public sealed partial class TodayThemeTests
                 return search.Task;
             },
         };
-        var logger = new ThemeLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = new TodayThemeViewModel(source, new TrackingService(DbFactory),
             _featureState,
             new BrowseHistoryService(DbFactory), new ArchiveService(DbFactory),
@@ -83,7 +82,7 @@ public sealed partial class TodayThemeTests
                 return tags.Task;
             },
         };
-        var logger = new ThemeLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var service = LoggingCreateThemeService(source, logger);
         var context = new TodayThemeContext(Start,
             new Dictionary<int, AnimeTrackingStatus>
@@ -151,7 +150,7 @@ public sealed partial class TodayThemeTests
                 return detail.Task;
             },
         };
-        var logger = new ThemeLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var service = LoggingCreateThemeService(source, logger);
         var context = new TodayThemeContext(Start, new Dictionary<int, AnimeTrackingStatus>(), null);
         using var cancellation = new CancellationTokenSource();
@@ -193,19 +192,4 @@ public sealed partial class TodayThemeTests
 
     private static async Task LoggingObserveAsync(Task task)
         => await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-
-    private sealed record ThemeLogEntry(LogLevel Level, Exception? Exception);
-
-    private sealed class ThemeLog : ILogger
-    {
-        public ConcurrentQueue<ThemeLogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level))
-                Entries.Enqueue(new ThemeLogEntry(level, exception));
-        }
-    }
 }

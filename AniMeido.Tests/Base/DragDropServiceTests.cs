@@ -14,7 +14,7 @@ public sealed class DragDropServiceTests : DbTestBase
         _featureState = new PersonalFeatureStateStore(DbFactory);
     }
 
-    private readonly DropLogger _logger = new();
+    private readonly RecordingLogger<DragDropService> _logger = new();
     private readonly List<string> _messages = [];
 
     [Theory]
@@ -186,19 +186,5 @@ public sealed class DragDropServiceTests : DbTestBase
             Func<AppNotificationActivation, CancellationToken, Task> handler)
             => throw new NotSupportedException();
         public Task OpenNotificationSettingsAsync() => throw new NotSupportedException();
-    }
-
-    private sealed class DropLogger : ILogger<DragDropService>
-    {
-        public List<(LogLevel Level, Exception? Exception)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            Entries.Add((logLevel, exception));
-        }
     }
 }

@@ -117,7 +117,7 @@ public sealed class MetadataRateLimitTests : IAsyncLifetime
     }
 
     private static HttpClient Client(Func<HttpRequestMessage, HttpResponseMessage> respond)
-        => new(new Handler(respond)) { BaseAddress = new Uri("https://api.example.test") };
+        => new(new StubHttpHandler(respond)) { BaseAddress = new Uri("https://api.example.test") };
     private static HttpResponseMessage Json(string content)
     {
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(content) };
@@ -128,9 +128,4 @@ public sealed class MetadataRateLimitTests : IAsyncLifetime
     {
         Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds)) },
     };
-    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(respond(request));
-    }
 }

@@ -58,16 +58,16 @@ public sealed class StartupMigrationLoggingTests : DbTestBase
         }
         using var logs = new CapturedStartupLog();
         using var http = new HttpClient();
-        var operationLog = new MigrationLogger();
+        var operationLog = new RecordingLogger<PublicIdMigrationService>();
         var migration = new PublicIdMigrationService(DbFactory, http, operationLog);
         var gate = new StartupMigrationGate(ct => migration.MigrateAsync(ct));
 
         Assert.False(await gate.TryRunAsync());
 
         Assert.Empty(logs.Events);
-        var entry = Assert.Single(operationLog.Events);
+        var entry = Assert.Single(operationLog.Entries);
         Assert.Equal(LogLevel.Error, entry.Level);
-        Assert.IsType<InvalidDataException>(entry.Error);
+        Assert.IsType<InvalidDataException>(entry.Exception);
         Assert.False(gate.IsReady);
         Assert.False(gate.IsRunning);
     }
@@ -98,18 +98,5 @@ public sealed class StartupMigrationLoggingTests : DbTestBase
 
             public void Emit(LogEvent logEvent) => Events.Add(logEvent);
         }
-    }
-
-    private sealed class MigrationLogger : ILogger<PublicIdMigrationService>
-    {
-        public List<(LogLevel Level, Exception? Error)> Events { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter)
-            => Events.Add((logLevel, exception));
     }
 }

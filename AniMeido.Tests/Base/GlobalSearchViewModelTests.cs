@@ -530,7 +530,7 @@ public sealed partial class GlobalSearchViewModelTests : DbTestBase
         Assert.True(initialToken.IsCancellationRequested);
         var chips = vm.FormatChips;
         var results = vm.Results.ToArray();
-        using var blocker = await LockSearchDatabaseAsync();
+        using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
         Task? resumed = null;
 
         try
@@ -722,22 +722,13 @@ public sealed partial class GlobalSearchViewModelTests : DbTestBase
         GlobalSearchViewModel vm)
     {
         var context = new PausedUiContext();
-        using var blocker = await LockSearchDatabaseAsync();
+        using var blocker = await TestDatabaseLock.AcquireAsync(DbFactory);
 
         Task? loading = null;
 
         try
         {
-            var previousContext = SynchronizationContext.Current;
-            try
-            {
-                SynchronizationContext.SetSynchronizationContext(context);
-                loading = vm.LoadLandingAsync();
-            }
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(previousContext);
-            }
+            loading = context.Start(() => vm.LoadLandingAsync());
             Assert.False(loading.IsCompleted);
 
             blocker.Dispose();
@@ -757,35 +748,6 @@ public sealed partial class GlobalSearchViewModelTests : DbTestBase
         }
     }
 
-    private async Task<SqliteConnection> LockSearchDatabaseAsync()
-    {
-        using (var pooled = DbFactory.CreateConnection())
-        {
-            SqliteConnection.ClearPool(pooled);
-        }
-        var blocker = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = DbPath,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false,
-        }.ToString());
-        try
-        {
-            await blocker.OpenAsync();
-            using var command = blocker.CreateCommand();
-            command.CommandText = "PRAGMA journal_mode=DELETE";
-            Assert.Equal("delete", await command.ExecuteScalarAsync());
-            command.CommandText = "BEGIN EXCLUSIVE";
-            await command.ExecuteNonQueryAsync();
-            return blocker;
-        }
-        catch
-        {
-            blocker.Dispose();
-            throw;
-        }
-    }
-
     private GlobalSearchViewModel NewViewModel(IAnimeDataSource source, TrackingService tracking, ILogger? logger = null)
         => new(source, tracking, _featureState,
             new LocalSearchService(tracking, source, NullLogger<LocalSearchService>.Instance),
@@ -793,36 +755,19 @@ public sealed partial class GlobalSearchViewModelTests : DbTestBase
 
     private static Anime Item(int id) => new(id, $"作品{id}", null, [], null, null, "", 2026, 1);
 
-    private sealed class SearchSource : IAnimeDataSource
+    private sealed class SearchSource : StrictAnimeDataSource
     {
         public Func<string, int, CancellationToken, Task<(List<Anime>, int)>> Search { get; init; }
             = (_, _, _) => Task.FromResult((new List<Anime>(), 0));
         public Func<int, CancellationToken, Task<Anime?>> Detail { get; init; }
             = (id, _) => Task.FromResult<Anime?>(Item(id));
 
-        public async Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct)
+        public override async Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct)
         {
             var (results, total) = await Search(keyword, offset, ct);
             return (results, total, offset + results.Count);
         }
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct)
             => Detail(animeID, ct);
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
-            => throw new NotSupportedException();
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
-            => throw new NotSupportedException();
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct)
-            => throw new NotSupportedException();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct)
-            => throw new NotSupportedException();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct)
-            => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct)
-            => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
-            CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
-            => throw new NotSupportedException();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct)
-            => throw new NotSupportedException();
     }
 }

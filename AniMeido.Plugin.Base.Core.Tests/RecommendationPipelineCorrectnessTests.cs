@@ -305,7 +305,7 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.FilterRatedItemsAsync(snapshot, cancellation.Token));
     }
 
-    private sealed class Source : IAnimeDataSource
+    private sealed class Source : StrictAnimeDataSource
     {
         public int Count { get; init; } = 40;
         public bool FailTagsOnce { get; init; }
@@ -317,9 +317,9 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
         public ConcurrentBag<(string? From, string? To)> Ranges { get; } = [];
         private int Record(int id, string kind) => Calls.AddOrUpdate((id, kind), 1, (_, value) => value + 1);
         public static Anime Anime(int id) => new(id, $"作品{id}", null, [], DateOnly.FromDateTime(DateTime.Today), null, "", 2026, 10, Score: id <= 20 ? 9 : 8);
-        public Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
+        public override Task<Anime?> GetAnimeDetailAsync(int id, CancellationToken ct)
         { Record(id, "detail"); return Task.FromResult<Anime?>(Anime(id)); }
-        public async Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct)
+        public override async Task<List<Tag>> GetTagsAsync(int id, CancellationToken ct)
         {
             var attempt = Record(id, "tags");
             if (PauseFirstTag && attempt == 1)
@@ -330,21 +330,17 @@ public sealed class RecommendationPipelineCorrectnessTests : IAsyncLifetime
             if (AlwaysFailTags || (FailTagsOnce && attempt == 1)) throw new HttpRequestException("synthetic failure");
             return id <= 20 ? [new("A"), new("B")] : [new("A")];
         }
-        public Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct)
+        public override Task<List<Studio>> GetStudioAsync(int id, CancellationToken ct)
         { Record(id, "studios"); return Task.FromResult(new List<Studio>()); }
-        public Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct)
+        public override Task<List<VoiceActor>> GetCVsAsync(int id, CancellationToken ct)
         { Record(id, "actors"); return Task.FromResult(new List<VoiceActor>()); }
-        public Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
             => Task.FromResult(Enumerable.Range(1, Count).Select(Anime).ToList());
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
+        public override Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort,
             CancellationToken ct, string? airDateFrom = null, string? airDateTo = null)
         {
             Ranges.Add((airDateFrom, airDateTo));
             return Task.FromResult((airDateFrom is null ? new List<Anime>() : Enumerable.Range(1, Count).Skip(offset).Select(Anime).ToList(), airDateFrom is null ? 0 : Count));
         }
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct) => throw new NotSupportedException();
     }
 }

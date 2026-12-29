@@ -3,7 +3,6 @@ using AniMeido.Plugin.Base.Services;
 using AniMeido.Plugin.Base.ViewModels;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace AniMeido.Tests;
@@ -22,13 +21,13 @@ public sealed partial class ManagementViewModelTests
         {
             TagSearch = (_, _) => Task.FromException<(List<Anime>, int)>(error),
         };
-        var logger = new MineLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = await CreateViewModelAsync(source, logger);
         try
         {
             await vm.ShowTagsAsync().WaitAsync(Budget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Error);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Error, LoggingPrivateQuery);
             Assert.Same(error, entry.Exception);
             Assert.True(vm.IsError);
             Assert.False(vm.IsTagLoading);
@@ -42,7 +41,7 @@ public sealed partial class ManagementViewModelTests
     [Fact]
     public async Task Logging_CurrentTrackedSearchFailureIsOneErrorWithoutTheQuery()
     {
-        var logger = new MineLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = await CreateViewModelAsync(new ManagementSource(), logger);
         try
         {
@@ -54,7 +53,7 @@ public sealed partial class ManagementViewModelTests
             }
             await vm.SearchAsync(LoggingPrivateQuery).WaitAsync(Budget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Error);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Error, LoggingPrivateQuery);
             var error = Assert.IsType<SqliteException>(entry.Exception);
             Assert.Equal(1, error.SqliteErrorCode);
             Assert.Contains("tracking", error.Message);
@@ -86,7 +85,7 @@ public sealed partial class ManagementViewModelTests
                 return pending.Task;
             },
         };
-        var logger = new MineLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = await CreateViewModelAsync(source, logger);
         Task old = Task.CompletedTask;
         Task current = Task.CompletedTask;
@@ -132,14 +131,14 @@ public sealed partial class ManagementViewModelTests
                 ? Task.FromException<Anime?>(error)
                 : Task.FromResult<Anime?>(Item(id)),
         };
-        var logger = new MineLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = await CreateViewModelAsync(source, logger);
         try
         {
             await new TrackingService(DbFactory).SetStatusAsync(2, AnimeTrackingStatus.Watching);
             await vm.LoadAsync().WaitAsync(Budget);
 
-            var entry = LoggingSingleEntry(logger, LogLevel.Warning);
+            var entry = logger.AssertSingleFailureWithout(LogLevel.Warning, LoggingPrivateQuery);
             Assert.Same(error, entry.Exception);
             Assert.Contains("2", entry.Message);
             Assert.Equal(1, Assert.Single(vm.Entries).Anime.ID);
@@ -169,7 +168,7 @@ public sealed partial class ManagementViewModelTests
                 return pending.Task;
             },
         };
-        var logger = new MineLog();
+        var logger = new RecordingLogger(LogLevel.Warning);
         var vm = await CreateViewModelAsync(source, logger);
         Task old = Task.CompletedTask;
         Task current = Task.CompletedTask;
@@ -201,33 +200,9 @@ public sealed partial class ManagementViewModelTests
         }
     }
 
-    private static MineLogEntry LoggingSingleEntry(MineLog logger, LogLevel level)
-    {
-        var entry = Assert.Single(logger.Entries);
-        Assert.Equal(level, entry.Level);
-        Assert.DoesNotContain(LoggingPrivateQuery, entry.Message);
-        Assert.NotNull(entry.Exception);
-        return entry;
-    }
-
     private static async Task LoggingObserveAsync(params Task[] tasks)
     {
         // 先放行门控，再观察实际任务；等待预算由调用方控制。
         await Task.WhenAll(tasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-    }
-
-    private sealed record MineLogEntry(LogLevel Level, Exception? Exception, string Message);
-
-    private sealed class MineLog : ILogger
-    {
-        public ConcurrentQueue<MineLogEntry> Entries { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Warning;
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(level))
-                Entries.Enqueue(new MineLogEntry(level, exception, formatter(state, exception)));
-        }
     }
 }

@@ -452,12 +452,10 @@ public sealed class CurrentSeasonOtherTests : DbTestBase
         }
     }
 
-    private sealed class ScheduleSource(bool seasonFails) : IAnimeDataSource
+    private sealed class ScheduleSource(bool seasonFails) : StrictAnimeDataSource
     {
         public static readonly int Today =
             AnimeListPresentation.ToBangumiWeekday(TestDay.DayOfWeek);
-
-        private static T Unexpected<T>() => throw new NotSupportedException("Unexpected data-source request.");
 
         /// <summary>设置后，本季的按季查询等它完成才返回（番剧时光机查的往年不受影响）。</summary>
         public TaskCompletionSource? SeasonGate { get; init; }
@@ -472,13 +470,13 @@ public sealed class CurrentSeasonOtherTests : DbTestBase
 
         public List<Anime>? Catalog { get; init; }
 
-        public Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
+        public override Task<List<Anime>> GetCurrentBroadcastScheduleAsync(CancellationToken ct)
             => Task.FromResult<List<Anime>>(IsScheduleEmpty
                 ? []
                 : Schedule ?? [Item(1, Today, AnimeMediaFormat.Television)]);
 
         // 按季查询同时返回周更作品和一部剧场版，只有剧场版应归入“其他”。
-        public async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
+        public override async Task<List<Anime>> GetAnimeBySeasonAsync(int year, Season season, CancellationToken ct)
         {
             if (year == TestDay.Year)
             {
@@ -491,17 +489,6 @@ public sealed class CurrentSeasonOtherTests : DbTestBase
                 ? throw new HttpRequestException("offline")
                 : Catalog ?? [Item(1, Today, AnimeMediaFormat.Television), Item(10, null, AnimeMediaFormat.Movie)];
         }
-
-        public Task<Anime?> GetAnimeDetailAsync(int animeID, CancellationToken ct) => Unexpected<Task<Anime?>>();
-        public Task<List<Studio>> GetStudioAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Studio>>>();
-        public Task<List<Tag>> GetTagsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<Tag>>>();
-        public Task<List<VoiceActor>> GetCVsAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<VoiceActor>>>();
-        public Task<List<CharacterRole>> GetCharacterRolesAsync(int animeID, CancellationToken ct) => Unexpected<Task<List<CharacterRole>>>();
-        public Task<List<PersonWork>> GetPersonWorksAsync(int personId, CancellationToken ct) => Unexpected<Task<List<PersonWork>>>();
-        public Task<(List<Anime> Results, int Total)> SearchByTagAsync(string tag, int offset, string sort, CancellationToken ct,
-            string? airDateFrom = null, string? airDateTo = null) => Unexpected<Task<(List<Anime>, int)>>();
-        public Task<(List<Anime> Results, int Total, int NextOffset)> SearchByKeywordAsync(string keyword, int offset, CancellationToken ct)
-            => Unexpected<Task<(List<Anime>, int, int)>>();
 
         public static Anime Item(int id, int? weekday, AnimeMediaFormat format) => new(
             id,
